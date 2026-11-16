@@ -20,6 +20,7 @@ from app.handlers.keyboards import (
     get_reference_reply_keyboard,
     get_language_keyboard,
 )
+from config import DEFAULT_OFFICIAL_CHANNEL_URL
 
 logger = logging.getLogger("PlayOrderBot.Handlers.ChannelGuard")
 
@@ -42,14 +43,14 @@ def get_user_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
 
 async def send_channel_join_prompt(
     target: object = None,
-    channel_url: str = "https://t.me/about_udayvaiok",
+    channel_url: str = DEFAULT_OFFICIAL_CHANNEL_URL,
     lang: str = "en",
     bot: Optional[object] = None,
     chat_id: Optional[int] = None,
 ) -> object:
     """
     Safely delivers the mandatory official channel join prompt and its two inline buttons:
-    1. 📢 Join Official Channel (URL: https://t.me/about_udayvaiok)
+    1. 📢 Join Official Channel (URL: https://t.me/saimbot556)
     2. ✅ I've Joined (Callback: verify_channel_join)
 
     Uses Markdown formatting first; if any entity parsing or Telegram API error occurs,

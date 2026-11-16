@@ -10,6 +10,11 @@ import time
 from typing import Any, Dict, Optional, Tuple
 from telegram import ChatMember
 from telegram.error import BadRequest, NetworkError, TelegramError, TimedOut
+from config import (
+    DEFAULT_OFFICIAL_CHANNEL_URL,
+    DEFAULT_OFFICIAL_CHANNEL_USERNAME,
+    parse_telegram_channel_url,
+)
 
 logger = logging.getLogger("PlayOrderBot.Services.Channel")
 
@@ -35,19 +40,34 @@ NOT_MEMBER_STATUSES = {
 class ChannelService:
     """Service to verify user membership in the official Telegram channel."""
 
+    DEFAULT_CHANNEL_URL: str = DEFAULT_OFFICIAL_CHANNEL_URL
+    DEFAULT_CHANNEL_USERNAME: str = DEFAULT_OFFICIAL_CHANNEL_USERNAME
+
     def __init__(
         self,
-        channel_username: str = "@about_udayvaiok",
-        channel_url: str = "https://t.me/about_udayvaiok",
+        channel_username: Optional[str] = None,
+        channel_url: Optional[str] = None,
         channel_id: Optional[str] = None,
         cache_ttl_seconds: int = 45,
     ) -> None:
-        raw_user = (channel_username or "@about_udayvaiok").strip()
-        if not raw_user.startswith("@") and not raw_user.startswith("-"):
-            raw_user = f"@{raw_user}"
-        self.channel_username = raw_user
+        if channel_url and not channel_username:
+            try:
+                norm_url, derived_user = parse_telegram_channel_url(channel_url)
+                self.channel_url = norm_url
+                self.channel_username = derived_user
+            except Exception:
+                self.channel_url = channel_url.strip()
+                raw_user = (channel_username or self.DEFAULT_CHANNEL_USERNAME).strip()
+                if not raw_user.startswith("@") and not raw_user.startswith("-"):
+                    raw_user = f"@{raw_user}"
+                self.channel_username = raw_user
+        else:
+            raw_user = (channel_username or self.DEFAULT_CHANNEL_USERNAME).strip()
+            if not raw_user.startswith("@") and not raw_user.startswith("-"):
+                raw_user = f"@{raw_user}"
+            self.channel_username = raw_user
+            self.channel_url = (channel_url or f"https://t.me/{self.channel_username.lstrip('@')}").strip()
 
-        self.channel_url = (channel_url or f"https://t.me/{self.channel_username.lstrip('@')}").strip()
         self.channel_id = channel_id.strip() if channel_id else None
         self.cache_ttl = cache_ttl_seconds
         # user_id -> (is_member: bool, timestamp: float, status_str: str)

@@ -11,11 +11,115 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Set
+import re
+from typing import Any, Dict, Optional, Set, Tuple
 import urllib.parse
 from dotenv import load_dotenv
 
 logger = logging.getLogger("PlayOrderBot.Config")
+
+DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/saimbot556"
+DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@saimbot556"
+
+VALID_TELEGRAM_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
+RESERVED_TELEGRAM_ROUTES = {
+    "joinchat", "share", "addstickers", "addemoji", "iv",
+    "contact", "proxy", "socks", "setlanguage", "c", "login", "invoice", "s"
+}
+
+
+def parse_telegram_channel_url(
+    raw_url: Optional[str],
+    default_url: Optional[str] = DEFAULT_OFFICIAL_CHANNEL_URL,
+) -> Tuple[str, str]:
+    """
+    Parses and validates a Telegram channel URL, deriving its canonical URL and username.
+
+    Supported formats:
+        - https://t.me/channelname
+        - https://t.me/channelname/
+        - http://t.me/channelname (normalized to https)
+        - https://telegram.me/channelname
+        - t.me/channelname (normalized to https://t.me/channelname)
+        - @channelname (normalized to https://t.me/channelname)
+
+    Returns:
+        Tuple[str, str]: (canonical_url, channel_username)
+        e.g. ("https://t.me/saimbot556", "@saimbot556")
+
+    Raises:
+        ValueError: If raw_url is missing (when default_url is None) or is an invalid URL format.
+    """
+    candidate = raw_url
+    if candidate is None or not str(candidate).strip():
+        if default_url is not None:
+            candidate = default_url
+        else:
+            raise ValueError("OFFICIAL_CHANNEL_URL is required but was not provided.")
+
+    cleaned = str(candidate).strip().strip("'\"").strip()
+    if not cleaned:
+        if default_url is not None:
+            cleaned = default_url
+        else:
+            raise ValueError("OFFICIAL_CHANNEL_URL is empty.")
+
+    # Handle handle-only input like "@saimbot556" or "saimbot556"
+    if cleaned.startswith("@"):
+        uname = cleaned.lstrip("@").strip()
+        if not VALID_TELEGRAM_USERNAME_RE.match(uname) or uname.lower() in RESERVED_TELEGRAM_ROUTES:
+            raise ValueError(f"Invalid Telegram channel username format: '{cleaned}'")
+        return f"https://t.me/{uname}", f"@{uname}"
+
+    # Ensure URL scheme for parsing
+    if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+        cleaned = f"https://{cleaned}"
+
+    try:
+        parsed = urllib.parse.urlparse(cleaned)
+    except Exception as exc:
+        raise ValueError(f"Malformed Telegram channel URL '{raw_url}': {exc}") from exc
+
+    hostname = (parsed.hostname or "").lower()
+    allowed_domains = {"t.me", "telegram.me", "www.t.me", "www.telegram.me"}
+    if hostname not in allowed_domains:
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': domain '{hostname}' is not a valid Telegram domain (expected 't.me' or 'telegram.me')."
+        )
+
+    if parsed.username or parsed.password or "@" in (parsed.netloc or ""):
+        raise ValueError(f"Invalid Telegram channel URL '{raw_url}': credentials/userinfo are not permitted.")
+
+    raw_path = parsed.path.strip("/")
+    if not raw_path:
+        raise ValueError(f"Invalid Telegram channel URL '{raw_url}': missing channel username path.")
+
+    # Reject multi-segment paths, e.g. /saimbot556/extra or /joinchat/xyz or /+xyz
+    path_segments = [seg for seg in raw_path.split("/") if seg]
+    if len(path_segments) != 1:
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': multi-segment or invite path '{raw_path}' is not supported for public channel verification."
+        )
+
+    channel_name = path_segments[0].lstrip("@").strip()
+    if channel_name.startswith("+"):
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': private invite links ('+{channel_name[1:]}') cannot be verified via public getChatMember."
+        )
+
+    if channel_name.lower() in RESERVED_TELEGRAM_ROUTES:
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': '{channel_name}' is a reserved Telegram route, not a channel username."
+        )
+
+    if not VALID_TELEGRAM_USERNAME_RE.match(channel_name):
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': channel username '{channel_name}' contains invalid characters or length."
+        )
+
+    canonical_url = f"https://t.me/{channel_name}"
+    channel_username = f"@{channel_name}"
+    return canonical_url, channel_username
 
 
 @dataclass(frozen=True)
@@ -38,8 +142,8 @@ class AppConfig:
     min_payout_bdt_paisa: int = 30000     # 300.00 BDT
     default_usd_bdt_rate: float = 60.0    # 1 USD = 60 BDT
     default_language: str = "en"          # Default UI language: 'en' or 'bn'
-    official_channel_username: str = "@about_udayvaiok"
-    official_channel_url: str = "https://t.me/about_udayvaiok"
+    official_channel_username: str = DEFAULT_OFFICIAL_CHANNEL_USERNAME
+    official_channel_url: str = DEFAULT_OFFICIAL_CHANNEL_URL
     official_channel_id: Optional[str] = None
     enable_admin_panel: bool = True
     enable_admin_api: bool = True
@@ -342,15 +446,35 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         auto_verify_raw = os.getenv("GOOGLE_PLAY_AUTO_VERIFY", "true")
     auto_verify = auto_verify_raw.strip().lower() not in ("false", "0", "no", "off")
 
-    raw_channel_user = os.getenv("OFFICIAL_CHANNEL_USERNAME", "@about_udayvaiok").strip() or "@about_udayvaiok"
-    if not raw_channel_user.startswith("@") and not raw_channel_user.startswith("-"):
-        raw_channel_user = f"@{raw_channel_user}"
+    # Official Telegram Channel configuration
+    # Single environment variable OFFICIAL_CHANNEL_URL drives both join button URL and derived username.
+    env_channel_url = os.getenv("OFFICIAL_CHANNEL_URL")
+    if env_channel_url is not None:
+        cleaned_env_url = env_channel_url.strip().strip("'\"").strip()
+        if not cleaned_env_url:
+            raise ValueError(
+                "Configuration Error: OFFICIAL_CHANNEL_URL is set but empty in environment."
+            )
+        canonical_channel_url, derived_channel_user = parse_telegram_channel_url(cleaned_env_url)
+    else:
+        canonical_channel_url = DEFAULT_OFFICIAL_CHANNEL_URL
+        derived_channel_user = DEFAULT_OFFICIAL_CHANNEL_USERNAME
+        logger.info(
+            "OFFICIAL_CHANNEL_URL not set in environment; using default: %s (%s)",
+            canonical_channel_url,
+            derived_channel_user,
+        )
 
-    raw_channel_url = os.getenv("OFFICIAL_CHANNEL_URL", "https://t.me/about_udayvaiok").strip()
-    if not raw_channel_url:
-        clean_user = raw_channel_user.lstrip("@")
-        raw_channel_url = f"https://t.me/{clean_user}"
+    # Optional override for channel username if explicitly set in environment, otherwise derived
+    explicit_user = os.getenv("OFFICIAL_CHANNEL_USERNAME", "").strip()
+    if explicit_user:
+        if not explicit_user.startswith("@") and not explicit_user.startswith("-"):
+            explicit_user = f"@{explicit_user}"
+        raw_channel_user = explicit_user
+    else:
+        raw_channel_user = derived_channel_user
 
+    raw_channel_url = canonical_channel_url
     raw_channel_id = os.getenv("OFFICIAL_CHANNEL_ID", "").strip() or None
 
     # Feature Flags & External Integration Configuration

@@ -16,7 +16,7 @@ from telegram import (
     MenuButtonDefault,
 )
 from app.localization.messages import get_message
-from config import validate_admin_webapp_url
+from config import validate_admin_webapp_url, DEFAULT_OFFICIAL_CHANNEL_URL
 
 logger = logging.getLogger("PlayOrderBot.Keyboards")
 
@@ -479,7 +479,7 @@ def get_bank_cancel_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
 
 
 def get_channel_join_keyboard(
-    channel_url: str = "https://t.me/about_udayvaiok",
+    channel_url: str = DEFAULT_OFFICIAL_CHANNEL_URL,
     lang: str = "en",
 ) -> InlineKeyboardMarkup:
     """
