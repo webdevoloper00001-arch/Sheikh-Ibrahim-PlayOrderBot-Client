@@ -10,7 +10,7 @@ Verifies:
    - Correct localization in English, Bengali, and Chinese.
 2. `ref_handle_menu_text_message` routing:
    - "📞 Contact Admin" dispatches to `show_contact_admin` / `show_contact_support`.
-   - Displays direct support contact `@PlayOrderSupport`.
+   - Displays direct support contact `@popshotadmin`.
    - Zero support tickets created (direct messaging).
    - Resets active input state flags.
 3. Mid-conversation fallback cancellation:
@@ -182,7 +182,7 @@ class TestContactAdminButton(unittest.TestCase):
     # =========================================================================
 
     def test_05_contact_admin_text_routes_and_shows_support_contact(self):
-        """Pressing 📞 Contact Admin responds with support info containing @PlayOrderSupport."""
+        """Pressing 📞 Contact Admin responds with support info containing @popshotadmin and no Main Menu button."""
         mock_msg = AsyncMock()
         mock_msg.text = "📞 Contact Admin"
         mock_user = MagicMock(id=9001, username="test_contact_user", first_name="ContactUser")
@@ -194,11 +194,13 @@ class TestContactAdminButton(unittest.TestCase):
         mock_msg.reply_text.assert_awaited()
         args, kwargs = mock_msg.reply_text.call_args
         sent_text = args[0] if args else kwargs.get("text", "")
-        self.assertIn("@PlayOrderSupport", sent_text)
+        self.assertIn("@popshotadmin", sent_text)
         self.assertIn("Contact Support", sent_text)
+        # Verify no Main Menu button is attached
+        self.assertIsNone(kwargs.get("reply_markup"))
 
     def test_06_bengali_contact_admin_text_routes_properly(self):
-        """Pressing 📞 অ্যাডমিন যোগাযোগ routes to support contact screen."""
+        """Pressing 📞 অ্যাডমিন যোগাযোগ routes to support contact screen with @popshotadmin and no Main Menu button."""
         mock_msg = AsyncMock()
         mock_msg.text = "📞 অ্যাডমিন যোগাযোগ"
         mock_user = MagicMock(id=9002, username="bn_contact_user", first_name="BengaliUser")
@@ -210,7 +212,8 @@ class TestContactAdminButton(unittest.TestCase):
         mock_msg.reply_text.assert_awaited()
         args, kwargs = mock_msg.reply_text.call_args
         sent_text = args[0] if args else kwargs.get("text", "")
-        self.assertIn("@PlayOrderSupport", sent_text)
+        self.assertIn("@popshotadmin", sent_text)
+        self.assertIsNone(kwargs.get("reply_markup"))
 
     def test_07_contact_admin_clears_active_input_states(self):
         """Tapping 📞 Contact Admin resets any active conversation or input flags."""
@@ -254,7 +257,7 @@ class TestContactAdminButton(unittest.TestCase):
         mock_msg.reply_text.assert_awaited()
         args, kwargs = mock_msg.reply_text.call_args
         sent_text = args[0] if args else kwargs.get("text", "")
-        self.assertIn("@PlayOrderSupport", sent_text)
+        self.assertIn("@popshotadmin", sent_text)
 
     def test_09_cancel_conversation_during_withdraw_wallet_with_contact_admin(self):
         """User in withdraw_wallet_received taps 📞 Contact Admin -> cancels and routes to Contact Admin."""
@@ -270,7 +273,7 @@ class TestContactAdminButton(unittest.TestCase):
         mock_msg.reply_text.assert_awaited()
         args, kwargs = mock_msg.reply_text.call_args
         sent_text = args[0] if args else kwargs.get("text", "")
-        self.assertIn("@PlayOrderSupport", sent_text)
+        self.assertIn("@popshotadmin", sent_text)
 
     def test_10_cancel_conversation_during_withdraw_amount_with_contact_admin(self):
         """User in withdraw_amount_received taps 📞 Contact Admin -> cancels and routes to Contact Admin."""
@@ -286,7 +289,7 @@ class TestContactAdminButton(unittest.TestCase):
         mock_msg.reply_text.assert_awaited()
         args, kwargs = mock_msg.reply_text.call_args
         sent_text = args[0] if args else kwargs.get("text", "")
-        self.assertIn("@PlayOrderSupport", sent_text)
+        self.assertIn("@popshotadmin", sent_text)
 
     # =========================================================================
     # 4. Backward Compatibility of Change Name Backend Logic
@@ -320,6 +323,47 @@ class TestContactAdminButton(unittest.TestCase):
         self.assertFalse(hasattr(bot, "admin_handler"))
         self.assertFalse(hasattr(bot, "admin_command"))
         self.assertFalse(hasattr(bot, "show_admin_panel"))
+
+    # =========================================================================
+    # 6. Contact Support UI: No Main Menu Button & @popshotadmin Link
+    # =========================================================================
+
+    def test_13_contact_support_has_no_main_menu_button(self):
+        """Verify Contact Support does not attach any Main Menu button in query or message flows."""
+        from app.handlers.user_handlers import show_contact_support
+
+        # Flow A: via callback_query (inline menu)
+        mock_query = AsyncMock()
+        mock_user = MagicMock(id=9008, username="support_user_a")
+        update_query = MagicMock(callback_query=mock_query, effective_user=mock_user, effective_message=None)
+        ctx = self._get_context("en")
+
+        run_async(show_contact_support(update_query, ctx))
+
+        mock_query.edit_message_text.assert_awaited()
+        _, kwargs_q = mock_query.edit_message_text.call_args
+        self.assertIsNone(kwargs_q.get("reply_markup"))
+
+        # Flow B: via text message / ReplyKeyboard
+        mock_msg = AsyncMock()
+        mock_user_b = MagicMock(id=9009, username="support_user_b")
+        update_msg = MagicMock(callback_query=None, effective_user=mock_user_b, effective_message=mock_msg)
+
+        run_async(show_contact_support(update_msg, ctx))
+
+        mock_msg.reply_text.assert_awaited()
+        _, kwargs_m = mock_msg.reply_text.call_args
+        self.assertIsNone(kwargs_m.get("reply_markup"))
+
+    def test_14_support_username_clickable_link(self):
+        """Verify support text in all supported languages references @popshotadmin with Telegram link."""
+        from app.localization.messages import get_message
+
+        for lang in ("en", "bn", "zh"):
+            msg = get_message("support_text", lang)
+            self.assertIn("@popshotadmin", msg)
+            self.assertIn("https://t.me/popshotadmin", msg)
+            self.assertNotIn("PlayOrderSupport", msg)
 
 
 if __name__ == "__main__":

@@ -9,7 +9,7 @@ Verifies:
 5. History submenu (Payment History, Transaction History, Back to Main Menu).
 6. Help & Rules submenu (Help & FAQ, Terms & Rules, Back to Main Menu).
 7. Back to Main Menu from every submenu returns the approved 11-button layout.
-8. Contact Admin uses direct communication (@PlayOrderSupport), without support ticket creation.
+8. Contact Admin uses direct communication (@popshotadmin), without support ticket creation.
 9. Both supported languages (en, bn) work smoothly.
 10. No tickets or deposit functionality introduced.
 """
@@ -168,7 +168,7 @@ class TestApprovedUserMenu(unittest.TestCase):
             ("menu:refer_earn", "Refer"),
             ("menu:my_profile", "Telegram ID"),
             ("menu:change_language", "Select"),
-            ("menu:contact_admin", "@PlayOrderSupport"),
+            ("menu:contact_admin", "@popshotadmin"),
             ("menu:help_rules", "Operating Rules"),
         ]
 
@@ -318,8 +318,9 @@ class TestApprovedUserMenu(unittest.TestCase):
     def test_item_8_contact_admin_uses_direct_messaging_zero_tickets(self):
         """
         Verify:
-        - Contact Admin displays direct support information (@PlayOrderSupport).
+        - Contact Admin displays direct support information (@popshotadmin).
         - Zero support tickets are inserted in the support_tickets table.
+        - Contact Support does NOT attach any Main Menu button (reply_markup is None).
         """
         mock_user = MagicMock(id=8801, username="menu_tester", first_name="Rahim")
         mock_query = AsyncMock()
@@ -341,7 +342,8 @@ class TestApprovedUserMenu(unittest.TestCase):
         mock_query.edit_message_text.assert_awaited()
         args, kwargs = mock_query.edit_message_text.call_args
         text = args[0] if args else kwargs.get("text", "")
-        self.assertIn("@PlayOrderSupport", text)
+        self.assertIn("@popshotadmin", text)
+        self.assertIsNone(kwargs.get("reply_markup"))
 
         # Verify zero support tickets were created
         with self.db.get_connection() as conn:

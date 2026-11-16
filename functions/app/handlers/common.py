@@ -95,6 +95,16 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         lang = "en"
 
     context.user_data["lang"] = lang
+    context.user_data["awaiting_order_id"] = False
+    context.user_data["awaiting_search_order_id"] = False
+    context.user_data["awaiting_payment_method"] = None
+    context.user_data["awaiting_name_change"] = False
+    context.user_data["awaiting_withdraw_amount"] = False
+    context.user_data["awaiting_dispute_reason"] = False
+    context.user_data.pop("withdraw_method", None)
+    context.user_data.pop("withdraw_wallet", None)
+    context.user_data.pop("withdraw_amount_paisa", None)
+    context.user_data.pop("bank_draft", None)
     cfg = context.bot_data.get("config") if context and context.bot_data else None
 
     # Configure persistent Telegram Bot Menu Button immediately (Admin gets MenuButtonWebApp, normal users get MenuButtonCommands)
@@ -155,6 +165,17 @@ async def help_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handles /menu command to present the reference Reply Keyboard."""
+    if context.user_data is not None:
+        context.user_data["awaiting_order_id"] = False
+        context.user_data["awaiting_search_order_id"] = False
+        context.user_data["awaiting_payment_method"] = None
+        context.user_data["awaiting_name_change"] = False
+        context.user_data["awaiting_withdraw_amount"] = False
+        context.user_data["awaiting_dispute_reason"] = False
+        context.user_data.pop("withdraw_method", None)
+        context.user_data.pop("withdraw_wallet", None)
+        context.user_data.pop("withdraw_amount_paisa", None)
+        context.user_data.pop("bank_draft", None)
     lang = get_user_lang(update, context)
     menu_text = get_message("menu_header", lang)
     cfg = context.bot_data.get("config") if context and context.bot_data else None
@@ -274,6 +295,17 @@ async def language_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
 async def cancel_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handles /cancel command."""
+    if context.user_data is not None:
+        context.user_data["awaiting_order_id"] = False
+        context.user_data["awaiting_search_order_id"] = False
+        context.user_data["awaiting_payment_method"] = None
+        context.user_data["awaiting_name_change"] = False
+        context.user_data["awaiting_withdraw_amount"] = False
+        context.user_data["awaiting_dispute_reason"] = False
+        context.user_data.pop("withdraw_method", None)
+        context.user_data.pop("withdraw_wallet", None)
+        context.user_data.pop("withdraw_amount_paisa", None)
+        context.user_data.pop("bank_draft", None)
     lang = get_user_lang(update, context)
     cancel_text = get_message("action_cancelled", lang)
     cfg = context.bot_data.get("config") if context and context.bot_data else None

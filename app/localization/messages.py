@@ -197,7 +197,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "support_text": (
             "📞 **সহায়তা ও যোগাযোগ (Contact Support)**\n\n"
             "যেকোনো প্রশ্ন, অভিযোগ বা তদন্তের জন্য অ্যাডমিন টিমের সাথে যোগাযোগ করুন:\n\n"
-            "• টেলিগ্রাম সাপোর্ট: @PlayOrderSupport\n"
+            "• টেলিগ্রাম সাপোর্ট: [@popshotadmin](https://t.me/popshotadmin)\n"
             "• হেল্পডেস্ক সময়: প্রতিদিন সকাল ১০টা থেকে রাত ১০টা পর্যন্ত"
         ),
         "history_menu_text": (
@@ -356,7 +356,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_invalid": "❌ ভুল গুগল প্লে অর্ডার আইডি ফরম্যাট।\n\nদয়া করে সঠিক অর্ডার আইডি লিখুন (যেমন: GPA.1234-1234-1234-12345):",
         "ref_submit_order_success": "✅ **অর্ডার সফলভাবে যাচাই ও ক্রেডিট করা হয়েছে!**\n\n🧾 অর্ডার আইডি: `{order_id}`\n📦 ক্যাটাগরি: **{category}**\n💲 রাউন্ডেড পরিমাণ: `{rounded_amount}`\n💰 রিওয়ার্ড: `{reward_bdt}` BDT\n\nআপনার উপলব্ধ ব্যালেন্স আপডেট করা হয়েছে।",
         "ref_submit_order_rejected": "❌ **অর্ডার যাচাইকরণ ব্যর্থ হয়েছে**\n\n{reason}\n\nএই অর্ডারটিতে রিওয়ার্ড প্রদান করা সম্ভব নয়।",
-        "ref_submit_order_pending": "⏳ **অর্ডার পর্যালোচনার জন্য জমা রয়েছে**\n\nঅর্ডার আইডি: `{order_id}`\nস্ট্যাটাস: PENDING_REVIEW\n\n{reason}",
+        "ref_submit_order_pending": "⏳ **অর্ডার পর্যালোচনার জন্য জমা রয়েছে**\n\nঅর্ডার আইডি: `{order_id}`\nস্ট্যাটাস: `PENDING_REVIEW`\n\n{reason}",
 
         "ref_withdraw_no_balance": "ℹ️ বর্তমানে আপনার তোলার মতো কোনো ব্যালেন্স নেই।",
         "ref_withdraw_min_error": (
@@ -402,11 +402,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "ref_payment_method_menu": (
             "💳 **আপনার পেমেন্ট মাধ্যম সমূহ:**\n\n"
-            "Binance\n"
-            "{binance_rate} BDT per 1 USDT\n"
-            "UID: `{binance_uid}`\n"
-            "Username: `{binance_username}`\n\n"
-            "{extra_methods}"
+            "{methods_content}"
         ),
 
         "no_saved_payment_methods": "⚠️ আপনার কোনো পেমেন্ট মাধ্যম যুক্ত করা নেই। অনুগ্রহ করে প্রথমে একটি পেমেন্ট মাধ্যম যুক্ত করুন।",
@@ -668,7 +664,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "support_text": (
             "📞 **Contact Support & Assistance**\n\n"
             "For inquiries, order investigations, or dispute assistance, contact the support team:\n\n"
-            "• Telegram Support: @PlayOrderSupport\n"
+            "• Telegram Support: [@popshotadmin](https://t.me/popshotadmin)\n"
             "• Operating Hours: 10:00 AM - 10:00 PM (Daily)"
         ),
         "history_menu_text": (
@@ -827,7 +823,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_invalid": "❌ Invalid Google Play Order ID format.\n\nPlease enter a valid Order ID (e.g. GPA.1234-1234-1234-12345):",
         "ref_submit_order_success": "✅ **Order Verified & Credited Successfully!**\n\n🧾 Order ID: `{order_id}`\n📦 Category: **{category}**\n💲 Rounded Amount: `{rounded_amount}`\n💰 Reward: `{reward_bdt}` BDT\n\nYour available balance has been updated.",
         "ref_submit_order_rejected": "❌ **Order Verification Failed**\n\n{reason}\n\nThis order cannot be credited.",
-        "ref_submit_order_pending": "⏳ **Order Queued for Review**\n\nOrder ID: `{order_id}`\nStatus: PENDING_REVIEW\n\n{reason}",
+        "ref_submit_order_pending": "⏳ **Order Queued for Review**\n\nOrder ID: `{order_id}`\nStatus: `PENDING_REVIEW`\n\n{reason}",
 
         "ref_withdraw_no_balance": "ℹ️ You have nothing to be paid right now.",
         "ref_withdraw_min_error": (
@@ -873,11 +869,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "ref_payment_method_menu": (
             "💳 **Your payment methods:**\n\n"
-            "Binance\n"
-            "{binance_rate} BDT per 1 USDT\n"
-            "UID: `{binance_uid}`\n"
-            "Username: `{binance_username}`\n\n"
-            "{extra_methods}"
+            "{methods_content}"
         ),
 
         "no_saved_payment_methods": "⚠️ You have not saved any payment methods yet. Please add a payment method first.",
@@ -1127,7 +1119,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "support_text": (
             "📞 **客服支持与咨询**\n\n"
             "如有任何问题或需要协助，请联系官方客服团队：\n\n"
-            "• Telegram 客服：@PlayOrderSupport\n"
+            "• Telegram 客服：[@popshotadmin](https://t.me/popshotadmin)\n"
             "• 工作时间：每日 10:00 - 22:00"
         ),
 

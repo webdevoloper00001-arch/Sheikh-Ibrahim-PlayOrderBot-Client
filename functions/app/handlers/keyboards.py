@@ -87,6 +87,7 @@ def get_payment_method_keyboard(
     has_nagad: bool = False,
     has_cellfin: bool = False,
     has_bank: bool = False,
+    has_binance: bool = False,
     lang: str = "en",
 ) -> InlineKeyboardMarkup:
     """Builds inline keyboard for Payment Method management."""
@@ -97,7 +98,7 @@ def get_payment_method_keyboard(
         ],
         [
             InlineKeyboardButton("✏️ Edit Bank" if has_bank else "➕ Add Bank", callback_data="pay_method:bank"),
-            InlineKeyboardButton("✏️ Edit Binance", callback_data="pay_method:binance"),
+            InlineKeyboardButton("✏️ Edit Binance" if has_binance else "➕ Add Binance", callback_data="pay_method:binance"),
         ],
     ]
     return InlineKeyboardMarkup(buttons)
