@@ -477,6 +477,196 @@ async def _configure_startup_menu_buttons(app: Any) -> None:
         logger.warning("Error running _configure_startup_menu_buttons: %s", exc)
 
 
+def resolve_webhook_url(raw_url: Optional[str] = None) -> Optional[str]:
+    """
+    Resolves and normalizes the public Telegram webhook endpoint URL:
+    1. Checks explicit parameter or os.getenv("WEBHOOK_URL").
+    2. Falls back to os.getenv("RENDER_EXTERNAL_URL").
+    3. Normalizes base URL and ensures the endpoint path is a supported route ('/webhook' or '/api/webhook').
+    4. Validates that scheme is HTTPS (or HTTP for localhost testing).
+    5. Rejects credentials/userinfo (@) and invalid formats.
+    """
+    candidate = raw_url
+    if not candidate:
+        candidate = os.getenv("WEBHOOK_URL")
+    if not candidate:
+        candidate = os.getenv("RENDER_EXTERNAL_URL")
+    if not candidate or not isinstance(candidate, str):
+        return None
+
+    cleaned = candidate.strip().strip("'\"").strip()
+    if not cleaned:
+        return None
+
+    if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+        cleaned = f"https://{cleaned}"
+
+    try:
+        parsed = urllib.parse.urlparse(cleaned)
+        if not parsed.scheme or not parsed.netloc:
+            return None
+        if "@" in parsed.netloc:
+            logger.warning("Rejecting webhook URL containing credentials/userinfo.")
+            return None
+        is_localhost = parsed.hostname in ("localhost", "127.0.0.1")
+        if parsed.scheme.lower() != "https" and not is_localhost:
+            logger.warning("Rejecting insecure non-HTTPS webhook URL scheme: %s", parsed.scheme)
+            return None
+
+        path = parsed.path.rstrip("/")
+        if not path or path == "":
+            path = "/webhook"
+        elif path not in ("/webhook", "/api/webhook"):
+            path = f"{path}/webhook"
+
+        return urllib.parse.urlunparse((
+            parsed.scheme.lower(),
+            parsed.netloc,
+            path,
+            "",
+            "",
+            "",
+        ))
+    except Exception as exc:
+        logger.warning("Error resolving webhook URL: %s", exc)
+        return None
+
+
+async def register_webhook_async(
+    bot: Any,
+    webhook_url: str,
+    secret_token: Optional[str] = None,
+    max_attempts: int = 3,
+    initial_delay: float = 1.0,
+    allowed_updates: Optional[Any] = None,
+) -> bool:
+    """
+    Registers the Telegram webhook endpoint with Telegram Bot API via bot.set_webhook().
+    Never logs or exposes secret_token or bot tokens.
+    Handles transient network/timeout errors with bounded exponential backoff retries.
+    Fails fast immediately on non-transient API rejections (e.g. invalid token, bad request).
+    """
+    if not webhook_url:
+        logger.warning("register_webhook_async called without valid webhook_url.")
+        return False
+
+    non_transient_errors = (
+        telegram.error.BadRequest,
+        telegram.error.Forbidden,
+        telegram.error.InvalidToken,
+    )
+    transient_errors = (
+        telegram.error.TimedOut,
+        telegram.error.NetworkError,
+        httpx.TimeoutException,
+        httpx.NetworkError,
+    )
+
+    if allowed_updates is None:
+        allowed_updates = list(Update.ALL_TYPES)
+
+    secret_set = bool(secret_token and str(secret_token).strip())
+    delay = max(0.1, float(initial_delay))
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            res = bot.set_webhook(
+                url=webhook_url,
+                secret_token=secret_token or None,
+                allowed_updates=allowed_updates,
+            )
+            if inspect.isawaitable(res):
+                res = await res
+
+            logger.info(
+                "Successfully registered Telegram webhook with Telegram API: %s (secret_configured=%s)",
+                webhook_url,
+                secret_set,
+            )
+            return True
+        except non_transient_errors as exc:
+            logger.error(
+                "Telegram API rejected setWebhook for URL %s (%s): %s",
+                webhook_url,
+                type(exc).__name__,
+                exc,
+            )
+            return False
+        except transient_errors as exc:
+            if attempt < max_attempts:
+                logger.warning(
+                    "Telegram setWebhook attempt %d/%d encountered transient %s (%s); retrying in %.1fs...",
+                    attempt,
+                    max_attempts,
+                    type(exc).__name__,
+                    exc,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+                delay *= 2.0
+            else:
+                logger.error(
+                    "Telegram setWebhook failed after %d attempts due to transient %s: %s",
+                    max_attempts,
+                    type(exc).__name__,
+                    exc,
+                )
+                return False
+        except Exception as exc:
+            logger.error(
+                "Telegram API rejected setWebhook for URL %s: %s: %s",
+                webhook_url,
+                type(exc).__name__,
+                exc,
+            )
+            return False
+
+    return False
+
+
+def register_webhook_sync(
+    app: Any,
+    raw_url: Optional[str] = None,
+    secret_token: Optional[str] = None,
+    max_attempts: int = 3,
+) -> bool:
+    """
+    Synchronously resolves webhook URL and registers with Telegram via the persistent background loop.
+    Returns True if registration succeeded, False otherwise.
+    Safe: Never throws uncaught exceptions; logs errors clearly.
+    """
+    webhook_url = resolve_webhook_url(raw_url)
+    if not webhook_url:
+        logger.info(
+            "Automatic Telegram setWebhook skipped: neither WEBHOOK_URL nor RENDER_EXTERNAL_URL is configured."
+        )
+        return False
+
+    secret = (secret_token or os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip()
+    allow_insecure = os.getenv("ALLOW_INSECURE_WEBHOOK_IN_TESTS", "").strip().lower() in ("true", "1", "yes")
+    if not secret and not allow_insecure:
+        logger.warning(
+            "Automatic Telegram setWebhook skipped: TELEGRAM_WEBHOOK_SECRET is not configured."
+        )
+        return False
+
+    bot = getattr(app, "bot", app)
+    try:
+        success = _run_coro(
+            register_webhook_async(
+                bot=bot,
+                webhook_url=webhook_url,
+                secret_token=secret,
+                max_attempts=max_attempts,
+            ),
+            timeout=45.0,
+        )
+        return bool(success)
+    except Exception as exc:
+        logger.error("Error during Telegram webhook registration: %s", exc)
+        return False
+
+
 def get_webhook_application() -> Any:
     """Builds and initializes the shared webhook-mode Telegram Application."""
     global _bot_app
@@ -816,7 +1006,7 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
         )
 
     # Initialize eagerly so Firestore/config startup errors fail immediately.
-    get_webhook_application()
+    app = get_webhook_application()
     server = ThreadingHTTPServer((host, port), WebhookHTTPRequestHandler)
 
     if threading.current_thread() is threading.main_thread():
@@ -829,6 +1019,10 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
             signal.signal(signal.SIGTERM, _handle_stop_signal)
 
     logger.info("PlayOrderBot HTTP webhook server listening on %s:%s", host, port)
+
+    # Automatically register Telegram Webhook now that server socket is bound and listening
+    register_webhook_sync(app, secret_token=expected_secret)
+
     try:
         server.serve_forever()
     finally:
