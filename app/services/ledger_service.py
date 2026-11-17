@@ -109,6 +109,7 @@ class LedgerService:
                 if b:
                     return {
                         "available_paisa": b.get("available_paisa", 0),
+                        "pending_paisa": b.get("pending_paisa", 0),
                         "reserved_paisa": b.get("reserved_paisa", 0),
                         "lifetime_credited_paisa": b.get("lifetime_credited_paisa", 0),
                         "lifetime_paid_paisa": b.get("lifetime_paid_paisa", 0),
@@ -160,8 +161,20 @@ class LedgerService:
                     res_row = cursor.fetchone()
                     reserved = int(res_row["total_reserved"]) if (res_row and res_row["total_reserved"]) else 0
 
+                    cursor = conn.execute(
+                        """
+                        SELECT SUM(reward_amount_minor) as total_pending
+                        FROM orders
+                        WHERE user_id = ? AND submission_status = 'PENDING_VERIFICATION';
+                        """,
+                        (user_id,),
+                    )
+                    pend_row = cursor.fetchone()
+                    pending = int(pend_row["total_pending"]) if (pend_row and pend_row["total_pending"]) else 0
+
                 return {
                     "available_paisa": max(0, available),
+                    "pending_paisa": pending,
                     "reserved_paisa": reserved,
                     "lifetime_credited_paisa": lifetime_credited,
                     "lifetime_paid_paisa": lifetime_paid,
@@ -192,8 +205,15 @@ class LedgerService:
                 elif p["status"] == 'PAID':
                     lifetime_paid += int(p["amount_minor"])
 
+        from app.services.order_service import OrderService
+        pending = 0
+        for o in OrderService._runtime_orders.values():
+            if o.get("user_id") == user_id and o.get("submission_status") == "PENDING_VERIFICATION":
+                pending += int(o.get("reward_amount_minor") or 0)
+
         return {
             "available_paisa": max(0, available),
+            "pending_paisa": pending,
             "reserved_paisa": reserved,
             "lifetime_credited_paisa": lifetime_credited,
             "lifetime_paid_paisa": lifetime_paid,

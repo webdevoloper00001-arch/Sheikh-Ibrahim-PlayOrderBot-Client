@@ -58,6 +58,7 @@ class TestMandatoryChannelJoinSystem(unittest.TestCase):
     """Comprehensive test suite for mandatory Telegram channel join & access protection."""
 
     def setUp(self):
+        os.environ["TELEGRAM_BOT_TOKEN"] = "123456:TEST_BOT_TOKEN"
         self.channel_username = "@saimbot556"
         self.channel_url = "https://t.me/saimbot556"
         self.channel_service = ChannelService(

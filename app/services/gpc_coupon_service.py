@@ -19,24 +19,46 @@ from app.services.settings_service import SettingsService
 
 logger = logging.getLogger("PlayOrderBot.Services.GpcCoupon")
 
+SUPPORTED_CURRENCIES = {"USD", "GBP", "HKD", "CHF"}
+
 DEFAULT_THRESHOLD_USD = Decimal("0.20")
-DEFAULT_GPC_RATE = Decimal("85.0")
-DEFAULT_COUPON_RATE = Decimal("75.0")
+DEFAULT_GPC_RATE = Decimal("75.0")
+DEFAULT_COUPON_RATE = Decimal("60.0")
+
+DEFAULT_RATES: Dict[str, Dict[str, Decimal]] = {
+    "COUPON": {
+        "USD": Decimal("60.0"),
+        "GBP": Decimal("60.0"),
+        "HKD": Decimal("60.0"),
+        "CHF": Decimal("60.0"),
+    },
+    "GPC": {
+        "USD": Decimal("75.0"),
+        "GBP": Decimal("80.0"),
+        "HKD": Decimal("60.0"),
+        "CHF": Decimal("85.0"),
+    },
+}
 
 
 class GpcCouponService:
     """Service handling in-memory GPC/Coupon classification, price rounding, and reward calculations."""
+    SUPPORTED_CURRENCIES = SUPPORTED_CURRENCIES
 
     def __init__(self, settings_service: Optional[SettingsService] = None) -> None:
         self.settings_service = settings_service
 
-    def get_threshold(self) -> Decimal:
+    def get_threshold(self, currency: str = "USD") -> Decimal:
         """
         Returns the configurable detection threshold (owner-approved default: 0.20 USD).
         If the setting is missing, empty, or invalid, safely falls back to DEFAULT_THRESHOLD_USD (0.20).
         """
+        curr = (currency or "USD").strip().lower()
         if self.settings_service:
-            raw = self.settings_service.get("gpc_coupon_threshold_usd", "")
+            raw = self.settings_service.get(
+                f"gpc_coupon_threshold_{curr}",
+                self.settings_service.get("gpc_coupon_threshold_usd", ""),
+            )
             if raw and str(raw).strip():
                 try:
                     val = Decimal(str(raw).strip())
@@ -51,28 +73,22 @@ class GpcCouponService:
                     )
         return DEFAULT_THRESHOLD_USD
 
-    def get_category_rate(self, category: str) -> Decimal:
-        """Returns the configurable BDT rate per unit for GPC or Coupon."""
-        cat = (category or "").strip().upper()
-        if self.settings_service:
-            if cat == "GPC":
-                val = self.settings_service.get(
-                    "rate_gpc_bdt",
-                    self.settings_service.get("profile_rate_gpc_bdt", "85"),
-                )
-            elif cat == "COUPON":
-                val = self.settings_service.get(
-                    "rate_coupon_bdt",
-                    self.settings_service.get("profile_rate_coupon_bdt", "75"),
-                )
-            else:
-                val = "0"
+    def get_rate(self, item_type: str, currency: str = "USD") -> Decimal:
+        """Returns the configurable BDT rate per unit (or per 7 HKD) for GPC or Coupon."""
+        cat = (item_type or "GPC").strip().upper()
+        curr = (currency or "USD").strip().upper()
+        if curr not in self.SUPPORTED_CURRENCIES:
+            raise ValueError(f"Currency '{curr}' is not supported. Supported: {self.SUPPORTED_CURRENCIES}")
+        if self.settings_service and hasattr(self.settings_service, "get_rate"):
             try:
-                return Decimal(str(val))
-            except (InvalidOperation, ValueError):
+                return self.settings_service.get_rate(cat, curr)
+            except Exception:
                 pass
+        return DEFAULT_RATES.get(cat, {}).get(curr, Decimal("75.0" if cat == "GPC" else "60.0"))
 
-        return DEFAULT_GPC_RATE if cat == "GPC" else DEFAULT_COUPON_RATE
+    def get_category_rate(self, category: str, currency: str = "USD") -> Decimal:
+        """Backward-compatible alias for get_rate."""
+        return self.get_rate(category, currency)
 
     @staticmethod
     def extract_currency(val: Any) -> Optional[str]:
@@ -104,8 +120,8 @@ class GpcCouponService:
         if isinstance(val, dict):
             # Check currency inside dict if present
             curr = GpcCouponService.extract_currency(val)
-            if curr is not None and curr != "USD":
-                logger.warning("Non-USD currency encountered in price object: %s", curr)
+            if curr is not None and curr not in SUPPORTED_CURRENCIES:
+                logger.warning("Unsupported currency encountered in price object: %s", curr)
                 return None
 
             # Check Google Play units and nanos (e.g. Money or Price protos)
@@ -132,28 +148,34 @@ class GpcCouponService:
                         return parsed
         return None
 
-    def extract_order_prices(self, order_dict: Dict[str, Any]) -> Tuple[Optional[Decimal], Optional[Decimal]]:
+    def extract_order_prices(
+        self,
+        order_dict: Dict[str, Any],
+        return_currency: bool = False,
+    ) -> Tuple[Any, ...]:
         """
         Extracts list_price and total_price from a Google Play orders.get or purchases.products.get response dict.
-        Returns (list_price: Decimal | None, total_price: Decimal | None).
+        Returns (list_price: Decimal | None, total_price: Decimal | None) or
+        (list_price: Decimal | None, total_price: Decimal | None, currency: str | None) if return_currency is True.
         Enforces:
         - Google Play orders.get schema: lineItems[0].listingPrice and lineItems[0].total.
         - Preserves currencyCode, units, nanos, priceMicros.
-        - Currency mismatch or non-USD currency returns (None, None) safely.
+        - Currency mismatch or unsupported currency returns (None, None) safely.
         """
         if not order_dict or not isinstance(order_dict, dict):
-            return None, None
+            return (None, None, None) if return_currency else (None, None)
 
         # Check top-level currency if present
         order_currency = self.extract_currency(order_dict)
-        if order_currency and order_currency != "USD":
-            logger.warning("Order-level non-USD currency detected: %s", order_currency)
-            return None, None
+        if order_currency and order_currency not in SUPPORTED_CURRENCIES:
+            logger.warning("Order-level unsupported currency detected: %s", order_currency)
+            return (None, None, None) if return_currency else (None, None)
 
         list_price: Optional[Decimal] = None
         total_price: Optional[Decimal] = None
         list_curr: Optional[str] = None
         total_curr: Optional[str] = None
+        item_currency: Optional[str] = None
 
         # 1. Check lineItems array FIRST (authoritative Google Play orders.get resource)
         line_items = order_dict.get("lineItems")
@@ -161,9 +183,9 @@ class GpcCouponService:
             first_item = line_items[0]
             if isinstance(first_item, dict):
                 item_currency = self.extract_currency(first_item)
-                if item_currency and item_currency != "USD":
-                    logger.warning("Line item non-USD currency detected: %s", item_currency)
-                    return None, None
+                if item_currency and item_currency not in SUPPORTED_CURRENCIES:
+                    logger.warning("Line item unsupported currency detected: %s", item_currency)
+                    return (None, None, None) if return_currency else (None, None)
 
                 # Extract list price from lineItem
                 for lp_key in (
@@ -257,16 +279,23 @@ class GpcCouponService:
                 list_curr,
                 total_curr,
             )
-            return None, None
+            return (None, None, None) if return_currency else (None, None)
 
-        if list_curr and list_curr != "USD":
-            logger.warning("Non-USD list_price currency: %s", list_curr)
-            return None, None
+        if list_curr and list_curr not in SUPPORTED_CURRENCIES:
+            logger.warning("Unsupported list_price currency: %s", list_curr)
+            return (None, None, None) if return_currency else (None, None)
 
-        if total_curr and total_curr != "USD":
-            logger.warning("Non-USD total_price currency: %s", total_curr)
-            return None, None
+        if total_curr and total_curr not in SUPPORTED_CURRENCIES:
+            logger.warning("Unsupported total_price currency: %s", total_curr)
+            return (None, None, None) if return_currency else (None, None)
 
+        detected_curr = list_curr or total_curr or item_currency or order_currency or "USD"
+        if detected_curr not in SUPPORTED_CURRENCIES:
+            logger.warning("Detected currency not supported: %s", detected_curr)
+            return (None, None, None) if return_currency else (None, None)
+
+        if return_currency:
+            return list_price, total_price, detected_curr
         return list_price, total_price
 
     def detect_order_category(
@@ -274,6 +303,7 @@ class GpcCouponService:
         list_price: Optional[Any],
         total_price: Optional[Any],
         threshold: Optional[Decimal] = None,
+        currency: str = "USD",
     ) -> Tuple[Optional[str], Optional[Decimal]]:
         """
         Automatically classifies an order as GPC or Coupon by comparing List Price and Total.
@@ -284,6 +314,11 @@ class GpcCouponService:
         Returns: (None, None) safely if either price is missing, invalid, or negative.
         """
         if list_price is None or total_price is None:
+            return None, None
+
+        curr = (currency or "USD").strip().upper()
+        if curr not in self.SUPPORTED_CURRENCIES:
+            logger.warning("Unsupported currency '%s' in detect_order_category", curr)
             return None, None
 
         lp = self.parse_price(list_price)
@@ -297,7 +332,7 @@ class GpcCouponService:
             )
             return None, None
 
-        thresh = threshold if threshold is not None else self.get_threshold()
+        thresh = threshold if threshold is not None else self.get_threshold(currency=currency)
         if thresh is None or thresh < Decimal("0"):
             logger.warning("Invalid detection threshold %s; auto-classification blocked.", thresh)
             return None, None
@@ -334,15 +369,24 @@ class GpcCouponService:
         rounded_amount: Any,
         category: str,
         category_rate: Optional[Decimal] = None,
+        currency: str = "USD",
     ) -> Decimal:
         """
         Calculates final BDT reward:
-        reward_bdt = rounded_amount * category_rate
+        - For HKD: reward_bdt = (rounded_amount / Decimal("7")) * rate
+        - For USD, GBP, CHF: reward_bdt = rounded_amount * rate
         """
         amt = self.parse_price(rounded_amount)
         if amt is None:
             raise ValueError(f"Invalid rounded_amount: {rounded_amount}")
 
-        rate = category_rate if category_rate is not None else self.get_category_rate(category)
-        return (amt * rate).quantize(Decimal("0.01"))
+        curr = (currency or "USD").strip().upper()
+        if curr not in self.SUPPORTED_CURRENCIES:
+            raise ValueError(f"Currency '{curr}' is not supported. Supported: {self.SUPPORTED_CURRENCIES}")
+        rate = category_rate if category_rate is not None else self.get_rate(category, curr)
+
+        if curr == "HKD":
+            return ((amt / Decimal("7")) * rate).quantize(Decimal("0.01"))
+        else:
+            return (amt * rate).quantize(Decimal("0.01"))
 

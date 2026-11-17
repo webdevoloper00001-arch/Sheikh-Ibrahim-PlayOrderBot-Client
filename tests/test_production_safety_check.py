@@ -37,7 +37,7 @@ class TestProductionSafetyCheck(unittest.TestCase):
         SupportService._runtime_tickets.clear()
         SupportService._runtime_disputes.clear()
 
-    @patch.dict(os.environ, {"DISABLE_DATABASE": "true", "BOT_TOKEN": "123456:TEST_BOT_TOKEN"})
+    @patch.dict(os.environ, {"DISABLE_DATABASE": "true", "TELEGRAM_BOT_TOKEN": "123456:TEST_BOT_TOKEN", "BOT_TOKEN": "123456:TEST_BOT_TOKEN"})
     def test_01_complete_app_boot_with_db_none(self):
         """1. Confirm complete application boots cleanly with db=None."""
         app = create_application()
@@ -83,31 +83,31 @@ class TestProductionSafetyCheck(unittest.TestCase):
         pm = user_service.get_user_payment_methods(telegram_id=88889999)
         self.assertEqual(pm["binance_uid"], "77112233")
 
-        # 3. Order Submission & Auto-Verification (GPC detection: List 10.00, Total 10.00 -> diff 0.00 <= 0.20 USD -> GPC)
-        # Rounded: 10.00. Rate: 85 BDT -> 850 BDT -> 85000 paisa
+        # 3. Order Submission & Auto-Verification (Coupon detection: List 15.00, Total 5.00 -> diff 10.00 > 0.20 USD -> Coupon)
+        # Rounded: 15.00. Rate: 60 BDT -> 900 BDT -> 90000 paisa
         mock_gps.verify_order_by_id.return_value = VerificationResult(
             status=VerificationStatus.VERIFIED,
             message="Verified",
             package_name="com.imagefiletoolkit.image_file_toolkit",
-            product_id="gpc_item_1",
-            list_price=Decimal("10.00"),
-            total_price=Decimal("10.00"),
-            purchase_time_millis=str(int(time.time() * 1000)),
+            product_id="coupon_item_1",
+            list_price=Decimal("15.00"),
+            total_price=Decimal("5.00"),
+            purchase_time_millis=str(int((time.time() + 10) * 1000)),
         )
         ok, tag, order_data = order_service.submit_order_by_id(user_id=1, raw_order_id="GPA.1111-2222-3333-44444")
         self.assertTrue(ok)
         self.assertEqual(tag, "VERIFIED")
-        self.assertEqual(order_data["item_type"], "GPC")
-        self.assertEqual(order_data["reward_amount_minor"], 85000)
+        self.assertEqual(order_data["item_type"], "Coupon")
+        self.assertEqual(order_data["reward_amount_minor"], 90000)
 
         # 4. Check Balance in Ledger & UserService
         bal = ledger_service.get_user_balance(user_id=1)
-        self.assertEqual(bal["available_paisa"], 85000)
-        self.assertEqual(bal["lifetime_credited_paisa"], 85000)
+        self.assertEqual(bal["available_paisa"], 90000)
+        self.assertEqual(bal["lifetime_credited_paisa"], 90000)
 
         prod_bal = user_service.get_user_product_balances(user_id=1)
-        self.assertEqual(prod_bal["available_gpc"], 10.0)
-        self.assertEqual(prod_bal["available_coupon"], 0)
+        self.assertEqual(prod_bal["available_coupon"], 15.0)
+        self.assertEqual(prod_bal["available_gpc"], 0)
 
         # 5. Withdrawal Validation: Below 300 BDT minimum (200 BDT = 20000 paisa) must fail
         w_fail, w_msg, _ = payout_service.request_payout(
@@ -131,9 +131,9 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertTrue(w_ok)
         self.assertEqual(payout_data["amount_minor"], 50000)
 
-        # Check balance after reservation: 850 - 500 = 350 BDT available
+        # Check balance after reservation: 900 - 500 = 400 BDT available
         bal_after_req = ledger_service.get_user_balance(user_id=1)
-        self.assertEqual(bal_after_req["available_paisa"], 35000)
+        self.assertEqual(bal_after_req["available_paisa"], 40000)
         self.assertEqual(bal_after_req["reserved_paisa"], 50000)
 
         # 7. FIFO Queue Position
@@ -150,9 +150,9 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertTrue(admin_ok)
         self.assertEqual(admin_tag, "PAID")
 
-        # 9. Verify Ledger balance after completion: available remains 350 BDT, reserved is 0, lifetime_paid is 500 BDT
+        # 9. Verify Ledger balance after completion: available remains 400 BDT, reserved is 0, lifetime_paid is 500 BDT
         bal_final = ledger_service.get_user_balance(user_id=1)
-        self.assertEqual(bal_final["available_paisa"], 35000)
+        self.assertEqual(bal_final["available_paisa"], 40000)
         self.assertEqual(bal_final["reserved_paisa"], 0)
         self.assertEqual(bal_final["lifetime_paid_paisa"], 50000)
 
@@ -162,17 +162,17 @@ class TestProductionSafetyCheck(unittest.TestCase):
             message="Verified",
             package_name="com.imagefiletoolkit.image_file_toolkit",
             product_id="coupon_item_2",
-            list_price=Decimal("4.00"),
-            total_price=Decimal("1.00"),  # diff 3.00 > 0.20 -> Coupon, rate 75 -> 300 BDT = 30000 paisa
-            purchase_time_millis=str(int(time.time() * 1000)),
+            list_price=Decimal("5.00"),
+            total_price=Decimal("1.00"),  # diff 4.00 > 0.20 -> Coupon, rate 60 -> 300 BDT = 30000 paisa
+            purchase_time_millis=str(int((time.time() + 20) * 1000)),
         )
         ok2, _, ord2 = order_service.submit_order_by_id(user_id=1, raw_order_id="GPA.2222-3333-4444-55555")
         self.assertTrue(ok2)
         self.assertEqual(ord2["item_type"], "Coupon")
         self.assertEqual(ord2["reward_amount_minor"], 30000)
 
-        # Available balance increased by 300 BDT: 350 + 300 = 650 BDT
-        self.assertEqual(ledger_service.get_user_balance(user_id=1)["available_paisa"], 65000)
+        # Available balance increased by 300 BDT: 400 + 300 = 700 BDT
+        self.assertEqual(ledger_service.get_user_balance(user_id=1)["available_paisa"], 70000)
 
         # Process refund on ord2
         ref_ok, ref_tag, ref_data = order_service.process_order_refund(ord2["order_code"], admin_telegram_id=999999)
@@ -180,13 +180,13 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertEqual(ref_tag, "REFUNDED")
         self.assertEqual(ref_data["financial_status"], "REVERSED")
 
-        # After refund reversal: available balance drops back by 300 BDT to 350 BDT
-        self.assertEqual(ledger_service.get_user_balance(user_id=1)["available_paisa"], 35000)
+        # After refund reversal: available balance drops back by 300 BDT to 400 BDT
+        self.assertEqual(ledger_service.get_user_balance(user_id=1)["available_paisa"], 40000)
 
         # Refunded product balances update
         prod_bal_after_ref = user_service.get_user_product_balances(user_id=1)
-        self.assertEqual(prod_bal_after_ref["available_coupon"], 0)
-        self.assertEqual(prod_bal_after_ref["refunded_coupon"], 4.0)
+        self.assertEqual(prod_bal_after_ref["available_coupon"], 15.0)
+        self.assertEqual(prod_bal_after_ref["refunded_coupon"], 5.0)
 
     def test_03_safety_boundaries_and_rules(self):
         """3. Confirm safety constraints: threshold 0.20, minimum withdrawal 300 BDT, zero deposit."""
@@ -197,8 +197,8 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertEqual(gpc_service.get_threshold(), Decimal("0.20"))
 
         # Check rates
-        self.assertEqual(gpc_service.get_category_rate("GPC"), Decimal("85.00"))
-        self.assertEqual(gpc_service.get_category_rate("COUPON"), Decimal("75.00"))
+        self.assertEqual(gpc_service.get_category_rate("GPC"), Decimal("75.00"))
+        self.assertEqual(gpc_service.get_category_rate("COUPON"), Decimal("60.00"))
 
         # Verify classification boundary at threshold:
         # Diff <= 0.20 -> GPC

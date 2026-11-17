@@ -3,11 +3,13 @@ User feature handlers for all 16 user buttons and interactive workflows.
 Includes Order Submission, Balance Inquiries, Withdrawals, Profiles, and Settings.
 """
 
+from datetime import datetime
 from decimal import Decimal, InvalidOperation
 import io
 import logging
 import re
 from typing import Any, Optional
+import uuid
 import telegram.error
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import (
@@ -35,6 +37,7 @@ from app.handlers.keyboards import (
     get_bank_delete_confirm_keyboard,
     get_bank_confirm_keyboard,
     get_bank_cancel_keyboard,
+    get_gpc_screenshot_keyboard,
 )
 from app.services.user_service import UserService
 from app.services.order_service import OrderService
@@ -251,8 +254,8 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         username_display = "None" if lang == "en" else "সেট নেই (None)"
 
     # 2. Configurable Display Rates
-    gpc_rate = ss.get_int("profile_rate_gpc_bdt", 85) if ss else 85
-    coupon_rate = ss.get_int("profile_rate_coupon_bdt", 75) if ss else 75
+    gpc_rate = int(ss.get_rate("GPC", "USD")) if (ss and hasattr(ss, "get_rate")) else (ss.get_int("profile_rate_gpc_bdt", 75) if ss else 75)
+    coupon_rate = int(ss.get_rate("COUPON", "USD")) if (ss and hasattr(ss, "get_rate")) else (ss.get_int("profile_rate_coupon_bdt", 60) if ss else 60)
     binance_rate = ss.get_int("binance_usdt_bdt_rate", 129) if ss else 129
 
     # 3. Available and Refunded Product Balances
@@ -281,7 +284,20 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     refunded_gpc = _fmt_amount(refunded_gpc_val)
     refunded_coupon = _fmt_amount(refunded_coupon_val)
 
-    # 4. Actual Saved Binance Payment Details
+    # 4. Actual Available and Pending Balances from Ledger
+    ls = context.bot_data.get("ledger_service")
+    if ls:
+        bal = ls.get_user_balance(user_id)
+        avail_paisa = bal.get("available_paisa", 0)
+        pend_paisa = bal.get("pending_paisa", 0)
+    else:
+        avail_paisa = 0
+        pend_paisa = 0
+
+    available_balance_bdt = f"{avail_paisa / 100.0:.2f}"
+    pending_balance_bdt = f"{pend_paisa / 100.0:.2f}"
+
+    # 5. Actual Saved Binance Payment Details
     binance_uid = profile.get("binance_uid")
     if not binance_uid and profile.get("default_payment_method") == "Binance":
         binance_uid = profile.get("default_wallet_number")
@@ -297,6 +313,8 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         user_full_name=user_full_name,
         telegram_id=telegram_id,
         username_display=username_display,
+        available_balance_bdt=available_balance_bdt,
+        pending_balance_bdt=pending_balance_bdt,
         gpc_rate=gpc_rate,
         coupon_rate=coupon_rate,
         binance_rate=binance_rate,
@@ -493,12 +511,24 @@ async def show_withdrawal_history(update: Update, context: ContextTypes.DEFAULT_
 async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
     lang = get_user_lang(update, context)
-    ss: SettingsService = context.bot_data["settings_service"]
+    ss: Optional[SettingsService] = context.bot_data.get("settings_service")
 
-    reward_bdt = ss.get_int("default_reward_bdt_paisa", 6000) / 100.0
-    min_payout_bdt = ss.get_int("min_payout_bdt_paisa", 30000) / 100.0
-    usd_rate = ss.get_float("default_usd_bdt_rate", 60.0)
-    comm = ss.get("commission_rate_percent", "0")
+    reward_bdt = (ss.get_int("default_reward_bdt_paisa", 6000) / 100.0) if ss else 60.0
+    min_payout_bdt = (ss.get_int("min_payout_bdt_paisa", 30000) / 100.0) if ss else 300.0
+    usd_rate = ss.get_float("default_usd_bdt_rate", 60.0) if ss else 60.0
+    comm = ss.get("commission_rate_percent", "0") if ss else "0"
+
+    from app.services.settings_service import DEFAULT_RATES
+    rates = ss.get_all_rates() if (ss and hasattr(ss, "get_all_rates")) else {}
+
+    rate_coupon_usd = rates.get("rate_coupon_usd", DEFAULT_RATES["rate_coupon_usd"])
+    rate_coupon_gbp = rates.get("rate_coupon_gbp", DEFAULT_RATES["rate_coupon_gbp"])
+    rate_coupon_hkd = rates.get("rate_coupon_hkd", DEFAULT_RATES["rate_coupon_hkd"])
+    rate_coupon_chf = rates.get("rate_coupon_chf", DEFAULT_RATES["rate_coupon_chf"])
+    rate_usa_gpc_usd = rates.get("rate_usa_gpc_usd", DEFAULT_RATES["rate_usa_gpc_usd"])
+    rate_uk_gpc_gbp = rates.get("rate_uk_gpc_gbp", DEFAULT_RATES["rate_uk_gpc_gbp"])
+    rate_hk_gpc_hkd = rates.get("rate_hk_gpc_hkd", DEFAULT_RATES["rate_hk_gpc_hkd"])
+    rate_chf_gpc_chf = rates.get("rate_chf_gpc_chf", DEFAULT_RATES["rate_chf_gpc_chf"])
 
     text = get_message(
         "rewards_rates_card",
@@ -507,6 +537,14 @@ async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE)
         min_payout_bdt=f"{min_payout_bdt:.2f}",
         usd_rate=f"{usd_rate:.1f}",
         commission=comm,
+        rate_coupon_usd=f"{float(rate_coupon_usd):.2f}",
+        rate_coupon_gbp=f"{float(rate_coupon_gbp):.2f}",
+        rate_coupon_hkd=f"{float(rate_coupon_hkd):.2f}",
+        rate_coupon_chf=f"{float(rate_coupon_chf):.2f}",
+        rate_usa_gpc_usd=f"{float(rate_usa_gpc_usd):.2f}",
+        rate_uk_gpc_gbp=f"{float(rate_uk_gpc_gbp):.2f}",
+        rate_hk_gpc_hkd=f"{float(rate_hk_gpc_hkd):.2f}",
+        rate_chf_gpc_chf=f"{float(rate_chf_gpc_chf):.2f}",
     )
     reply_markup = get_back_to_menu_keyboard(lang)
     if query:
@@ -521,7 +559,7 @@ async def show_refer_earn(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     lang = get_user_lang(update, context)
     us: UserService = context.bot_data["user_service"]
 
-    bot_username = context.bot.username or "PlayOrderBot"
+    bot_username = context.bot.username or "saim556bot"
     ref_link = f"https://t.me/{bot_username}?start=ref_{user.id}"
     ref_count = us.count_referrals(user.id)
 
@@ -880,6 +918,8 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 err_text = get_message("order_expired", lang, purchase_date=p_date, expiration_date=e_date)
             elif "DUPLICATE_TOKEN" in msg:
                 err_text = get_message("order_duplicate_token_error", lang)
+            elif "GPC_RECEIPT_REQUIRED" in msg:
+                err_text = get_message("gpc_receipt_missing_error", lang)
             else:
                 err_text = get_message("order_duplicate_error", lang, order_id=order_id)
             await _safe_edit_message_text(query, err_text, reply_markup=get_back_to_menu_keyboard(lang), parse_mode="Markdown")
@@ -891,6 +931,16 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             final_paisa = order_row.get("reward_amount_minor", reward_paisa) if (order_row and isinstance(order_row, dict)) else reward_paisa
             reward_bdt = f"{final_paisa / 100.0:.2f}"
             ack_text = get_message("order_verified_success", lang, order_code=order_code, reward_bdt=reward_bdt)
+        elif msg == "GPC_PENDING_VERIFICATION":
+            final_paisa = order_row.get("reward_amount_minor", reward_paisa) if (order_row and isinstance(order_row, dict)) else reward_paisa
+            reward_bdt = f"{final_paisa / 100.0:.2f}"
+            ack_text = (
+                f"⏳ **GPC Order Queued for Verification**\n\n"
+                f"Order ID: `{order_code}`\n"
+                f"Status: `PENDING_VERIFICATION`\n"
+                f"Expected Reward: `{reward_bdt}` BDT (Credited to Pending Balance).\n\n"
+                f"Funds will become available upon admin verification."
+            )
         elif msg == "REJECTED_BY_API":
             ack_text = get_message("order_rejected_api", lang)
         elif msg == "PURCHASE_PENDING":
@@ -919,6 +969,8 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 async def cancel_conversation(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     lang = get_user_lang(update, context)
     context.user_data["awaiting_order_id"] = False
+    context.user_data["awaiting_gpc_screenshot"] = False
+    context.user_data.pop("gpc_submission", None)
     context.user_data["awaiting_search_order_id"] = False
     context.user_data["awaiting_payment_method"] = None
     context.user_data["awaiting_name_change"] = False
@@ -1238,6 +1290,34 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
         )
 
         if not ok:
+            if "GPC_RECEIPT_REQUIRED" in status_tag:
+                context.user_data["gpc_submission"] = {
+                    "raw_order_id": raw_text,
+                    "normalized_id": order_data.get("order_id_normalized", raw_text) if order_data else raw_text,
+                    "order_data": order_data or {},
+                    "screenshots": [],
+                }
+                context.user_data["awaiting_gpc_screenshot"] = True
+                context.user_data["awaiting_order_id"] = False
+
+                oid = order_data.get("order_id_normalized") if order_data else raw_text
+                amt = f"{float(order_data.get('rounded_amount') or order_data.get('list_price') or 0.0):.2f}" if order_data else "0.00"
+                curr = order_data.get("currency", "USD") if order_data else "USD"
+                paisa = order_data.get("reward_amount_minor", 0) if order_data else 0
+                reward_bdt = f"{paisa / 100.0:.2f}"
+
+                prompt_msg = get_message(
+                    "gpc_receipt_prompt",
+                    lang,
+                    order_id=oid,
+                    amount=amt,
+                    currency=curr,
+                    reward_bdt=reward_bdt,
+                )
+                reply_markup = get_gpc_screenshot_keyboard(lang, count=0)
+                await _safe_reply_text(update.effective_message, prompt_msg, reply_markup=reply_markup, parse_mode="Markdown")
+                return
+
             if "ORDER_EXPIRED" in status_tag:
                 p_date = order_data.get("purchase_date") if (order_data and isinstance(order_data, dict)) else "N/A"
                 e_date = (order_data.get("expiration_date") or order_data.get("expire_at")) if (order_data and isinstance(order_data, dict)) else "N/A"
@@ -1285,6 +1365,26 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                 reply_markup=get_reference_reply_keyboard(lang),
                 parse_mode="Markdown",
             )
+        elif status_tag == "GPC_PENDING_VERIFICATION" and order_data:
+            oid = order_data.get("order_id_normalized") or raw_text
+            curr = order_data.get("currency") or "USD"
+            rounded_amt = order_data.get("rounded_amount") or 0.0
+            reward_minor = order_data.get("reward_amount_minor") or 0
+            reward_bdt = f"{reward_minor / 100:.2f}"
+            gpc_msg = get_message(
+                "ref_submit_order_gpc_pending",
+                lang,
+                order_id=oid,
+                rounded_amount=f"{rounded_amt:.2f}",
+                currency=curr,
+                reward_bdt=reward_bdt,
+            )
+            await _safe_reply_text(
+                update.effective_message,
+                gpc_msg,
+                reply_markup=get_reference_reply_keyboard(lang),
+                parse_mode="Markdown",
+            )
         elif status_tag == "MANUAL_REVIEW_QUEUED" and order_data:
             oid = order_data.get("order_id_normalized") or raw_text
             reason = order_data.get("review_note") or "Google Play order queued for manual verification."
@@ -1327,6 +1427,294 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             reply_markup=get_reference_reply_keyboard(lang),
             parse_mode=None,
         )
+
+
+async def ref_handle_screenshot_upload(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handles receipt screenshot uploads (photo or document) for active GPC order submissions."""
+    user = update.effective_user
+    msg = update.effective_message
+    if not user or not msg:
+        return
+    lang = get_user_lang(update, context)
+
+    gpc_sub = context.user_data.get("gpc_submission")
+    if not gpc_sub or not context.user_data.get("awaiting_gpc_screenshot"):
+        return
+
+    # 1. Extract file information
+    file_id = None
+    file_unique_id = None
+    file_size = 0
+    mime_type = "image/jpeg"
+    file_name = f"receipt_{len(gpc_sub.get('screenshots', [])) + 1}.jpg"
+
+    if msg.photo:
+        best_photo = msg.photo[-1]
+        file_id = best_photo.file_id
+        file_unique_id = best_photo.file_unique_id
+        file_size = best_photo.file_size or 0
+        mime_type = "image/jpeg"
+    elif msg.document:
+        doc = msg.document
+        doc_mime = (doc.mime_type or "").lower()
+        doc_name = (doc.file_name or "").lower()
+        allowed_exts = (".jpg", ".jpeg", ".png", ".webp", ".pdf")
+        if not (doc_mime.startswith("image/") or doc_mime == "application/pdf" or any(doc_name.endswith(ext) for ext in allowed_exts)):
+            await _safe_reply_text(
+                msg,
+                get_message("gpc_receipt_invalid_file", lang),
+                reply_markup=get_gpc_screenshot_keyboard(lang, count=len(gpc_sub.get("screenshots", []))),
+                parse_mode="Markdown",
+            )
+            return
+        file_id = doc.file_id
+        file_unique_id = doc.file_unique_id
+        file_size = doc.file_size or 0
+        mime_type = doc.mime_type or "image/png"
+        file_name = doc.file_name or f"receipt_{len(gpc_sub.get('screenshots', [])) + 1}.png"
+    else:
+        return
+
+    # 2. File size validation (max 20 MB)
+    if file_size > 20 * 1024 * 1024:
+        await _safe_reply_text(
+            msg,
+            get_message("gpc_receipt_file_too_large", lang),
+            reply_markup=get_gpc_screenshot_keyboard(lang, count=len(gpc_sub.get("screenshots", []))),
+            parse_mode="Markdown",
+        )
+        return
+
+    # 3. Add to session screenshots list
+    scr_obj = {
+        "id": f"scr_{uuid.uuid4().hex[:8]}",
+        "file_id": file_id,
+        "file_unique_id": file_unique_id,
+        "file_name": file_name,
+        "mime_type": mime_type,
+        "file_size": file_size,
+        "uploaded_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    gpc_sub.setdefault("screenshots", []).append(scr_obj)
+    count = len(gpc_sub["screenshots"])
+
+    # 4. Format preview summary
+    lines = []
+    for i, s in enumerate(gpc_sub["screenshots"], 1):
+        sz_kb = round(s.get("file_size", 0) / 1024.0, 1)
+        lines.append(f"{i}. `{s.get('file_name', 'screenshot')}` ({sz_kb} KB) ✅")
+    scrs_text = "\n".join(lines)
+
+    reply_text = get_message(
+        "gpc_receipt_added",
+        lang,
+        count=count,
+        screenshots_list=scrs_text,
+    )
+    reply_markup = get_gpc_screenshot_keyboard(lang, count=count)
+    await _safe_reply_text(msg, reply_text, reply_markup=reply_markup, parse_mode="Markdown")
+
+
+async def gpc_screenshot_action_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handles inline button actions for GPC receipt screenshot management."""
+    query = update.callback_query
+    if not query or not query.data:
+        return
+    await query.answer()
+    user = update.effective_user
+    if not user:
+        return
+    lang = get_user_lang(update, context)
+    data = query.data
+
+    gpc_sub = context.user_data.get("gpc_submission")
+    if not gpc_sub:
+        await query.edit_message_text(
+            "⚠️ No active GPC order submission found. Please select 'Submit Order ID' from the menu.",
+            reply_markup=None,
+        )
+        return
+
+    screenshots = gpc_sub.get("screenshots", [])
+
+    if data == "gpc_scr:add":
+        await query.message.reply_text(
+            "📷 Please send your next Google Play receipt email screenshot (photo or image).",
+            reply_markup=get_gpc_screenshot_keyboard(lang, count=len(screenshots)),
+            parse_mode="Markdown",
+        )
+        return
+
+    if data == "gpc_scr:remove_last":
+        if screenshots:
+            removed = screenshots.pop()
+            count = len(screenshots)
+            rem_text = get_message("gpc_receipt_removed", lang, count=count)
+            lines = []
+            for i, s in enumerate(screenshots, 1):
+                sz_kb = round(s.get("file_size", 0) / 1024.0, 1)
+                lines.append(f"{i}. `{s.get('file_name', 'screenshot')}` ({sz_kb} KB) ✅")
+            scrs_text = "\n".join(lines) if lines else "None"
+            updated_text = f"{rem_text}\n\n{scrs_text}"
+            await query.edit_message_text(
+                updated_text,
+                reply_markup=get_gpc_screenshot_keyboard(lang, count=count),
+                parse_mode="Markdown",
+            )
+        else:
+            await query.message.reply_text(
+                get_message("gpc_receipt_missing_error", lang),
+                reply_markup=get_gpc_screenshot_keyboard(lang, count=0),
+                parse_mode="Markdown",
+            )
+        return
+
+    if data == "gpc_scr:review":
+        count = len(screenshots)
+        if not screenshots:
+            await query.message.reply_text(
+                get_message("gpc_receipt_missing_error", lang),
+                reply_markup=get_gpc_screenshot_keyboard(lang, count=0),
+                parse_mode="Markdown",
+            )
+            return
+        lines = []
+        for i, s in enumerate(screenshots, 1):
+            sz_kb = round(s.get("file_size", 0) / 1024.0, 1)
+            up_time = s.get("uploaded_at", "N/A")
+            lines.append(f"{i}. `{s.get('file_name', 'screenshot')}` ({sz_kb} KB) — {up_time}")
+        scrs_text = "\n".join(lines)
+        rev_text = get_message("gpc_receipt_review", lang, count=count, screenshots_list=scrs_text)
+        await query.message.reply_text(
+            rev_text,
+            reply_markup=get_gpc_screenshot_keyboard(lang, count=count),
+            parse_mode="Markdown",
+        )
+        return
+
+    if data == "gpc_scr:cancel":
+        context.user_data.pop("gpc_submission", None)
+        context.user_data["awaiting_gpc_screenshot"] = False
+        await query.edit_message_text("❌ GPC order submission cancelled.", reply_markup=None)
+        await query.message.reply_text(
+            get_message("menu_header", lang),
+            reply_markup=get_reference_reply_keyboard(lang),
+            parse_mode="Markdown",
+        )
+        return
+
+    if data == "gpc_scr:submit":
+        if not screenshots or len(screenshots) == 0:
+            await query.message.reply_text(
+                get_message("gpc_receipt_missing_error", lang),
+                reply_markup=get_gpc_screenshot_keyboard(lang, count=0),
+                parse_mode="Markdown",
+            )
+            return
+
+        us: UserService = context.bot_data["user_service"]
+        os: OrderService = context.bot_data["order_service"]
+        profile = us.get_or_create_user(user.id, user.username, user.first_name)
+        uid = profile.get("id") or profile.get("telegram_id") or user.id
+
+        raw_id = gpc_sub.get("raw_order_id")
+        ok, status_tag, order_data = os.submit_order_by_id(
+            user_id=uid,
+            raw_order_id=raw_id,
+            require_price_info=True,
+            receipt_screenshots=screenshots,
+        )
+
+        context.user_data.pop("gpc_submission", None)
+        context.user_data["awaiting_gpc_screenshot"] = False
+
+        if ok and status_tag == "GPC_PENDING_VERIFICATION" and order_data:
+            oid = order_data.get("order_id_normalized") or raw_id
+            curr = order_data.get("currency") or "USD"
+            rounded_amt = order_data.get("rounded_amount") or 0.0
+            reward_minor = order_data.get("reward_amount_minor") or 0
+            reward_bdt = f"{reward_minor / 100:.2f}"
+            gpc_msg = get_message(
+                "ref_submit_order_gpc_pending",
+                lang,
+                order_id=oid,
+                rounded_amount=f"{rounded_amt:.2f}",
+                currency=curr,
+                reward_bdt=reward_bdt,
+            )
+            scr_info = f"\n\n📸 **Receipt Screenshots Uploaded**: `{len(screenshots)}`"
+            await query.edit_message_text(f"{gpc_msg}{scr_info}", reply_markup=None, parse_mode="Markdown")
+            await query.message.reply_text(
+                get_message("menu_header", lang),
+                reply_markup=get_reference_reply_keyboard(lang),
+                parse_mode="Markdown",
+            )
+        else:
+            await query.edit_message_text(f"❌ Submission failed: {status_tag}", reply_markup=None)
+
+
+async def admin_order_action_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handles admin callbacks for reviewing pending orders and viewing receipt screenshots."""
+    query = update.callback_query
+    if not query or not query.data:
+        return
+    await query.answer()
+    user = update.effective_user
+    if not user:
+        return
+    lang = get_user_lang(update, context)
+    cfg = context.bot_data.get("config")
+    is_admin = bool(cfg and callable(getattr(cfg, "is_admin", None)) and cfg.is_admin(user.id))
+    if not is_admin:
+        from config import parse_admin_ids
+        env_admin_ids = parse_admin_ids(os.getenv("TELEGRAM_ADMIN_IDS", ""))
+        is_admin = int(user.id) in env_admin_ids
+
+    if not is_admin:
+        await query.message.reply_text("⛔ Access Denied: Administrator authorization required.")
+        return
+
+    os_: OrderService = context.bot_data["order_service"]
+    data = query.data
+
+    if data.startswith("admin_ord_view_scr:"):
+        order_code = data.split("admin_ord_view_scr:")[1].strip()
+        ok, msg_res, screenshots = os_.get_order_screenshots(order_code, is_admin=True)
+        if not ok or not screenshots:
+            await query.message.reply_text(f"ℹ️ No receipt screenshots found for order `{order_code}`.")
+            return
+
+        await query.message.reply_text(f"📸 **Receipt Screenshots for Order `{order_code}` ({len(screenshots)})**:")
+        for idx, scr in enumerate(screenshots, 1):
+            cap = f"Screenshot #{idx}: {scr.get('file_name', 'receipt.jpg')} ({round(scr.get('file_size', 0)/1024.0, 1)} KB)"
+            fid = scr.get("file_id")
+            if fid and context.bot:
+                try:
+                    await context.bot.send_photo(chat_id=user.id, photo=fid, caption=cap)
+                except Exception as exc:
+                    logger.warning("Could not send photo file_id %s: %s", fid, exc)
+                    await query.message.reply_text(f"• {cap}")
+            else:
+                await query.message.reply_text(f"• {cap}")
+        return
+
+    if data.startswith("admin_ord_approve:"):
+        order_code = data.split("admin_ord_approve:")[1].strip()
+        ok, msg_res = os_.admin_review_order(order_code=order_code, action="APPROVE", reviewer_id=user.id)
+        if ok:
+            await query.edit_message_text(f"✅ Order `{order_code}` was approved successfully! Funds moved to Available Balance.")
+        else:
+            await query.edit_message_text(f"❌ Failed to approve order `{order_code}`: {msg_res}")
+        return
+
+    if data.startswith("admin_ord_reject:"):
+        order_code = data.split("admin_ord_reject:")[1].strip()
+        ok, msg_res = os_.admin_review_order(order_code=order_code, action="REJECT", reviewer_id=user.id, review_note="Receipt verification failed")
+        if ok:
+            await query.edit_message_text(f"❌ Order `{order_code}` was rejected. Funds deducted from Pending Balance.")
+        else:
+            await query.edit_message_text(f"❌ Failed to reject order `{order_code}`: {msg_res}")
+        return
 
 
 async def ref_dispute_button_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -1991,11 +2379,30 @@ async def ref_handle_search_order_input(update: Update, context: ContextTypes.DE
             or str(order.get("financial_status")).upper() == "NOT_ELIGIBLE"
         )
         order_code = order.get("order_code")
-        search_reply_markup = (
-            get_file_dispute_keyboard(order_code, lang)
-            if (is_rejected_or_expired and order_code and order.get("user_id") == profile["id"])
-            else get_reference_reply_keyboard(lang)
-        )
+        if is_admin:
+            scrs = order.get("receipt_screenshots") or []
+            if isinstance(scrs, str):
+                try:
+                    scrs = json.loads(scrs)
+                except Exception:
+                    scrs = []
+            if scrs:
+                res_text += f"\n\n📸 **Receipt Screenshots**: `{len(scrs)}` uploaded"
+            admin_buttons = []
+            if scrs:
+                admin_buttons.append([InlineKeyboardButton(f"👁️ View Screenshots ({len(scrs)})", callback_data=f"admin_ord_view_scr:{order_code}")])
+            if str(status).upper() in ("PENDING_REVIEW", "PENDING_VERIFICATION"):
+                admin_buttons.append([
+                    InlineKeyboardButton("✅ Approve Order", callback_data=f"admin_ord_approve:{order_code}"),
+                    InlineKeyboardButton("❌ Reject Order", callback_data=f"admin_ord_reject:{order_code}"),
+                ])
+            search_reply_markup = InlineKeyboardMarkup(admin_buttons) if admin_buttons else get_reference_reply_keyboard(lang)
+        else:
+            search_reply_markup = (
+                get_file_dispute_keyboard(order_code, lang)
+                if (is_rejected_or_expired and order_code and order.get("user_id") == profile["id"])
+                else get_reference_reply_keyboard(lang)
+            )
         await update.effective_message.reply_text(
             res_text,
             reply_markup=search_reply_markup,
@@ -2649,6 +3056,8 @@ async def ref_handle_menu_text_message(update: Update, context: ContextTypes.DEF
     )
     if is_menu_tap:
         context.user_data["awaiting_order_id"] = False
+        context.user_data["awaiting_gpc_screenshot"] = False
+        context.user_data.pop("gpc_submission", None)
         context.user_data["awaiting_search_order_id"] = False
         context.user_data["awaiting_payment_method"] = None
         context.user_data["awaiting_name_change"] = False
@@ -2718,6 +3127,19 @@ async def ref_handle_menu_text_message(update: Update, context: ContextTypes.DEF
 
     if context.user_data.get("awaiting_order_id"):
         await ref_handle_order_id_input(update, context)
+        return
+
+    if context.user_data.get("awaiting_gpc_screenshot"):
+        gpc_sub = context.user_data.get("gpc_submission", {})
+        oid = gpc_sub.get("normalized_id", "GPA-...")
+        scrs = gpc_sub.get("screenshots", [])
+        await update.effective_message.reply_text(
+            f"⚠️ Please upload a Google Play purchase receipt email screenshot image (photo or document) for Order ID `{oid}`.\n\n"
+            f"Make sure Order ID, purchase date, product name, and amount/currency are visible.\n\n"
+            f"Or tap Cancel to abort.",
+            reply_markup=get_gpc_screenshot_keyboard(lang, count=len(scrs)),
+            parse_mode="Markdown",
+        )
         return
 
     if context.user_data.get("awaiting_search_order_id"):

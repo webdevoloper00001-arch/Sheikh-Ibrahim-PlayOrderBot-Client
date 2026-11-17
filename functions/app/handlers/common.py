@@ -268,7 +268,7 @@ async def admin_command_handler(update: Update, context: ContextTypes.DEFAULT_TY
 
     inline_kb = get_admin_control_center_inline_keyboard(val_url, lang=lang)
     admin_msg = (
-        "👑 *PlayOrderBot Admin Control Center*\n\n"
+        "👑 *Saim556 Admin Control Center*\n\n"
         "• Your persistent *Admin Panel* menu button has been configured.\n"
         "• If your Telegram client (e.g. Unigram / Telegram Desktop) does not show the button beside the message composer immediately, please restart the app or tap the button below:"
     )
@@ -413,6 +413,16 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
 
     if data.startswith("help:"):
         await ref_help_tutorial_callback(update, context)
+        return
+
+    if data.startswith("gpc_scr:"):
+        from app.handlers.user_handlers import gpc_screenshot_action_callback
+        await gpc_screenshot_action_callback(update, context)
+        return
+
+    if data.startswith("admin_ord_"):
+        from app.handlers.user_handlers import admin_order_action_callback
+        await admin_order_action_callback(update, context)
         return
 
     # 3. User Feature Screens (All User features mapped with feature-flag gates)

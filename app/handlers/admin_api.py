@@ -1038,6 +1038,7 @@ def handle_admin_api_request(
         "/api/admin/charts",
         "/api/admin/recent-activity",
         "/api/admin/orders",
+        "/api/admin/rates",
         "/api/admin/users",
         "/api/admin/withdrawals",
     )
@@ -1877,6 +1878,12 @@ def handle_admin_api_request(
                 if isinstance(u_cand, dict):
                     user_profile = u_cand
 
+            if order.get("receipt_screenshots") and isinstance(order["receipt_screenshots"], str):
+                try:
+                    order["receipt_screenshots"] = json.loads(order["receipt_screenshots"])
+                except Exception:
+                    pass
+
             return (
                 200,
                 base_headers,
@@ -1884,6 +1891,34 @@ def handle_admin_api_request(
                     "success": True,
                     "order": order,
                     "user": user_profile,
+                }).encode("utf-8"),
+            )
+
+        # GET /api/admin/orders/{order_code}/screenshots — Order receipt screenshots
+        if len(parts) == 5 and parts[4] == "screenshots" and norm_method == "GET":
+            order_code = parts[3]
+            order = (order_service.get_order_by_code(order_code) if order_service else None) or (repo.get_order_by_code(order_code) if repo else None)
+            if not order:
+                return (
+                    404,
+                    base_headers,
+                    json.dumps({"success": False, "error": "order_not_found", "message": "Order not found."}).encode("utf-8"),
+                )
+            screenshots = order.get("receipt_screenshots") or []
+            if isinstance(screenshots, str):
+                try:
+                    screenshots = json.loads(screenshots)
+                except Exception:
+                    screenshots = []
+            return (
+                200,
+                base_headers,
+                json.dumps({
+                    "success": True,
+                    "order_code": order_code,
+                    "order_id": order.get("order_id_normalized"),
+                    "count": len(screenshots),
+                    "screenshots": screenshots,
                 }).encode("utf-8"),
             )
 
@@ -1897,7 +1932,7 @@ def handle_admin_api_request(
                     base_headers,
                     json.dumps({"success": False, "error": "order_not_found", "message": "Order not found."}).encode("utf-8"),
                 )
-            if (order.get("submission_status") or "").upper() != "PENDING_REVIEW":
+            if (order.get("submission_status") or "").upper() not in ("PENDING_REVIEW", "PENDING_VERIFICATION"):
                 return (
                     400,
                     base_headers,
@@ -1908,7 +1943,7 @@ def handle_admin_api_request(
                     }).encode("utf-8"),
                 )
 
-            # Enforce 60-day (2-calendar-month) purchase eligibility
+            # Enforce 30-day purchase eligibility
             p_date_raw = order.get("purchase_date")
             if p_date_raw:
                 p_dt = parse_purchase_datetime(p_date_raw)
@@ -1921,7 +1956,7 @@ def handle_admin_api_request(
                                 ref_now = cand
                         except Exception:
                             pass
-                    is_expired, _ = check_order_expiration(p_dt, ref_now, months=2)
+                    is_expired, _ = check_order_expiration(p_dt, ref_now, days=30)
                     if is_expired:
                         return (
                             400,
@@ -1929,7 +1964,7 @@ def handle_admin_api_request(
                             json.dumps({
                                 "success": False,
                                 "error": "order_expired",
-                                "message": "Order has exceeded the 60-day (2-calendar-month) eligibility limit and cannot be approved.",
+                                "message": "Order has exceeded the 30-day eligibility limit and cannot be approved.",
                             }).encode("utf-8"),
                         )
 
@@ -1986,7 +2021,7 @@ def handle_admin_api_request(
                     base_headers,
                     json.dumps({"success": False, "error": "order_not_found", "message": "Order not found."}).encode("utf-8"),
                 )
-            if (order.get("submission_status") or "").upper() != "PENDING_REVIEW":
+            if (order.get("submission_status") or "").upper() not in ("PENDING_REVIEW", "PENDING_VERIFICATION"):
                 return (
                     400,
                     base_headers,
@@ -2433,6 +2468,101 @@ def handle_admin_api_request(
                 200,
                 base_headers,
                 json.dumps({"success": True, "message": "Withdrawal marked as PAID successfully."}).encode("utf-8"),
+            )
+
+    # -------------------------------------------------------------------------
+    # 9. RATES CONFIGURATION MODULE
+    # -------------------------------------------------------------------------
+    if section == "rates":
+        # GET /api/admin/rates
+        if norm_method == "GET":
+            all_rates = set_svc.get_all_rates()
+            formatted_rates = {k: float(v) if isinstance(v, Decimal) else v for k, v in all_rates.items()}
+            return (
+                200,
+                base_headers,
+                json.dumps({
+                    "success": True,
+                    "rates": formatted_rates,
+                }).encode("utf-8"),
+            )
+
+        # POST /api/admin/rates
+        if norm_method == "POST":
+            rates_to_update = {}
+            if "rate_key" in json_payload and "rate_value" in json_payload:
+                rates_to_update[str(json_payload["rate_key"]).strip()] = json_payload["rate_value"]
+            elif "rates" in json_payload and isinstance(json_payload["rates"], dict):
+                rates_to_update.update(json_payload["rates"])
+            else:
+                for k, v in json_payload.items():
+                    if k.startswith("rate_"):
+                        rates_to_update[k] = v
+
+            if not rates_to_update:
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "invalid_payload",
+                        "message": "No valid rates provided for update.",
+                    }).encode("utf-8"),
+                )
+
+            from app.services.settings_service import DEFAULT_RATES
+            valid_keys = set(DEFAULT_RATES.keys())
+            updated_rates = {}
+
+            for r_key, r_val in rates_to_update.items():
+                if r_key not in valid_keys:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "unsupported_rate_key",
+                            "message": f"Unsupported rate key '{r_key}'. Allowed keys: {sorted(list(valid_keys))}",
+                        }).encode("utf-8"),
+                    )
+                try:
+                    val_dec = Decimal(str(r_val))
+                    if val_dec <= 0:
+                        raise ValueError("Rate must be positive")
+                except Exception:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "invalid_rate_value",
+                            "message": f"Rate value for '{r_key}' must be a positive number.",
+                        }).encode("utf-8"),
+                    )
+
+                saved_dec = set_svc.set_rate(r_key, val_dec)
+                updated_rates[r_key] = float(saved_dec)
+
+                if aud_svc and hasattr(aud_svc, "log"):
+                    aud_svc.log(
+                        actor_telegram_id=auth_user_id,
+                        action="UPDATE_RATE",
+                        entity_type="rates",
+                        entity_id=r_key,
+                        details={"new_rate": str(saved_dec)},
+                    )
+
+            all_current = set_svc.get_all_rates()
+            formatted_all = {k: float(v) if isinstance(v, Decimal) else v for k, v in all_current.items()}
+            return (
+                200,
+                base_headers,
+                json.dumps({
+                    "success": True,
+                    "message": "Rates updated successfully.",
+                    "updated": updated_rates,
+                    "rates": formatted_all,
+                }).encode("utf-8"),
             )
 
     # For unknown / unsupported endpoints under /api/admin/*

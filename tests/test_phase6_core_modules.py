@@ -297,8 +297,8 @@ class TestOrderManagementModule(BasePhase6TestCase):
         self.assertEqual(order["order_code"], "ORD-4040")
 
     def test_approve_order_60_day_rule_enforcement(self):
-        """Approving an order with purchase_date older than 60 days must be rejected."""
-        old_date = (datetime.now(timezone.utc) - timedelta(days=65)).strftime("%Y-%m-%d")
+        """Approving an order with purchase_date older than 30 days must be rejected."""
+        old_date = (datetime.now(timezone.utc) - timedelta(days=35)).strftime("%Y-%m-%d")
         self.mock_repo.get_order_by_code.return_value = {
             "order_code": "ORD-OLD",
             "user_id": 3003,
@@ -315,12 +315,12 @@ class TestOrderManagementModule(BasePhase6TestCase):
         self.assertEqual(status, 400)
         data = json.loads(body.decode("utf-8"))
         self.assertEqual(data["error"], "order_expired")
-        self.assertIn("60-day", data["message"])
+        self.assertIn("30-day", data["message"])
         # Ensure service was never called
         self.mock_order_service.admin_review_order.assert_not_called()
 
     def test_approve_order_valid_within_60_days(self):
-        """Approving valid order within 60 days invokes OrderService and creates audit log."""
+        """Approving valid order within 30 days invokes OrderService and creates audit log."""
         recent_date = (datetime.now(timezone.utc) - timedelta(days=5)).strftime("%Y-%m-%d")
         self.mock_repo.get_order_by_code.return_value = {
             "order_code": "ORD-VALID",

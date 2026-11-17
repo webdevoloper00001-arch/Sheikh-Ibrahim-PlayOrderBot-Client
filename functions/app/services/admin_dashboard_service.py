@@ -271,7 +271,7 @@ class AdminDashboardService:
                 continue
 
             status = (o.get("submission_status") or "").upper()
-            if status == "PENDING_REVIEW":
+            if status in ("PENDING_REVIEW", "PENDING_VERIFICATION"):
                 pending_orders += 1
                 if o_created:
                     if oldest_pending_order_dt is None or o_created < oldest_pending_order_dt:

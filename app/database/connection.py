@@ -79,6 +79,7 @@ class Database:
                 "ALTER TABLE orders ADD COLUMN total_price REAL;",
                 "ALTER TABLE orders ADD COLUMN rounded_amount REAL;",
                 "ALTER TABLE orders ADD COLUMN category_rate REAL;",
+                "ALTER TABLE orders ADD COLUMN receipt_screenshots TEXT;",
                 "ALTER TABLE users ADD COLUMN preferred_withdrawal_method TEXT;",
                 "ALTER TABLE payout_requests ADD COLUMN preferred_method TEXT;",
             ]

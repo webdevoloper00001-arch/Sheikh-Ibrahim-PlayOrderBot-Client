@@ -257,11 +257,11 @@ class TestAutoVerification(unittest.TestCase):
             "orderId": "GPA.8888-1111-2222-33333",
             "state": "PROCESSED",
             "purchaseToken": "tok_order_id_flow_1",
-            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "purchaseTimeMillis": str(int((time.time() + 10) * 1000)),
             "lineItems": [{
                 "productId": "toolkit_pro_lifetime",
                 "productTitle": "Pro",
-                "listingPrice": {"currency": "USD", "priceMicros": "1000000"},
+                "listingPrice": {"currency": "USD", "priceMicros": "2000000"},
                 "total": {"currency": "USD", "priceMicros": "1000000"},
             }],
         }
@@ -284,14 +284,14 @@ class TestAutoVerification(unittest.TestCase):
         self.assertEqual(order["submission_status"], "APPROVED")
         self.assertEqual(order["verification_status"], "GOOGLE_API_CONFIRMED")
         self.assertEqual(order["financial_status"], "CREDITED")
-        self.assertEqual(order["reward_amount_minor"], 8500)
+        self.assertEqual(order["reward_amount_minor"], 12000)
         self.assertEqual(order["product_id"], "toolkit_pro_lifetime")
         self.assertEqual(order["application_package"], "com.imagefiletoolkit.image_file_toolkit")
         self.assertEqual(order["purchase_token_hash"], hash_token("tok_order_id_flow_1"))
 
-        # User ledger balance check (1.00 USD GPC * 85 BDT = 85.00 BDT = 8500 paisa)
+        # User ledger balance check (2.00 USD Coupon * 60 BDT = 120.00 BDT = 12000 paisa)
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 8500)
+        self.assertEqual(bal["available_paisa"], 12000)
 
     def test_submit_order_by_id_duplicate_prevention(self):
         """Submitting the same Order ID twice must be rejected."""
@@ -300,7 +300,7 @@ class TestAutoVerification(unittest.TestCase):
             "orderId": "GPA.1111-0000-1111-00000",
             "state": "PROCESSED",
             "purchaseToken": "tok_dup_test_1",
-            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "purchaseTimeMillis": str(int((time.time() + 10) * 1000)),
             "lineItems": [{
                 "productId": "toolkit_pro_lifetime",
                 "listingPrice": {"currency": "USD", "priceMicros": "1000000"},
@@ -316,9 +316,10 @@ class TestAutoVerification(unittest.TestCase):
         ok1, msg1, _ = self.order_service.submit_order_by_id(
             user_id=self.user_id,
             raw_order_id="GPA.1111-0000-1111-00000",
+            receipt_screenshots=[{"file_id": "scr_dup_test", "file_name": "r.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
         )
         self.assertTrue(ok1)
-        self.assertEqual(msg1, "VERIFIED")
+        self.assertEqual(msg1, "GPC_PENDING_VERIFICATION")
 
         # Second submission with same order ID
         ok2, msg2, order2 = self.order_service.submit_order_by_id(
@@ -329,9 +330,10 @@ class TestAutoVerification(unittest.TestCase):
         self.assertIn("DUPLICATE_FOUND", msg2)
         self.assertIsNone(order2)
 
-        # Balance remains 8500 (credited once only)
+        # Balance remains 7500 in pending_paisa (1.00 USD GPC * 75 BDT = 75.00 BDT = 7500 paisa)
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 8500)
+        self.assertEqual(bal["pending_paisa"], 7500)
+        self.assertEqual(bal["available_paisa"], 0)
 
     def test_submit_order_by_id_token_replay_protection(self):
         """If orders.get returns a purchase token that was already redeemed, reject submission."""

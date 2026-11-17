@@ -435,7 +435,7 @@ def load_config(env_path: Path | None = None) -> AppConfig:
                 g_source = "missing"
                 logger.info("Google Play credential source selected: missing (no credentials configured).")
 
-    raw_owned = os.getenv("GOOGLE_PLAY_OWNED_PACKAGES", "com.imagefiletoolkit.image_file_toolkit").strip()
+    raw_owned = os.getenv("GOOGLE_PLAY_OWNED_PACKAGES", "com.imagefiletoolkit.image_file_toolkit,com.serenebyte.popshot").strip()
     owned_packages = {p.strip() for p in raw_owned.split(",") if p.strip()}
 
     raw_skus = os.getenv("GOOGLE_PLAY_ALLOWED_SKUS", "").strip()

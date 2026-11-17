@@ -611,6 +611,7 @@ class FirestoreRepository:
             "user_id": int(user_id),
             "telegram_id": int(user_id),
             "available_paisa": 0,
+            "pending_paisa": 0,
             "reserved_paisa": 0,
             "lifetime_credited_paisa": 0,
             "lifetime_paid_paisa": 0,
@@ -869,6 +870,349 @@ class FirestoreRepository:
                 "created_at": now_str,
             }
             return True
+
+    def atomic_add_pending_balance(
+        self,
+        user_id: int,
+        order_code: str,
+        amount_minor: int,
+        order_updates: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """
+        Atomically records a GPC order in PENDING_VERIFICATION and increments the user's pending_paisa.
+        Pending balance is non-withdrawable.
+        """
+        uid = int(user_id)
+        doc_id = str(uid)
+        now_str = _get_utc_now_str()
+
+        if not self.use_mock and self.client is not None:
+            balance_ref = self.client.collection("balances").document(doc_id)
+            order_ref = self.client.collection("orders").document(order_code)
+            transaction = self.client.transaction()
+
+            @transactional
+            def _txn(txn: Transaction) -> bool:
+                o_snap = order_ref.get(transaction=txn)
+                if o_snap.exists:
+                    o_data = o_snap.to_dict() or {}
+                    if o_data.get("submission_status") in ("APPROVED", "REJECTED", "PENDING_VERIFICATION"):
+                        logger.warning("Order %s already processed or pending.", order_code)
+                        return False
+
+                b_snap = balance_ref.get(transaction=txn)
+                b_data = b_snap.to_dict() if b_snap.exists else {}
+                cur_pending = int(b_data.get("pending_paisa", 0))
+                new_pending = cur_pending + amount_minor
+
+                txn.set(
+                    balance_ref,
+                    {
+                        "user_id": uid,
+                        "telegram_id": uid,
+                        "pending_paisa": new_pending,
+                        "updated_at": now_str,
+                    },
+                    merge=True,
+                )
+
+                o_payload = dict(order_updates) if order_updates else {}
+                o_payload["order_code"] = order_code
+                o_payload.setdefault("user_id", uid)
+                o_payload.setdefault("telegram_id", uid)
+                o_payload.setdefault("created_at", now_str)
+                o_payload["submission_status"] = "PENDING_VERIFICATION"
+                o_payload["financial_status"] = "PENDING_BALANCE"
+                o_payload["reward_amount_minor"] = amount_minor
+                o_payload["updated_at"] = now_str
+                txn.set(order_ref, o_payload, merge=True)
+                return True
+
+            try:
+                return _txn(transaction)
+            except Exception as exc:
+                logger.error("Firestore atomic_add_pending_balance error: %s", exc)
+                return False
+
+        # Mock mode
+        if order_code in self._mock_data["orders"]:
+            existing_o = self._mock_data["orders"][order_code]
+            if existing_o.get("submission_status") in ("APPROVED", "REJECTED", "PENDING_VERIFICATION"):
+                return False
+
+        b = self._mock_data["balances"].setdefault(doc_id, {
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 0,
+            "pending_paisa": 0,
+            "reserved_paisa": 0,
+            "lifetime_credited_paisa": 0,
+            "lifetime_paid_paisa": 0,
+            "available_gpc": 0,
+            "available_coupon": 0,
+            "refunded_gpc": 0,
+            "refunded_coupon": 0,
+        })
+        b["pending_paisa"] = int(b.get("pending_paisa", 0)) + amount_minor
+
+        o_payload = dict(order_updates) if order_updates else {}
+        o_payload["order_code"] = order_code
+        o_payload.setdefault("user_id", uid)
+        o_payload.setdefault("telegram_id", uid)
+        o_payload.setdefault("created_at", now_str)
+        o_payload["submission_status"] = "PENDING_VERIFICATION"
+        o_payload["financial_status"] = "PENDING_BALANCE"
+        o_payload["reward_amount_minor"] = amount_minor
+        o_payload["updated_at"] = now_str
+        self._mock_data["orders"][order_code] = o_payload
+        return True
+
+    def atomic_approve_gpc_order(
+        self,
+        user_id: int,
+        order_code: str,
+        admin_id: int,
+        review_note: str = "",
+        amount_minor: Optional[int] = None,
+    ) -> bool:
+        """
+        Atomically approves a GPC order:
+        - Transfers amount_minor from pending_paisa to available_paisa.
+        - Writes an immutable ORDER_CREDIT ledger entry.
+        - Updates order status to APPROVED.
+        - Prevents duplicate approval or balance changes.
+        """
+        uid = int(user_id)
+        doc_id = str(uid)
+        now_str = _get_utc_now_str()
+
+        if not self.use_mock and self.client is not None:
+            balance_ref = self.client.collection("balances").document(doc_id)
+            order_ref = self.client.collection("orders").document(order_code)
+            transaction = self.client.transaction()
+
+            @transactional
+            def _txn(txn: Transaction) -> bool:
+                o_snap = order_ref.get(transaction=txn)
+                if not o_snap.exists:
+                    logger.warning("Order %s not found for approval.", order_code)
+                    return False
+                o_data = o_snap.to_dict() or {}
+                status = o_data.get("submission_status")
+                if status not in ("PENDING_VERIFICATION", "PENDING_REVIEW"):
+                    logger.warning("Order %s cannot be approved; status is %s", order_code, status)
+                    return False
+
+                amt = amount_minor if amount_minor is not None else int(o_data.get("reward_amount_minor") or 0)
+                entry_code = f"TX-CRD-GPC-{order_code}"
+                ledger_ref = self.client.collection("ledger_transactions").document(entry_code)
+
+                b_snap = balance_ref.get(transaction=txn)
+                b_data = b_snap.to_dict() if b_snap.exists else {}
+
+                cur_pending = int(b_data.get("pending_paisa", 0))
+                cur_avail = int(b_data.get("available_paisa", 0))
+                cur_lifetime = int(b_data.get("lifetime_credited_paisa", 0))
+                cur_gpc = int(b_data.get("available_gpc", 0))
+
+                new_pending = max(0, cur_pending - amt)
+                new_avail = cur_avail + amt
+                new_lifetime = cur_lifetime + amt
+                new_gpc = cur_gpc + 1
+
+                txn.set(
+                    balance_ref,
+                    {
+                        "user_id": uid,
+                        "telegram_id": uid,
+                        "pending_paisa": new_pending,
+                        "available_paisa": new_avail,
+                        "lifetime_credited_paisa": new_lifetime,
+                        "available_gpc": new_gpc,
+                        "updated_at": now_str,
+                    },
+                    merge=True,
+                )
+
+                txn.set(
+                    ledger_ref,
+                    {
+                        "entry_code": entry_code,
+                        "user_id": uid,
+                        "telegram_id": uid,
+                        "entry_type": "ORDER_CREDIT",
+                        "amount_minor": amt,
+                        "running_balance_minor": new_avail,
+                        "related_order_code": order_code,
+                        "idempotency_key": entry_code,
+                        "created_by": f"admin_{admin_id}",
+                        "created_at": now_str,
+                    },
+                )
+
+                txn.set(
+                    order_ref,
+                    {
+                        "submission_status": "APPROVED",
+                        "verification_status": "MANUAL_REVIEW",
+                        "financial_status": "CREDITED",
+                        "reward_amount_minor": amt,
+                        "reviewed_by": int(admin_id),
+                        "reviewed_at": now_str,
+                        "review_note": review_note,
+                        "updated_at": now_str,
+                    },
+                    merge=True,
+                )
+                return True
+
+            try:
+                return _txn(transaction)
+            except Exception as exc:
+                logger.error("Firestore atomic_approve_gpc_order error: %s", exc)
+                return False
+
+        # Mock mode
+        o = self._mock_data["orders"].get(order_code)
+        if not o:
+            return False
+        if o.get("submission_status") not in ("PENDING_VERIFICATION", "PENDING_REVIEW"):
+            return False
+
+        amt = amount_minor if amount_minor is not None else int(o.get("reward_amount_minor") or 0)
+        b = self._mock_data["balances"].setdefault(doc_id, {
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 0,
+            "pending_paisa": 0,
+            "reserved_paisa": 0,
+            "lifetime_credited_paisa": 0,
+            "lifetime_paid_paisa": 0,
+            "available_gpc": 0,
+            "available_coupon": 0,
+            "refunded_gpc": 0,
+            "refunded_coupon": 0,
+        })
+        b["pending_paisa"] = max(0, int(b.get("pending_paisa", 0)) - amt)
+        b["available_paisa"] = int(b.get("available_paisa", 0)) + amt
+        b["lifetime_credited_paisa"] = int(b.get("lifetime_credited_paisa", 0)) + amt
+        b["available_gpc"] = int(b.get("available_gpc", 0)) + 1
+        b["updated_at"] = now_str
+
+        o["submission_status"] = "APPROVED"
+        o["verification_status"] = "MANUAL_REVIEW"
+        o["financial_status"] = "CREDITED"
+        o["reward_amount_minor"] = amt
+        o["reviewed_by"] = int(admin_id)
+        o["reviewed_at"] = now_str
+        o["review_note"] = review_note
+        o["updated_at"] = now_str
+        return True
+
+    def atomic_reject_gpc_order(
+        self,
+        user_id: int,
+        order_code: str,
+        admin_id: int,
+        review_note: str = "",
+        amount_minor: Optional[int] = None,
+    ) -> bool:
+        """
+        Atomically rejects a GPC order:
+        - Removes amount_minor from pending_paisa.
+        - Updates order status to REJECTED.
+        - Prevents duplicate rejection or balance changes.
+        """
+        uid = int(user_id)
+        doc_id = str(uid)
+        now_str = _get_utc_now_str()
+
+        if not self.use_mock and self.client is not None:
+            balance_ref = self.client.collection("balances").document(doc_id)
+            order_ref = self.client.collection("orders").document(order_code)
+            transaction = self.client.transaction()
+
+            @transactional
+            def _txn(txn: Transaction) -> bool:
+                o_snap = order_ref.get(transaction=txn)
+                if not o_snap.exists:
+                    return False
+                o_data = o_snap.to_dict() or {}
+                status = o_data.get("submission_status")
+                if status not in ("PENDING_VERIFICATION", "PENDING_REVIEW"):
+                    return False
+
+                amt = amount_minor if amount_minor is not None else int(o_data.get("reward_amount_minor") or 0)
+                b_snap = balance_ref.get(transaction=txn)
+                b_data = b_snap.to_dict() if b_snap.exists else {}
+
+                cur_pending = int(b_data.get("pending_paisa", 0))
+                new_pending = max(0, cur_pending - amt)
+
+                txn.set(
+                    balance_ref,
+                    {
+                        "user_id": uid,
+                        "telegram_id": uid,
+                        "pending_paisa": new_pending,
+                        "updated_at": now_str,
+                    },
+                    merge=True,
+                )
+
+                txn.set(
+                    order_ref,
+                    {
+                        "submission_status": "REJECTED",
+                        "verification_status": "INSUFFICIENT_EVIDENCE",
+                        "financial_status": "NOT_ELIGIBLE",
+                        "reviewed_by": int(admin_id),
+                        "reviewed_at": now_str,
+                        "review_note": review_note,
+                        "updated_at": now_str,
+                    },
+                    merge=True,
+                )
+                return True
+
+            try:
+                return _txn(transaction)
+            except Exception as exc:
+                logger.error("Firestore atomic_reject_gpc_order error: %s", exc)
+                return False
+
+        # Mock mode
+        o = self._mock_data["orders"].get(order_code)
+        if not o:
+            return False
+        if o.get("submission_status") not in ("PENDING_VERIFICATION", "PENDING_REVIEW"):
+            return False
+
+        amt = amount_minor if amount_minor is not None else int(o.get("reward_amount_minor") or 0)
+        b = self._mock_data["balances"].setdefault(doc_id, {
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 0,
+            "pending_paisa": 0,
+            "reserved_paisa": 0,
+            "lifetime_credited_paisa": 0,
+            "lifetime_paid_paisa": 0,
+            "available_gpc": 0,
+            "available_coupon": 0,
+            "refunded_gpc": 0,
+            "refunded_coupon": 0,
+        })
+        b["pending_paisa"] = max(0, int(b.get("pending_paisa", 0)) - amt)
+        b["updated_at"] = now_str
+
+        o["submission_status"] = "REJECTED"
+        o["verification_status"] = "INSUFFICIENT_EVIDENCE"
+        o["financial_status"] = "NOT_ELIGIBLE"
+        o["reviewed_by"] = int(admin_id)
+        o["reviewed_at"] = now_str
+        o["review_note"] = review_note
+        o["updated_at"] = now_str
+        return True
 
     def atomic_reserve_payout(
         self,
@@ -1679,6 +2023,41 @@ class FirestoreRepository:
             return {d.id: (d.to_dict() or {}).get("value", "") for d in docs}
         return {k: v.get("value", "") for k, v in self._mock_data["settings"].items()}
 
+    def get_or_init_setting(self, key: str, default_value: str, updated_by: str = "SYSTEM_INIT") -> str:
+        """
+        Atomically initializes a setting if absent and returns its persistent value.
+        Guaranteed atomic across multiple concurrent workers/processes.
+        """
+        if not self.use_mock and self.client is not None:
+            doc_ref = self.client.collection("settings").document(key)
+            try:
+                doc_ref.create({
+                    "key": key,
+                    "value": str(default_value),
+                    "updated_by": str(updated_by),
+                    "created_at": _get_utc_now_str(),
+                    "updated_at": _get_utc_now_str(),
+                })
+                return str(default_value)
+            except Exception:
+                snap = doc_ref.get()
+                if snap.exists:
+                    return str((snap.to_dict() or {}).get("value", default_value))
+                return str(default_value)
+
+        s = self._mock_data["settings"].get(key)
+        if s is None:
+            payload = {
+                "key": key,
+                "value": str(default_value),
+                "updated_by": str(updated_by),
+                "created_at": _get_utc_now_str(),
+                "updated_at": _get_utc_now_str(),
+            }
+            self._mock_data["settings"][key] = payload
+            return str(default_value)
+        return str(s.get("value", default_value) if isinstance(s, dict) else s)
+
     def record_audit(
         self,
         actor_telegram_id: int,
@@ -1940,26 +2319,26 @@ class FirestoreRepository:
         return sum(1 for o in self._mock_data["orders"].values() if o.get("user_id") == uid)
 
     def get_pending_orders(self, limit: int = 20) -> List[Dict[str, Any]]:
-        """Retrieves orders waiting for review."""
+        """Retrieves orders waiting for review (PENDING_REVIEW or PENDING_VERIFICATION)."""
         if not self.use_mock and self.client is not None:
             query = (
                 self.client.collection("orders")
-                .where("submission_status", "==", "PENDING_REVIEW")
+                .where("submission_status", "in", ["PENDING_REVIEW", "PENDING_VERIFICATION"])
                 .order_by("created_at", direction=firestore.Query.ASCENDING)
                 .limit(limit)
             )
             return [d.to_dict() for d in query.stream()]
-        pending = [o for o in self._mock_data["orders"].values() if o.get("submission_status") == "PENDING_REVIEW"]
+        pending = [o for o in self._mock_data["orders"].values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION")]
         pending.sort(key=lambda x: x.get("created_at", ""))
         return pending[:limit]
 
     def count_pending_orders(self) -> int:
         """Counts pending orders."""
         if not self.use_mock and self.client is not None:
-            query = self.client.collection("orders").where("submission_status", "==", "PENDING_REVIEW").count()
+            query = self.client.collection("orders").where("submission_status", "in", ["PENDING_REVIEW", "PENDING_VERIFICATION"]).count()
             results = query.get()
             return int(results[0][0].value) if results else 0
-        return sum(1 for o in self._mock_data["orders"].values() if o.get("submission_status") == "PENDING_REVIEW")
+        return sum(1 for o in self._mock_data["orders"].values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION"))
 
     def list_refunded_orders(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
         """Lists refunded or reversed orders for user."""
@@ -2076,7 +2455,10 @@ class FirestoreRepository:
             coll = self.client.collection("orders")
             query = coll
             if status and status.upper() not in ("ALL", ""):
-                query = query.where("submission_status", "==", status.upper())
+                if status.upper() == "PENDING":
+                    query = query.where("submission_status", "in", ["PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION"])
+                else:
+                    query = query.where("submission_status", "==", status.upper())
             if item_type and item_type.upper() not in ("ALL", ""):
                 query = query.where("item_type", "==", item_type.upper())
 
@@ -2094,7 +2476,10 @@ class FirestoreRepository:
 
         orders = list(self._mock_data["orders"].values())
         if status and status.upper() not in ("ALL", ""):
-            orders = [o for o in orders if str(o.get("submission_status", "")).upper() == status.upper()]
+            if status.upper() == "PENDING":
+                orders = [o for o in orders if str(o.get("submission_status", "")).upper() in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION")]
+            else:
+                orders = [o for o in orders if str(o.get("submission_status", "")).upper() == status.upper()]
         if item_type and item_type.upper() not in ("ALL", ""):
             orders = [o for o in orders if str(o.get("item_type", "")).upper() == item_type.upper()]
         if search and search.strip():

@@ -1,5 +1,5 @@
 """
-Multilingual (10 Languages) localization strings for PlayOrderBot.
+Multilingual (10 Languages) localization strings for Saim556.
 
 Supported languages:
 - bn: Bengali (বাংলা)
@@ -51,6 +51,10 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_withdraw_methods": "💳 উত্তোলন মাধ্যম",
         "btn_join_channel": "📢 Join Official Channel",
         "btn_joined_verify": "✅ I've Joined",
+        "btn_add_another_screenshot": "➕ আরও স্ক্রিনশট যুক্ত করুন",
+        "btn_remove_last_screenshot": "🗑️ শেষটি মুছুন",
+        "btn_review_screenshots": "📋 স্ক্রিনশট দেখুন",
+        "btn_submit_for_verification": "✅ ভেরিফিকেশনের জন্য জমা দিন",
 
         "channel_join_required": (
             "📢 **Join Our Official Channel**\n\n"
@@ -58,13 +62,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "(বটটি ব্যবহার করতে অনুগ্রহ করে আমাদের অফিসিয়াল টেলিগ্রাম চ্যানেলে যুক্ত হোন।)"
         ),
         "channel_not_joined_alert": "❌ আপনি এখনো {channel_username} চ্যানেলে যুক্ত হননি!\n\nদয়া করে প্রথমে অফিশিয়াল চ্যানেলে জয়েন করুন, তারপর '✅ I\'ve Joined' চাপুন।",
-        "channel_joined_success_alert": "✅ চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে! PlayOrderBot-এ স্বাগতম।",
-        "channel_joined_success": "✅ **চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে!**\n\nPlayOrderBot-এ আপনাকে স্বাগতম।",
+        "channel_joined_success_alert": "✅ চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে! Saim556-এ স্বাগতম।",
+        "channel_joined_success": "✅ **চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে!**\n\nSaim556-এ আপনাকে স্বাগতম।",
         "channel_verify_error": "⚠️ নেটওয়ার্ক সমস্যার কারণে যাচাই করা যায়নি। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন।",
         "channel_config_error": "⚠️ চ্যানেল কনফিগারেশন সমস্যা। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।",
 
         "onboarding_welcome": (
-            "👋 **PlayOrderBot-এ আপনাকে স্বাগতম!**\n\n"
+            "👋 **Saim556-এ আপনাকে স্বাগতম!**\n\n"
             "অনুগ্রহ করে এগিয়ে যেতে আপনার পছন্দের ভাষা নির্বাচন করুন:\n"
             "Please select your preferred language to continue:"
         ),
@@ -114,7 +118,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "স্বাগতম, {name}! 👋\n\n"
-            "**PlayOrderBot**-এ আপনাকে স্বাগতম। এখানে আপনি গুগল প্লে অর্ডারের তথ্য পর্যালোচনার জন্য "
+            "**Saim556**-এ আপনাকে স্বাগতম। এখানে আপনি গুগল প্লে অর্ডারের তথ্য পর্যালোচনার জন্য "
             "নিরাপদে জমা দিতে পারেন এবং অনুমোদিত রিওয়ার্ড বিকাশ বা নগদে উত্তোলন করতে পারেন।\n\n"
             "নিচের মেনু থেকে আপনার কাঙ্ক্ষিত অপশন বেছে নিন:"
         ),
@@ -124,6 +128,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "👤 {user_full_name}\n\n"
             "🆔 টেলিগ্রাম আইডি (Telegram ID): `{telegram_id}`\n\n"
             "ইউজারনেম (Username): {username_display}\n\n"
+            "Available Balance: {available_balance_bdt} BDT\n"
+            "Pending Balance: {pending_balance_bdt} BDT\n\n"
             "💱 **Rates (রেট সমূহ):**\n\n"
             "- GPC: {gpc_rate} BDT\n"
             "- Coupon: {coupon_rate} BDT\n"
@@ -152,12 +158,21 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "rewards_rates_card": (
             "🏷️ **রিওয়ার্ড ও এক্সচেঞ্জ রেট নীতি**\n\n"
-            "• অনুমোদিত প্রতি অর্ডারে রিওয়ার্ড: **{reward_bdt} টাকা**\n"
+            "📋 **বর্তমান রেট সমূহ (Current Rates):**\n\n"
+            "**🎫 কুপন রেট (Coupon Rates):**\n"
+            "• USD কুপন: প্রতি ১ USD তে **{rate_coupon_usd} টাকা**\n"
+            "• GBP কুপন: প্রতি ১ GBP তে **{rate_coupon_gbp} টাকা**\n"
+            "• HKD কুপন: প্রতি ৭ HKD তে **{rate_coupon_hkd} টাকা**\n"
+            "• CHF কুপন: প্রতি ১ CHF তে **{rate_coupon_chf} টাকা**\n\n"
+            "**🎮 GPC রেট (ম্যানুয়াল ভেরিফিকেশন):**\n"
+            "• USA GPC (USD): প্রতি ১ USD তে **{rate_usa_gpc_usd} টাকা**\n"
+            "• UK GPC (GBP): প্রতি ১ GBP তে **{rate_uk_gpc_gbp} টাকা**\n"
+            "• HK GPC (HKD): প্রতি ৭ HKD তে **{rate_hk_gpc_hkd} টাকা**\n"
+            "• CHF GPC (CHF): প্রতি ১ CHF তে **{rate_chf_gpc_chf} টাকা**\n\n"
             "• ন্যূনতম উত্তোলনযোগ্য পরিমাণ: **{min_payout_bdt} টাকা**\n"
-            "• নির্দেশক কারেন্সি রেট: 1 USD ≈ {usd_rate} BDT\n"
             "• প্রসেসিং ফি: {commission}%\n\n"
-            "⚠️ *সতর্কতা:* শুধুমাত্র প্রকৃত ও ম্যানুয়ালি অনুমোদিত অর্ডারের জন্য রিওয়ার্ড প্রযোজ্য। "
-            "ভুয়া বা ডুপ্লিকেট তথ্য জমা দিলে অ্যাকাউন্ট স্থায়ীভাবে স্থগিত করা হতে পারে।"
+            "⚠️ *সতর্কতা:* শুধুমাত্র প্রকৃত অর্ডারের জন্য রিওয়ার্ড প্রযোজ্য। "
+            "GPC অর্ডারগুলো অ্যাডমিন দ্বারা ম্যানুয়াল ভেরিফিকেশনের পর অনুমোদিত হয়।"
         ),
         "refer_earn_card": (
             "🎁 **রেফারেল প্রোগ্রাম (Refer & Earn)**\n\n"
@@ -210,7 +225,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_methods_info": (
             "💳 **সমর্থিত উত্তোলন মাধ্যম সমূহ (Withdrawal Methods)**\n\n"
-            "PlayOrderBot-এ অনুমোদিত ব্যালান্স উত্তোলনের জন্য নিচের ৪টি মাধ্যম সমর্থিত:\n\n"
+            "Saim556-এ অনুমোদিত ব্যালান্স উত্তোলনের জন্য নিচের ৪টি মাধ্যম সমর্থিত:\n\n"
             "১. **বিকাশ (bKash) 📱**\n"
             "• প্রয়োজনীয় তথ্য: ১১ ডিজিটের পার্সোনাল বিকাশ মোবাইল নম্বর (যেমন: `01XXXXXXXXX`)।\n"
             "• অ্যাকাউন্টের ধরন: শুধুমাত্র পার্সোনাল অ্যাকাউন্ট (এজেন্ট বা মার্চেন্ট নম্বর সমর্থিত নয়)।\n"
@@ -357,6 +372,38 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_success": "✅ **অর্ডার সফলভাবে যাচাই ও ক্রেডিট করা হয়েছে!**\n\n🧾 অর্ডার আইডি: `{order_id}`\n📦 ক্যাটাগরি: **{category}**\n💲 রাউন্ডেড পরিমাণ: `{rounded_amount}`\n💰 রিওয়ার্ড: `{reward_bdt}` BDT\n\nআপনার উপলব্ধ ব্যালেন্স আপডেট করা হয়েছে।",
         "ref_submit_order_rejected": "❌ **অর্ডার যাচাইকরণ ব্যর্থ হয়েছে**\n\n{reason}\n\nএই অর্ডারটিতে রিওয়ার্ড প্রদান করা সম্ভব নয়।",
         "ref_submit_order_pending": "⏳ **অর্ডার পর্যালোচনার জন্য জমা রয়েছে**\n\nঅর্ডার আইডি: `{order_id}`\nস্ট্যাটাস: `PENDING_REVIEW`\n\n{reason}",
+        "ref_submit_order_gpc_pending": (
+            "⏳ **GPC অর্ডার ভেরিফিকেশনের জন্য জমা হয়েছে**\n\n"
+            "🧾 অর্ডার আইডি: `{order_id}`\n"
+            "📦 ক্যাটাগরি: **GPC**\n"
+            "💲 রাউন্ডেড পরিমাণ: `{rounded_amount}` {currency}\n"
+            "💰 সম্ভাব্য রিওয়ার্ড: `{reward_bdt}` BDT\n"
+            "স্ট্যাটাস: `PENDING_VERIFICATION`\n\n"
+            "সম্ভাব্য আয় আপনার **পেন্ডিং ব্যালেন্সে (Pending Balance)** যোগ করা হয়েছে।\n"
+            "অ্যাডমিন ভেরিফিকেশন সফল হলে এটি উপলব্ধ ব্যালেন্সে (Available Balance) স্থানান্তরিত হবে।"
+        ),
+
+        "gpc_receipt_prompt": (
+            "📧 **Google Play ক্রয়ের রসিদ ইমেলের স্ক্রিনশট প্রয়োজন**\n\n"
+            "Please upload the Google Play purchase receipt email screenshot for this Order ID. Make sure the Order ID, purchase date, product name, and purchase amount/currency are visible.\n\n"
+            "🧾 অর্ডার আইডি: `{order_id}`\n"
+            "📦 টাইপ: **GPC**\n"
+            "💲 পরিমাণ: **{amount} {currency}**\n"
+            "💰 সম্ভাব্য আয়: **{reward_bdt} BDT** (জমা দিলে পেন্ডিং ব্যালেন্সে যুক্ত হবে)\n\n"
+            "📷 অনুগ্রহ করে এখনই আপনার জিমেইলে পাওয়া গুগল প্লে ক্রয়ের রসিদের স্ক্রিনশটটি পাঠান (ছবি হিসেবে)।"
+        ),
+        "gpc_receipt_added": (
+            "📸 **রসিদের স্ক্রিনশট যুক্ত হয়েছে!** (মোট: {count} টি)\n\n"
+            "{screenshots_list}\n\n"
+            "• আরও স্ক্রিনশট দিতে **➕ Add Another Screenshot** চাপুন।\n"
+            "• ভুল স্ক্রিনশট মুছতে **🗑️ Remove Last** চাপুন।\n"
+            "• সমস্ত স্ক্রিনশট দেওয়া হলে **✅ Submit for Verification** চাপুন।"
+        ),
+        "gpc_receipt_missing_error": "⚠️ রসিদের স্ক্রিনশট আবশ্যক। জমা দেওয়ার আগে অনুগ্রহ করে কমপক্ষে একটি গুগল প্লে ক্রয়ের রসিদের স্ক্রিনশট আপলোড করুন।",
+        "gpc_receipt_invalid_file": "❌ অসমর্থিত ফাইল ফরম্যাট। অনুগ্রহ করে একটি ইমেজ স্ক্রিনশট (JPG, PNG, WEBP) আপলোড করুন।",
+        "gpc_receipt_file_too_large": "❌ স্ক্রিনশট ফাইলটি অনেক বড় (সর্বোচ্চ ২০ মেগাবাইট অনুমোদিত)।",
+        "gpc_receipt_removed": "🗑️ শেষ স্ক্রিনশটটি মুছে ফেলা হয়েছে। অবশিষ্ট: {count} টি স্ক্রিনশট।",
+        "gpc_receipt_review": "📋 **আপলোডকৃত রসিদ স্ক্রিনশটসমূহ ({count} টি)**:\n\n{screenshots_list}",
 
         "ref_withdraw_no_balance": "ℹ️ বর্তমানে আপনার তোলার মতো কোনো ব্যালেন্স নেই।",
         "ref_withdraw_min_error": (
@@ -382,6 +429,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_profile_card": (
             "👤 {display_name}\n"
             "🆔 Telegram ID: `{telegram_id}`\n"
+            "Available Balance: {available_balance_bdt} BDT\n"
+            "Pending Balance: {pending_balance_bdt} BDT\n"
             "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n"
             "Username: @{username}\n\n"
             "✅ Available:\n"
@@ -519,19 +568,23 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_withdraw_methods": "💳 Withdraw Methods",
         "btn_join_channel": "📢 Join Official Channel",
         "btn_joined_verify": "✅ I've Joined",
+        "btn_add_another_screenshot": "➕ Add Another Screenshot",
+        "btn_remove_last_screenshot": "🗑️ Remove Last",
+        "btn_review_screenshots": "📋 Review Screenshots",
+        "btn_submit_for_verification": "✅ Submit for Verification",
 
         "channel_join_required": (
             "📢 **Join Our Official Channel**\n\n"
             "Please join our official Telegram channel to use this bot."
         ),
         "channel_not_joined_alert": "❌ You have not joined {channel_username} yet!\n\nPlease join the official channel first, then press '✅ I\'ve Joined'.",
-        "channel_joined_success_alert": "✅ Membership verified! Welcome to PlayOrderBot.",
-        "channel_joined_success": "✅ **Channel Membership Verified!**\n\nWelcome to PlayOrderBot. You now have full access.",
+        "channel_joined_success_alert": "✅ Membership verified! Welcome to Saim556.",
+        "channel_joined_success": "✅ **Channel Membership Verified!**\n\nWelcome to Saim556. You now have full access.",
         "channel_verify_error": "⚠️ Unable to verify membership due to a network error. Please try again shortly.",
         "channel_config_error": "⚠️ Channel configuration issue. Please contact support.",
 
         "onboarding_welcome": (
-            "👋 **Welcome to PlayOrderBot!**\n\n"
+            "👋 **Welcome to Saim556!**\n\n"
             "Please select your preferred language to continue:\n"
             "অনুগ্রহ করে এগিয়ে যেতে আপনার পছন্দের ভাষা নির্বাচন করুন:"
         ),
@@ -581,7 +634,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "Welcome, {name}! 👋\n\n"
-            "Welcome to **PlayOrderBot**. Submit Google Play order information for manual review "
+            "Welcome to **Saim556**. Submit Google Play order information for manual review "
             "and withdraw eligible rewards safely via bKash or Nagad.\n\n"
             "Please select an option from the menu below:"
         ),
@@ -591,6 +644,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "👤 {user_full_name}\n\n"
             "🆔 Telegram ID: `{telegram_id}`\n\n"
             "Username: {username_display}\n\n"
+            "Available Balance: {available_balance_bdt} BDT\n"
+            "Pending Balance: {pending_balance_bdt} BDT\n\n"
             "💱 **Rates:**\n\n"
             "- GPC: {gpc_rate} BDT\n"
             "- Coupon: {coupon_rate} BDT\n"
@@ -619,16 +674,25 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "rewards_rates_card": (
             "🏷️ **Reward & Exchange Rate Policy**\n\n"
-            "• Reward per Approved Order: **{reward_bdt} BDT**\n"
+            "📋 **Current Rates:**\n\n"
+            "**🎫 Coupon Rates:**\n"
+            "• USD Coupon: **{rate_coupon_usd} BDT** per 1 USD\n"
+            "• GBP Coupon: **{rate_coupon_gbp} BDT** per 1 GBP\n"
+            "• HKD Coupon: **{rate_coupon_hkd} BDT** per 7 HKD\n"
+            "• CHF Coupon: **{rate_coupon_chf} BDT** per 1 CHF\n\n"
+            "**🎮 GPC Rates (Manual Verification):**\n"
+            "• USA GPC (USD): **{rate_usa_gpc_usd} BDT** per 1 USD\n"
+            "• UK GPC (GBP): **{rate_uk_gpc_gbp} BDT** per 1 GBP\n"
+            "• HK GPC (HKD): **{rate_hk_gpc_hkd} BDT** per 7 HKD\n"
+            "• CHF GPC (CHF): **{rate_chf_gpc_chf} BDT** per 1 CHF\n\n"
             "• Minimum Payout Amount: **{min_payout_bdt} BDT**\n"
-            "• Indicative Rate: 1 USD ≈ {usd_rate} BDT\n"
             "• Processing Fee: {commission}%\n\n"
-            "⚠️ *Notice:* Rewards apply strictly to legitimate, manually approved submissions. "
-            "Submitting fraudulent or fabricated orders results in permanent account suspension."
+            "⚠️ *Notice:* Rewards apply strictly to legitimate submissions. "
+            "GPC orders require manual admin verification before approval."
         ),
         "refer_earn_card": (
             "🎁 **Refer & Earn Program**\n\n"
-            "Invite friends to use PlayOrderBot and earn extra rewards!\n\n"
+            "Invite friends to use Saim556 and earn extra rewards!\n\n"
             "🔗 **Your Unique Referral Link:**\n`{referral_link}`\n\n"
             "• Friends Invited: **{referrals_count}**\n"
             "• Referral rewards are awarded after your referral's first approved order."
@@ -677,7 +741,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_methods_info": (
             "💳 **Supported Withdrawal Methods**\n\n"
-            "PlayOrderBot supports 4 payout methods for disbursing approved user earnings:\n\n"
+            "Saim556 supports 4 payout methods for disbursing approved user earnings:\n\n"
             "1. **bKash 📱**\n"
             "• Required Information: 11-digit Personal bKash mobile number (e.g., `01XXXXXXXXX`).\n"
             "• Account Type: Personal account only (Agent or Merchant numbers are not supported).\n"
@@ -824,6 +888,38 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_success": "✅ **Order Verified & Credited Successfully!**\n\n🧾 Order ID: `{order_id}`\n📦 Category: **{category}**\n💲 Rounded Amount: `{rounded_amount}`\n💰 Reward: `{reward_bdt}` BDT\n\nYour available balance has been updated.",
         "ref_submit_order_rejected": "❌ **Order Verification Failed**\n\n{reason}\n\nThis order cannot be credited.",
         "ref_submit_order_pending": "⏳ **Order Queued for Review**\n\nOrder ID: `{order_id}`\nStatus: `PENDING_REVIEW`\n\n{reason}",
+        "ref_submit_order_gpc_pending": (
+            "⏳ **GPC Order Queued for Verification**\n\n"
+            "🧾 Order ID: `{order_id}`\n"
+            "📦 Category: **GPC**\n"
+            "💲 Rounded Amount: `{rounded_amount}` {currency}\n"
+            "💰 Expected Reward: `{reward_bdt}` BDT\n"
+            "Status: `PENDING_VERIFICATION`\n\n"
+            "Expected earnings have been credited to your **Pending Balance**.\n"
+            "Funds will move to your Available Balance once approved by an admin."
+        ),
+
+        "gpc_receipt_prompt": (
+            "📧 **Google Play Purchase Receipt Email Required**\n\n"
+            "Please upload the Google Play purchase receipt email screenshot for this Order ID. Make sure the Order ID, purchase date, product name, and purchase amount/currency are visible.\n\n"
+            "🧾 Order ID: `{order_id}`\n"
+            "📦 Type: **GPC**\n"
+            "💲 Amount: **{amount} {currency}**\n"
+            "💰 Expected Earning: **{reward_bdt} BDT** (Credited to Pending Balance upon submission)\n\n"
+            "📷 Please send your screenshot now (as a photo or image file)."
+        ),
+        "gpc_receipt_added": (
+            "📸 **Receipt Screenshot Added!** (Total: {count})\n\n"
+            "{screenshots_list}\n\n"
+            "• Tap **➕ Add Another Screenshot** to upload additional receipts.\n"
+            "• Tap **🗑️ Remove Last** to delete the last screenshot.\n"
+            "• Tap **✅ Submit for Verification** when all screenshots are attached."
+        ),
+        "gpc_receipt_missing_error": "⚠️ A receipt screenshot is required. Please upload at least one Google Play purchase receipt email screenshot before submitting.",
+        "gpc_receipt_invalid_file": "❌ Unsupported file format. Please upload an image screenshot (JPG, PNG, WEBP).",
+        "gpc_receipt_file_too_large": "❌ Screenshot file is too large (maximum 20 MB allowed).",
+        "gpc_receipt_removed": "🗑️ Last screenshot removed. Remaining: {count} screenshot(s).",
+        "gpc_receipt_review": "📋 **Uploaded Receipt Screenshots ({count})**:\n\n{screenshots_list}",
 
         "ref_withdraw_no_balance": "ℹ️ You have nothing to be paid right now.",
         "ref_withdraw_min_error": (
@@ -849,6 +945,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_profile_card": (
             "👤 {display_name}\n"
             "🆔 Telegram ID: `{telegram_id}`\n"
+            "Available Balance: {available_balance_bdt} BDT\n"
+            "Pending Balance: {pending_balance_bdt} BDT\n"
             "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n"
             "Username: @{username}\n\n"
             "✅ Available:\n"
@@ -929,7 +1027,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "2. Find your Order ID in your Google Play receipt (e.g. `GPA.1234-5678-9012-34567`).\n"
             "3. Tap **🧾 Submit Order ID** on the main menu.\n"
             "4. Send your Google Play Order ID.\n"
-            "5. PlayOrderBot verifies your purchase authoritatively with Google Play.\n"
+            "5. Saim556 verifies your purchase authoritatively with Google Play.\n"
             "6. Eligible orders are immediately credited to your GPC or Coupon balance based on the approved 0.20 USD detection threshold."
         ),
         "ref_tutorial_11_text": (
@@ -987,7 +1085,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_ref_contact_admin": "📞 联系管理员",
 
         "onboarding_welcome": (
-            "👋 **欢迎使用 PlayOrderBot！**\n\n"
+            "👋 **欢迎使用 Saim556！**\n\n"
             "请选择您的首选语言以继续：\n"
             "Please select your preferred language to continue:"
         ),
@@ -1037,7 +1135,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "欢迎，{name}！👋\n\n"
-            "欢迎使用 **PlayOrderBot**。您可以在此安全提交 Google Play 订单以供人工审核，"
+            "欢迎使用 **Saim556**。您可以在此安全提交 Google Play 订单以供人工审核，"
             "并通过 bKash 或 Nagad 安全提取已批准的奖励。\n\n"
             "请从下方菜单中选择所需选项："
         ),
@@ -1047,6 +1145,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "👤 {user_full_name}\n\n"
             "🆔 Telegram ID: `{telegram_id}`\n\n"
             "Username: {username_display}\n\n"
+            "Available Balance: {available_balance_bdt} BDT\n"
+            "Pending Balance: {pending_balance_bdt} BDT\n\n"
             "💱 **Rates (汇率):**\n\n"
             "- GPC: {gpc_rate} BDT\n"
             "- Coupon: {coupon_rate} BDT\n"
@@ -1075,15 +1175,24 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "rewards_rates_card": (
             "🏷️ **奖励与汇率政策**\n\n"
-            "• 每笔审核通过订单奖励：**{reward_bdt} BDT**\n"
+            "📋 **当前汇率 (Current Rates):**\n\n"
+            "**🎫 Coupon 费率:**\n"
+            "• USD Coupon: 每 1 USD 奖励 **{rate_coupon_usd} BDT**\n"
+            "• GBP Coupon: 每 1 GBP 奖励 **{rate_coupon_gbp} BDT**\n"
+            "• HKD Coupon: 每 7 HKD 奖励 **{rate_coupon_hkd} BDT**\n"
+            "• CHF Coupon: 每 1 CHF 奖励 **{rate_coupon_chf} BDT**\n\n"
+            "**🎮 GPC 费率 (人工审核):**\n"
+            "• USA GPC (USD): 每 1 USD 奖励 **{rate_usa_gpc_usd} BDT**\n"
+            "• UK GPC (GBP): 每 1 GBP 奖励 **{rate_uk_gpc_gbp} BDT**\n"
+            "• HK GPC (HKD): 每 7 HKD 奖励 **{rate_hk_gpc_hkd} BDT**\n"
+            "• CHF GPC (CHF): 每 1 CHF 奖励 **{rate_chf_gpc_chf} BDT**\n\n"
             "• 最低提现金额：**{min_payout_bdt} BDT**\n"
-            "• 参考汇率：1 USD ≈ {usd_rate} BDT\n"
             "• 手续费率：{commission}%\n\n"
-            "⚠️ *声明：* 奖励仅适用于合法且人工审核通过的订单。提交虚假或重复数据将导致账户永久封禁。"
+            "⚠️ *声明：* 奖励仅适用于合法且人工审核通过的订单。GPC 订单需经管理员人工审核后发放。"
         ),
         "refer_earn_card": (
             "🎁 **邀请与返利计划 (Refer & Earn)**\n\n"
-            "邀请好友使用 PlayOrderBot，赚取丰厚奖励！\n\n"
+            "邀请好友使用 Saim556，赚取丰厚奖励！\n\n"
             "🔗 **您的专属邀请链接：**\n`{referral_link}`\n\n"
             "• 已邀请好友数：**{referrals_count} 人**\n"
             "• 好友首笔订单审核通过后，返利将自动计入账户。"
@@ -1252,7 +1361,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 Рефералы",
 
         "onboarding_welcome": (
-            "👋 **Добро пожаловать в PlayOrderBot!**\n\n"
+            "👋 **Добро пожаловать в Saim556!**\n\n"
             "Пожалуйста, выберите предпочитаемый язык:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1261,7 +1370,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "Добро пожаловать, {name}! 👋\n\n"
-            "Добро пожаловать в **PlayOrderBot**. Отправляйте данные заказов Google Play на ручную проверку "
+            "Добро пожаловать в **Saim556**. Отправляйте данные заказов Google Play на ручную проверку "
             "и безопасно выводите награды через bKash или Nagad.\n\n"
             "Пожалуйста, выберите действие в меню ниже:"
         ),
@@ -1296,7 +1405,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 रेफर करें और कमाएं",
 
         "onboarding_welcome": (
-            "👋 **PlayOrderBot में आपका स्वागत है!**\n\n"
+            "👋 **Saim556 में आपका स्वागत है!**\n\n"
             "कृपया जारी रखने के लिए अपनी पसंदीदा भाषा चुनें:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1305,7 +1414,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "स्वागत है, {name}! 👋\n\n"
-            "**PlayOrderBot** में आपका स्वागत है। यहां आप Google Play ऑर्डर की जानकारी सत्यापन के लिए "
+            "**Saim556** में आपका स्वागत है। यहां आप Google Play ऑर्डर की जानकारी सत्यापन के लिए "
             "सबमिट कर सकते हैं और bKash या Nagad के माध्यम से पुरस्कार निकाल सकते हैं।\n\n"
             "कृपया नीचे दिए गए मेनू से एक विकल्प चुनें:"
         ),
@@ -1340,7 +1449,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 الإحالة والربح",
 
         "onboarding_welcome": (
-            "👋 **مرحباً بك في PlayOrderBot!**\n\n"
+            "👋 **مرحباً بك في Saim556!**\n\n"
             "يرجى تحديد لغتك المفضلة للمتابعة:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1349,7 +1458,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "مرحباً، {name}! 👋\n\n"
-            "أهلاً بك في **PlayOrderBot**. يمكنك تقديم تفاصيل طلبات Google Play للمراجعة اليدوية "
+            "أهلاً بك في **Saim556**. يمكنك تقديم تفاصيل طلبات Google Play للمراجعة اليدوية "
             "وسحب المكافآت المؤهلة بكل أمان.\n\n"
             "يرجى اختيار أحد الخيارات من القائمة أدناه:"
         ),
@@ -1384,7 +1493,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 ریفرل اور کمائیں",
 
         "onboarding_welcome": (
-            "👋 **PlayOrderBot میں خوش آمدید!**\n\n"
+            "👋 **Saim556 میں خوش آمدید!**\n\n"
             "براہ کرم جاری رکھنے کے لیے اپنی پسندیدہ زبان منتخب کریں:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1393,7 +1502,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "خوش آمدید، {name}! 👋\n\n"
-            "**PlayOrderBot** میں خوش آمدید۔ آپ جائزے کے لیے گوگل پلے آرڈر کی معلومات جمع کروا سکتے ہیں "
+            "**Saim556** میں خوش آمدید۔ آپ جائزے کے لیے گوگل پلے آرڈر کی معلومات جمع کروا سکتے ہیں "
             "اور اپنے انعامات بآسانی نکال سکتے ہیں۔\n\n"
             "براہ کرم نیچے دیے گئے مینو سے مطلوبہ آپشن منتخب کریں:"
         ),
@@ -1428,7 +1537,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 Recomendar y Ganar",
 
         "onboarding_welcome": (
-            "👋 **¡Bienvenido a PlayOrderBot!**\n\n"
+            "👋 **¡Bienvenido a Saim556!**\n\n"
             "Por favor seleccione su idioma preferido para continuar:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1437,7 +1546,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "¡Bienvenido, {name}! 👋\n\n"
-            "Bienvenido a **PlayOrderBot**. Envíe la información de sus pedidos de Google Play para revisión manual "
+            "Bienvenido a **Saim556**. Envíe la información de sus pedidos de Google Play para revisión manual "
             "y retire sus recompensas de forma segura.\n\n"
             "Seleccione una opción del menú siguiente:"
         ),
@@ -1472,7 +1581,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 Parrainer et Gagner",
 
         "onboarding_welcome": (
-            "👋 **Bienvenue sur PlayOrderBot !**\n\n"
+            "👋 **Bienvenue sur Saim556 !**\n\n"
             "Veuillez choisir votre langue préférée pour continuer :\n"
             "Please select your preferred language to continue:"
         ),
@@ -1481,7 +1590,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "Bienvenue, {name} ! 👋\n\n"
-            "Bienvenue sur **PlayOrderBot**. Soumettez les détails de vos commandes Google Play pour vérification manuelle "
+            "Bienvenue sur **Saim556**. Soumettez les détails de vos commandes Google Play pour vérification manuelle "
             "et retirez vos récompenses en toute sécurité.\n\n"
             "Veuillez sélectionner une option dans le menu ci-dessous :"
         ),
@@ -1516,7 +1625,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 Indicar e Ganhar",
 
         "onboarding_welcome": (
-            "👋 **Bem-vindo ao PlayOrderBot!**\n\n"
+            "👋 **Bem-vindo ao Saim556!**\n\n"
             "Por favor, selecione seu idioma preferido para continuar:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1525,7 +1634,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "Bem-vindo, {name}! 👋\n\n"
-            "Bem-vindo ao **PlayOrderBot**. Envie informações de pedidos do Google Play para revisão manual "
+            "Bem-vindo ao **Saim556**. Envie informações de pedidos do Google Play para revisão manual "
             "e retire suas recompensas com segurança.\n\n"
             "Selecione uma opção no menu abaixo:"
         ),

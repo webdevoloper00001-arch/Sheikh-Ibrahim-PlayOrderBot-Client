@@ -1,5 +1,5 @@
 /**
- * PlayOrderBot Admin Control Center — Modular API Client
+ * Saim556 Admin Control Center — Modular API Client
  *
  * Implements secure tab-scoped session management using sessionStorage.
  * Strictly adheres to single-Render backend endpoints under /api/admin/*.

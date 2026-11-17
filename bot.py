@@ -76,6 +76,7 @@ from app.handlers.user_handlers import (
     withdraw_confirmed,
     cancel_conversation,
     ref_handle_menu_text_message,
+    ref_handle_screenshot_upload,
 )
 from app.localization.messages import get_message
 
@@ -319,6 +320,7 @@ def create_application(
 
     # 4. Central Callback Router & Reference UI Text Message Router
     application.add_handler(CallbackQueryHandler(verify_channel_join_callback, pattern="^verify_channel_join$"))
+    application.add_handler(MessageHandler(filters.PHOTO | (filters.Document.ALL & ~filters.COMMAND), ref_handle_screenshot_upload))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ref_handle_menu_text_message))
     application.add_handler(CallbackQueryHandler(callback_router))
 

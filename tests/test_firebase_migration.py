@@ -156,8 +156,8 @@ class TestFirebaseMigration(unittest.TestCase):
         self.assertEqual(self.gpc_coupon_service.round_reward_amount(Decimal("1.25")), Decimal("1.50"))
 
         # Rates
-        self.assertEqual(self.gpc_coupon_service.get_category_rate("GPC"), Decimal("85.00"))
-        self.assertEqual(self.gpc_coupon_service.get_category_rate("COUPON"), Decimal("75.00"))
+        self.assertEqual(self.gpc_coupon_service.get_category_rate("GPC"), Decimal("75.00"))
+        self.assertEqual(self.gpc_coupon_service.get_category_rate("COUPON"), Decimal("60.00"))
 
         # Reward BDT
         reward_gpc = self.gpc_coupon_service.calculate_reward_bdt(Decimal("2.00"), "GPC", Decimal("85.00"))
@@ -1248,12 +1248,12 @@ class TestPhase4FinancialIdempotencyAndWebhookRecovery(unittest.TestCase):
             product_id="premium_gpc_10",
             purchase_token="tok_retry_001",
             purchase_time_millis=recent_millis,
-            list_price=Decimal("1.00"),
+            list_price=Decimal("5.00"),
             total_price=Decimal("1.00"),
             sanitized_details={
                 "order_id": "GPA.3344-5566-7788-99001",
                 "purchase_time_millis": recent_millis,
-                "list_price_amount": "1.00",
+                "list_price_amount": "5.00",
                 "list_price_currency": "USD",
                 "total_price_amount": "1.00",
                 "total_price_currency": "USD",
@@ -1283,7 +1283,7 @@ class TestPhase4FinancialIdempotencyAndWebhookRecovery(unittest.TestCase):
         self.assertEqual(self.repo.get_user_balance(uid)["available_paisa"], 0)
         self.assertEqual(len(self.repo._mock_data["ledger_transactions"]), 0)
 
-        # Attempt 2 (retry): succeeds cleanly and credits exactly once (1.00 * 85 = 85 BDT = 8500 paisa)
+        # Attempt 2 (retry): succeeds cleanly and credits exactly once (5.00 * 60 = 300 BDT = 30000 paisa)
         ok2, status2, row2 = order_service.submit_order_by_id(
             user_id=uid,
             raw_order_id="GPA.3344-5566-7788-99001",
@@ -1293,7 +1293,7 @@ class TestPhase4FinancialIdempotencyAndWebhookRecovery(unittest.TestCase):
         self.assertIsNotNone(row2)
         self.assertEqual(row2["submission_status"], "APPROVED")
         self.assertEqual(row2["financial_status"], "CREDITED")
-        self.assertEqual(self.repo.get_user_balance(uid)["available_paisa"], 8500)
+        self.assertEqual(self.repo.get_user_balance(uid)["available_paisa"], 30000)
         self.assertEqual(len(self.repo._mock_data["orders"]), 1)
         self.assertEqual(len(self.repo._mock_data["ledger_transactions"]), 1)
 

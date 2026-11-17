@@ -46,7 +46,7 @@ export function Sidebar({
           <Shield className="w-5 h-5" />
         </div>
         <div>
-          <h1 className="text-sm font-bold text-slate-900 tracking-tight leading-none">PlayOrderBot</h1>
+          <h1 className="text-sm font-bold text-slate-900 tracking-tight leading-none">Saim556</h1>
           <p className="text-[10px] text-slate-400 mt-1 uppercase font-semibold tracking-wider">Control Center</p>
         </div>
       </div>

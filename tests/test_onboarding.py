@@ -53,7 +53,7 @@ class TestOnboarding(unittest.TestCase):
         reply_markup = kwargs.get("reply_markup")
 
         # Must contain onboarding greeting
-        self.assertIn("PlayOrderBot", reply_text)
+        self.assertIn("Saim556", reply_text)
         self.assertIn("language", reply_text.lower())
 
         # Keyboard must be the onboarding 10-language keyboard (5 rows of 2, no main menu)

@@ -259,7 +259,7 @@ export function DashboardPage({ onNavigate }) {
               </Badge>
             </div>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
-              PlayOrderBot Admin Control Center
+              Saim556 Admin Control Center
             </h2>
             <p className="mt-1 text-indigo-100 text-xs sm:text-sm">
               Live automated order verification, double-entry ledger settlement, and FIFO withdrawal processing.

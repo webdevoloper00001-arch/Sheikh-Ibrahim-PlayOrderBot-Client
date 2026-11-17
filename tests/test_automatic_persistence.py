@@ -13,6 +13,7 @@ Verifies:
 10. Dynamic in-memory PDF generation (Zero Binary Storage policy).
 """
 
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import io
 import time
@@ -38,6 +39,7 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         self.user_service = UserService(db=None, firestore_repo=self.repo)
         self.ledger_service = LedgerService(db=None, firestore_repo=self.repo)
         self.settings_service = SettingsService(db=None, firestore_repo=self.repo)
+        self.settings_service.set("eligibility_start_timestamp", (datetime.now(timezone.utc) - timedelta(days=1)).isoformat())
         self.gpc_coupon_service = GpcCouponService(settings_service=self.settings_service)
 
         # Mock Google Play Service for deterministic verified returns
@@ -51,6 +53,7 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
             google_play_service=self.mock_play_service,
             gpc_coupon_service=self.gpc_coupon_service,
             firestore_repo=self.repo,
+            settings_service=self.settings_service,
         )
         self.payout_service = PayoutService(
             db=None,
@@ -128,15 +131,15 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         tid = 9005566
         self.user_service.get_or_create_user(tid, "gpc_trader")
 
-        # Configure Google Play verified order ($2.00 List, $1.90 Total => diff 0.10 <= 0.20 => GPC)
-        # Rounded: 2.00, Rate: 85 BDT => Reward: 170.00 BDT (17000 paisa)
+        # Configure Google Play verified order ($5.00 List, $1.00 Total => diff 4.00 > 0.20 => Coupon)
+        # Rounded: 5.00, Rate: 60 BDT => Reward: 300.00 BDT (30000 paisa)
         self.mock_play_service.verify_order_by_id.return_value = VerificationResult(
             status=VerificationStatus.VERIFIED,
             package_name="com.imagefiletoolkit.image_file_toolkit",
-            product_id="toolkit_gpc_item",
-            list_price=Decimal("2.00"),
-            total_price=Decimal("1.90"),
-            purchase_time_millis=str(int(time.time() * 1000)),
+            product_id="toolkit_coupon_item",
+            list_price=Decimal("5.00"),
+            total_price=Decimal("1.00"),
+            purchase_time_millis=str(int((time.time() + 10) * 1000)),
             message="Verified",
         )
 
@@ -146,8 +149,8 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(status_tag, "VERIFIED")
-        self.assertEqual(order_data["item_type"], "GPC")
-        self.assertEqual(order_data["reward_amount_minor"], 17000)
+        self.assertEqual(order_data["item_type"], "Coupon")
+        self.assertEqual(order_data["reward_amount_minor"], 30000)
 
         order_code = order_data["order_code"]
 
@@ -156,19 +159,19 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         self.assertIsNotNone(fs_order)
         self.assertEqual(fs_order["submission_status"], "APPROVED")
         self.assertEqual(fs_order["financial_status"], "CREDITED")
-        self.assertEqual(fs_order["reward_amount_minor"], 17000)
+        self.assertEqual(fs_order["reward_amount_minor"], 30000)
 
         # Check Balances in Firestore
         fs_bal = self.repo.get_user_balance(tid)
-        self.assertEqual(fs_bal["available_paisa"], 17000)
-        self.assertEqual(fs_bal["lifetime_credited_paisa"], 17000)
-        self.assertEqual(fs_bal["available_gpc"], 1)
+        self.assertEqual(fs_bal["available_paisa"], 30000)
+        self.assertEqual(fs_bal["lifetime_credited_paisa"], 30000)
+        self.assertEqual(fs_bal["available_coupon"], 1)
 
         # Check Ledger in Firestore
         ledger_entries = self.repo.list_user_ledger_entries(tid)
         self.assertEqual(len(ledger_entries), 1)
         self.assertEqual(ledger_entries[0]["entry_type"], "ORDER_CREDIT")
-        self.assertEqual(ledger_entries[0]["amount_minor"], 17000)
+        self.assertEqual(ledger_entries[0]["amount_minor"], 30000)
         self.assertEqual(ledger_entries[0]["related_order_id"], order_code)
 
     # -------------------------------------------------------------------------
@@ -180,7 +183,7 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         Refunding an order automatically:
         - Sets financial_status='REVERSED'
         - Deducts available paisa from Firestore balance
-        - Increments refunded_gpc count
+        - Increments refunded_coupon count
         - Appends REVERSAL entry in Firestore ledger
         """
         tid = 9007788
@@ -189,10 +192,10 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         self.mock_play_service.verify_order_by_id.return_value = VerificationResult(
             status=VerificationStatus.VERIFIED,
             package_name="com.imagefiletoolkit.image_file_toolkit",
-            product_id="toolkit_gpc_item",
-            list_price=Decimal("1.00"),
-            total_price=Decimal("0.90"),
-            purchase_time_millis=str(int(time.time() * 1000)),
+            product_id="toolkit_coupon_item",
+            list_price=Decimal("5.00"),
+            total_price=Decimal("1.00"),
+            purchase_time_millis=str(int((time.time() + 10) * 1000)),
             message="Verified",
         )
 
@@ -202,7 +205,7 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         )
         self.assertTrue(ok)
         order_code = order_data["order_code"]
-        reward = order_data["reward_amount_minor"]  # 1.00 * 85 = 8500 paisa
+        reward = order_data["reward_amount_minor"]  # 30000 paisa
 
         # Admin processes refund
         ref_ok, ref_msg, ref_data = self.order_service.process_order_refund(
@@ -216,8 +219,8 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         # Verify Firestore balance is 0 and refunded count is 1
         fs_bal = self.repo.get_user_balance(tid)
         self.assertEqual(fs_bal["available_paisa"], 0)
-        self.assertEqual(fs_bal["available_gpc"], 0)
-        self.assertEqual(fs_bal["refunded_gpc"], 1)
+        self.assertEqual(fs_bal["available_coupon"], 0)
+        self.assertEqual(fs_bal["refunded_coupon"], 1)
 
         # Verify Ledger has 2 entries (ORDER_CREDIT and REVERSAL)
         txs = self.repo.list_user_ledger_entries(tid)

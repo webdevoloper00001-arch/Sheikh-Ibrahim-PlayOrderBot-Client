@@ -497,3 +497,30 @@ def get_channel_join_keyboard(
         ],
     ]
     return InlineKeyboardMarkup(buttons)
+
+
+def get_gpc_screenshot_keyboard(lang: str = "en", count: int = 0) -> InlineKeyboardMarkup:
+    """
+    Builds the inline keyboard for GPC receipt screenshot management:
+    - ➕ Add Another Screenshot
+    - 🗑️ Remove Last Screenshot & 📋 Review Screenshots (when count > 0)
+    - ✅ Submit for Verification
+    - ❌ Cancel
+    """
+    buttons = [
+        [
+            InlineKeyboardButton(get_message("btn_add_another_screenshot", lang), callback_data="gpc_scr:add"),
+        ],
+    ]
+    if count > 0:
+        buttons.append([
+            InlineKeyboardButton(get_message("btn_remove_last_screenshot", lang), callback_data="gpc_scr:remove_last"),
+            InlineKeyboardButton(get_message("btn_review_screenshots", lang), callback_data="gpc_scr:review"),
+        ])
+    buttons.append([
+        InlineKeyboardButton(get_message("btn_submit_for_verification", lang), callback_data="gpc_scr:submit"),
+    ])
+    buttons.append([
+        InlineKeyboardButton(get_message("btn_cancel", lang), callback_data="gpc_scr:cancel"),
+    ])
+    return InlineKeyboardMarkup(buttons)

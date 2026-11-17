@@ -132,13 +132,13 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("`@crypto_trader`", card_text)
 
     def test_03_gpc_and_coupon_rates(self):
-        """3. Verify GPC and Coupon rates default to 85 BDT and 75 BDT, and are configurable."""
+        """3. Verify GPC and Coupon rates default to 75 BDT and 60 BDT, and are configurable."""
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
 
         # Default rates check
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
-        self.assertIn("- GPC: 85 BDT", card_text)
-        self.assertIn("- Coupon: 75 BDT", card_text)
+        self.assertIn("- GPC: 75 BDT", card_text)
+        self.assertIn("- Coupon: 60 BDT", card_text)
         self.assertIn("- Per 1 unit", card_text)
 
         # Dynamic configuration change
@@ -164,7 +164,7 @@ class TestMyProfileScreen(unittest.TestCase):
 
     def test_05_correct_total_bdt_calculation(self):
         """5. Verify Total BDT calculation = (available_gpc * gpc_rate) + (available_coupon * coupon_rate)."""
-        # gpc_rate=85, coupon_rate=75. 4 GPC (340) + 2 Coupon (150) = 490 BDT
+        # gpc_rate=75, coupon_rate=60. 4 GPC (300) + 2 Coupon (120) = 420 BDT
         self.user_service.update_product_balances(
             telegram_id=987654321,
             gpc_balance=4,
@@ -173,7 +173,7 @@ class TestMyProfileScreen(unittest.TestCase):
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
-        self.assertIn("- Total: `490` BDT", card_text)
+        self.assertIn("- Total: `420` BDT", card_text)
 
     def test_06_refunded_balances(self):
         """6. Verify user-specific refunded balances are accurately displayed."""
@@ -275,8 +275,8 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("`@crypto_trader`", card_text, "Username must be formatted with backticks for copy-on-tap")
         self.assertIn("- GPC: `7`", card_text, "Available GPC must be formatted with backticks for copy-on-tap")
         self.assertIn("- Coupon: `2`", card_text, "Available Coupon must be formatted with backticks for copy-on-tap")
-        # 7*85 + 2*75 = 595 + 150 = 745
-        self.assertIn("- Total: `745` BDT", card_text, "Total BDT must be formatted with backticks for copy-on-tap")
+        # 7*75 + 2*60 = 525 + 120 = 645
+        self.assertIn("- Total: `645` BDT", card_text, "Total BDT must be formatted with backticks for copy-on-tap")
         self.assertIn("`1`", card_text, "Refunded GPC must be formatted with backticks for copy-on-tap")
         self.assertIn("`0`", card_text, "Refunded Coupon must be formatted with backticks for copy-on-tap")
         self.assertIn("`77889900`", card_text, "Binance UID must be formatted with backticks for copy-on-tap")

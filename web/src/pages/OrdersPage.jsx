@@ -481,7 +481,40 @@ export function OrdersPage() {
             </div>
 
             {/* Attachment preview if present */}
-            {selectedOrder.screenshot_url && (
+            {selectedOrder.receipt_screenshots && selectedOrder.receipt_screenshots.length > 0 ? (
+              <div className="border border-slate-200 rounded-xl p-3 bg-white space-y-3">
+                <span className="text-xs font-semibold text-slate-700 block mb-1">
+                  Receipt Screenshots ({selectedOrder.receipt_screenshots.length} uploaded)
+                </span>
+                <div className="space-y-3">
+                  {selectedOrder.receipt_screenshots.map((scr, idx) => (
+                    <div key={scr.id || idx} className="border border-slate-100 rounded-lg p-2 bg-slate-50">
+                      <div className="flex items-center justify-between text-xs text-slate-600 mb-1">
+                        <span className="font-medium font-mono">#{idx + 1} {scr.file_name || `screenshot_${idx + 1}.jpg`}</span>
+                        {scr.file_size ? <span className="text-slate-400">{(scr.file_size / 1024).toFixed(1)} KB</span> : null}
+                        {(scr.url || scr.file_path) && (
+                          <a
+                            href={scr.url || scr.file_path}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="text-brand-600 hover:text-brand-700 inline-flex items-center text-xs ml-2"
+                          >
+                            Open Full <ExternalLink className="w-3 h-3 ml-1" />
+                          </a>
+                        )}
+                      </div>
+                      {(scr.url || scr.file_path) && (
+                        <img
+                          src={scr.url || scr.file_path}
+                          alt={`Receipt ${idx + 1}`}
+                          className="max-h-48 w-auto mx-auto rounded object-contain border border-slate-200"
+                        />
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : selectedOrder.screenshot_url ? (
               <div className="border border-slate-200 rounded-xl p-3 bg-white">
                 <span className="text-xs font-semibold text-slate-700 block mb-2 flex items-center justify-between">
                   Receipt / Proof Image
@@ -500,10 +533,10 @@ export function OrdersPage() {
                   className="max-h-56 w-auto mx-auto rounded-lg object-contain border border-slate-100"
                 />
               </div>
-            )}
+            ) : null}
 
             {/* Review Note / Action Form if Pending */}
-            {selectedOrder.status === 'PENDING_REVIEW' ? (
+            {(selectedOrder.status === 'PENDING_REVIEW' || selectedOrder.status === 'PENDING_VERIFICATION') ? (
               <div className="space-y-3 pt-2 border-t border-slate-100">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">

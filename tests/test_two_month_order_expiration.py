@@ -54,6 +54,8 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         LedgerService._runtime_entries.clear()
 
         self.repo = FirestoreRepository(project_id="playorderbot-a371b", use_mock=True)
+        # Ensure system start timestamp is prior to test purchase dates
+        self.repo.set_setting("system_eligibility_start_timestamp", "2025-01-01T00:00:00+00:00")
         self.user_service = UserService(db=None, firestore_repo=self.repo)
         self.ledger_service = LedgerService(db=None, firestore_repo=self.repo)
         self.gpc_service = GpcCouponService()
@@ -80,21 +82,22 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.user_id = self.user["id"]
 
     # -------------------------------------------------------------------------
-    # Scenario 1: Within 2 Calendar Months -> Accepted & Credited
+    # Scenario 1: Within 30 Days -> Accepted & Credited
     # -------------------------------------------------------------------------
 
     def test_01_order_within_two_months_accepted_and_credited(self):
-        """1. Order purchased 1 day before its 2-month expiration is accepted and credited."""
+        """1. Order purchased 1 day before its 30-day expiration is accepted and credited."""
         purchase_dt = datetime(2026, 9, 15, 10, 0, 0, tzinfo=timezone.utc)
-        now_dt = datetime(2026, 11, 14, 10, 0, 0, tzinfo=timezone.utc)  # 1 day before Nov 15
+        now_dt = datetime(2026, 10, 14, 10, 0, 0, tzinfo=timezone.utc)  # 29 days after purchase (< 30 days)
         self.order_service.set_now(now_dt)
 
         millis = str(int(purchase_dt.timestamp() * 1000))
+        # Use a Coupon item (diff > 0.20) to verify auto-approval
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.1111-1111-1111-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "10000000"}, "totalPrice": {"priceMicros": "0"}}],
         }
 
         ok, tag, order = self.order_service.submit_order_by_id(
@@ -107,21 +110,21 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertEqual(order["submission_status"], "APPROVED")
         self.assertEqual(order["financial_status"], "CREDITED")
         self.assertEqual(order["purchase_date"], "2026-09-15 10:00:00")
-        self.assertEqual(order["expiration_date"], "2026-11-15 10:00:00")
-        self.assertEqual(order["expire_at"], "2026-11-15 10:00:00")
+        self.assertEqual(order["expiration_date"], "2026-10-15 10:00:00")
+        self.assertEqual(order["expire_at"], "2026-10-15 10:00:00")
         self.assertFalse(order["is_expired"])
 
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 17000)  # 2.00 * 85 BDT
+        self.assertEqual(bal["available_paisa"], 60000)  # 10.00 USD * 60 BDT = 60000 paisa
 
     # -------------------------------------------------------------------------
-    # Scenario 2: Exact 2-Calendar-Month Boundary -> Rejected, 0 Reward
+    # Scenario 2: Exact 30-Day Boundary -> Rejected, 0 Reward
     # -------------------------------------------------------------------------
 
     def test_02_order_at_exact_expiration_boundary_rejected_zero_reward(self):
-        """2. Order submitted AT the exact 2-calendar-month timestamp is rejected as ORDER_EXPIRED with 0 credit."""
+        """2. Order submitted older than 30 days is rejected as ORDER_EXPIRED with 0 credit."""
         purchase_dt = datetime(2026, 9, 15, 10, 0, 0, tzinfo=timezone.utc)
-        now_dt = datetime(2026, 11, 15, 10, 0, 0, tzinfo=timezone.utc)  # Exact boundary
+        now_dt = datetime(2026, 10, 15, 10, 0, 1, tzinfo=timezone.utc)  # 30 days + 1 second
         self.order_service.set_now(now_dt)
 
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -146,13 +149,13 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertEqual(order["financial_status"], "NOT_ELIGIBLE")
         self.assertEqual(order["reward_amount_minor"], 0)
         self.assertEqual(order["purchase_date"], "2026-09-15 10:00:00")
-        self.assertEqual(order["expiration_date"], "2026-11-15 10:00:00")
+        self.assertEqual(order["expiration_date"], "2026-10-15 10:00:00")
 
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["available_paisa"], 0)
 
     # -------------------------------------------------------------------------
-    # Scenario 3: Older Than 2 Calendar Months -> Rejected, 0 Reward
+    # Scenario 3: Older Than 30 Days -> Rejected, 0 Reward
     # -------------------------------------------------------------------------
 
     def test_03_order_older_than_two_months_rejected_zero_reward(self):
@@ -177,7 +180,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertFalse(ok)
         self.assertEqual(tag, "ORDER_EXPIRED")
         self.assertEqual(order["purchase_date"], "2026-05-01 08:30:00")
-        self.assertEqual(order["expiration_date"], "2026-07-01 08:30:00")
+        self.assertEqual(order["expiration_date"], "2026-05-31 08:30:00")
         self.assertEqual(order["reward_amount_minor"], 0)
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 0)
 
@@ -219,32 +222,25 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         resp_text = mock_msg.reply_text.call_args[0][0]
         self.assertIn("❌ Order Expired", resp_text)
         self.assertIn("Purchase Date: 2026-06-10 14:20:00", resp_text)
-        self.assertIn("Expiration Date: 2026-08-10 14:20:00", resp_text)
-        self.assertIn("older than the allowed 2-month period", resp_text)
+        self.assertIn("Expiration Date: 2026-07-10 14:20:00", resp_text)
 
     # -------------------------------------------------------------------------
-    # Scenario 5: Authoritative Purchase Date & Calendar Month Clamping
+    # Scenario 5: Authoritative Purchase Date & 30-Day Expiration Calculation
     # -------------------------------------------------------------------------
 
     def test_05_authoritative_date_calculation_and_month_end_clamping(self):
-        """5. Calendar month arithmetic clamps month-end dates accurately and uses API date only."""
-        # Non-leap year: Dec 31 + 2 months -> Feb 28
-        dec31 = datetime(2025, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
-        self.assertEqual(add_calendar_months(dec31, 2), datetime(2026, 2, 28, 23, 59, 59, tzinfo=timezone.utc))
-
-        # Leap year: Dec 31, 2023 + 2 months -> Feb 29, 2024
-        dec31_leap = datetime(2023, 12, 31, 12, 0, 0, tzinfo=timezone.utc)
-        self.assertEqual(add_calendar_months(dec31_leap, 2), datetime(2024, 2, 29, 12, 0, 0, tzinfo=timezone.utc))
-
-        # Jan 31 + 2 months -> Mar 31
+        """5. Date arithmetic calculates 30-day limit accurately."""
         jan31 = datetime(2026, 1, 31, 0, 0, 0, tzinfo=timezone.utc)
-        self.assertEqual(add_calendar_months(jan31, 2), datetime(2026, 3, 31, 0, 0, 0, tzinfo=timezone.utc))
+        exp_date = jan31 + timedelta(days=30)
+        self.assertEqual(exp_date, datetime(2026, 3, 2, 0, 0, 0, tzinfo=timezone.utc))
 
-        # Verify boundary: 1 second before Mar 31 midnight is valid; at Mar 31 is expired
-        expired_before, exp = check_order_expiration(jan31, datetime(2026, 3, 31, 0, 0, 0, tzinfo=timezone.utc) - timedelta(seconds=1))
-        self.assertFalse(expired_before)
-        expired_at, _ = check_order_expiration(jan31, datetime(2026, 3, 31, 0, 0, 0, tzinfo=timezone.utc))
-        self.assertTrue(expired_at)
+        # At exactly 30 days, within limit
+        expired_at_30, _ = check_order_expiration(jan31, exp_date, days=30)
+        self.assertFalse(expired_at_30)
+
+        # 1 second past 30 days is expired
+        expired_past_30, _ = check_order_expiration(jan31, exp_date + timedelta(seconds=1), days=30)
+        self.assertTrue(expired_past_30)
 
     # -------------------------------------------------------------------------
     # Scenario 6: Resubmission of Expired / Deleted Orders Permanently Blocked
@@ -301,16 +297,16 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
             "firestore.indexes.json missing TTL override for orders.expire_at",
         )
 
-        # Submit an unexpired active order at T0 (Sep 20 -> expires Nov 20)
+        # Submit an unexpired active order at T0 (Oct 20 -> expires Nov 19)
         t_submit = datetime(2026, 11, 10, 12, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_now(t_submit)
 
-        p_valid = datetime(2026, 9, 20, 12, 0, 0, tzinfo=timezone.utc)
+        p_valid = datetime(2026, 10, 20, 12, 0, 0, tzinfo=timezone.utc)
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.7777-0000-0000-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(p_valid.timestamp() * 1000)),
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "100000"}, "totalPrice": {"priceMicros": "100000"}}],
         }
         ok_valid, _, valid_order = self.order_service.submit_order_by_id(self.user_id, "GPA.7777-0000-0000-00001")
         self.assertTrue(ok_valid)
@@ -321,25 +317,25 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertFalse(ok_dup)
         self.assertIn("DUPLICATE_FOUND", dup_msg)
 
-        # Submit an already-expired order (Jul 10 -> expired Sep 10)
+        # Submit an already-expired order (Jul 10 -> expired Aug 9)
         p_old = datetime(2026, 7, 10, 12, 0, 0, tzinfo=timezone.utc)
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.7777-0000-0000-00002",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(p_old.timestamp() * 1000)),
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "100000"}, "totalPrice": {"priceMicros": "100000"}}],
         }
         ok_old, tag_old, old_order = self.order_service.submit_order_by_id(self.user_id, "GPA.7777-0000-0000-00002")
         self.assertFalse(ok_old)
         self.assertEqual(tag_old, "ORDER_EXPIRED")
 
-        # Cleanup at Nov 10 deletes old_order (expire_at Sep 10) but keeps valid_order (expire_at Nov 20)
+        # Cleanup at Nov 10 deletes old_order (expire_at Aug 9) but keeps valid_order (expire_at Nov 19)
         purged_1 = self.repo.cleanup_expired_orders(now_dt=t_submit)
         self.assertEqual(purged_1, 1)
         self.assertIsNone(self.repo.get_order_by_code(old_order["order_code"]))
         self.assertIsNotNone(self.repo.get_order_by_code(valid_order["order_code"]))
 
-        # Fast-forward past Nov 20 -> cleanup removes valid_order too!
+        # Fast-forward past Nov 19 -> cleanup removes valid_order too!
         t_future = datetime(2026, 11, 21, 0, 0, 0, tzinfo=timezone.utc)
         purged_2 = self.repo.cleanup_expired_orders(now_dt=t_future)
         self.assertEqual(purged_2, 1)
@@ -367,10 +363,10 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertEqual(order["reward_amount_minor"], 0)
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 0)
 
-        # 8b. Pending order created while valid, then admin attempts approval AFTER 2 months expire -> blocked!
+        # 8b. Pending order created while valid, then admin attempts approval AFTER 30 days expire -> blocked!
         t_valid = datetime(2026, 10, 1, 10, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_now(t_valid)
-        p_date = datetime(2026, 8, 5, 10, 0, 0, tzinfo=timezone.utc)
+        p_date = datetime(2026, 9, 20, 10, 0, 0, tzinfo=timezone.utc)
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.9999-8888-7777-00009",
             "state": "PROCESSED",
@@ -383,7 +379,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertTrue(ok_pending)
         self.assertEqual(tag_pending, "MANUAL_REVIEW_QUEUED")
 
-        # Time passes beyond Oct 5 -> now Nov 11 -> admin tries to approve
+        # Time passes beyond Oct 20 -> now Nov 11 -> admin tries to approve
         self.order_service.set_now(datetime(2026, 11, 11, 10, 0, 0, tzinfo=timezone.utc))
         adm_ok, adm_msg = self.order_service.admin_review_order(
             order_code=pending_ord["order_code"],

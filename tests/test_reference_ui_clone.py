@@ -23,6 +23,7 @@ Validates:
 20. Full regression integrity.
 """
 
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import io
 from pathlib import Path
@@ -54,6 +55,8 @@ from app.handlers.user_handlers import (
     ref_handle_search_order,
     ref_handle_search_order_input,
     ref_handle_submit_order,
+    ref_handle_screenshot_upload,
+    gpc_screenshot_action_callback,
     ref_handle_withdraw,
     ref_help_tutorial_callback,
     ref_orders_pdf_callback,
@@ -89,6 +92,7 @@ class TestReferenceUIClone(unittest.TestCase):
 
         self.mock_client = MagicMock()
         self.settings_service = SettingsService(self.db)
+        self.settings_service.set("eligibility_start_timestamp", (datetime.now(timezone.utc) - timedelta(days=1)).isoformat())
         self.gpc_coupon_service = GpcCouponService(self.settings_service)
         self.ledger_service = LedgerService(self.db)
         self.google_play_service = GooglePlayService(
@@ -100,6 +104,7 @@ class TestReferenceUIClone(unittest.TestCase):
             ledger_service=self.ledger_service,
             google_play_service=self.google_play_service,
             gpc_coupon_service=self.gpc_coupon_service,
+            settings_service=self.settings_service,
         )
         self.payout_service = PayoutService(self.db, self.ledger_service)
         self.user_service = UserService(self.db)
@@ -207,11 +212,11 @@ class TestReferenceUIClone(unittest.TestCase):
         self.assertIn("GPA.1234-1234-1234-12345", text)
 
     def test_03_submit_order_successful_verification_and_reward(self):
-        """3. Submit valid order -> verifies via Google Play, calculates GPC reward (85 BDT rate), credits balance."""
+        """3. Submit valid order -> verifies via Google Play, calculates GPC reward (75 BDT rate), queues to pending balance."""
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.1111-2222-3333-44444",
             "state": "PROCESSED",
-            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "purchaseTimeMillis": str(int((time.time() + 10) * 1000)),
             "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
         }
 
@@ -223,27 +228,51 @@ class TestReferenceUIClone(unittest.TestCase):
         run_async(ref_handle_order_id_input(mock_update, ctx))
 
         self.assertFalse(ctx.user_data.get("awaiting_order_id"))
+        self.assertTrue(ctx.user_data.get("awaiting_gpc_screenshot"))
         mock_msg.reply_text.assert_awaited_once()
         resp = mock_msg.reply_text.call_args[0][0]
-        self.assertIn("Order Verified & Credited Successfully", resp)
-        self.assertIn("Category: **GPC**", resp)
-        self.assertIn("Rounded Amount: `2.00`", resp)
-        self.assertIn("Reward: `170.00` BDT", resp)
+        self.assertIn("Google Play Purchase Receipt Email Required", resp)
 
-        # Check balance
-        bal = self.user_service.get_user_product_balances(self.user1["id"])
-        self.assertEqual(bal["available_gpc"], 2.0)
+        # Upload receipt screenshot
+        upload_msg = AsyncMock()
+        upload_msg.photo = [MagicMock(file_id="scr_01", file_unique_id="u01", file_size=50000)]
+        upload_msg.document = None
+        upload_msg.reply_text = AsyncMock()
+        upload_update = MagicMock(effective_user=MagicMock(id=1001), effective_message=upload_msg)
+        run_async(ref_handle_screenshot_upload(upload_update, ctx))
+
+        # Submit for verification
+        query = MagicMock()
+        query.data = "gpc_scr:submit"
+        query.answer = AsyncMock()
+        query.edit_message_text = AsyncMock()
+        query.message.reply_text = AsyncMock()
+        cb_update = MagicMock(callback_query=query, effective_user=MagicMock(id=1001))
+        run_async(gpc_screenshot_action_callback(cb_update, ctx))
+
+        resp_submit = query.edit_message_text.call_args[0][0]
+        self.assertIn("GPC Order Queued for Verification", resp_submit)
+        self.assertIn("Receipt Screenshots Uploaded", resp_submit)
+
+        # Check balance in ledger (150.00 BDT in pending_paisa, 0 in available_paisa)
+        bal = self.ledger_service.get_user_balance(self.user1["id"])
+        self.assertEqual(bal["pending_paisa"], 15000)
+        self.assertEqual(bal["available_paisa"], 0)
 
     def test_04_submit_order_duplicate_protection_with_claimant_username(self):
         """4. Second submission of the same Order ID displays real first claimant's @username."""
-        # User 1 submits order
+        # User 1 submits order with receipt screenshot
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.5555-6666-7777-88888",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
             "lineItems": [{"productId": "item_1", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
         }
-        self.order_service.submit_order_by_id(self.user1["id"], "GPA.5555-6666-7777-88888")
+        self.order_service.submit_order_by_id(
+            self.user1["id"],
+            "GPA.5555-6666-7777-88888",
+            receipt_screenshots=[{"file_id": "scr_claimant", "file_name": "r.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
+        )
 
         # User 2 attempts to claim the same order
         mock_msg = AsyncMock()
@@ -430,7 +459,11 @@ class TestReferenceUIClone(unittest.TestCase):
             "purchaseTimeMillis": str(int(time.time() * 1000)),
             "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
         }
-        _, _, ord_row = self.order_service.submit_order_by_id(self.user1["id"], "GPA.7777-8888-9999-00001")
+        _, _, ord_row = self.order_service.submit_order_by_id(
+            self.user1["id"],
+            "GPA.7777-8888-9999-00001",
+            receipt_screenshots=[{"file_id": "scr_refund_test", "file_name": "r.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
+        )
         self.order_service.process_order_refund(ord_row["order_code"], 9999)
 
         mock_query.reset_mock()
@@ -515,8 +548,8 @@ class TestReferenceUIClone(unittest.TestCase):
         self.assertIn("1001", text)
         self.assertIn("GPC: `2`", text)
         self.assertIn("Coupon: `3`", text)
-        # Total: (2 * 85) + (3 * 75) = 170 + 225 = 395 BDT
-        self.assertIn("Total: `395` BDT", text)
+        # Total: (2 * 75) + (3 * 60) = 150 + 180 = 330 BDT
+        self.assertIn("Total: `330` BDT", text)
         self.assertIn("11223344", text)
         self.assertIn("129 BDT", text)
 
