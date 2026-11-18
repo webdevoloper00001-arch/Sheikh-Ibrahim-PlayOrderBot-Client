@@ -292,6 +292,8 @@ class UserService:
         methods: Dict[str, str] = {
             "binance_uid": "",
             "binance_username": "",
+            "binance_pay_id": "",
+            "pay_id": "",
             "bkash": "",
             "nagad": "",
             "cellfin": "",
@@ -299,6 +301,10 @@ class UserService:
             "bank_account_holder": "",
             "bank_name": "",
             "bank_account_number": "",
+            "branch": "",
+            "bank_branch": "",
+            "routing_number": "",
+            "bank_routing_number": "",
             "preferred_method": "",
         }
 
@@ -308,8 +314,13 @@ class UserService:
                 stored = self.firestore_repo.get_user_payment_methods(telegram_id)
                 if stored and any(stored.values()):
                     for k, v in stored.items():
-                        if v:
+                        if v is not None:
                             methods[k] = str(v)
+                    # Normalize alias keys
+                    if methods.get("binance_pay_id") and not methods.get("pay_id"):
+                        methods["pay_id"] = methods["binance_pay_id"]
+                    elif methods.get("pay_id") and not methods.get("binance_pay_id"):
+                        methods["binance_pay_id"] = methods["pay_id"]
                     self._runtime_payment_methods[telegram_id] = dict(methods)
                     return dict(methods)
             except Exception:
@@ -329,6 +340,12 @@ class UserService:
                         methods["binance_uid"] = str(user["binance_uid"])
                     if user.get("binance_username"):
                         methods["binance_username"] = str(user["binance_username"])
+                    if user.get("binance_pay_id"):
+                        methods["binance_pay_id"] = str(user["binance_pay_id"])
+                        methods["pay_id"] = str(user["binance_pay_id"])
+                    elif user.get("pay_id"):
+                        methods["pay_id"] = str(user["pay_id"])
+                        methods["binance_pay_id"] = str(user["pay_id"])
                     if user.get("preferred_withdrawal_method"):
                         methods["preferred_method"] = str(user["preferred_withdrawal_method"])
                     if user.get("default_payment_method"):
@@ -443,6 +460,8 @@ class UserService:
         holder_name: str,
         bank_name: str,
         account_number: str,
+        branch: Optional[str] = None,
+        routing_number: Optional[str] = None,
     ) -> Tuple[bool, str]:
         """Saves structured bank account credentials with cross-layer persistence."""
         import json
@@ -450,6 +469,8 @@ class UserService:
         holder = holder_name.strip()
         b_name = bank_name.strip()
         acct_no = account_number.strip()
+        br = branch.strip() if branch else ""
+        rt = routing_number.strip() if routing_number else ""
         bank_summary = f"{b_name} - {acct_no} ({holder})"
 
         # 1. Update in-memory runtime store
@@ -458,12 +479,18 @@ class UserService:
         current["bank_account_holder"] = holder
         current["bank_name"] = b_name
         current["bank_account_number"] = acct_no
+        if br:
+            current["branch"] = br
+            current["bank_branch"] = br
+        if rt:
+            current["routing_number"] = rt
+            current["bank_routing_number"] = rt
         self._runtime_payment_methods[tid] = dict(current)
 
         # 2. Firestore persistence
         if self.firestore_repo is not None:
             try:
-                self.firestore_repo.set_user_bank_account(tid, holder, b_name, acct_no)
+                self.firestore_repo.set_user_bank_account(tid, holder, b_name, acct_no, branch=br or None, routing_number=rt or None)
             except Exception as exc:
                 masked_acct = f"***{acct_no[-4:]}" if len(acct_no) >= 4 else "***"
                 logger.error("Firestore save_user_bank_account failed for user %s (%s): %s", tid, masked_acct, exc)
@@ -506,6 +533,10 @@ class UserService:
         current["bank_account_holder"] = ""
         current["bank_name"] = ""
         current["bank_account_number"] = ""
+        current["branch"] = ""
+        current["bank_branch"] = ""
+        current["routing_number"] = ""
+        current["bank_routing_number"] = ""
         if current.get("preferred_method") in ("Bank", "bank"):
             current["preferred_method"] = ""
         if tid in self._runtime_users and self._runtime_users[tid].get("preferred_withdrawal_method") in ("Bank", "bank"):
@@ -553,25 +584,41 @@ class UserService:
         acct_no = methods.get("bank_account_number") or ""
         holder = methods.get("bank_account_holder") or ""
         b_name = methods.get("bank_name") or ""
+        br = methods.get("branch") or methods.get("bank_branch") or ""
+        rt = methods.get("routing_number") or methods.get("bank_routing_number") or ""
         if acct_no or (holder and b_name):
-            return {
+            res = {
                 "holder_name": holder,
                 "bank_account_holder": holder,
                 "bank_name": b_name,
                 "account_number": acct_no,
                 "bank_account_number": acct_no,
             }
+            if br:
+                res["branch"] = br
+                res["bank_branch"] = br
+            if rt:
+                res["routing_number"] = rt
+                res["bank_routing_number"] = rt
+            return res
         bank_raw = methods.get("bank") or ""
         if bank_raw and "," in bank_raw:
             parts = [p.strip() for p in bank_raw.split(",")]
             if len(parts) >= 3:
-                return {
+                res = {
                     "bank_name": parts[0],
                     "holder_name": parts[1],
                     "bank_account_holder": parts[1],
                     "account_number": parts[2],
                     "bank_account_number": parts[2],
                 }
+                if len(parts) >= 4 and parts[3]:
+                    res["branch"] = parts[3]
+                    res["bank_branch"] = parts[3]
+                if len(parts) >= 5 and parts[4]:
+                    res["routing_number"] = parts[4]
+                    res["bank_routing_number"] = parts[4]
+                return res
         elif bank_raw and " - " in bank_raw:
             import re
             m = re.match(r"^(.*?)\s*-\s*(\d+)\s*\((.*?)\)$", bank_raw)
@@ -590,6 +637,7 @@ class UserService:
         telegram_id: int,
         binance_uid: Optional[str] = None,
         binance_username: Optional[str] = None,
+        binance_pay_id: Optional[str] = None,
     ) -> Tuple[bool, str]:
         """Saves or updates the user's authentic Binance payment details."""
         tid = int(telegram_id)
@@ -600,17 +648,32 @@ class UserService:
                     updates["binance_uid"] = binance_uid.strip() if binance_uid else None
                 if binance_username is not None:
                     updates["binance_username"] = binance_username.strip().lstrip("@") if binance_username else None
+                if binance_pay_id is not None:
+                    updates["binance_pay_id"] = binance_pay_id.strip() if binance_pay_id else None
                 if updates:
                     self.firestore_repo.update_user(tid, **updates)
                     if binance_uid:
                         self.firestore_repo.set_user_payment_method(tid, "binance_uid", binance_uid.strip())
                     if binance_username:
                         self.firestore_repo.set_user_payment_method(tid, "binance_username", binance_username.strip().lstrip("@"))
+                    if binance_pay_id:
+                        self.firestore_repo.set_user_payment_method(tid, "binance_pay_id", binance_pay_id.strip())
                 if tid in self._runtime_users:
                     if binance_uid is not None:
                         self._runtime_users[tid]["binance_uid"] = binance_uid.strip() if binance_uid else None
                     if binance_username is not None:
                         self._runtime_users[tid]["binance_username"] = binance_username.strip().lstrip("@") if binance_username else None
+                    if binance_pay_id is not None:
+                        self._runtime_users[tid]["binance_pay_id"] = binance_pay_id.strip() if binance_pay_id else None
+                current = self.get_user_payment_methods(tid)
+                if binance_uid is not None:
+                    current["binance_uid"] = binance_uid.strip() if binance_uid else ""
+                if binance_username is not None:
+                    current["binance_username"] = binance_username.strip().lstrip("@") if binance_username else ""
+                if binance_pay_id is not None:
+                    current["binance_pay_id"] = binance_pay_id.strip() if binance_pay_id else ""
+                    current["pay_id"] = binance_pay_id.strip() if binance_pay_id else ""
+                self._runtime_payment_methods[tid] = dict(current)
                 return True, "SUCCESS"
             except Exception as exc:
                 logger.error("Firestore update_binance_details failed: %s", exc)
@@ -621,8 +684,22 @@ class UserService:
                 self._runtime_users[tid]["binance_uid"] = binance_uid.strip() if binance_uid else None
             if binance_username is not None:
                 self._runtime_users[tid]["binance_username"] = binance_username.strip().lstrip("@") if binance_username else None
+            if binance_pay_id is not None:
+                self._runtime_users[tid]["binance_pay_id"] = binance_pay_id.strip() if binance_pay_id else None
+
+        current = self.get_user_payment_methods(tid)
+        if binance_uid is not None:
+            current["binance_uid"] = binance_uid.strip() if binance_uid else ""
+        if binance_username is not None:
+            current["binance_username"] = binance_username.strip().lstrip("@") if binance_username else ""
+        if binance_pay_id is not None:
+            current["binance_pay_id"] = binance_pay_id.strip() if binance_pay_id else ""
+            current["pay_id"] = binance_pay_id.strip() if binance_pay_id else ""
+        self._runtime_payment_methods[tid] = dict(current)
+
         if self.db is not None:
             try:
+                import json
                 with self.db.transaction() as conn:
                     updates = []
                     params = []
@@ -638,6 +715,14 @@ class UserService:
                     params.append(tid)
                     sql = f"UPDATE users SET {', '.join(updates)} WHERE telegram_id = ?;"
                     conn.execute(sql, tuple(params))
+                    conn.execute(
+                        """
+                        INSERT INTO settings (key, value, updated_by, updated_at)
+                        VALUES (?, ?, 'USER', CURRENT_TIMESTAMP)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP;
+                        """,
+                        (f"user_methods_{tid}", json.dumps(current)),
+                    )
                 return True, "SUCCESS"
             except Exception as exc:
                 logger.error("DB update_binance_details failed: %s", exc)

@@ -50,6 +50,7 @@ class VerificationResult:
     order_state: Optional[str] = None
     list_price: Optional[Decimal] = None
     total_price: Optional[Decimal] = None
+    currency: Optional[str] = None
 
 
 def hash_token(token: str) -> str:
@@ -569,7 +570,13 @@ class GooglePlayService:
             product_id = line_items[0].get("productId")
 
         from app.services.gpc_coupon_service import GpcCouponService
-        list_price, total_price = GpcCouponService().extract_order_prices(response) if response else (None, None)
+        gpc_svc = GpcCouponService()
+        list_price, total_price, order_currency = (
+            gpc_svc.extract_order_prices(response, return_currency=True)
+            if response else (None, None, None)
+        )
+        if not order_currency and response:
+            order_currency = gpc_svc.extract_currency(response)
 
         sanitized_details = {
             "order_id": api_order_id,
@@ -581,6 +588,7 @@ class GooglePlayService:
             "line_items_count": len(line_items),
             "list_price": str(list_price) if list_price is not None else None,
             "total_price": str(total_price) if total_price is not None else None,
+            "currency": order_currency,
         }
 
         # Check Order ID match
@@ -637,6 +645,9 @@ class GooglePlayService:
                     purchase_token=purchase_token,
                     expected_order_id=norm_id,
                 )
+                if not order_currency and product_res.sanitized_details:
+                    order_currency = gpc_svc.extract_currency(product_res.sanitized_details)
+                    sanitized_details["currency"] = order_currency
                 if product_res.status in (VerificationStatus.PURCHASE_CANCELED, VerificationStatus.PURCHASE_PENDING, VerificationStatus.INVALID_PURCHASE):
                     logger.warning("orders.get was PROCESSED but purchases.products.get returned %s", product_res.status)
                     return VerificationResult(
@@ -652,6 +663,7 @@ class GooglePlayService:
                         consumption_state=product_res.consumption_state,
                         acknowledgement_state=product_res.acknowledgement_state,
                         sanitized_details=sanitized_details,
+                        currency=order_currency,
                     )
                 return VerificationResult(
                     status=VerificationStatus.VERIFIED,
@@ -668,6 +680,7 @@ class GooglePlayService:
                     sanitized_details=sanitized_details,
                     list_price=list_price,
                     total_price=total_price,
+                    currency=order_currency,
                 )
 
             # If no purchase_token returned, orders.get state PROCESSED confirms the order authoritatively
@@ -684,6 +697,7 @@ class GooglePlayService:
                 sanitized_details=sanitized_details,
                 list_price=list_price,
                 total_price=total_price,
+                currency=order_currency,
             )
 
         elif order_state == "CANCELED":

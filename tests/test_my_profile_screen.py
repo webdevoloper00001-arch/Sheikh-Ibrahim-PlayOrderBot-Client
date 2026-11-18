@@ -111,7 +111,7 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("Use Withdraw Balance option from menu to get payment.", card_text)
         self.assertIn("↩️ **Refunded (deducted after a refund):**", card_text)
         self.assertIn("💳 **Payment methods:**", card_text)
-        self.assertIn("**Binance ⭐ Preferred**", card_text)
+        self.assertIn("**Binance**", card_text)
 
         # Verify exact sequence
         idx_user = card_text.find("👤 Alice Trader")
@@ -197,6 +197,7 @@ class TestMyProfileScreen(unittest.TestCase):
 
     def test_07_binance_preferred_payment_method(self):
         """7. Verify Binance preferred payment method and 129 BDT display rule."""
+        self.user_service.set_user_payment_method(987654321, "preferred_method", "binance")
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
@@ -383,6 +384,114 @@ class TestMyProfileScreen(unittest.TestCase):
         for t in button_texts:
             self.assertNotIn("Main Menu", t)
             self.assertNotIn("প্রধান মেনু", t)
+
+    def test_16_saved_bkash_and_nagad_display(self):
+        """16. Verify saved bKash and Nagad numbers are displayed with actual values."""
+        self.user_service.set_user_payment_method(987654321, "bkash", "01711223344")
+        self.user_service.set_user_payment_method(987654321, "nagad", "01899887766")
+
+        mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
+        card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
+
+        self.assertIn("**bKash**", card_text)
+        self.assertIn("Account Number: `01711223344`", card_text)
+        self.assertIn("**Nagad**", card_text)
+        self.assertIn("Account Number: `01899887766`", card_text)
+
+    def test_17_saved_bank_account_display(self):
+        """17. Verify saved Bank details (Account Name, Bank Name, Account Number, Branch, Routing)."""
+        self.user_service.save_user_bank_account(
+            telegram_id=987654321,
+            holder_name="Alice Trader",
+            bank_name="Islami Bank Bangladesh",
+            account_number="20501234567890",
+            branch="Dhanmondi Branch",
+            routing_number="125271234",
+        )
+
+        mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
+        card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
+
+        self.assertIn("**Bank**", card_text)
+        self.assertIn("Account Name: Alice Trader", card_text)
+        self.assertIn("Bank Name: Islami Bank Bangladesh", card_text)
+        self.assertIn("Account Number: `20501234567890`", card_text)
+        self.assertIn("Branch: Dhanmondi Branch", card_text)
+        self.assertIn("Routing Number: `125271234`", card_text)
+
+    def test_18_preferred_badge_only_for_marked_method(self):
+        """18. Verify ⭐ Preferred appears only on the explicitly preferred method, or none if not set."""
+        self.user_service.set_user_payment_method(987654321, "bkash", "01711223344")
+        self.user_service.set_user_payment_method(987654321, "preferred_method", "bkash")
+
+        mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
+        card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
+
+        self.assertIn("**bKash ⭐ Preferred**", card_text)
+        self.assertIn("**Binance**", card_text)
+        self.assertNotIn("**Binance ⭐ Preferred**", card_text)
+
+        # Clear preferred
+        self.user_service.set_user_payment_method(987654321, "preferred_method", "")
+        card_text2, _ = self._invoke_show_profile(mock_tg_user, lang="en")
+        self.assertNotIn("⭐ Preferred", card_text2)
+
+    def test_19_bank_deletion_removes_from_profile(self):
+        """19. Verify deleting bank account removes Bank section from My Profile immediately."""
+        self.user_service.save_user_bank_account(
+            telegram_id=987654321,
+            holder_name="Alice Trader",
+            bank_name="BRAC Bank",
+            account_number="1501203456789",
+        )
+        mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
+        card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
+        self.assertIn("**Bank**", card_text)
+
+        # Delete bank account
+        self.user_service.delete_user_bank_account(987654321)
+        card_text_after, _ = self._invoke_show_profile(mock_tg_user, lang="en")
+        self.assertNotIn("**Bank**", card_text_after)
+        self.assertNotIn("BRAC Bank", card_text_after)
+
+    def test_20_user_isolation_profile(self):
+        """20. Verify User A's saved payment methods are completely isolated from User B."""
+        user_a = MagicMock(id=111111, username="usera", full_name="User A")
+        user_b = MagicMock(id=222222, username="userb", full_name="User B")
+
+        self.user_service.set_user_payment_method(111111, "bkash", "01711111111")
+        self.user_service.update_binance_details(111111, binance_uid="99999999", binance_username="user_a_binance")
+
+        self.user_service.set_user_payment_method(222222, "nagad", "01822222222")
+
+        card_a, _ = self._invoke_show_profile(user_a, lang="en")
+        card_b, _ = self._invoke_show_profile(user_b, lang="en")
+
+        # User A has bKash and Binance, but NO Nagad
+        self.assertIn("01711111111", card_a)
+        self.assertIn("99999999", card_a)
+        self.assertNotIn("01822222222", card_a)
+
+        # User B has Nagad, but NO bKash and fresh Binance
+        self.assertIn("01822222222", card_b)
+        self.assertNotIn("01711111111", card_b)
+        self.assertNotIn("99999999", card_b)
+        self.assertIn("UID: Not Added", card_b)
+
+    def test_21_saved_binance_pay_id_display(self):
+        """21. Verify Binance Pay ID is displayed when saved."""
+        self.user_service.update_binance_details(
+            telegram_id=987654321,
+            binance_uid="88887777",
+            binance_username="alice_trader",
+            binance_pay_id="555444333",
+        )
+        mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
+        card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
+
+        self.assertIn("UID: `88887777`", card_text)
+        self.assertIn("Username: `alice_trader`", card_text)
+        self.assertIn("Pay ID: `555444333`", card_text)
 
 
 if __name__ == "__main__":

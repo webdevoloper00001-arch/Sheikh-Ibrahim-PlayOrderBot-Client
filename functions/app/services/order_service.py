@@ -732,6 +732,7 @@ class OrderService:
         review_note: str,
         list_price: Optional[Decimal] = None,
         total_price: Optional[Decimal] = None,
+        currency: Optional[str] = None,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
         order_dict = {
@@ -749,6 +750,7 @@ class OrderService:
             "expire_at": expire_at_str,
             "is_expired": False,
             "item_type": None,
+            "currency": currency,
             "list_price": float(list_price) if list_price is not None else None,
             "total_price": float(total_price) if total_price is not None else None,
             "rounded_amount": None,
@@ -810,7 +812,8 @@ class OrderService:
                     order_dict["id"] = order_db_id
                     row = conn.execute("SELECT * FROM orders WHERE id = ?;", (order_db_id,)).fetchone()
                     logger.info("Order %s (%s) held in PENDING_REVIEW: %s", order_code, normalized_id, review_note)
-                    return True, "MANUAL_REVIEW_QUEUED", dict(row)
+                    res_dict = {**order_dict, **dict(row)}
+                    return True, "MANUAL_REVIEW_QUEUED", res_dict
             except Exception as exc:
                 logger.warning("DB manual review order fallback to in-memory: %s", exc)
 
@@ -914,7 +917,8 @@ class OrderService:
                         order_dict["id"] = order_db_id
                         row = conn.execute("SELECT * FROM orders WHERE id = ?;", (order_db_id,)).fetchone()
                         logger.info("Order %s (%s) queued for manual review (auto-verify off).", order_code, normalized_id)
-                        return True, "MANUAL_REVIEW_QUEUED", dict(row)
+                        res_dict = {**order_dict, **dict(row)}
+                        return True, "MANUAL_REVIEW_QUEUED", res_dict
                 except Exception as exc:
                     logger.warning("DB auto-verify disabled order fallback to in-memory: %s", exc)
 
@@ -1023,7 +1027,8 @@ class OrderService:
                             order_dict["id"] = order_db_id
                             row = conn.execute("SELECT * FROM orders WHERE id = ?;", (order_db_id,)).fetchone()
                             logger.info("Order %s held in PENDING_REVIEW: purchase date missing.", order_code)
-                            return True, "MANUAL_REVIEW_QUEUED", dict(row)
+                            res_dict = {**order_dict, **dict(row)}
+                            return True, "MANUAL_REVIEW_QUEUED", res_dict
                     except Exception as exc:
                         logger.warning("DB date unverifiable order fallback: %s", exc)
 
@@ -1285,6 +1290,52 @@ class OrderService:
             list_price = verify_res.list_price
             total_price = verify_res.total_price
 
+            order_currency = verify_res.currency
+            if not order_currency and verify_res.sanitized_details and isinstance(verify_res.sanitized_details, dict):
+                order_currency = verify_res.sanitized_details.get("currency")
+            if not order_currency and verify_res.sanitized_details and isinstance(verify_res.sanitized_details, dict):
+                try:
+                    _, _, det_curr = self.gpc_coupon_service.extract_order_prices(
+                        verify_res.sanitized_details, return_currency=True
+                    )
+                    if det_curr:
+                        order_currency = det_curr
+                except Exception:
+                    pass
+            if not order_currency and v_data:
+                try:
+                    v_dict = json.loads(v_data) if isinstance(v_data, str) else v_data
+                    if isinstance(v_dict, dict):
+                        order_currency = self.gpc_coupon_service.extract_currency(v_dict)
+                except Exception:
+                    pass
+
+            # Strict Financial Safety Guard: Authoritative Currency Validation (Unsupported Currency)
+            # When an order was purchased in an unsupported currency (e.g. EUR, JPY, AUD, CAD),
+            # halt immediately and queue for manual review with 0 credit.
+            if order_currency and str(order_currency).strip().upper() not in self.gpc_coupon_service.SUPPORTED_CURRENCIES:
+                logger.warning(
+                    "Order %s (%s) has unsupported currency '%s'; queued for manual classification",
+                    order_code,
+                    normalized_id,
+                    order_currency,
+                )
+                return self._create_manual_review_order(
+                    order_code=order_code,
+                    user_id=user_id,
+                    verify_res=verify_res,
+                    normalized_id=normalized_id,
+                    tok_hash=tok_hash,
+                    v_data=v_data,
+                    purchase_date_str=purchase_date_str,
+                    expiration_date_str=expiration_date_str,
+                    expire_at_str=expire_at_str,
+                    review_note=f"Google Play order currency '{order_currency}' is missing or unsupported; queued for manual classification",
+                    list_price=list_price,
+                    total_price=total_price,
+                    currency=order_currency,
+                )
+
             # Strict Financial Safety Guard 1: Missing or unparseable List Price
             if list_price is None:
                 return self._create_manual_review_order(
@@ -1300,6 +1351,7 @@ class OrderService:
                     review_note="Google Play order missing price details; queued for manual classification",
                     list_price=None,
                     total_price=total_price,
+                    currency=order_currency,
                 )
 
             # Strict Financial Safety Guard 2: Zero or negative List Price
@@ -1317,6 +1369,7 @@ class OrderService:
                     review_note="Google Play order list price is zero or non-positive; queued for manual classification",
                     list_price=list_price,
                     total_price=total_price,
+                    currency=order_currency,
                 )
 
             # Strict Financial Safety Guard 3: Missing or negative Total Price
@@ -1334,22 +1387,34 @@ class OrderService:
                     review_note="Google Play order missing total price; queued for manual classification",
                     list_price=list_price,
                     total_price=None,
+                    currency=order_currency,
                 )
 
-            order_currency = "USD"
-            if verify_res.sanitized_details and isinstance(verify_res.sanitized_details, dict):
-                try:
-                    lp, tp, det_curr = self.gpc_coupon_service.extract_order_prices(
-                        verify_res.sanitized_details, return_currency=True
-                    )
-                    if lp is not None:
-                        list_price = lp
-                    if tp is not None:
-                        total_price = tp
-                    if det_curr:
-                        order_currency = det_curr
-                except Exception:
-                    pass
+            # Strict Financial Safety Guard: Missing Currency Validation
+            # Never silently default missing or unknown currency to USD.
+            if not order_currency:
+                logger.warning(
+                    "Order %s (%s) has missing currency; queued for manual classification",
+                    order_code,
+                    normalized_id,
+                )
+                return self._create_manual_review_order(
+                    order_code=order_code,
+                    user_id=user_id,
+                    verify_res=verify_res,
+                    normalized_id=normalized_id,
+                    tok_hash=tok_hash,
+                    v_data=v_data,
+                    purchase_date_str=purchase_date_str,
+                    expiration_date_str=expiration_date_str,
+                    expire_at_str=expire_at_str,
+                    review_note="Google Play order currency 'MISSING' is missing or unsupported; queued for manual classification",
+                    list_price=list_price,
+                    total_price=total_price,
+                    currency=None,
+                )
+
+            order_currency = str(order_currency).strip().upper()
 
             # Strict Financial Safety Guard 4: Category Classification
             detected_category, diff = self.gpc_coupon_service.detect_order_category(list_price, total_price, currency=order_currency)
@@ -1429,7 +1494,7 @@ class OrderService:
 
             if item_type == "GPC":
                 # GPC: Validate receipt screenshots: at least one screenshot required
-                if not receipt_screenshots or len(receipt_screenshots) == 0:
+                if not receipt_screenshots or not isinstance(receipt_screenshots, list) or len(receipt_screenshots) == 0:
                     preview_info = {
                         "order_id_normalized": normalized_id,
                         "item_type": "GPC",
@@ -1457,7 +1522,7 @@ class OrderService:
                     if not isinstance(scr, dict):
                         return False, f"INVALID_SCREENSHOT: Screenshot #{idx+1} format is invalid.", None
                     scr_id = scr.get("id") or scr.get("file_id") or scr.get("url")
-                    if not scr_id:
+                    if not scr_id or not str(scr_id).strip():
                         return False, f"INVALID_SCREENSHOT: Screenshot #{idx+1} missing identifier.", None
                     f_size = scr.get("file_size")
                     if f_size is not None:
@@ -1476,7 +1541,7 @@ class OrderService:
 
                     validated_screenshots.append({
                         "id": scr.get("id") or f"scr_{uuid.uuid4().hex[:8]}",
-                        "file_id": scr.get("file_id") or scr_id,
+                        "file_id": str(scr.get("file_id") or scr_id).strip(),
                         "file_unique_id": scr.get("file_unique_id"),
                         "file_name": scr.get("file_name") or f"receipt_{idx+1}.jpg",
                         "mime_type": scr.get("mime_type") or "image/jpeg",
@@ -1485,6 +1550,13 @@ class OrderService:
                         "url": scr.get("url"),
                         "uploaded_at": scr.get("uploaded_at") or now_verified_str,
                     })
+
+                if not validated_screenshots or len(validated_screenshots) == 0:
+                    return (
+                        False,
+                        "GPC_RECEIPT_REQUIRED: Please upload the Google Play purchase receipt email screenshot for this Order ID. Make sure the Order ID, purchase date, product name, and purchase amount/currency are visible.",
+                        preview_info if 'preview_info' in locals() else None,
+                    )
 
                 first_file_id = validated_screenshots[0]["file_id"]
 
@@ -1728,7 +1800,8 @@ class OrderService:
                             )
                         row = conn.execute("SELECT * FROM orders WHERE id = ?;", (order_db_id,)).fetchone()
                         logger.info("Order %s (%s) verified as %s and credited with %s paisa.", order_code, normalized_id, item_type, paisa_to_credit)
-                        return True, "VERIFIED", dict(row)
+                        res_dict = {**order_dict, **dict(row)}
+                        return True, "VERIFIED", res_dict
                 except Exception as exc:
                     logger.warning("DB verified order insert fallback to in-memory: %s", exc)
 
@@ -1812,7 +1885,8 @@ class OrderService:
                         order_dict["id"] = order_db_id
                         row = conn.execute("SELECT * FROM orders WHERE id = ?;", (order_db_id,)).fetchone()
                         logger.warning("Order %s (%s) rejected by Google Play API: %s", order_code, normalized_id, verify_res.message)
-                        return True, "REJECTED_BY_API", dict(row)
+                        res_dict = {**order_dict, **dict(row)}
+                        return True, "REJECTED_BY_API", res_dict
                 except Exception as exc:
                     logger.warning("DB rejected order fallback to in-memory: %s", exc)
 
@@ -1886,7 +1960,8 @@ class OrderService:
                         order_dict["id"] = order_db_id
                         row = conn.execute("SELECT * FROM orders WHERE id = ?;", (order_db_id,)).fetchone()
                         logger.info("Order %s (%s) payment pending on Google Play.", order_code, normalized_id)
-                        return True, "PURCHASE_PENDING", dict(row)
+                        res_dict = {**order_dict, **dict(row)}
+                        return True, "PURCHASE_PENDING", res_dict
                 except Exception as exc:
                     logger.warning("DB pending order fallback to in-memory: %s", exc)
 
@@ -1961,7 +2036,8 @@ class OrderService:
                         order_dict["id"] = order_db_id
                         row = conn.execute("SELECT * FROM orders WHERE id = ?;", (order_db_id,)).fetchone()
                         logger.info("Order %s (%s) retained in PENDING_REVIEW: %s", order_code, normalized_id, verify_res.message)
-                        return True, "MANUAL_REVIEW_QUEUED", dict(row)
+                        res_dict = {**order_dict, **dict(row)}
+                        return True, "MANUAL_REVIEW_QUEUED", res_dict
                 except Exception as exc:
                     logger.warning("DB inconclusive order fallback to in-memory: %s", exc)
 
@@ -2426,8 +2502,38 @@ class OrderService:
                             if is_exp:
                                 return False, "ORDER_EXPIRED: Order has exceeded the 30-day limit and cannot be approved."
                     stored_paisa = int(order.get("reward_amount_minor") or 0)
-                    final_paisa = stored_paisa if stored_paisa > 0 else reward_amount_paisa
                     item_type = order.get("item_type") or "GPC"
+
+                    # Determine authoritative currency:
+                    # Prioritize authoritative currency extracted from Google Play verification data,
+                    # then fall back to order['currency'].
+                    order_currency = None
+                    v_data = order.get("verification_data")
+                    if v_data and self.gpc_coupon_service is not None:
+                        order_currency = self.gpc_coupon_service.extract_currency(v_data)
+                    if not order_currency:
+                        order_currency = order.get("currency")
+
+                    # Calculate authoritative reward for this currency
+                    authoritative_paisa = stored_paisa
+                    if item_type in ("GPC", "COUPON") and order_currency and self.gpc_coupon_service is not None:
+                        try:
+                            authoritative_bdt = self.gpc_coupon_service.calculate_reward_bdt(
+                                rounded_amount=1,
+                                category=item_type,
+                                currency=order_currency,
+                            )
+                            authoritative_paisa = int(authoritative_bdt * 100)
+                        except Exception:
+                            pass
+
+                    if reward_amount_paisa is not None and reward_amount_paisa != 6000:
+                        final_paisa = reward_amount_paisa
+                    elif authoritative_paisa > 0:
+                        final_paisa = authoritative_paisa
+                    else:
+                        final_paisa = stored_paisa if stored_paisa > 0 else reward_amount_paisa
+
                     if status == "PENDING_VERIFICATION":
                         credit_ok = self.firestore_repo.atomic_approve_gpc_order(
                             user_id=user_id,
@@ -2435,6 +2541,7 @@ class OrderService:
                             admin_id=int(admin_telegram_id),
                             review_note=review_note,
                             amount_minor=final_paisa,
+                            pending_amount_minor=stored_paisa,
                         )
                     else:
                         credit_ok = self.firestore_repo.atomic_credit_order(
@@ -2451,11 +2558,18 @@ class OrderService:
                         )
                     if not credit_ok:
                         return False, "PERSISTENCE_TRANSACTION_FAILED"
+                    if order_currency and hasattr(self.firestore_repo, "update_order"):
+                        try:
+                            self.firestore_repo.update_order(order_code, currency=order_currency)
+                        except Exception:
+                            pass
                     if order_code in self._runtime_orders:
                         self._runtime_orders[order_code]["submission_status"] = "APPROVED"
                         self._runtime_orders[order_code]["verification_status"] = "MANUAL_REVIEW"
                         self._runtime_orders[order_code]["financial_status"] = "CREDITED"
                         self._runtime_orders[order_code]["reward_amount_minor"] = final_paisa
+                        if order_currency:
+                            self._runtime_orders[order_code]["currency"] = order_currency
                     return True, "APPROVED"
                 elif decision == "REJECT":
                     stored_paisa = int(order.get("reward_amount_minor") or 0)
@@ -2541,7 +2655,37 @@ class OrderService:
                                 if is_exp:
                                     return False, "ORDER_EXPIRED: Order has exceeded the 30-day limit and cannot be approved."
                         stored_paisa = int(order["reward_amount_minor"] or 0) if "reward_amount_minor" in order.keys() else 0
-                        final_paisa = stored_paisa if stored_paisa > 0 else reward_amount_paisa
+                        item_type = order["item_type"] if "item_type" in order.keys() and order["item_type"] else "GPC"
+
+                        order_currency = None
+                        v_data_raw = order["verification_data"] if "verification_data" in order.keys() else None
+                        if v_data_raw and self.gpc_coupon_service is not None:
+                            try:
+                                v_data = json.loads(v_data_raw) if isinstance(v_data_raw, str) else v_data_raw
+                                order_currency = self.gpc_coupon_service.extract_currency(v_data)
+                            except Exception:
+                                pass
+                        if not order_currency and "currency" in order.keys():
+                            order_currency = order["currency"]
+
+                        authoritative_paisa = stored_paisa
+                        if item_type in ("GPC", "COUPON") and order_currency and self.gpc_coupon_service is not None:
+                            try:
+                                authoritative_bdt = self.gpc_coupon_service.calculate_reward_bdt(
+                                    rounded_amount=1,
+                                    category=item_type,
+                                    currency=order_currency,
+                                )
+                                authoritative_paisa = int(authoritative_bdt * 100)
+                            except Exception:
+                                pass
+
+                        if reward_amount_paisa is not None and reward_amount_paisa != 6000:
+                            final_paisa = reward_amount_paisa
+                        elif authoritative_paisa > 0:
+                            final_paisa = authoritative_paisa
+                        else:
+                            final_paisa = stored_paisa if stored_paisa > 0 else reward_amount_paisa
 
                         conn.execute(
                             """
@@ -2576,6 +2720,8 @@ class OrderService:
                             self._runtime_orders[order_code]["verification_status"] = "MANUAL_REVIEW"
                             self._runtime_orders[order_code]["financial_status"] = "CREDITED"
                             self._runtime_orders[order_code]["reward_amount_minor"] = final_paisa
+                            if order_currency:
+                                self._runtime_orders[order_code]["currency"] = order_currency
                         return True, "APPROVED"
 
                     elif decision == "REJECT":

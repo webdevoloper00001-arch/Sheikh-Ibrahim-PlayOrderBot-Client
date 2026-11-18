@@ -93,11 +93,124 @@ class GpcCouponService:
     @staticmethod
     def extract_currency(val: Any) -> Optional[str]:
         """Extracts and normalizes currency code from dict or string representation."""
-        if not val or not isinstance(val, dict):
+        if not val:
             return None
-        curr = val.get("currency") or val.get("currencyCode") or val.get("currency_code")
-        if curr is not None and str(curr).strip():
-            return str(curr).strip().upper()
+
+        # 1. Handle JSON string representation (e.g. stored verification_data)
+        if isinstance(val, str):
+            stripped = val.strip()
+            if (stripped.startswith("{") and stripped.endswith("}")) or (stripped.startswith("[") and stripped.endswith("]")):
+                try:
+                    import json
+                    parsed_json = json.loads(stripped)
+                    if parsed_json:
+                        c = GpcCouponService.extract_currency(parsed_json)
+                        if c:
+                            return c
+                except Exception:
+                    pass
+
+            cleaned = stripped.upper()
+            # Explicit ISO 4217 code matching
+            for c in SUPPORTED_CURRENCIES:
+                if re.search(rf"\b{c}\b", cleaned):
+                    return c
+
+            # Common regional symbol mappings in formatted price strings
+            if "£" in stripped or "GB£" in cleaned:
+                return "GBP"
+            if "HK$" in stripped or "HK＄" in stripped:
+                return "HKD"
+            if "CHF" in cleaned or "SFR" in cleaned or re.search(r"\bFR\.\b", cleaned):
+                return "CHF"
+            if "$" in stripped and "HK$" not in stripped:
+                return "USD"
+
+            return None
+
+        # 2. Handle Dictionary representation
+        if isinstance(val, dict):
+            # Direct currency keys in dict
+            for curr_key in (
+                "currency",
+                "currencyCode",
+                "currency_code",
+                "priceCurrency",
+                "priceCurrencyCode",
+                "price_currency_code",
+            ):
+                curr_val = val.get(curr_key)
+                if curr_val is not None and str(curr_val).strip():
+                    raw = str(curr_val).strip().upper()
+                    if raw in SUPPORTED_CURRENCIES:
+                        return raw
+                    if "£" in raw or "GB£" in raw:
+                        return "GBP"
+                    if "HK$" in raw or "HK＄" in raw:
+                        return "HKD"
+                    if "CHF" in raw or "SFR" in raw:
+                        return "CHF"
+                    if "$" in raw:
+                        return "USD"
+                    if re.match(r"^[A-Z]{3}$", raw):
+                        return raw
+
+            # Check lineItems array
+            line_items = val.get("lineItems")
+            if isinstance(line_items, list) and line_items:
+                for item in line_items:
+                    if isinstance(item, dict):
+                        c = GpcCouponService.extract_currency(item)
+                        if c:
+                            return c
+
+            # Check sub-dictionaries representing pricing, details, or totals
+            for k in (
+                "listPrice",
+                "listingPrice",
+                "listing_price",
+                "list_price",
+                "totalPrice",
+                "total_price",
+                "total",
+                "totalAmount",
+                "total_amount",
+                "currentPrice",
+                "current_price",
+                "price",
+                "priceDetails",
+                "orderAmount",
+                "oneTimePurchaseDetails",
+                "lineItemDetails",
+                "tax",
+                "taxAmount",
+            ):
+                sub = val.get(k)
+                if isinstance(sub, dict):
+                    c = GpcCouponService.extract_currency(sub)
+                    if c:
+                        return c
+
+            # Check regional/country code fallbacks if no explicit currency was returned
+            region_code = (
+                val.get("regionCode")
+                or val.get("region_code")
+                or val.get("countryCode")
+                or val.get("country_code")
+                or (val.get("buyerInfo", {}).get("countryCode") if isinstance(val.get("buyerInfo"), dict) else None)
+                or (val.get("buyer_info", {}).get("countryCode") if isinstance(val.get("buyer_info"), dict) else None)
+            )
+            if region_code and str(region_code).strip():
+                rc = str(region_code).strip().upper()
+                if rc in ("GB", "UK"):
+                    return "GBP"
+                elif rc == "HK":
+                    return "HKD"
+                elif rc in ("CH", "CHE"):
+                    return "CHF"
+                elif rc in ("US", "USA"):
+                    return "USD"
+
         return None
 
     @staticmethod
@@ -133,8 +246,8 @@ class GpcCouponService:
                 except (InvalidOperation, ValueError):
                     pass
 
-            # Check Google Play priceMicros or priceAmountMicros
-            for micro_key in ("priceMicros", "priceAmountMicros"):
+            # Check Google Play priceMicros, priceAmountMicros, micros, amountMicros
+            for micro_key in ("micros", "priceMicros", "priceAmountMicros", "amountMicros"):
                 if micro_key in val and val[micro_key] is not None:
                     try:
                         return (Decimal(str(val[micro_key])) / Decimal("1000000")).quantize(Decimal("0.01"))
@@ -183,10 +296,6 @@ class GpcCouponService:
             first_item = line_items[0]
             if isinstance(first_item, dict):
                 item_currency = self.extract_currency(first_item)
-                if item_currency and item_currency not in SUPPORTED_CURRENCIES:
-                    logger.warning("Line item unsupported currency detected: %s", item_currency)
-                    return (None, None, None) if return_currency else (None, None)
-
                 # Extract list price from lineItem
                 for lp_key in (
                     "listingPrice",
@@ -195,6 +304,8 @@ class GpcCouponService:
                     "list_price",
                     "originalPrice",
                     "original_price",
+                    "currentPrice",
+                    "current_price",
                     "price",
                 ):
                     if lp_key in first_item and first_item[lp_key] is not None:
@@ -209,6 +320,8 @@ class GpcCouponService:
                     "total",
                     "totalPrice",
                     "total_price",
+                    "totalAmount",
+                    "total_amount",
                     "chargedPrice",
                     "charged_price",
                 ):
@@ -224,14 +337,14 @@ class GpcCouponService:
                     sub_dict = first_item.get(sub_key)
                     if isinstance(sub_dict, dict):
                         if list_price is None:
-                            for lp_key in ("listingPrice", "listing_price", "listPrice", "list_price", "originalPrice"):
+                            for lp_key in ("listingPrice", "listing_price", "listPrice", "list_price", "originalPrice", "currentPrice", "price"):
                                 if lp_key in sub_dict and sub_dict[lp_key] is not None:
                                     list_curr = self.extract_currency(sub_dict[lp_key]) or list_curr
                                     list_price = self.parse_price(sub_dict[lp_key])
                                     if list_price is not None:
                                         break
                         if total_price is None:
-                            for tp_key in ("total", "totalPrice", "total_price", "price"):
+                            for tp_key in ("total", "totalPrice", "total_price", "totalAmount", "price"):
                                 if tp_key in sub_dict and sub_dict[tp_key] is not None:
                                     total_curr = self.extract_currency(sub_dict[tp_key]) or total_curr
                                     total_price = self.parse_price(sub_dict[tp_key])
@@ -247,6 +360,8 @@ class GpcCouponService:
                 "listPrice",
                 "originalPrice",
                 "original_price",
+                "currentPrice",
+                "current_price",
             ):
                 if lp_key in order_dict and order_dict[lp_key] is not None:
                     lp_raw = order_dict[lp_key]
@@ -264,6 +379,7 @@ class GpcCouponService:
                 "charged_price",
                 "orderAmount",
                 "totalAmount",
+                "total_amount",
             ):
                 if tp_key in order_dict and order_dict[tp_key] is not None:
                     tp_raw = order_dict[tp_key]
@@ -281,15 +397,15 @@ class GpcCouponService:
             )
             return (None, None, None) if return_currency else (None, None)
 
-        if list_curr and list_curr not in SUPPORTED_CURRENCIES:
-            logger.warning("Unsupported list_price currency: %s", list_curr)
-            return (None, None, None) if return_currency else (None, None)
+        detected_curr = list_curr or total_curr or item_currency or order_currency
+        if not detected_curr:
+            detected_curr = self.extract_currency(order_dict)
+        if not detected_curr:
+            logger.warning("No currency detected in order data")
+            if return_currency:
+                return list_price, total_price, None
+            return list_price, total_price
 
-        if total_curr and total_curr not in SUPPORTED_CURRENCIES:
-            logger.warning("Unsupported total_price currency: %s", total_curr)
-            return (None, None, None) if return_currency else (None, None)
-
-        detected_curr = list_curr or total_curr or item_currency or order_currency or "USD"
         if detected_curr not in SUPPORTED_CURRENCIES:
             logger.warning("Detected currency not supported: %s", detected_curr)
             return (None, None, None) if return_currency else (None, None)
@@ -303,7 +419,7 @@ class GpcCouponService:
         list_price: Optional[Any],
         total_price: Optional[Any],
         threshold: Optional[Decimal] = None,
-        currency: str = "USD",
+        currency: Optional[str] = "USD",
     ) -> Tuple[Optional[str], Optional[Decimal]]:
         """
         Automatically classifies an order as GPC or Coupon by comparing List Price and Total.
@@ -316,10 +432,11 @@ class GpcCouponService:
         if list_price is None or total_price is None:
             return None, None
 
-        curr = (currency or "USD").strip().upper()
-        if curr not in self.SUPPORTED_CURRENCIES:
-            logger.warning("Unsupported currency '%s' in detect_order_category", curr)
+        if not currency or str(currency).strip().upper() not in self.SUPPORTED_CURRENCIES:
+            logger.warning("Missing or unsupported currency '%s' in detect_order_category", currency)
             return None, None
+
+        curr = str(currency).strip().upper()
 
         lp = self.parse_price(list_price)
         tp = self.parse_price(total_price)

@@ -328,7 +328,7 @@ export function OrdersPage() {
                   <TableCell isHeader>Order Code</TableCell>
                   <TableCell isHeader>User ID</TableCell>
                   <TableCell isHeader>Item Type</TableCell>
-                  <TableCell isHeader>Order Value (USD)</TableCell>
+                  <TableCell isHeader>Order Value</TableCell>
                   <TableCell isHeader>Reward (BDT)</TableCell>
                   <TableCell isHeader>Purchase Date</TableCell>
                   <TableCell isHeader>Status</TableCell>
@@ -338,6 +338,12 @@ export function OrdersPage() {
               <TableBody>
                 {orders.map((order) => {
                   const expired = order.status === 'PENDING_REVIEW' && isOrderExpired(order.purchase_date);
+                  const orderVal = order.rounded_amount != null
+                    ? Number(order.rounded_amount).toFixed(2)
+                    : (order.list_price != null
+                      ? Number(order.list_price).toFixed(2)
+                      : (order.order_value_usd ? Number(order.order_value_usd).toFixed(2) : '0.00'));
+                  const orderCurr = order.currency || 'USD';
                   return (
                     <TableRow key={order.order_code}>
                       <TableCell className="font-mono font-medium text-slate-900">
@@ -355,7 +361,7 @@ export function OrdersPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-slate-700">
-                        ${order.order_value_usd ? Number(order.order_value_usd).toFixed(2) : '0.00'}
+                        {orderVal} {orderCurr}
                       </TableCell>
                       <TableCell className="font-semibold text-slate-900">
                         ৳{order.reward_amount_bdt ? Number(order.reward_amount_bdt).toFixed(2) : '0.00'}
@@ -471,7 +477,11 @@ export function OrdersPage() {
               <div>
                 <span className="text-slate-400 block">Order Value</span>
                 <span className="font-semibold text-slate-800">
-                  ${selectedOrder.order_value_usd ? Number(selectedOrder.order_value_usd).toFixed(2) : '0.00'} USD
+                  {selectedOrder.rounded_amount != null
+                    ? Number(selectedOrder.rounded_amount).toFixed(2)
+                    : (selectedOrder.list_price != null
+                      ? Number(selectedOrder.list_price).toFixed(2)
+                      : (selectedOrder.order_value_usd ? Number(selectedOrder.order_value_usd).toFixed(2) : '0.00'))} {selectedOrder.currency || 'USD'}
                 </span>
               </div>
               <div>

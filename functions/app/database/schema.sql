@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS orders (
     product_description TEXT,
     purchase_date TEXT,
     evidence_file_id TEXT,
+    receipt_screenshots TEXT,
     declaration_accepted INTEGER DEFAULT 1,
     item_type TEXT DEFAULT 'GPC',
     quantity INTEGER DEFAULT 1,

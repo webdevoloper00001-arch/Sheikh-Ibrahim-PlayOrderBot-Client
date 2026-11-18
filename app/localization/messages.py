@@ -150,10 +150,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "- GPC: `{refunded_gpc}`\n"
             "- Coupon: `{refunded_coupon}`\n\n"
             "💳 **Payment methods (পেমেন্ট মাধ্যম):**\n\n"
-            "**Binance ⭐ Preferred**\n\n"
-            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT.\n\n"
-            "UID: {binance_uid_display}\n\n"
-            "Username: {binance_username_display}"
+            "{payment_methods_display}"
         ),
         "balance_card": (
             "💰 **আমার অ্যাকাউন্টের ব্যালান্স**\n\n"
@@ -376,7 +373,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_prompt": "🧾 অনুগ্রহ করে আপনার গুগল প্লে অর্ডার আইডি লিখুন।\n\nউদাহরণ:\nGPA.1234-1234-1234-12345",
         "ref_submit_order_duplicate": "❌ এই অর্ডার আইডিটি ইতিমধ্যে {claimant} দ্বারা জমা দেওয়া হয়েছে। প্রতিটি অর্ডার কেবল একবারই দাবি করা যাবে।",
         "ref_submit_order_invalid": "❌ ভুল গুগল প্লে অর্ডার আইডি ফরম্যাট।\n\nদয়া করে সঠিক অর্ডার আইডি লিখুন (যেমন: GPA.1234-1234-1234-12345):",
-        "ref_submit_order_success": "✅ **অর্ডার সফলভাবে যাচাই ও ক্রেডিট করা হয়েছে!**\n\n🧾 অর্ডার আইডি: `{order_id}`\n📦 ক্যাটাগরি: **{category}**\n💲 রাউন্ডেড পরিমাণ: `{rounded_amount}`\n💰 রিওয়ার্ড: `{reward_bdt}` BDT\n\nআপনার উপলব্ধ ব্যালেন্স আপডেট করা হয়েছে।",
+        "ref_submit_order_success": "✅ **অর্ডার সফলভাবে যাচাই ও ক্রেডিট করা হয়েছে!**\n\n🧾 অর্ডার আইডি: `{order_id}`\n📦 ক্যাটাগরি: **{category}**\n💲 রাউন্ডেড পরিমাণ: `{rounded_amount}` {currency}\n💰 রিওয়ার্ড: `{reward_bdt}` BDT\n\nআপনার উপলব্ধ ব্যালেন্স আপডেট করা হয়েছে।",
         "ref_submit_order_rejected": "❌ **অর্ডার যাচাইকরণ ব্যর্থ হয়েছে**\n\n{reason}\n\nএই অর্ডারটিতে রিওয়ার্ড প্রদান করা সম্ভব নয়।",
         "ref_submit_order_pending": "⏳ **অর্ডার পর্যালোচনার জন্য জমা রয়েছে**\n\nঅর্ডার আইডি: `{order_id}`\nস্ট্যাটাস: `PENDING_REVIEW`\n\n{reason}",
         "ref_submit_order_gpc_pending": (
@@ -673,10 +670,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "- GPC: `{refunded_gpc}`\n"
             "- Coupon: `{refunded_coupon}`\n\n"
             "💳 **Payment methods:**\n\n"
-            "**Binance ⭐ Preferred**\n\n"
-            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT.\n\n"
-            "UID: {binance_uid_display}\n\n"
-            "Username: {binance_username_display}"
+            "{payment_methods_display}"
         ),
         "balance_card": (
             "💰 **Account Financial Balance**\n\n"
@@ -899,7 +893,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_prompt": "🧾 Please enter your Google Play Order ID.\n\nExample:\nGPA.1234-1234-1234-12345",
         "ref_submit_order_duplicate": "❌ This order ID was already submitted by {claimant}. Each order can only be claimed once.",
         "ref_submit_order_invalid": "❌ Invalid Google Play Order ID format.\n\nPlease enter a valid Order ID (e.g. GPA.1234-1234-1234-12345):",
-        "ref_submit_order_success": "✅ **Order Verified & Credited Successfully!**\n\n🧾 Order ID: `{order_id}`\n📦 Category: **{category}**\n💲 Rounded Amount: `{rounded_amount}`\n💰 Reward: `{reward_bdt}` BDT\n\nYour available balance has been updated.",
+        "ref_submit_order_success": "✅ **Order Verified & Credited Successfully!**\n\n🧾 Order ID: `{order_id}`\n📦 Category: **{category}**\n💲 Rounded Amount: `{rounded_amount}` {currency}\n💰 Reward: `{reward_bdt}` BDT\n\nYour available balance has been updated.",
         "ref_submit_order_rejected": "❌ **Order Verification Failed**\n\n{reason}\n\nThis order cannot be credited.",
         "ref_submit_order_pending": "⏳ **Order Queued for Review**\n\nOrder ID: `{order_id}`\nStatus: `PENDING_REVIEW`\n\n{reason}",
         "ref_submit_order_gpc_pending": (
@@ -1181,10 +1175,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "- GPC: `{refunded_gpc}`\n"
             "- Coupon: `{refunded_coupon}`\n\n"
             "💳 **Payment methods (支付方式):**\n\n"
-            "**Binance ⭐ Preferred**\n\n"
-            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT.\n\n"
-            "UID: {binance_uid_display}\n\n"
-            "Username: {binance_username_display}"
+            "{payment_methods_display}"
         ),
         "balance_card": (
             "💰 **账户资金余额**\n\n"
@@ -1320,6 +1311,61 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "order_duplicate_error": (
             "⛔ **检测到重复订单！**\n\n"
             "订单号 `{order_id}` 已在系统中存在，请勿重复提交。"
+        ),
+
+        "btn_add_another_screenshot": "➕ 添加其他截图",
+        "btn_remove_last_screenshot": "🗑️ 删除最后一张截图",
+        "btn_review_screenshots": "📋 查看已上传截图",
+        "btn_submit_for_verification": "✅ 提交以进行验证",
+
+        "gpc_receipt_prompt": (
+            "🧾 **Google Play GPC 订单提交**\n\n"
+            "• 订单编号: `{order_id}`\n"
+            "• 金额: `{amount} {currency}`\n"
+            "• 预计收益: **৳{reward_bdt} BDT**\n"
+            "• 类型: **GPC 订单 (待审核)**\n\n"
+            "📸 **需要操作: 请附上购买收据截图**\n\n"
+            "请发送/上传此订单的 **Google Play 购买收据电子邮件截图**。\n"
+            "请确保截图清晰显示:\n"
+            "  1. 订单编号 (匹配 `{order_id}`)\n"
+            "  2. 购买日期和时间\n"
+            "  3. 应用内商品名称\n"
+            "  4. 支付金额和币种\n\n"
+            "请立即以图片或文件形式发送截图。"
+        ),
+        "gpc_receipt_added": (
+            "✅ **截图 {count}/3 已添加！**\n\n"
+            "已上传收据截图:\n{screenshots_list}\n\n"
+            "您最多可上传 3 张截图，或点击 **提交以进行验证** 继续。"
+        ),
+        "gpc_receipt_missing_error": "⚠️ 必须上传收据截图。请在提交前至少上传一张 Google Play 购买收据电子邮件截图。",
+        "gpc_receipt_invalid_file": "❌ 不支持的文件格式。请上传图片截图 (JPG, PNG, WEBP)。",
+        "gpc_receipt_file_too_large": "❌ 截图文件过大 (最大允许 20 MB)。",
+        "gpc_receipt_removed": "🗑️ 已删除最后一张截图。剩余: {count} 张截图。",
+        "gpc_receipt_review": "📋 **已上传收据截图 ({count})**:\n\n{screenshots_list}",
+
+        "btn_ref_submit_order": "🧾 提交订单编号",
+        "btn_ref_my_orders": "📋 我的订单",
+        "btn_ref_balance": "💰 我的余额",
+        "btn_ref_withdraw": "💰 申请提现",
+        "btn_ref_contact_admin": "📞 联系管理员",
+        "btn_ref_help": "ℹ️ 帮助与规则",
+
+        "ref_submit_order_prompt": "🧾 请输入您的 Google Play 订单编号。\n\n例如：\nGPA.1234-1234-1234-12345",
+        "ref_submit_order_duplicate": "❌ 该订单编号已被 {claimant} 提交。每个订单只能认领一次。",
+        "ref_submit_order_invalid": "❌ 错误的 Google Play 订单编号格式。\n\n请输入有效的订单编号（例如：GPA.1234-1234-1234-12345）：",
+        "ref_submit_order_success": "✅ **订单验证并入账成功！**\n\n🧾 订单编号：`{order_id}`\n📦 类别：**{category}**\n💲 舍入金额：`{rounded_amount}` {currency}\n💰 奖励：`{reward_bdt}` BDT\n\n您的可用余额已更新。",
+        "ref_submit_order_rejected": "❌ **订单验证失败**\n\n{reason}\n\n该订单无法发放奖励。",
+        "ref_submit_order_pending": "⏳ **订单已加入审核队列**\n\n订单编号：`{order_id}`\n状态：`PENDING_REVIEW`\n\n{reason}",
+        "ref_submit_order_gpc_pending": (
+            "⏳ **GPC 订单已提交验证**\n\n"
+            "🧾 订单编号：`{order_id}`\n"
+            "📦 类别：**GPC**\n"
+            "💲 舍入金额：`{rounded_amount}` {currency}\n"
+            "💰 预计奖励：`{reward_bdt}` BDT\n"
+            "状态：`PENDING_VERIFICATION`\n\n"
+            "预计收益已记录在您的 **待处理余额 (Pending Balance)**。\n"
+            "管理员审核通过后将转入可用余额。"
         ),
 
         "withdraw_intro": (

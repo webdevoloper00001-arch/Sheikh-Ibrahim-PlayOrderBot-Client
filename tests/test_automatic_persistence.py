@@ -139,6 +139,7 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
             product_id="toolkit_coupon_item",
             list_price=Decimal("5.00"),
             total_price=Decimal("1.00"),
+            currency="USD",
             purchase_time_millis=str(int((time.time() + 10) * 1000)),
             message="Verified",
         )
@@ -195,6 +196,7 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
             product_id="toolkit_coupon_item",
             list_price=Decimal("5.00"),
             total_price=Decimal("1.00"),
+            currency="USD",
             purchase_time_millis=str(int((time.time() + 10) * 1000)),
             message="Verified",
         )

@@ -481,19 +481,25 @@ class FirestoreRepository:
             "bank_account_holder": None,
             "bank_name": None,
             "bank_account_number": None,
+            "branch": None,
+            "bank_branch": None,
+            "routing_number": None,
+            "bank_routing_number": None,
             "binance_uid": None,
             "binance_username": None,
+            "binance_pay_id": None,
+            "pay_id": None,
             "preferred_method": None,
         }
         if not self.use_mock and self.client is not None:
             doc = self.client.collection("payment_methods").document(doc_id).get()
             if doc.exists:
                 data = doc.to_dict() or {}
-                default_methods.update({k: v for k, v in data.items() if k in default_methods})
+                default_methods.update(data)
             return default_methods
 
         stored = self._mock_data["payment_methods"].get(doc_id, {})
-        default_methods.update({k: v for k, v in stored.items() if k in default_methods})
+        default_methods.update(stored)
         return default_methods
 
     def set_user_payment_method(self, telegram_id: int, method: str, value: str) -> None:
@@ -507,6 +513,9 @@ class FirestoreRepository:
             "binance": "binance_uid",
             "binance_uid": "binance_uid",
             "binance_username": "binance_username",
+            "binance_pay_id": "binance_pay_id",
+            "pay_id": "pay_id",
+            "preferred_method": "preferred_method",
         }
         key = field_map.get(method.lower(), method.lower())
         clean_v = str(value).replace("UID:", "").strip() if key == "binance_uid" else str(value).strip()
@@ -525,6 +534,8 @@ class FirestoreRepository:
         holder_name: str,
         bank_name: str,
         account_number: str,
+        branch: Optional[str] = None,
+        routing_number: Optional[str] = None,
     ) -> None:
         """Persists structured bank account details."""
         doc_id = str(int(telegram_id))
@@ -536,6 +547,12 @@ class FirestoreRepository:
             "bank_account_number": account_number.strip(),
             "updated_at": _get_utc_now_str(),
         }
+        if branch:
+            payload["branch"] = branch.strip()
+            payload["bank_branch"] = branch.strip()
+        if routing_number:
+            payload["routing_number"] = routing_number.strip()
+            payload["bank_routing_number"] = routing_number.strip()
         if not self.use_mock and self.client is not None:
             self.client.collection("payment_methods").document(doc_id).set(payload, merge=True)
             return
@@ -570,6 +587,10 @@ class FirestoreRepository:
             "bank_account_holder": None,
             "bank_name": None,
             "bank_account_number": None,
+            "branch": None,
+            "bank_branch": None,
+            "routing_number": None,
+            "bank_routing_number": None,
             "updated_at": now_str,
         }
         if not self.use_mock and self.client is not None:
@@ -581,7 +602,7 @@ class FirestoreRepository:
             return
 
         if doc_id in self._mock_data["payment_methods"]:
-            for k in ("bank", "bank_account_holder", "bank_name", "bank_account_number"):
+            for k in ("bank", "bank_account_holder", "bank_name", "bank_account_number", "branch", "bank_branch", "routing_number", "bank_routing_number"):
                 self._mock_data["payment_methods"][doc_id][k] = None
             if self._mock_data["payment_methods"][doc_id].get("preferred_method") in ("bank", "Bank"):
                 self._mock_data["payment_methods"][doc_id]["preferred_method"] = None
@@ -893,6 +914,13 @@ class FirestoreRepository:
 
             @transactional
             def _txn(txn: Transaction) -> bool:
+                o_payload = dict(order_updates) if order_updates else {}
+                if order_updates and order_updates.get("item_type") == "GPC":
+                    scrs = o_payload.get("receipt_screenshots")
+                    if not scrs or not isinstance(scrs, list) or len(scrs) == 0:
+                        logger.warning("Rejected atomic_add_pending_balance for %s: missing mandatory receipt_screenshots", order_code)
+                        return False
+
                 o_snap = order_ref.get(transaction=txn)
                 if o_snap.exists:
                     o_data = o_snap.to_dict() or {}
@@ -916,7 +944,6 @@ class FirestoreRepository:
                     merge=True,
                 )
 
-                o_payload = dict(order_updates) if order_updates else {}
                 o_payload["order_code"] = order_code
                 o_payload.setdefault("user_id", uid)
                 o_payload.setdefault("telegram_id", uid)
@@ -935,6 +962,13 @@ class FirestoreRepository:
                 return False
 
         # Mock mode
+        o_payload = dict(order_updates) if order_updates else {}
+        if order_updates and order_updates.get("item_type") == "GPC":
+            scrs = o_payload.get("receipt_screenshots")
+            if not scrs or not isinstance(scrs, list) or len(scrs) == 0:
+                logger.warning("Rejected mock atomic_add_pending_balance for %s: missing mandatory receipt_screenshots", order_code)
+                return False
+
         if order_code in self._mock_data["orders"]:
             existing_o = self._mock_data["orders"][order_code]
             if existing_o.get("submission_status") in ("APPROVED", "REJECTED", "PENDING_VERIFICATION"):
@@ -955,7 +989,6 @@ class FirestoreRepository:
         })
         b["pending_paisa"] = int(b.get("pending_paisa", 0)) + amount_minor
 
-        o_payload = dict(order_updates) if order_updates else {}
         o_payload["order_code"] = order_code
         o_payload.setdefault("user_id", uid)
         o_payload.setdefault("telegram_id", uid)
@@ -974,10 +1007,12 @@ class FirestoreRepository:
         admin_id: int,
         review_note: str = "",
         amount_minor: Optional[int] = None,
+        pending_amount_minor: Optional[int] = None,
     ) -> bool:
         """
         Atomically approves a GPC order:
-        - Transfers amount_minor from pending_paisa to available_paisa.
+        - Transfers amount_minor from pending_paisa to available_paisa (or reconciles
+          pending_amount_minor against credit amount_minor).
         - Writes an immutable ORDER_CREDIT ledger entry.
         - Updates order status to APPROVED.
         - Prevents duplicate approval or balance changes.
@@ -1003,7 +1038,9 @@ class FirestoreRepository:
                     logger.warning("Order %s cannot be approved; status is %s", order_code, status)
                     return False
 
-                amt = amount_minor if amount_minor is not None else int(o_data.get("reward_amount_minor") or 0)
+                stored_pending = int(o_data.get("reward_amount_minor") or 0)
+                deduct_amt = pending_amount_minor if pending_amount_minor is not None else stored_pending
+                credit_amt = amount_minor if amount_minor is not None else stored_pending
                 entry_code = f"TX-CRD-GPC-{order_code}"
                 ledger_ref = self.client.collection("ledger_transactions").document(entry_code)
 
@@ -1015,9 +1052,9 @@ class FirestoreRepository:
                 cur_lifetime = int(b_data.get("lifetime_credited_paisa", 0))
                 cur_gpc = int(b_data.get("available_gpc", 0))
 
-                new_pending = max(0, cur_pending - amt)
-                new_avail = cur_avail + amt
-                new_lifetime = cur_lifetime + amt
+                new_pending = max(0, cur_pending - deduct_amt)
+                new_avail = cur_avail + credit_amt
+                new_lifetime = cur_lifetime + credit_amt
                 new_gpc = cur_gpc + 1
 
                 txn.set(
@@ -1041,7 +1078,7 @@ class FirestoreRepository:
                         "user_id": uid,
                         "telegram_id": uid,
                         "entry_type": "ORDER_CREDIT",
-                        "amount_minor": amt,
+                        "amount_minor": credit_amt,
                         "running_balance_minor": new_avail,
                         "related_order_code": order_code,
                         "idempotency_key": entry_code,
@@ -1056,7 +1093,7 @@ class FirestoreRepository:
                         "submission_status": "APPROVED",
                         "verification_status": "MANUAL_REVIEW",
                         "financial_status": "CREDITED",
-                        "reward_amount_minor": amt,
+                        "reward_amount_minor": credit_amt,
                         "reviewed_by": int(admin_id),
                         "reviewed_at": now_str,
                         "review_note": review_note,
@@ -1079,7 +1116,9 @@ class FirestoreRepository:
         if o.get("submission_status") not in ("PENDING_VERIFICATION", "PENDING_REVIEW"):
             return False
 
-        amt = amount_minor if amount_minor is not None else int(o.get("reward_amount_minor") or 0)
+        stored_pending = int(o.get("reward_amount_minor") or 0)
+        deduct_amt = pending_amount_minor if pending_amount_minor is not None else stored_pending
+        credit_amt = amount_minor if amount_minor is not None else stored_pending
         b = self._mock_data["balances"].setdefault(doc_id, {
             "user_id": uid,
             "telegram_id": uid,
@@ -1093,16 +1132,16 @@ class FirestoreRepository:
             "refunded_gpc": 0,
             "refunded_coupon": 0,
         })
-        b["pending_paisa"] = max(0, int(b.get("pending_paisa", 0)) - amt)
-        b["available_paisa"] = int(b.get("available_paisa", 0)) + amt
-        b["lifetime_credited_paisa"] = int(b.get("lifetime_credited_paisa", 0)) + amt
+        b["pending_paisa"] = max(0, int(b.get("pending_paisa", 0)) - deduct_amt)
+        b["available_paisa"] = int(b.get("available_paisa", 0)) + credit_amt
+        b["lifetime_credited_paisa"] = int(b.get("lifetime_credited_paisa", 0)) + credit_amt
         b["available_gpc"] = int(b.get("available_gpc", 0)) + 1
         b["updated_at"] = now_str
 
         o["submission_status"] = "APPROVED"
         o["verification_status"] = "MANUAL_REVIEW"
         o["financial_status"] = "CREDITED"
-        o["reward_amount_minor"] = amt
+        o["reward_amount_minor"] = credit_amt
         o["reviewed_by"] = int(admin_id)
         o["reviewed_at"] = now_str
         o["review_note"] = review_note

@@ -97,7 +97,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
             "orderId": "GPA.1111-1111-1111-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "10000000"}, "totalPrice": {"priceMicros": "0"}}],
+            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "10000000", "currency": "USD"}, "totalPrice": {"priceMicros": "0", "currency": "USD"}}],
         }
 
         ok, tag, order = self.order_service.submit_order_by_id(
@@ -132,7 +132,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
             "orderId": "GPA.2222-2222-2222-00002",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
 
         ok, tag, order = self.order_service.submit_order_by_id(
@@ -169,7 +169,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
             "orderId": "GPA.3333-3333-3333-00003",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "5000000"}, "totalPrice": {"priceMicros": "5000000"}}],
+            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "5000000", "currency": "USD"}, "totalPrice": {"priceMicros": "5000000", "currency": "USD"}}],
         }
 
         ok, tag, order = self.order_service.submit_order_by_id(
@@ -199,7 +199,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
             "orderId": "GPA.4444-4444-4444-00004",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
 
         # Set user language to 'en'
@@ -257,7 +257,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
             "orderId": "GPA.6666-6666-6666-00006",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
 
         # First attempt -> ORDER_EXPIRED
@@ -306,7 +306,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
             "orderId": "GPA.7777-0000-0000-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(p_valid.timestamp() * 1000)),
-            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "100000"}, "totalPrice": {"priceMicros": "100000"}}],
+            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "100000", "currency": "USD"}, "totalPrice": {"priceMicros": "100000", "currency": "USD"}}],
         }
         ok_valid, _, valid_order = self.order_service.submit_order_by_id(self.user_id, "GPA.7777-0000-0000-00001")
         self.assertTrue(ok_valid)
@@ -323,7 +323,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
             "orderId": "GPA.7777-0000-0000-00002",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(p_old.timestamp() * 1000)),
-            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "100000"}, "totalPrice": {"priceMicros": "100000"}}],
+            "lineItems": [{"productId": "coupon_item", "listPrice": {"priceMicros": "100000", "currency": "USD"}, "totalPrice": {"priceMicros": "100000", "currency": "USD"}}],
         }
         ok_old, tag_old, old_order = self.order_service.submit_order_by_id(self.user_id, "GPA.7777-0000-0000-00002")
         self.assertFalse(ok_old)
@@ -351,7 +351,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.8888-8888-8888-00008",
             "state": "PROCESSED",
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
 
         ok, tag, order = self.order_service.submit_order_by_id(self.user_id, "GPA.8888-8888-8888-00008")

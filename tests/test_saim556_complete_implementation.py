@@ -262,7 +262,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
                 "orderId": oid,
                 "state": "PROCESSED",
                 "purchaseTimeMillis": millis,
-                "lineItems": [{"productId": "c_item", "listPrice": {"priceMicros": "10000000"}, "totalPrice": {"priceMicros": "0"}}],
+                "lineItems": [{"productId": "c_item", "listPrice": {"priceMicros": "10000000", "currency": "USD"}, "totalPrice": {"priceMicros": "0", "currency": "USD"}}],
             }
             ok, tag, order = self.order_service.submit_order_by_id(
             self.user_id,
@@ -288,7 +288,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
             "orderId": oid,
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "10000000"}, "totalPrice": {"priceMicros": "10000000"}}],
+            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "10000000", "currency": "USD"}, "totalPrice": {"priceMicros": "10000000", "currency": "USD"}}],
         }
 
         ok, tag, order = self.order_service.submit_order_by_id(
@@ -345,7 +345,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
             "orderId": oid,
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "5000000"}, "totalPrice": {"priceMicros": "5000000"}}],
+            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "5000000", "currency": "USD"}, "totalPrice": {"priceMicros": "5000000", "currency": "USD"}}],
         }
 
         ok, tag, order = self.order_service.submit_order_by_id(
@@ -512,7 +512,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
             "orderId": "GPA.BEFORE-START-0001",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis_before,
-            "lineItems": [{"productId": "c", "listPrice": {"priceMicros": "10000000"}, "totalPrice": {"priceMicros": "0"}}],
+            "lineItems": [{"productId": "c", "listPrice": {"priceMicros": "10000000", "currency": "USD"}, "totalPrice": {"priceMicros": "0", "currency": "USD"}}],
         }
         ok1, tag1, _ = self.order_service.submit_order_by_id(self.user_id, "GPA.BEFORE-START-0001")
         self.assertFalse(ok1)
@@ -525,7 +525,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
             "orderId": "GPA.VALID-START-0002",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis_valid,
-            "lineItems": [{"productId": "c", "listPrice": {"priceMicros": "10000000"}, "totalPrice": {"priceMicros": "0"}}],
+            "lineItems": [{"productId": "c", "listPrice": {"priceMicros": "10000000", "currency": "USD"}, "totalPrice": {"priceMicros": "0", "currency": "USD"}}],
         }
         ok2, tag2, _ = self.order_service.submit_order_by_id(self.user_id, "GPA.VALID-START-0002")
         self.assertTrue(ok2)
@@ -540,7 +540,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
             "orderId": "GPA.EXPIRED-START-0003",
             "state": "PROCESSED",
             "purchaseTimeMillis": millis_old,
-            "lineItems": [{"productId": "c", "listPrice": {"priceMicros": "10000000"}, "totalPrice": {"priceMicros": "0"}}],
+            "lineItems": [{"productId": "c", "listPrice": {"priceMicros": "10000000", "currency": "USD"}, "totalPrice": {"priceMicros": "0", "currency": "USD"}}],
         }
         ok3, tag3, _ = self.order_service.submit_order_by_id(self.user_id, "GPA.EXPIRED-START-0003")
         self.assertFalse(ok3)

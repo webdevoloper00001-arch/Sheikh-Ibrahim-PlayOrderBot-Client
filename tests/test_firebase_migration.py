@@ -1250,6 +1250,7 @@ class TestPhase4FinancialIdempotencyAndWebhookRecovery(unittest.TestCase):
             purchase_time_millis=recent_millis,
             list_price=Decimal("5.00"),
             total_price=Decimal("1.00"),
+            currency="USD",
             sanitized_details={
                 "order_id": "GPA.3344-5566-7788-99001",
                 "purchase_time_millis": recent_millis,

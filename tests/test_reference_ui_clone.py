@@ -217,7 +217,7 @@ class TestReferenceUIClone(unittest.TestCase):
             "orderId": "GPA.1111-2222-3333-44444",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int((time.time() + 10) * 1000)),
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
 
         mock_msg = AsyncMock()
@@ -266,7 +266,7 @@ class TestReferenceUIClone(unittest.TestCase):
             "orderId": "GPA.5555-6666-7777-88888",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "item_1", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "item_1", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
         self.order_service.submit_order_by_id(
             self.user1["id"],
@@ -457,7 +457,7 @@ class TestReferenceUIClone(unittest.TestCase):
             "orderId": "GPA.7777-8888-9999-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
         _, _, ord_row = self.order_service.submit_order_by_id(
             self.user1["id"],

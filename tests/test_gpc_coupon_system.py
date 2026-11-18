@@ -296,7 +296,7 @@ class TestGpcCouponSystem(unittest.TestCase):
             "orderId": "GPA.1111-2222-3333-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "gpc_item_1", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_item_1", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
         ok_gpc, _, ord_gpc = self.order_service.submit_order_by_id(
             user_id=self.user_id,
@@ -322,7 +322,7 @@ class TestGpcCouponSystem(unittest.TestCase):
             "orderId": "GPA.1111-2222-3333-00002",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "coupon_item_1", "listPrice": {"priceMicros": "2490000"}, "totalPrice": {"priceMicros": "990000"}}],
+            "lineItems": [{"productId": "coupon_item_1", "listPrice": {"priceMicros": "2490000", "currency": "USD"}, "totalPrice": {"priceMicros": "990000", "currency": "USD"}}],
         }
         ok_cpn, _, ord_cpn = self.order_service.submit_order_by_id(
             user_id=self.user_id,
@@ -347,7 +347,7 @@ class TestGpcCouponSystem(unittest.TestCase):
             "orderId": "GPA.5555-5555-5555-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
         _, _, ord_gpc = self.order_service.submit_order_by_id(
             user_id=self.user_id,
@@ -365,7 +365,7 @@ class TestGpcCouponSystem(unittest.TestCase):
             "orderId": "GPA.5555-5555-5555-00002",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "cpn_p", "listPrice": {"priceMicros": "2490000"}, "totalPrice": {"priceMicros": "990000"}}],
+            "lineItems": [{"productId": "cpn_p", "listPrice": {"priceMicros": "2490000", "currency": "USD"}, "totalPrice": {"priceMicros": "990000", "currency": "USD"}}],
         }
         self.order_service.submit_order_by_id(user_id=self.user_id, raw_order_id="GPA.5555-5555-5555-00002")
 
@@ -400,7 +400,7 @@ class TestGpcCouponSystem(unittest.TestCase):
             "orderId": "GPA.7777-1111-2222-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
         _, _, ord_gpc = self.order_service.submit_order_by_id(
             user_id=self.user_id,
@@ -418,7 +418,7 @@ class TestGpcCouponSystem(unittest.TestCase):
             "orderId": "GPA.7777-1111-2222-00002",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "cpn_p", "listPrice": {"priceMicros": "2490000"}, "totalPrice": {"priceMicros": "990000"}}],
+            "lineItems": [{"productId": "cpn_p", "listPrice": {"priceMicros": "2490000", "currency": "USD"}, "totalPrice": {"priceMicros": "990000", "currency": "USD"}}],
         }
         self.order_service.submit_order_by_id(user_id=self.user_id, raw_order_id="GPA.7777-1111-2222-00002")
 
@@ -452,7 +452,7 @@ class TestGpcCouponSystem(unittest.TestCase):
             "orderId": "GPA.9999-1111-2222-00001",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000"}, "totalPrice": {"priceMicros": "1990000"}}],
+            "lineItems": [{"productId": "gpc_p", "listPrice": {"priceMicros": "1990000", "currency": "USD"}, "totalPrice": {"priceMicros": "1990000", "currency": "USD"}}],
         }
         _, _, ord_gpc = self.order_service.submit_order_by_id(
             user_id=self.user_id,
@@ -495,7 +495,7 @@ class TestGpcCouponSystem(unittest.TestCase):
             "orderId": "GPA.9999-1111-2222-00002",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
-            "lineItems": [{"productId": "cpn_p", "listPrice": {"priceMicros": "2490000"}, "totalPrice": {"priceMicros": "990000"}}],
+            "lineItems": [{"productId": "cpn_p", "listPrice": {"priceMicros": "2490000", "currency": "USD"}, "totalPrice": {"priceMicros": "990000", "currency": "USD"}}],
         }
         _, _, ord_cpn = self.order_service.submit_order_by_id(user_id=self.user_id, raw_order_id="GPA.9999-1111-2222-00002")
 

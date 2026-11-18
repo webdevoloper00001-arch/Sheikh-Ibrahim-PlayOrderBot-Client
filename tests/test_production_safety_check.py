@@ -92,6 +92,7 @@ class TestProductionSafetyCheck(unittest.TestCase):
             product_id="coupon_item_1",
             list_price=Decimal("15.00"),
             total_price=Decimal("5.00"),
+            currency="USD",
             purchase_time_millis=str(int((time.time() + 10) * 1000)),
         )
         ok, tag, order_data = order_service.submit_order_by_id(user_id=1, raw_order_id="GPA.1111-2222-3333-44444")
@@ -164,6 +165,7 @@ class TestProductionSafetyCheck(unittest.TestCase):
             product_id="coupon_item_2",
             list_price=Decimal("5.00"),
             total_price=Decimal("1.00"),  # diff 4.00 > 0.20 -> Coupon, rate 60 -> 300 BDT = 30000 paisa
+            currency="USD",
             purchase_time_millis=str(int((time.time() + 20) * 1000)),
         )
         ok2, _, ord2 = order_service.submit_order_by_id(user_id=1, raw_order_id="GPA.2222-3333-4444-55555")

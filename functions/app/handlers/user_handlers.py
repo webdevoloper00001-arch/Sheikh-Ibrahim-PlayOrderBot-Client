@@ -336,15 +336,96 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     available_balance_bdt = f"{avail_paisa / 100.0:.2f}"
     pending_balance_bdt = f"{pend_paisa / 100.0:.2f}"
 
-    # 5. Actual Saved Binance Payment Details
-    binance_uid = profile.get("binance_uid")
-    if not binance_uid and profile.get("default_payment_method") == "Binance":
-        binance_uid = profile.get("default_wallet_number")
-    binance_username = profile.get("binance_username")
+    # 5. Saved Payment Methods & Preferred Indicator (Data-driven from UserService & Firestore)
+    methods = us.get_user_payment_methods(telegram_id)
+    bank_acct = us.get_user_bank_account(telegram_id)
 
-    not_added_text = "Not Added" if lang == "en" else "যুক্ত করা হয়নি (Not Added)"
-    binance_uid_display = f"`{binance_uid}`" if binance_uid else not_added_text
-    binance_username_display = f"`{binance_username}`" if binance_username else not_added_text
+    # Determine preferred method: only methods explicitly marked preferred show ⭐ Preferred
+    raw_pref = (
+        methods.get("preferred_method")
+        or profile.get("preferred_withdrawal_method")
+        or ""
+    ).strip().lower()
+
+    pref_method = None
+    if raw_pref in ("binance", "binance_uid", "usdt"):
+        pref_method = "binance"
+    elif raw_pref in ("bkash", "b_kash"):
+        pref_method = "bkash"
+    elif raw_pref == "nagad":
+        pref_method = "nagad"
+    elif raw_pref == "bank":
+        pref_method = "bank"
+
+    # A. Binance Block (always included with standard rate notice and actual details or Not Added)
+    binance_uid = (methods.get("binance_uid") or profile.get("binance_uid") or "").strip()
+    if not binance_uid and profile.get("default_payment_method") == "Binance":
+        binance_uid = (profile.get("default_wallet_number") or "").strip()
+    binance_username = (methods.get("binance_username") or profile.get("binance_username") or "").strip()
+    binance_pay_id = (methods.get("binance_pay_id") or methods.get("pay_id") or profile.get("binance_pay_id") or profile.get("pay_id") or "").strip()
+
+    binance_pref_badge = " ⭐ Preferred" if pref_method == "binance" else ""
+    binance_header = f"**Binance{binance_pref_badge}**"
+    binance_uid_display = f"`{binance_uid}`" if binance_uid and binance_uid != "Not set" else "Not Added"
+    binance_username_display = f"`{binance_username}`" if binance_username and binance_username != "Not set" else "Not Added"
+
+    binance_lines = [
+        binance_header,
+        "",
+        f"💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT.",
+        "",
+        f"UID: {binance_uid_display}",
+        f"Username: {binance_username_display}",
+    ]
+    if binance_pay_id and binance_pay_id != "Not set":
+        binance_lines.append(f"Pay ID: `{binance_pay_id}`")
+    binance_block = "\n".join(binance_lines)
+
+    payment_sections = [binance_block]
+
+    # B. bKash Block (displayed if saved)
+    bkash_num = (methods.get("bkash") or "").strip()
+    if not bkash_num and profile.get("default_payment_method") in ("Bkash", "bKash"):
+        bkash_num = (profile.get("default_wallet_number") or "").strip()
+    if bkash_num:
+        bkash_pref_badge = " ⭐ Preferred" if pref_method == "bkash" else ""
+        bkash_block = f"**bKash{bkash_pref_badge}**\n\nAccount Number: `{bkash_num}`"
+        payment_sections.append(bkash_block)
+
+    # C. Nagad Block (displayed if saved)
+    nagad_num = (methods.get("nagad") or "").strip()
+    if not nagad_num and profile.get("default_payment_method") in ("Nagad", "nagad"):
+        nagad_num = (profile.get("default_wallet_number") or "").strip()
+    if nagad_num:
+        nagad_pref_badge = " ⭐ Preferred" if pref_method == "nagad" else ""
+        nagad_block = f"**Nagad{nagad_pref_badge}**\n\nAccount Number: `{nagad_num}`"
+        payment_sections.append(nagad_block)
+
+    # D. Bank Block (displayed if saved)
+    has_bank = bool(bank_acct or methods.get("bank") or methods.get("bank_account_number"))
+    if has_bank:
+        bank_info = bank_acct or {}
+        holder = (bank_info.get("holder_name") or bank_info.get("bank_account_holder") or methods.get("bank_account_holder") or "").strip()
+        b_name = (bank_info.get("bank_name") or methods.get("bank_name") or "").strip()
+        acc_no = (bank_info.get("account_number") or bank_info.get("bank_account_number") or methods.get("bank_account_number") or "").strip()
+        branch = (bank_info.get("branch") or bank_info.get("bank_branch") or methods.get("branch") or methods.get("bank_branch") or "").strip()
+        routing = (bank_info.get("routing_number") or bank_info.get("bank_routing_number") or methods.get("routing_number") or methods.get("bank_routing_number") or "").strip()
+
+        bank_pref_badge = " ⭐ Preferred" if pref_method == "bank" else ""
+        bank_lines = [
+            f"**Bank{bank_pref_badge}**",
+            "",
+            f"Account Name: {holder if holder else 'Not Added'}",
+            f"Bank Name: {b_name if b_name else 'Not Added'}",
+            f"Account Number: {f'`{acc_no}`' if acc_no else 'Not Added'}",
+        ]
+        if branch:
+            bank_lines.append(f"Branch: {branch}")
+        if routing:
+            bank_lines.append(f"Routing Number: `{routing}`")
+        payment_sections.append("\n".join(bank_lines))
+
+    payment_methods_display = "\n\n".join(payment_sections)
 
     text = get_message(
         "profile_card",
@@ -370,6 +451,7 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         total_available_bdt=total_available_bdt,
         refunded_gpc=refunded_gpc,
         refunded_coupon=refunded_coupon,
+        payment_methods_display=payment_methods_display,
         binance_uid_display=binance_uid_display,
         binance_username_display=binance_username_display,
     )
@@ -966,7 +1048,32 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             elif "DUPLICATE_TOKEN" in msg:
                 err_text = get_message("order_duplicate_token_error", lang)
             elif "GPC_RECEIPT_REQUIRED" in msg:
-                err_text = get_message("gpc_receipt_missing_error", lang)
+                context.user_data["gpc_submission"] = {
+                    "raw_order_id": order_id,
+                    "normalized_id": order_row.get("order_id_normalized", order_id) if (order_row and isinstance(order_row, dict)) else order_id,
+                    "order_data": order_row if (order_row and isinstance(order_row, dict)) else {},
+                    "screenshots": [],
+                }
+                context.user_data["awaiting_gpc_screenshot"] = True
+                context.user_data["awaiting_order_id"] = False
+
+                oid = order_row.get("order_id_normalized", order_id) if (order_row and isinstance(order_row, dict)) else order_id
+                amt = f"{float(order_row.get('rounded_amount') or order_row.get('list_price') or 0.0):.2f}" if (order_row and isinstance(order_row, dict)) else "0.00"
+                curr = (order_row.get("currency") or "UNKNOWN") if (order_row and isinstance(order_row, dict)) else "UNKNOWN"
+                paisa = order_row.get("reward_amount_minor", 0) if (order_row and isinstance(order_row, dict)) else 0
+                reward_bdt = f"{paisa / 100.0:.2f}"
+
+                prompt_msg = get_message(
+                    "gpc_receipt_prompt",
+                    lang,
+                    order_id=oid,
+                    amount=amt,
+                    currency=curr,
+                    reward_bdt=reward_bdt,
+                )
+                reply_markup = get_gpc_screenshot_keyboard(lang, count=0)
+                await _safe_edit_message_text(query, prompt_msg, reply_markup=reply_markup, parse_mode="Markdown")
+                return ConversationHandler.END
             else:
                 err_text = get_message("order_duplicate_error", lang, order_id=order_id)
             await _safe_edit_message_text(query, err_text, reply_markup=get_back_to_menu_keyboard(lang), parse_mode="Markdown")
@@ -975,9 +1082,20 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         order_code = order_row.get("order_code") if (order_row and isinstance(order_row, dict)) else (context.user_data.get("order_id_norm") or "N/A")
 
         if msg == "VERIFIED":
+            cat = order_row.get("item_type") or "Coupon" if (order_row and isinstance(order_row, dict)) else "Coupon"
+            curr = order_row.get("currency") or "USD" if (order_row and isinstance(order_row, dict)) else "USD"
+            rounded_amt = order_row.get("rounded_amount") or 0.0 if (order_row and isinstance(order_row, dict)) else 0.0
             final_paisa = order_row.get("reward_amount_minor", reward_paisa) if (order_row and isinstance(order_row, dict)) else reward_paisa
             reward_bdt = f"{final_paisa / 100.0:.2f}"
-            ack_text = get_message("order_verified_success", lang, order_code=order_code, reward_bdt=reward_bdt)
+            ack_text = get_message(
+                "ref_submit_order_success",
+                lang,
+                order_id=order_code,
+                category=cat,
+                currency=curr,
+                rounded_amount=f"{rounded_amt:.2f}",
+                reward_bdt=reward_bdt,
+            )
         elif msg == "GPC_PENDING_VERIFICATION":
             final_paisa = order_row.get("reward_amount_minor", reward_paisa) if (order_row and isinstance(order_row, dict)) else reward_paisa
             reward_bdt = f"{final_paisa / 100.0:.2f}"
@@ -1349,7 +1467,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
 
                 oid = order_data.get("order_id_normalized") if order_data else raw_text
                 amt = f"{float(order_data.get('rounded_amount') or order_data.get('list_price') or 0.0):.2f}" if order_data else "0.00"
-                curr = order_data.get("currency", "USD") if order_data else "USD"
+                curr = (order_data.get("currency") or "UNKNOWN") if order_data else "UNKNOWN"
                 paisa = order_data.get("reward_amount_minor", 0) if order_data else 0
                 reward_bdt = f"{paisa / 100.0:.2f}"
 
@@ -1392,7 +1510,8 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
 
         # Handle successful verification outcomes
         if status_tag == "VERIFIED" and order_data:
-            cat = order_data.get("item_type") or "GPC"
+            cat = order_data.get("item_type") or "Coupon"
+            curr = order_data.get("currency") or "USD"
             rounded_amt = order_data.get("rounded_amount") or 0.0
             reward_minor = order_data.get("reward_amount_minor") or 0
             reward_bdt = f"{reward_minor / 100:.2f}"
@@ -1403,6 +1522,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                 lang,
                 order_id=oid,
                 category=cat,
+                currency=curr,
                 rounded_amount=f"{rounded_amt:.2f}",
                 reward_bdt=reward_bdt,
             )
@@ -1414,7 +1534,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             )
         elif status_tag == "GPC_PENDING_VERIFICATION" and order_data:
             oid = order_data.get("order_id_normalized") or raw_text
-            curr = order_data.get("currency") or "USD"
+            curr = order_data.get("currency") or "UNKNOWN"
             rounded_amt = order_data.get("rounded_amount") or 0.0
             reward_minor = order_data.get("reward_amount_minor") or 0
             reward_bdt = f"{reward_minor / 100:.2f}"
@@ -1677,7 +1797,7 @@ async def gpc_screenshot_action_callback(update: Update, context: ContextTypes.D
 
         if ok and status_tag == "GPC_PENDING_VERIFICATION" and order_data:
             oid = order_data.get("order_id_normalized") or raw_id
-            curr = order_data.get("currency") or "USD"
+            curr = order_data.get("currency") or "UNKNOWN"
             rounded_amt = order_data.get("rounded_amount") or 0.0
             reward_minor = order_data.get("reward_amount_minor") or 0
             reward_bdt = f"{reward_minor / 100:.2f}"
@@ -1698,6 +1818,11 @@ async def gpc_screenshot_action_callback(update: Update, context: ContextTypes.D
             )
         else:
             await query.edit_message_text(f"❌ Submission failed: {status_tag}", reply_markup=None)
+            await query.message.reply_text(
+                get_message("menu_header", lang),
+                reply_markup=get_reference_reply_keyboard(lang),
+                parse_mode="Markdown",
+            )
 
 
 async def admin_order_action_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
