@@ -38,7 +38,7 @@ Implements:
 """
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 import hashlib
 import hmac
@@ -51,6 +51,7 @@ import threading
 import time
 from typing import Any, Dict, List, Mapping, Optional, Set, Tuple
 import urllib.parse
+import zoneinfo
 
 from app.services.admin_dashboard_service import get_dashboard_service, mask_wallet_account
 from app.services.order_service import parse_purchase_datetime, check_order_expiration
@@ -1041,6 +1042,7 @@ def handle_admin_api_request(
         "/api/admin/rates",
         "/api/admin/users",
         "/api/admin/withdrawals",
+        "/api/admin/settings",
     )
     if not any(norm_path == pfx or norm_path.startswith(pfx + "/") for pfx in known_route_prefixes):
         return (
@@ -2562,6 +2564,153 @@ def handle_admin_api_request(
                     "message": "Rates updated successfully.",
                     "updated": updated_rates,
                     "rates": formatted_all,
+                }).encode("utf-8"),
+            )
+
+    # -------------------------------------------------------------------------
+    # 10. SYSTEM SETTINGS MODULE
+    # -------------------------------------------------------------------------
+    if section == "settings":
+        # /api/admin/settings/purchase-start-time
+        if norm_path == "/api/admin/settings/purchase-start-time":
+            from app.services.settings_service import (
+                COMMON_PURCHASE_START_KEY,
+                INTENDED_COMMON_PURCHASE_START_ISO,
+                INTENDED_COMMON_PURCHASE_START_UTC,
+            )
+
+            # Permanent Lock: PUT, PATCH, DELETE are strictly forbidden
+            if norm_method in ("PUT", "PATCH", "DELETE"):
+                return (
+                    405,
+                    base_headers,
+                    json.dumps({
+                        "ok": False,
+                        "success": False,
+                        "error": "method_not_allowed",
+                        "message": "Permanently locked: Modifying or deleting common_purchase_start_time is strictly forbidden.",
+                    }).encode("utf-8"),
+                )
+
+            # GET /api/admin/settings/purchase-start-time
+            if norm_method == "GET":
+                is_locked = set_svc.is_common_purchase_start_time_locked()
+                raw_iso = set_svc.get_common_purchase_start_time_raw()
+                parsed_dt = set_svc.get_common_purchase_start_time()
+
+                try:
+                    dhaka_tz = zoneinfo.ZoneInfo("Asia/Dhaka")
+                except Exception:
+                    dhaka_tz = timezone(timedelta(hours=6))
+
+                utc_str = None
+                dhaka_str = None
+                if parsed_dt is not None:
+                    utc_dt = parsed_dt.astimezone(timezone.utc)
+                    utc_str = utc_dt.strftime("%Y-%m-%d %H:%M:%SZ")
+                    dhaka_dt = parsed_dt.astimezone(dhaka_tz)
+                    dhaka_str = dhaka_dt.strftime("%d %B %Y, %I:%M %p (%z)")
+
+                return (
+                    200,
+                    base_headers,
+                    json.dumps({
+                        "ok": True,
+                        "success": True,
+                        "configured": is_locked,
+                        "is_locked": is_locked,
+                        "label": "Permanently Locked" if is_locked else "Unconfigured",
+                        "setting_key": COMMON_PURCHASE_START_KEY,
+                        "iso_timestamp": raw_iso,
+                        "utc_timestamp": utc_str,
+                        "dhaka_timestamp": dhaka_str,
+                        "intended_iso_timestamp": INTENDED_COMMON_PURCHASE_START_ISO,
+                        "intended_utc_timestamp": INTENDED_COMMON_PURCHASE_START_UTC,
+                        "intended_dhaka_formatted": "17 November 2026, 01:00 PM (+06:00)",
+                    }).encode("utf-8"),
+                )
+
+            # POST /api/admin/settings/purchase-start-time (One-Time Permanent Initialization)
+            if norm_method == "POST":
+                if set_svc.is_common_purchase_start_time_locked():
+                    return (
+                        409,
+                        base_headers,
+                        json.dumps({
+                            "ok": False,
+                            "success": False,
+                            "error": "permanently_locked",
+                            "message": "Permanently locked: common_purchase_start_time has already been initialized and cannot be modified.",
+                        }).encode("utf-8"),
+                    )
+
+                custom_iso = json_payload.get("iso_timestamp") if isinstance(json_payload, dict) else None
+                success, msg, initialized_dt = set_svc.initialize_common_purchase_start_time(
+                    admin_id=auth_user_id,
+                    iso_timestamp=custom_iso,
+                )
+
+                if not success:
+                    return (
+                        409,
+                        base_headers,
+                        json.dumps({
+                            "ok": False,
+                            "success": False,
+                            "error": "permanently_locked",
+                            "message": msg,
+                        }).encode("utf-8"),
+                    )
+
+                if aud_svc and hasattr(aud_svc, "log"):
+                    aud_svc.log(
+                        actor_telegram_id=auth_user_id,
+                        action="INITIALIZE_COMMON_PURCHASE_START_TIME",
+                        entity_type="settings",
+                        entity_id=COMMON_PURCHASE_START_KEY,
+                        details={"iso_timestamp": set_svc.get_common_purchase_start_time_raw()},
+                    )
+
+                raw_iso = set_svc.get_common_purchase_start_time_raw()
+                parsed_dt = set_svc.get_common_purchase_start_time()
+                try:
+                    dhaka_tz = zoneinfo.ZoneInfo("Asia/Dhaka")
+                except Exception:
+                    dhaka_tz = timezone(timedelta(hours=6))
+
+                utc_str = None
+                dhaka_str = None
+                if parsed_dt is not None:
+                    utc_dt = parsed_dt.astimezone(timezone.utc)
+                    utc_str = utc_dt.strftime("%Y-%m-%d %H:%M:%SZ")
+                    dhaka_dt = parsed_dt.astimezone(dhaka_tz)
+                    dhaka_str = dhaka_dt.strftime("%d %B %Y, %I:%M %p (%z)")
+
+                return (
+                    200,
+                    base_headers,
+                    json.dumps({
+                        "ok": True,
+                        "success": True,
+                        "message": "Common purchase start date/time initialized successfully and is now permanently locked.",
+                        "configured": True,
+                        "is_locked": True,
+                        "label": "Permanently Locked",
+                        "setting_key": COMMON_PURCHASE_START_KEY,
+                        "iso_timestamp": raw_iso,
+                        "utc_timestamp": utc_str,
+                        "dhaka_timestamp": dhaka_str,
+                    }).encode("utf-8"),
+                )
+
+            return (
+                405,
+                base_headers,
+                json.dumps({
+                    "ok": False,
+                    "success": False,
+                    "error": "method_not_allowed",
+                    "message": f"Method '{norm_method}' not allowed on '{norm_path}'.",
                 }).encode("utf-8"),
             )
 

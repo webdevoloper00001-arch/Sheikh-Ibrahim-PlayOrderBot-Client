@@ -310,3 +310,19 @@ export const withdrawalsApi = {
     });
   },
 };
+
+/**
+ * System Settings API
+ */
+export const settingsApi = {
+  async getPurchaseStartTime() {
+    return apiClient('/api/admin/settings/purchase-start-time');
+  },
+
+  async initPurchaseStartTime(payload = {}) {
+    return apiClient('/api/admin/settings/purchase-start-time', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+};

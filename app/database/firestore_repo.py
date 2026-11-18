@@ -2058,6 +2058,45 @@ class FirestoreRepository:
             return str(default_value)
         return str(s.get("value", default_value) if isinstance(s, dict) else s)
 
+    def init_setting_atomic(self, key: str, value: str, updated_by: str = "SYSTEM_INIT") -> Tuple[bool, str]:
+        """
+        Atomically creates a setting document ONLY if it does not already exist.
+        Returns (True, value) if successfully created.
+        Returns (False, existing_value) if the setting was already present.
+        """
+        if not self.use_mock and self.client is not None:
+            doc_ref = self.client.collection("settings").document(key)
+            try:
+                doc_ref.create({
+                    "key": key,
+                    "value": str(value),
+                    "updated_by": str(updated_by),
+                    "created_at": _get_utc_now_str(),
+                    "updated_at": _get_utc_now_str(),
+                })
+                return True, str(value)
+            except Exception:
+                snap = doc_ref.get()
+                if snap.exists:
+                    existing = (snap.to_dict() or {}).get("value", value)
+                    return False, str(existing)
+                return False, str(value)
+
+        with self._mock_lock:
+            s = self._mock_data["settings"].get(key)
+            if s is None:
+                payload = {
+                    "key": key,
+                    "value": str(value),
+                    "updated_by": str(updated_by),
+                    "created_at": _get_utc_now_str(),
+                    "updated_at": _get_utc_now_str(),
+                }
+                self._mock_data["settings"][key] = payload
+                return True, str(value)
+            existing_val = s.get("value") if isinstance(s, dict) else s
+            return False, str(existing_val)
+
     def record_audit(
         self,
         actor_telegram_id: int,

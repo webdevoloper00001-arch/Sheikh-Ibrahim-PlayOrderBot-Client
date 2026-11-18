@@ -6,11 +6,15 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal, InvalidOperation
 import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 import zoneinfo
 from app.database.connection import Database
 
 logger = logging.getLogger("PlayOrderBot.Services.Settings")
+
+COMMON_PURCHASE_START_KEY: str = "common_purchase_start_time"
+INTENDED_COMMON_PURCHASE_START_ISO: str = "2026-11-17T13:00:00+06:00"
+INTENDED_COMMON_PURCHASE_START_UTC: str = "2026-11-17T07:00:00Z"
 
 DEFAULT_RATES: Dict[str, Decimal] = {
     "rate_coupon_usd": Decimal("60.00"),
@@ -134,6 +138,12 @@ class SettingsService:
         return val in ("true", "1", "yes")
 
     def set(self, key: str, value: str, updated_by: str = "SYSTEM") -> None:
+        if key == COMMON_PURCHASE_START_KEY:
+            current = self.get(COMMON_PURCHASE_START_KEY, "")
+            if current and str(current).strip():
+                logger.warning("Attempted overwrite on permanently locked setting: %s", COMMON_PURCHASE_START_KEY)
+                raise ValueError("Permanently locked: common_purchase_start_time cannot be modified or overwritten.")
+
         keys_to_set = [key]
         canonical = RATE_ALIAS_MAP.get(key)
         if canonical and canonical not in keys_to_set:
@@ -305,6 +315,148 @@ class SettingsService:
         if key not in self._runtime_settings:
             self._runtime_settings[key] = now_dhaka_str
         return datetime.fromisoformat(self._runtime_settings[key])
+
+    def get_common_purchase_start_time_raw(self) -> Optional[str]:
+        """Returns the raw ISO string for common_purchase_start_time or None if unconfigured."""
+        val = self.get(COMMON_PURCHASE_START_KEY, "")
+        if val and str(val).strip():
+            return str(val).strip()
+        return None
+
+    def get_common_purchase_start_time(self) -> Optional[datetime]:
+        """
+        Returns the parsed timezone-aware datetime for common_purchase_start_time.
+        Returns None if unconfigured or invalid.
+        """
+        raw = self.get_common_purchase_start_time_raw()
+        if not raw:
+            return None
+        try:
+            cleaned = raw.replace("Z", "+00:00")
+            dt = datetime.fromisoformat(cleaned)
+            if dt.tzinfo is None:
+                try:
+                    dhaka_tz = zoneinfo.ZoneInfo("Asia/Dhaka")
+                except Exception:
+                    dhaka_tz = timezone(timedelta(hours=6))
+                dt = dt.replace(tzinfo=dhaka_tz)
+            return dt
+        except Exception as exc:
+            logger.error("Failed to parse common_purchase_start_time '%s': %s", raw, exc)
+            return None
+
+    def is_common_purchase_start_time_locked(self) -> bool:
+        """Returns True if common_purchase_start_time is configured and permanently locked."""
+        return self.get_common_purchase_start_time_raw() is not None
+
+    def initialize_common_purchase_start_time(
+        self,
+        admin_id: int = 0,
+        iso_timestamp: Optional[str] = None,
+    ) -> Tuple[bool, str, Optional[datetime]]:
+        """
+        Atomically initializes the one-time global common_purchase_start_time.
+        Once initialized, backend permanently locks this setting against all modifications.
+        """
+        if self.is_common_purchase_start_time_locked():
+            return (
+                False,
+                "PERMANENTLY_LOCKED: Common purchase start date/time has already been initialized and cannot be modified.",
+                self.get_common_purchase_start_time(),
+            )
+
+        target_iso = (iso_timestamp or INTENDED_COMMON_PURCHASE_START_ISO).strip()
+        try:
+            cleaned = target_iso.replace("Z", "+00:00")
+            parsed_dt = datetime.fromisoformat(cleaned)
+            if parsed_dt.tzinfo is None:
+                try:
+                    dhaka_tz = zoneinfo.ZoneInfo("Asia/Dhaka")
+                except Exception:
+                    dhaka_tz = timezone(timedelta(hours=6))
+                parsed_dt = parsed_dt.replace(tzinfo=dhaka_tz)
+        except Exception as exc:
+            return False, f"INVALID_TIMESTAMP: Invalid ISO timestamp '{target_iso}': {exc}", None
+
+        # 1. Atomic Firestore persistence
+        if self.firestore_repo is not None:
+            try:
+                if hasattr(self.firestore_repo, "init_setting_atomic"):
+                    created, actual_val = self.firestore_repo.init_setting_atomic(
+                        COMMON_PURCHASE_START_KEY,
+                        target_iso,
+                        updated_by=f"ADMIN_{admin_id}",
+                    )
+                    if not created:
+                        self._runtime_settings[COMMON_PURCHASE_START_KEY] = str(actual_val)
+                        return (
+                            False,
+                            "PERMANENTLY_LOCKED: Setting was concurrently initialized and is permanently locked.",
+                            self.get_common_purchase_start_time(),
+                        )
+                elif hasattr(self.firestore_repo, "get_or_init_setting"):
+                    actual_val = self.firestore_repo.get_or_init_setting(
+                        COMMON_PURCHASE_START_KEY,
+                        target_iso,
+                        updated_by=f"ADMIN_{admin_id}",
+                    )
+                    if actual_val != target_iso:
+                        self._runtime_settings[COMMON_PURCHASE_START_KEY] = str(actual_val)
+                        return (
+                            False,
+                            "PERMANENTLY_LOCKED: Setting was concurrently initialized and is permanently locked.",
+                            self.get_common_purchase_start_time(),
+                        )
+            except Exception as exc:
+                logger.error("Firestore init_setting_atomic error: %s", exc)
+                return False, f"PERSISTENCE_ERROR: {exc}", None
+
+        # 2. Atomic SQLite persistence
+        if self.db is not None:
+            try:
+                with self.db.transaction() as conn:
+                    cursor = conn.execute(
+                        """
+                        INSERT INTO settings (key, value, updated_by, updated_at)
+                        VALUES (?, ?, ?, CURRENT_TIMESTAMP)
+                        ON CONFLICT(key) DO NOTHING;
+                        """,
+                        (COMMON_PURCHASE_START_KEY, target_iso, f"ADMIN_{admin_id}"),
+                    )
+                    if cursor.rowcount == 0:
+                        row = conn.execute("SELECT value FROM settings WHERE key = ?;", (COMMON_PURCHASE_START_KEY,)).fetchone()
+                        actual_val = str(row["value"]) if row else target_iso
+                        self._runtime_settings[COMMON_PURCHASE_START_KEY] = actual_val
+                        return (
+                            False,
+                            "PERMANENTLY_LOCKED: Setting was concurrently initialized and is permanently locked.",
+                            self.get_common_purchase_start_time(),
+                        )
+            except Exception as exc:
+                logger.error("DB init common_purchase_start_time error: %s", exc)
+                return False, f"PERSISTENCE_ERROR: {exc}", None
+
+        self._runtime_settings[COMMON_PURCHASE_START_KEY] = target_iso
+        return True, "SUCCESS", self.get_common_purchase_start_time()
+
+    def get_or_init_common_purchase_start_time(self) -> Optional[datetime]:
+        """
+        Atomically ensures common_purchase_start_time exists in Firestore/DB.
+        If it already exists, reads and returns it without modifying.
+        If it does not exist, initializes it with INTENDED_COMMON_PURCHASE_START_ISO ('2026-11-17T13:00:00+06:00').
+        """
+        raw = self.get_common_purchase_start_time_raw()
+        if raw is not None:
+            return self.get_common_purchase_start_time()
+
+        success, msg, dt = self.initialize_common_purchase_start_time(
+            admin_id=0,
+            iso_timestamp=INTENDED_COMMON_PURCHASE_START_ISO,
+        )
+        if success and dt is not None:
+            return dt
+        return self.get_common_purchase_start_time()
+
 
 
 class AuditService:

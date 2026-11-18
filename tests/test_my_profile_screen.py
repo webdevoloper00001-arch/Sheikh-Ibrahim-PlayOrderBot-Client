@@ -132,22 +132,27 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("`@crypto_trader`", card_text)
 
     def test_03_gpc_and_coupon_rates(self):
-        """3. Verify GPC and Coupon rates default to 75 BDT and 60 BDT, and are configurable."""
+        """3. Verify all 8 country-specific GPC and Coupon rates are displayed and configurable."""
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
 
         # Default rates check
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
-        self.assertIn("- GPC: 75 BDT", card_text)
-        self.assertIn("- Coupon: 60 BDT", card_text)
-        self.assertIn("- Per 1 unit", card_text)
+        self.assertIn("- USD: 60 BDT / 1 USD", card_text)
+        self.assertIn("- GBP: 60 BDT / 1 GBP", card_text)
+        self.assertIn("- HKD: 60 BDT / 7 HKD", card_text)
+        self.assertIn("- CHF: 60 BDT / 1 CHF", card_text)
+        self.assertIn("- USA USD: 75 BDT / 1 USD", card_text)
+        self.assertIn("- UK GBP: 80 BDT / 1 GBP", card_text)
+        self.assertIn("- Hong Kong HKD: 60 BDT / 7 HKD", card_text)
+        self.assertIn("- CHF: 85 BDT / 1 CHF", card_text)
 
         # Dynamic configuration change
-        self.settings_service.set("profile_rate_gpc_bdt", "90")
-        self.settings_service.set("profile_rate_coupon_bdt", "80")
+        self.settings_service.set("rate_usa_gpc_usd", "90")
+        self.settings_service.set("rate_coupon_usd", "80")
 
         card_text_updated, _ = self._invoke_show_profile(mock_tg_user, lang="en")
-        self.assertIn("- GPC: 90 BDT", card_text_updated)
-        self.assertIn("- Coupon: 80 BDT", card_text_updated)
+        self.assertIn("- USA USD: 90 BDT / 1 USD", card_text_updated)
+        self.assertIn("- USD: 80 BDT / 1 USD", card_text_updated)
 
     def test_04_available_gpc_and_coupon_balances(self):
         """4. Verify actual user available GPC and Coupon balances are displayed."""

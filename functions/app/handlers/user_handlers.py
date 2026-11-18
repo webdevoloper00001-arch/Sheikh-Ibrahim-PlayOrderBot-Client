@@ -253,9 +253,48 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     else:
         username_display = "None" if lang == "en" else "সেট নেই (None)"
 
-    # 2. Configurable Display Rates
-    gpc_rate = int(ss.get_rate("GPC", "USD")) if (ss and hasattr(ss, "get_rate")) else (ss.get_int("profile_rate_gpc_bdt", 75) if ss else 75)
-    coupon_rate = int(ss.get_rate("COUPON", "USD")) if (ss and hasattr(ss, "get_rate")) else (ss.get_int("profile_rate_coupon_bdt", 60) if ss else 60)
+    # 2. Configurable Display Rates (All 8 Country-Specific Rates)
+    from app.services.settings_service import DEFAULT_RATES
+
+    def _fmt_rate_val(val: Any) -> str:
+        try:
+            f = float(val)
+            if f.is_integer():
+                return str(int(f))
+            return f"{f:.2f}"
+        except Exception:
+            return str(val)
+
+    if ss and hasattr(ss, "get_rate"):
+        r_c_usd = ss.get_rate("COUPON", "USD")
+        r_c_gbp = ss.get_rate("COUPON", "GBP")
+        r_c_hkd = ss.get_rate("COUPON", "HKD")
+        r_c_chf = ss.get_rate("COUPON", "CHF")
+        r_g_usd = ss.get_rate("GPC", "USD")
+        r_g_gbp = ss.get_rate("GPC", "GBP")
+        r_g_hkd = ss.get_rate("GPC", "HKD")
+        r_g_chf = ss.get_rate("GPC", "CHF")
+    else:
+        r_c_usd = DEFAULT_RATES["rate_coupon_usd"]
+        r_c_gbp = DEFAULT_RATES["rate_coupon_gbp"]
+        r_c_hkd = DEFAULT_RATES["rate_coupon_hkd"]
+        r_c_chf = DEFAULT_RATES["rate_coupon_chf"]
+        r_g_usd = DEFAULT_RATES["rate_usa_gpc_usd"]
+        r_g_gbp = DEFAULT_RATES["rate_uk_gpc_gbp"]
+        r_g_hkd = DEFAULT_RATES["rate_hk_gpc_hkd"]
+        r_g_chf = DEFAULT_RATES["rate_chf_gpc_chf"]
+
+    rate_coupon_usd = _fmt_rate_val(r_c_usd)
+    rate_coupon_gbp = _fmt_rate_val(r_c_gbp)
+    rate_coupon_hkd = _fmt_rate_val(r_c_hkd)
+    rate_coupon_chf = _fmt_rate_val(r_c_chf)
+    rate_usa_gpc_usd = _fmt_rate_val(r_g_usd)
+    rate_uk_gpc_gbp = _fmt_rate_val(r_g_gbp)
+    rate_hk_gpc_hkd = _fmt_rate_val(r_g_hkd)
+    rate_chf_gpc_chf = _fmt_rate_val(r_g_chf)
+
+    gpc_rate = int(float(r_g_usd)) if float(r_g_usd).is_integer() else float(r_g_usd)
+    coupon_rate = int(float(r_c_usd)) if float(r_c_usd).is_integer() else float(r_c_usd)
     binance_rate = ss.get_int("binance_usdt_bdt_rate", 129) if ss else 129
 
     # 3. Available and Refunded Product Balances
@@ -315,6 +354,14 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         username_display=username_display,
         available_balance_bdt=available_balance_bdt,
         pending_balance_bdt=pending_balance_bdt,
+        rate_coupon_usd=rate_coupon_usd,
+        rate_coupon_gbp=rate_coupon_gbp,
+        rate_coupon_hkd=rate_coupon_hkd,
+        rate_coupon_chf=rate_coupon_chf,
+        rate_usa_gpc_usd=rate_usa_gpc_usd,
+        rate_uk_gpc_gbp=rate_uk_gpc_gbp,
+        rate_hk_gpc_hkd=rate_hk_gpc_hkd,
+        rate_chf_gpc_chf=rate_chf_gpc_chf,
         gpc_rate=gpc_rate,
         coupon_rate=coupon_rate,
         binance_rate=binance_rate,

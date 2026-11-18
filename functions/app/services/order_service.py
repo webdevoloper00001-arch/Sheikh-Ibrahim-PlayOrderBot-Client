@@ -60,6 +60,11 @@ def parse_purchase_datetime(raw_val: Any) -> Optional[datetime]:
             return datetime.fromtimestamp(val_num, tz=timezone.utc)
     except (ValueError, OverflowError):
         pass
+    try:
+        dt = datetime.fromisoformat(raw_str.replace("Z", "+00:00"))
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except Exception:
+        pass
     for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
         try:
             return datetime.strptime(raw_str, fmt).replace(tzinfo=timezone.utc)
@@ -125,6 +130,28 @@ class OrderService:
 
     def set_eligibility_start_timestamp(self, dt: datetime) -> None:
         self._custom_start_timestamp = dt
+
+    def get_common_purchase_start_time(self) -> Optional[datetime]:
+        if getattr(self, "_has_custom_common_start", False):
+            return self._custom_common_start_timestamp
+        if self.settings_service and hasattr(self.settings_service, "get_or_init_common_purchase_start_time"):
+            try:
+                return self.settings_service.get_or_init_common_purchase_start_time()
+            except Exception:
+                pass
+        if self.settings_service and hasattr(self.settings_service, "get_common_purchase_start_time"):
+            try:
+                return self.settings_service.get_common_purchase_start_time()
+            except Exception:
+                pass
+            return None
+        if self.settings_service is None:
+            return datetime(2020, 1, 1, tzinfo=timezone.utc)
+        return None
+
+    def set_common_purchase_start_time(self, dt: Optional[datetime]) -> None:
+        self._custom_common_start_timestamp = dt
+        self._has_custom_common_start = True
 
     def get_now(self) -> datetime:
         if self.now_provider is not None:
@@ -406,8 +433,57 @@ class OrderService:
                         return False, f"PERSISTENCE_ERROR: {exc}", None
                 return True, "MANUAL_REVIEW_QUEUED", dict(order_dict)
 
-            is_expired, expiration_dt = check_order_expiration(purchase_dt, self.get_now(), months=2)
+            # Eligibility Rule 0: Common Purchase Start Date/Time Check (Global cutoff)
+            common_start_dt = self.get_common_purchase_start_time()
+            if common_start_dt is None:
+                logger.error("Order %s submission blocked: common_purchase_start_time is unconfigured.", order_code)
+                return False, "CONFIGURATION_ERROR: Common purchase start date/time is unconfigured", None
+
+            common_start_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
+            purchase_utc = purchase_dt.astimezone(timezone.utc) if purchase_dt.tzinfo else purchase_dt.replace(tzinfo=timezone.utc)
             p_date_str = purchase_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+            if purchase_utc <= common_start_utc:
+                order_dict["purchase_date"] = p_date_str
+                order_dict["submission_status"] = "REJECTED"
+                order_dict["verification_status"] = "PURCHASE_BEFORE_COMMON_START"
+                order_dict["financial_status"] = "NOT_ELIGIBLE"
+                order_dict["reward_amount_minor"] = 0
+                order_dict["review_note"] = f"Order purchased at or before common purchase start date/time (purchased: {p_date_str}, common_start: {common_start_utc.strftime('%Y-%m-%d %H:%M:%S')})"
+                order_dict["verification_data"] = v_data
+                order_dict["updated_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+                if self.firestore_repo is not None:
+                    try:
+                        self.firestore_repo.create_order(order_dict)
+                        self._runtime_orders[order_code] = order_dict
+                    except Exception as exc:
+                        self._runtime_orders.pop(order_code, None)
+                        logger.error("Firestore create_order failed: %s", exc)
+                        return False, f"PERSISTENCE_ERROR: {exc}", None
+                return False, "PURCHASE_BEFORE_COMMON_START", dict(order_dict)
+
+            start_dt = self.get_eligibility_start_timestamp()
+            start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
+            if purchase_utc <= start_utc:
+                order_dict["purchase_date"] = p_date_str
+                order_dict["submission_status"] = "REJECTED"
+                order_dict["verification_status"] = "PURCHASE_BEFORE_SYSTEM_START"
+                order_dict["financial_status"] = "NOT_ELIGIBLE"
+                order_dict["reward_amount_minor"] = 0
+                order_dict["review_note"] = f"Order purchased at or before system eligibility start timestamp (purchased: {p_date_str}, start: {start_utc.strftime('%Y-%m-%d %H:%M:%S')})"
+                order_dict["verification_data"] = v_data
+                order_dict["updated_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+                if self.firestore_repo is not None:
+                    try:
+                        self.firestore_repo.create_order(order_dict)
+                        self._runtime_orders[order_code] = order_dict
+                    except Exception as exc:
+                        self._runtime_orders.pop(order_code, None)
+                        logger.error("Firestore create_order failed: %s", exc)
+                        return False, f"PERSISTENCE_ERROR: {exc}", None
+                return False, "PURCHASE_BEFORE_SYSTEM_START", dict(order_dict)
+
+            is_expired, expiration_dt = check_order_expiration(purchase_utc, self.get_now(), days=30)
             exp_date_str = expiration_dt.strftime("%Y-%m-%d %H:%M:%S")
             order_dict["purchase_date"] = p_date_str
             order_dict["expiration_date"] = exp_date_str
@@ -954,13 +1030,101 @@ class OrderService:
                 logger.info("Order %s held in PENDING_REVIEW: purchase date missing (in-memory).", order_code)
                 return True, "MANUAL_REVIEW_QUEUED", dict(order_dict)
 
-            # Dual Eligibility Check:
-            # Condition 1: Must be purchased AFTER system start timestamp
+            # Triple Eligibility Check:
+            # Condition 0: Must satisfy Common Purchase Start Date/Time (Global cutoff)
+            common_start_dt = self.get_common_purchase_start_time()
+            if common_start_dt is None:
+                logger.error("Order %s submission blocked: common_purchase_start_time is unconfigured.", order_code)
+                return False, "CONFIGURATION_ERROR: Common purchase start date/time is unconfigured", None
+
+            common_start_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
             purchase_utc = purchase_dt.astimezone(timezone.utc) if purchase_dt.tzinfo else purchase_dt.replace(tzinfo=timezone.utc)
+            purchase_date_str = purchase_dt.strftime("%Y-%m-%d %H:%M:%S")
+
+            if purchase_utc <= common_start_utc:
+                # ORDER PURCHASED BEFORE OR AT COMMON PURCHASE START: Reject immediately with 0 credit!
+                order_dict = {
+                    "id": len(self._runtime_orders) + 1,
+                    "order_code": order_code,
+                    "user_id": user_id,
+                    "application_package": verify_res.package_name,
+                    "developer_reference": "GooglePlay",
+                    "order_id_normalized": normalized_id,
+                    "product_id": verify_res.product_id,
+                    "purchase_token_hash": tok_hash,
+                    "product_description": f"Product: {verify_res.product_id or 'Unknown'}",
+                    "purchase_date": purchase_date_str,
+                    "expiration_date": None,
+                    "expire_at": None,
+                    "is_expired": True,
+                    "submission_status": "REJECTED",
+                    "verification_status": "PURCHASE_BEFORE_COMMON_START",
+                    "financial_status": "NOT_ELIGIBLE",
+                    "reward_amount_minor": 0,
+                    "review_note": f"Order purchased at or before common purchase start date/time (purchased: {purchase_date_str}, common_start: {common_start_utc.strftime('%Y-%m-%d %H:%M:%S')})",
+                    "verification_data": v_data,
+                    "verified_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+                    "created_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+                    "updated_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+                }
+                self._runtime_orders[order_code] = order_dict
+
+                if self.firestore_repo is not None:
+                    try:
+                        self.firestore_repo.create_order(order_dict)
+                    except Exception as exc:
+                        logger.error("Firestore create_order failed: %s", exc)
+                        return False, f"PERSISTENCE_ERROR: {exc}", None
+
+                if self.db is not None:
+                    try:
+                        with self.db.transaction() as conn:
+                            cursor = conn.execute(
+                                """
+                                INSERT INTO orders (
+                                    order_code, user_id, application_package, developer_reference,
+                                    order_id_normalized, product_id, purchase_token_hash,
+                                    product_description, purchase_date,
+                                    submission_status, verification_status, financial_status,
+                                    review_note, verification_data, verified_at
+                                ) VALUES (
+                                    ?, ?, ?, 'GooglePlay',
+                                    ?, ?, ?,
+                                    ?, ?,
+                                    'REJECTED', 'PURCHASE_BEFORE_COMMON_START', 'NOT_ELIGIBLE',
+                                    ?, ?, CURRENT_TIMESTAMP
+                                );
+                                """,
+                                (
+                                    order_code,
+                                    user_id,
+                                    verify_res.package_name,
+                                    normalized_id,
+                                    verify_res.product_id,
+                                    tok_hash,
+                                    f"Product: {verify_res.product_id or 'Unknown'}",
+                                    purchase_date_str,
+                                    "Order purchased at or before common purchase start date/time",
+                                    v_data,
+                                ),
+                            )
+                            order_db_id = cursor.lastrowid
+                            order_dict["id"] = order_db_id
+                    except Exception as exc:
+                        logger.warning("DB rejected before common start fallback: %s", exc)
+
+                logger.warning(
+                    "Order %s (%s) rejected: PURCHASE_BEFORE_COMMON_START (purchased=%s, common_start=%s)",
+                    order_code,
+                    normalized_id,
+                    purchase_date_str,
+                    common_start_utc,
+                )
+                return False, "PURCHASE_BEFORE_COMMON_START", dict(order_dict)
+
+            # Condition 1: Must be purchased AFTER system start timestamp
             start_dt = self.get_eligibility_start_timestamp()
             start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
-
-            purchase_date_str = purchase_dt.strftime("%Y-%m-%d %H:%M:%S")
 
             if purchase_utc <= start_utc:
                 # ORDER PURCHASED BEFORE OR AT SYSTEM START: Reject immediately with 0 credit!
@@ -2242,11 +2406,23 @@ class OrderService:
                     refund_ok, refund_msg, _ = self.process_order_refund(order_code, admin_telegram_id, review_note)
                     return refund_ok, refund_msg
                 elif decision == "APPROVE":
+                    common_start_dt = self.get_common_purchase_start_time()
+                    if common_start_dt is None:
+                        return False, "CONFIGURATION_ERROR: Common purchase start date/time is unconfigured and orders cannot be approved."
+                    common_start_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
+
                     p_date_raw = order.get("purchase_date")
                     if p_date_raw:
                         p_dt = parse_purchase_datetime(p_date_raw)
                         if p_dt:
-                            is_exp, _ = check_order_expiration(p_dt, self.get_now(), days=30)
+                            p_utc = p_dt.astimezone(timezone.utc) if p_dt.tzinfo else p_dt.replace(tzinfo=timezone.utc)
+                            if p_utc <= common_start_utc:
+                                return False, "PURCHASE_BEFORE_COMMON_START: Order was purchased at or before common purchase start date/time and cannot be approved."
+                            start_dt = self.get_eligibility_start_timestamp()
+                            start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
+                            if p_utc <= start_utc:
+                                return False, "PURCHASE_BEFORE_SYSTEM_START: Order was purchased at or before system eligibility start timestamp and cannot be approved."
+                            is_exp, _ = check_order_expiration(p_utc, self.get_now(), days=30)
                             if is_exp:
                                 return False, "ORDER_EXPIRED: Order has exceeded the 30-day limit and cannot be approved."
                     stored_paisa = int(order.get("reward_amount_minor") or 0)
@@ -2345,11 +2521,23 @@ class OrderService:
                         return refund_ok, refund_msg
 
                     if decision == "APPROVE":
+                        common_start_dt = self.get_common_purchase_start_time()
+                        if common_start_dt is None:
+                            return False, "CONFIGURATION_ERROR: Common purchase start date/time is unconfigured and orders cannot be approved."
+                        common_start_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
+
                         p_date_raw = order["purchase_date"] if "purchase_date" in order.keys() else None
                         if p_date_raw:
                             p_dt = parse_purchase_datetime(p_date_raw)
                             if p_dt:
-                                is_exp, _ = check_order_expiration(p_dt, self.get_now(), days=30)
+                                p_utc = p_dt.astimezone(timezone.utc) if p_dt.tzinfo else p_dt.replace(tzinfo=timezone.utc)
+                                if p_utc <= common_start_utc:
+                                    return False, "PURCHASE_BEFORE_COMMON_START: Order was purchased at or before common purchase start date/time and cannot be approved."
+                                start_dt = self.get_eligibility_start_timestamp()
+                                start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
+                                if p_utc <= start_utc:
+                                    return False, "PURCHASE_BEFORE_SYSTEM_START: Order was purchased at or before system eligibility start timestamp and cannot be approved."
+                                is_exp, _ = check_order_expiration(p_utc, self.get_now(), days=30)
                                 if is_exp:
                                     return False, "ORDER_EXPIRED: Order has exceeded the 30-day limit and cannot be approved."
                         stored_paisa = int(order["reward_amount_minor"] or 0) if "reward_amount_minor" in order.keys() else 0
@@ -2448,11 +2636,23 @@ class OrderService:
             return refund_ok, refund_msg
 
         if decision == "APPROVE":
+            common_start_dt = self.get_common_purchase_start_time()
+            if common_start_dt is None:
+                return False, "CONFIGURATION_ERROR: Common purchase start date/time is unconfigured and orders cannot be approved."
+            common_start_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
+
             p_date_raw = mem_order.get("purchase_date")
             if p_date_raw:
                 p_dt = parse_purchase_datetime(p_date_raw)
                 if p_dt:
-                    is_exp, _ = check_order_expiration(p_dt, self.get_now(), days=30)
+                    p_utc = p_dt.astimezone(timezone.utc) if p_dt.tzinfo else p_dt.replace(tzinfo=timezone.utc)
+                    if p_utc <= common_start_utc:
+                        return False, "PURCHASE_BEFORE_COMMON_START: Order was purchased at or before common purchase start date/time and cannot be approved."
+                    start_dt = self.get_eligibility_start_timestamp()
+                    start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
+                    if p_utc <= start_utc:
+                        return False, "PURCHASE_BEFORE_SYSTEM_START: Order was purchased at or before system eligibility start timestamp and cannot be approved."
+                    is_exp, _ = check_order_expiration(p_utc, self.get_now(), days=30)
                     if is_exp:
                         return False, "ORDER_EXPIRED: Order has exceeded the 30-day limit and cannot be approved."
             stored_paisa = int(mem_order.get("reward_amount_minor") or 0)

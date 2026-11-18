@@ -101,6 +101,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         # Baseline start timestamp for generic tests
         self.start_dt = datetime(2025, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_eligibility_start_timestamp(self.start_dt)
+        self.order_service.set_common_purchase_start_time(self.start_dt)
         self.repo.set_setting("eligibility_start_timestamp", self.start_dt.isoformat())
 
         self.user = self.user_service.get_or_create_user(
@@ -432,6 +433,15 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         self.assertIn("Available Balance: 250.00 BDT", text)
         self.assertIn("Pending Balance: 150.00 BDT", text)
         self.assertIn("Telegram ID: `8880001`", text)
+        # All 8 country-specific rates in My Profile:
+        self.assertIn("- USD: 60 BDT / 1 USD", text)
+        self.assertIn("- GBP: 60 BDT / 1 GBP", text)
+        self.assertIn("- HKD: 60 BDT / 7 HKD", text)
+        self.assertIn("- CHF: 60 BDT / 1 CHF", text)
+        self.assertIn("- USA USD: 75 BDT / 1 USD", text)
+        self.assertIn("- UK GBP: 80 BDT / 1 GBP", text)
+        self.assertIn("- Hong Kong HKD: 60 BDT / 7 HKD", text)
+        self.assertIn("- CHF: 85 BDT / 1 CHF", text)
 
     def test_11_rewards_rates_ui_displays_all_eight_rates(self):
         """Verifies Rewards & Rates screen displays all 8 rates."""

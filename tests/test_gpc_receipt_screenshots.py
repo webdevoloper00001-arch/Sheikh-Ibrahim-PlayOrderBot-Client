@@ -107,6 +107,7 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.order_service.set_now(self.now_dt)
         self.start_dt = datetime(2025, 1, 1, 0, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_eligibility_start_timestamp(self.start_dt)
+        self.order_service.set_common_purchase_start_time(self.start_dt)
         self.repo.set_setting("eligibility_start_timestamp", self.start_dt.isoformat())
 
         # Setup standard users
