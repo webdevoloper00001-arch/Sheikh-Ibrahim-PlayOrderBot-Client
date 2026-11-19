@@ -144,6 +144,26 @@ def mask_wallet_account(raw: Optional[str]) -> str:
     return "***"
 
 
+def _extract_order_reward_bdt(ord_dict: Dict[str, Any]) -> Decimal:
+    """Safely extracts confirmed reward amount in BDT from an order dictionary."""
+    try:
+        if ord_dict.get("reward_amount_bdt") is not None:
+            return Decimal(str(ord_dict["reward_amount_bdt"]))
+        if ord_dict.get("amount_bdt") is not None:
+            return Decimal(str(ord_dict["amount_bdt"]))
+        if ord_dict.get("reward_amount_minor") is not None:
+            return Decimal(str(ord_dict["reward_amount_minor"])) / Decimal("100")
+        if ord_dict.get("reward_amount_paisa") is not None:
+            return Decimal(str(ord_dict["reward_amount_paisa"])) / Decimal("100")
+        if ord_dict.get("amount_minor") is not None:
+            return Decimal(str(ord_dict["amount_minor"])) / Decimal("100")
+        if ord_dict.get("amount_paisa") is not None:
+            return Decimal(str(ord_dict["amount_paisa"])) / Decimal("100")
+    except Exception:
+        pass
+    return Decimal("0.0")
+
+
 def clear_dashboard_cache() -> None:
     """Clears in-memory dashboard aggregate cache."""
     with _CACHE_LOCK:
@@ -207,38 +227,28 @@ class AdminDashboardService:
         balances: List[Dict[str, Any]] = []
         users: List[Dict[str, Any]] = []
 
-        if hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
-            # Hermetic test mock repository
-            mock_data = repo._mock_data
-            orders = list(mock_data.get("orders", {}).values())
-            withdrawals = list(mock_data.get("withdrawals", {}).values())
-            balances = list(mock_data.get("balances", {}).values())
-            users = list(mock_data.get("users", {}).values())
-        elif hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
-            # Repository get_all_* interface
+        if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
+            # Authoritative repository platform retrieval methods
             try:
                 orders = repo.get_all_orders() or []
-            except Exception:
-                orders = []
+                withdrawals = repo.get_all_withdrawals() or [] if hasattr(repo, "get_all_withdrawals") else []
+                balances = repo.get_all_balances() or [] if hasattr(repo, "get_all_balances") else []
+                users = repo.get_all_users() or [] if hasattr(repo, "get_all_users") else []
+            except Exception as exc:
+                logger.error("Error querying repository collections for dashboard: %s", exc)
+                return {
+                    "success": False,
+                    "error": "query_failed",
+                    "message": f"Failed to query repository collections: {exc}",
+                }
+        elif hasattr(repo, "client") and repo.client is not None and not getattr(repo, "use_mock", False):
+            # Cloud Firestore (Dynamic Collection Resolution)
             try:
-                withdrawals = repo.get_all_withdrawals() or []
-            except Exception:
-                withdrawals = []
-            try:
-                balances = repo.get_all_balances() or []
-            except Exception:
-                balances = []
-            try:
-                users = repo.get_all_users() or []
-            except Exception:
-                users = []
-        elif hasattr(repo, "client") and repo.client is not None and not isinstance(repo.client, MagicMock if "MagicMock" in globals() else object):
-            # Cloud Firestore
-            try:
-                orders = [d.to_dict() for d in repo.client.collection("orders").stream()]
-                withdrawals = [d.to_dict() for d in repo.client.collection("withdrawals").stream()]
-                balances = [d.to_dict() for d in repo.client.collection("balances").stream()]
-                users = [d.to_dict() for d in repo.client.collection("users").stream()]
+                col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
+                orders = [d.to_dict() for d in repo.client.collection(col("orders")).stream()]
+                withdrawals = [d.to_dict() for d in repo.client.collection(col("withdrawals")).stream()]
+                balances = [d.to_dict() for d in repo.client.collection(col("balances")).stream()]
+                users = [d.to_dict() for d in repo.client.collection(col("users")).stream()]
             except Exception as exc:
                 logger.error("Error fetching Firestore collections for dashboard: %s", exc)
                 return {
@@ -246,6 +256,13 @@ class AdminDashboardService:
                     "error": "query_failed",
                     "message": f"Failed to query collections: {exc}",
                 }
+        elif hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
+            # Hermetic test mock repository fallback
+            mock_data = repo._mock_data
+            orders = list(mock_data.get("orders", {}).values())
+            withdrawals = list(mock_data.get("withdrawals", {}).values())
+            balances = list(mock_data.get("balances", {}).values())
+            users = list(mock_data.get("users", {}).values())
 
         # 1. User aggregations
         total_registered_users = len(users)
@@ -255,14 +272,22 @@ class AdminDashboardService:
             if u_created and start_utc <= u_created <= end_utc and u_created <= ref_now:
                 new_users_in_period += 1
 
-        # 2. Orders & DAU aggregations
+        # 2. Orders & DAU/WAU aggregations
         total_orders = len(orders)
         period_orders = 0
         pending_orders = 0
         approved_orders = 0
         rejected_orders = 0
+        period_confirmed_order_volume_bdt = Decimal("0.0")
+        total_confirmed_order_volume_bdt = Decimal("0.0")
         period_distinct_users: Set[int] = set()
+        dau_distinct_users: Set[int] = set()
+        wau_distinct_users: Set[int] = set()
         oldest_pending_order_dt: Optional[datetime] = None
+
+        dau_cutoff = ref_now - timedelta(hours=24)
+        wau_cutoff = ref_now - timedelta(days=7)
+        dhaka_today_start = ref_now.astimezone(DHAKA_TZ).replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
 
         for o in orders:
             o_created = parse_iso_or_sql_dt(o.get("created_at"))
@@ -270,15 +295,25 @@ class AdminDashboardService:
             if o_created and o_created > ref_now + timedelta(seconds=60):
                 continue
 
-            status = (o.get("submission_status") or "").upper()
-            if status in ("PENDING_REVIEW", "PENDING_VERIFICATION"):
+            status = str(o.get("submission_status") or o.get("status") or "").upper()
+            amt_bdt = _extract_order_reward_bdt(o)
+
+            if status == "PENDING_REVIEW":
                 pending_orders += 1
                 if o_created:
                     if oldest_pending_order_dt is None or o_created < oldest_pending_order_dt:
                         oldest_pending_order_dt = o_created
-            elif status == "APPROVED":
+            elif status in ("APPROVED", "COMPLETED"):
                 approved_orders += 1
-            elif status == "REJECTED":
+                total_confirmed_order_volume_bdt += amt_bdt
+                o_decision_dt = (
+                    parse_iso_or_sql_dt(o.get("reviewed_at"))
+                    or parse_iso_or_sql_dt(o.get("approved_at"))
+                    or o_created
+                )
+                if o_decision_dt and start_utc <= o_decision_dt <= end_utc:
+                    period_confirmed_order_volume_bdt += amt_bdt
+            elif status in ("REJECTED", "CANCELLED"):
                 rejected_orders += 1
 
             if o_created and start_utc <= o_created <= end_utc:
@@ -287,6 +322,18 @@ class AdminDashboardService:
                 if uid is not None:
                     try:
                         period_distinct_users.add(int(uid))
+                    except (ValueError, TypeError):
+                        pass
+
+            if o_created and o_created <= ref_now:
+                uid = o.get("user_id")
+                if uid is not None:
+                    try:
+                        uid_int = int(uid)
+                        if o_created > dau_cutoff or o_created >= dhaka_today_start:
+                            dau_distinct_users.add(uid_int)
+                        if o_created >= wau_cutoff:
+                            wau_distinct_users.add(uid_int)
                     except (ValueError, TypeError):
                         pass
 
@@ -305,6 +352,7 @@ class AdminDashboardService:
         # 3. Withdrawal aggregations
         total_withdrawals = len(withdrawals)
         pending_withdrawals = 0
+        pending_withdrawals_bdt = Decimal("0.0")
         paid_withdrawals = 0
         total_paid_bdt = Decimal("0.0")
         period_paid_bdt = Decimal("0.0")
@@ -325,6 +373,7 @@ class AdminDashboardService:
 
             if status in active_statuses:
                 pending_withdrawals += 1
+                pending_withdrawals_bdt += amt_bdt
                 if w_created:
                     if oldest_pending_payout_dt is None or w_created < oldest_pending_payout_dt:
                         oldest_pending_payout_dt = w_created
@@ -336,8 +385,8 @@ class AdminDashboardService:
                     period_paid_count += 1
 
         # 4. Financial balance aggregations (from balances)
-        total_available_paisa = sum(int(b.get("available_paisa") or 0) for b in balances)
-        total_reserved_paisa = sum(int(b.get("reserved_paisa") or 0) for b in balances)
+        total_available_paisa = sum(int(b.get("available_paisa") or b.get("balance_minor") or 0) for b in balances)
+        total_reserved_paisa = sum(int(b.get("reserved_paisa") or b.get("pending_minor") or 0) for b in balances)
         total_available_bdt = float(Decimal(str(total_available_paisa)) / Decimal("100"))
         total_reserved_bdt = float(Decimal(str(total_reserved_paisa)) / Decimal("100"))
 
@@ -372,7 +421,9 @@ class AdminDashboardService:
             "kpis": {
                 "total_users": total_registered_users,
                 "new_users_today": new_users_in_period,
-                "active_users_dau": len(period_distinct_users),
+                "active_users_dau": len(dau_distinct_users),
+                "active_users_wau": len(wau_distinct_users),
+                "active_users_period": len(period_distinct_users),
                 "total_orders": total_orders,
                 "orders_count": period_orders,
                 "pending_orders": pending_orders,
@@ -380,8 +431,11 @@ class AdminDashboardService:
                 "rejected_orders": rejected_orders,
                 "approval_rate_pct": approval_rate,
                 "rejection_rate_pct": rejection_rate,
+                "confirmed_order_volume_bdt": float(period_confirmed_order_volume_bdt),
+                "total_confirmed_order_volume_bdt": float(total_confirmed_order_volume_bdt),
                 "total_withdrawals": total_withdrawals,
                 "pending_withdrawals": pending_withdrawals,
+                "pending_withdrawals_bdt": float(pending_withdrawals_bdt),
                 "paid_withdrawals": paid_withdrawals,
                 "total_paid_bdt": float(total_paid_bdt),
                 "payouts_disbursed_bdt": float(period_paid_bdt),
@@ -430,25 +484,26 @@ class AdminDashboardService:
         orders: List[Dict[str, Any]] = []
         withdrawals: List[Dict[str, Any]] = []
 
-        if hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
-            mock_data = repo._mock_data
-            orders = list(mock_data.get("orders", {}).values())
-            withdrawals = list(mock_data.get("withdrawals", {}).values())
-        elif hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
+        if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
             try:
                 orders = repo.get_all_orders() or []
             except Exception:
                 orders = []
             try:
-                withdrawals = repo.get_all_withdrawals() or []
+                withdrawals = repo.get_all_withdrawals() or [] if hasattr(repo, "get_all_withdrawals") else []
             except Exception:
                 withdrawals = []
-        elif hasattr(repo, "client") and repo.client is not None and not isinstance(repo.client, MagicMock if "MagicMock" in globals() else object):
+        elif hasattr(repo, "client") and repo.client is not None and not getattr(repo, "use_mock", False):
             try:
-                orders = [d.to_dict() for d in repo.client.collection("orders").stream()]
-                withdrawals = [d.to_dict() for d in repo.client.collection("withdrawals").stream()]
+                col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
+                orders = [d.to_dict() for d in repo.client.collection(col("orders")).stream()]
+                withdrawals = [d.to_dict() for d in repo.client.collection(col("withdrawals")).stream()]
             except Exception as exc:
                 return {"success": False, "error": str(exc)}
+        elif hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
+            mock_data = repo._mock_data
+            orders = list(mock_data.get("orders", {}).values())
+            withdrawals = list(mock_data.get("withdrawals", {}).values())
 
         # Build list of days in Asia/Dhaka
         cur_day = start_utc.astimezone(DHAKA_TZ).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -460,6 +515,7 @@ class AdminDashboardService:
             cur_day += timedelta(days=1)
 
         daily_orders: Dict[str, int] = {d: 0 for d in day_labels}
+        daily_order_volume_bdt: Dict[str, float] = {d: 0.0 for d in day_labels}
         daily_dau_sets: Dict[str, Set[int]] = {d: set() for d in day_labels}
         daily_payouts_bdt: Dict[str, float] = {d: 0.0 for d in day_labels}
         daily_gpc: Dict[str, int] = {d: 0 for d in day_labels}
@@ -467,7 +523,14 @@ class AdminDashboardService:
         daily_approved: Dict[str, int] = {d: 0 for d in day_labels}
         daily_rejected: Dict[str, int] = {d: 0 for d in day_labels}
 
+        seen_order_ids: Set[str] = set()
         for o in orders:
+            oid = str(o.get("order_code") or o.get("order_id") or o.get("id") or "")
+            if oid:
+                if oid in seen_order_ids:
+                    continue
+                seen_order_ids.add(oid)
+
             o_dt = parse_iso_or_sql_dt(o.get("created_at"))
             if not o_dt or o_dt > ref_now or not (start_utc <= o_dt <= end_utc):
                 continue
@@ -487,13 +550,22 @@ class AdminDashboardService:
                 elif item_type == "COUPON":
                     daily_coupon[d_str] += 1
 
-                status = str(o.get("submission_status") or "").upper()
-                if status == "APPROVED":
+                status = str(o.get("submission_status") or o.get("status") or "").upper()
+                if status in ("APPROVED", "COMPLETED"):
                     daily_approved[d_str] += 1
-                elif status == "REJECTED":
+                    amt_bdt = _extract_order_reward_bdt(o)
+                    daily_order_volume_bdt[d_str] = round(float(Decimal(str(daily_order_volume_bdt[d_str])) + amt_bdt), 2)
+                elif status in ("REJECTED", "CANCELLED"):
                     daily_rejected[d_str] += 1
 
+        seen_withdrawal_ids: Set[str] = set()
         for w in withdrawals:
+            wid = str(w.get("withdrawal_id") or w.get("payout_id") or w.get("id") or "")
+            if wid:
+                if wid in seen_withdrawal_ids:
+                    continue
+                seen_withdrawal_ids.add(wid)
+
             if (w.get("status") or "").upper() != "PAID":
                 continue
             w_dt = parse_iso_or_sql_dt(w.get("reviewed_at")) or parse_iso_or_sql_dt(w.get("created_at"))
@@ -509,6 +581,7 @@ class AdminDashboardService:
             "period": norm_period,
             "labels": day_labels,
             "datasets": {
+                "order_volume_bdt": [daily_order_volume_bdt[d] for d in day_labels],
                 "orders_count": [daily_orders[d] for d in day_labels],
                 "dau_count": [len(daily_dau_sets[d]) for d in day_labels],
                 "disbursements_bdt": [daily_payouts_bdt[d] for d in day_labels],
@@ -533,32 +606,39 @@ class AdminDashboardService:
         mock_withdrawals: List[Dict[str, Any]] = []
         mock_audits: List[Dict[str, Any]] = []
 
-        if hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
-            mock_orders = list(repo._mock_data.get("orders", {}).values())
-            mock_withdrawals = list(repo._mock_data.get("withdrawals", {}).values())
-            mock_audits = list(repo._mock_data.get("audit_logs", {}).values())
-        elif hasattr(repo, "client") and repo.client is not None and not isinstance(repo.client, MagicMock if "MagicMock" in globals() else object):
+        if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
             try:
-                mock_orders = [d.to_dict() for d in repo.client.collection("orders").order_by("created_at", direction="DESCENDING").limit(limit).stream()]
-                mock_withdrawals = [d.to_dict() for d in repo.client.collection("withdrawals").order_by("created_at", direction="DESCENDING").limit(limit).stream()]
-                mock_audits = [d.to_dict() for d in repo.client.collection("audit_logs").order_by("created_at", direction="DESCENDING").limit(limit).stream()]
-            except Exception as exc:
-                logger.error("Error fetching recent activity: %s", exc)
-        else:
-            if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
-                try:
-                    res = repo.get_all_orders()
-                    if isinstance(res, list):
-                        mock_orders = res[:limit]
-                except Exception:
-                    pass
+                res = repo.get_all_orders(limit=limit)
+                if isinstance(res, list):
+                    mock_orders = res[:limit]
+            except Exception:
+                pass
             if hasattr(repo, "get_all_withdrawals") and callable(repo.get_all_withdrawals):
                 try:
-                    res = repo.get_all_withdrawals()
+                    res = repo.get_all_withdrawals(limit=limit)
                     if isinstance(res, list):
                         mock_withdrawals = res[:limit]
                 except Exception:
                     pass
+            if hasattr(repo, "get_recent_audit_logs") and callable(repo.get_recent_audit_logs):
+                try:
+                    res = repo.get_recent_audit_logs(limit=limit)
+                    if isinstance(res, list):
+                        mock_audits = res[:limit]
+                except Exception:
+                    pass
+        elif hasattr(repo, "client") and repo.client is not None and not getattr(repo, "use_mock", False):
+            try:
+                col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
+                mock_orders = [d.to_dict() for d in repo.client.collection(col("orders")).order_by("created_at", direction="DESCENDING").limit(limit).stream()]
+                mock_withdrawals = [d.to_dict() for d in repo.client.collection(col("withdrawals")).order_by("created_at", direction="DESCENDING").limit(limit).stream()]
+                mock_audits = [d.to_dict() for d in repo.client.collection(col("audit_logs")).order_by("created_at", direction="DESCENDING").limit(limit).stream()]
+            except Exception as exc:
+                logger.error("Error fetching recent activity: %s", exc)
+        elif hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
+            mock_orders = list(repo._mock_data.get("orders", {}).values())[:limit]
+            mock_withdrawals = list(repo._mock_data.get("withdrawals", {}).values())[:limit]
+            mock_audits = list(repo._mock_data.get("audit_logs", {}).values())[:limit]
 
         for o in mock_orders:
             code = o.get("order_code") or f"ORD-{str(o.get('id', ''))}"

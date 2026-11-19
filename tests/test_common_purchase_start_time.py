@@ -45,6 +45,8 @@ class TestCommonPurchaseStartTime(unittest.TestCase):
         UserService._runtime_users_by_id.clear()
         OrderService._runtime_orders.clear()
         LedgerService._runtime_entries.clear()
+        SettingsService._runtime_settings.pop(COMMON_PURCHASE_START_KEY, None)
+        SettingsService._runtime_settings.pop("eligibility_start_timestamp", None)
 
         self.repo = FirestoreRepository(project_id="playorderbot-a371b", use_mock=True)
         self.settings_service = SettingsService(firestore_repo=self.repo)

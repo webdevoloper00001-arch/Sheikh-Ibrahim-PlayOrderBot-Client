@@ -13,9 +13,12 @@ Provides:
 import os
 import hmac
 import hashlib
+import json
+import secrets
 import time
 import re
 import threading
+import urllib.request
 import logging
 from typing import Optional, Tuple, Dict, Any
 
@@ -160,6 +163,98 @@ class PasswordRateLimiter:
             self._lockout_until.clear()
 
 
+class DeliveryResult(tuple):
+    """
+    Two-tuple (success: bool, error_reason: Optional[str]) that is also truthy on success
+    and falsy on failure for backwards-compatible boolean evaluations.
+    """
+    def __bool__(self) -> bool:
+        return bool(self[0]) if len(self) > 0 else False
+
+
+def send_telegram_recovery_code(
+    admin_id: int,
+    code: str,
+    bot_token: Optional[str] = None,
+) -> DeliveryResult:
+    """
+    Delivers a one-time password recovery code strictly to the authorized Admin's private Telegram chat.
+    Enforces private chat delivery (chat_id > 0); rejects group or channel IDs.
+    Returns DeliveryResult((True, None)) or DeliveryResult((False, error_reason)).
+    Never logs the plaintext code.
+    """
+    try:
+        aid = int(admin_id)
+        if aid <= 0:
+            logger.warning("Rejected recovery code delivery: Chat ID %s is not a Telegram private chat.", admin_id)
+            return DeliveryResult((False, "invalid_chat_type"))
+    except (ValueError, TypeError):
+        return DeliveryResult((False, "invalid_chat_id"))
+
+    message_text = (
+        "🔐 *Admin Password Recovery*\n\n"
+        "Your requested Admin Panel recovery code:\n\n"
+        f"`{code}`\n\n"
+        "This code expires in 10 minutes and can only be used once.\n\n"
+        "If you did not request this code, ignore this message."
+    )
+
+    # 1. Try bot application coroutine if running
+    try:
+        from app.webhook import _bot_app, _run_coro
+        if _bot_app is not None and hasattr(_bot_app, "bot") and _bot_app.bot:
+            try:
+                _run_coro(_bot_app.bot.send_message(chat_id=aid, text=message_text, parse_mode="Markdown"))
+                return DeliveryResult((True, None))
+            except Exception as exc:
+                err_str = str(exc).lower()
+                if "chat not found" in err_str or "blocked" in err_str or "not started" in err_str:
+                    logger.warning("Telegram private chat not started for admin_id=%s: %s", aid, exc)
+                    return DeliveryResult((False, "chat_not_started"))
+                logger.debug("Direct bot application notification fallback: %s", exc)
+    except Exception as exc:
+        logger.debug("Direct bot application notification fallback: %s", exc)
+
+    # 2. Try direct Telegram Bot API HTTPS call
+    token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+    if token:
+        try:
+            url = f"https://api.telegram.org/bot{token}/sendMessage"
+            payload = json.dumps({
+                "chat_id": aid,
+                "text": message_text,
+                "parse_mode": "Markdown",
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=5.0) as resp:
+                if resp.status == 200:
+                    return DeliveryResult((True, None))
+        except urllib.error.HTTPError as exc:
+            err_body = ""
+            try:
+                err_body = exc.read().decode("utf-8").lower()
+            except Exception:
+                pass
+            if exc.code in (400, 403) and ("chat not found" in err_body or "blocked" in err_body or "not started" in err_body):
+                logger.warning("Telegram private chat not started for admin_id=%s: %s", aid, err_body)
+                return DeliveryResult((False, "chat_not_started"))
+            logger.warning("Telegram Bot API HTTP error for admin_id=%s (HTTP %s): %s", aid, exc.code, err_body)
+            return DeliveryResult((False, "telegram_api_error"))
+        except Exception as exc:
+            err_str = str(exc).lower()
+            if "chat not found" in err_str or "blocked" in err_str:
+                return DeliveryResult((False, "chat_not_started"))
+            logger.warning("Telegram Bot API recovery message delivery failed for admin_id=%s: %s", aid, exc)
+            return DeliveryResult((False, "network_error"))
+
+    logger.warning("Could not deliver recovery code: No Telegram Bot Token or running bot available.")
+    return DeliveryResult((False, "no_bot_token"))
+
+
 class AdminPasswordManager:
     """
     Manages second-layer Admin Panel password hashing, verification, setup, and changes.
@@ -179,7 +274,9 @@ class AdminPasswordManager:
         self._in_memory_hash: Optional[str] = None
         self._in_memory_updated_at: Optional[str] = None
         self.rate_limiter = PasswordRateLimiter()
-        self._lock = threading.Lock()
+        self._recovery_records: Dict[int, Dict[str, Any]] = {}
+        self._recovery_cooldown: Dict[int, float] = {}
+        self._lock = threading.RLock()
 
     def get_password_hash(self) -> Optional[str]:
         """Retrieves stored password hash without exposing it outside the service."""
@@ -317,9 +414,233 @@ class AdminPasswordManager:
         logger.info("Admin password changed successfully by %s.", updated_by)
         return True, None
 
+    def request_recovery_code(
+        self,
+        admin_id: int,
+        bot_token: Optional[str] = None,
+        now_ts: Optional[float] = None,
+    ) -> Tuple[bool, Optional[str], int]:
+        """
+        Generates and delivers a single-use 6-digit recovery code to the admin's Telegram chat.
+        Stores ONLY the SHA-256 hash with salt in memory and Firestore.
+        Enforces a 60-second cooldown between requests.
+        Returns: (success, error_code, retry_after)
+        """
+        if not admin_id or int(admin_id) <= 0:
+            return False, "invalid_admin_id", 0
+
+        now = time.time() if now_ts is None else float(now_ts)
+        aid = int(admin_id)
+
+        with self._lock:
+            last_req = self._recovery_cooldown.get(aid, 0.0)
+            if (now - last_req) < 60.0:
+                retry_after = int(60.0 - (now - last_req))
+                return False, "rate_limited", retry_after
+
+            code = f"{secrets.randbelow(900000) + 100000:06d}"
+            salt = secrets.token_hex(16)
+            code_hash = hashlib.sha256(f"recovery:{code}:{salt}".encode("utf-8")).hexdigest()
+
+            rec = {
+                "admin_id": aid,
+                "code_hash": code_hash,
+                "salt": salt,
+                "created_at": now,
+                "expires_at": now + 600.0,  # 10 minutes
+                "attempts": 0,
+                "consumed": False,
+                "recovery_token": None,
+                "token_expires_at": None,
+            }
+
+            self._recovery_records[aid] = rec
+            self._recovery_cooldown[aid] = now
+
+        if self.firestore_repo and hasattr(self.firestore_repo, "save_admin_recovery_code"):
+            try:
+                self.firestore_repo.save_admin_recovery_code(aid, rec)
+            except Exception as exc:
+                logger.warning("Failed to persist recovery record in Firestore: %s", exc)
+
+        # Deliver to Telegram
+        send_res = send_telegram_recovery_code(admin_id=aid, code=code, bot_token=bot_token)
+        if isinstance(send_res, tuple):
+            sent_ok, send_err = send_res
+        else:
+            sent_ok, send_err = bool(send_res), None
+
+        if not sent_ok and send_err in ("chat_not_started", "invalid_chat_type"):
+            with self._lock:
+                self._recovery_records.pop(aid, None)
+            if self.firestore_repo and hasattr(self.firestore_repo, "delete_admin_recovery_code"):
+                try:
+                    self.firestore_repo.delete_admin_recovery_code(aid)
+                except Exception:
+                    pass
+            return False, send_err, 0
+
+        logger.info("Generated one-time recovery code for admin_id=%s (expires in 10m).", aid)
+        return True, None, 0
+
+    def verify_recovery_code(
+        self,
+        admin_id: int,
+        code: str,
+        now_ts: Optional[float] = None,
+    ) -> Tuple[bool, Optional[str], Optional[str]]:
+        """
+        Verifies candidate recovery code against the stored hash.
+        On success, consumes the code and issues a 5-minute single-use recovery token.
+        Returns: (success, error_code, recovery_token)
+        """
+        if not admin_id or int(admin_id) <= 0 or not code:
+            return False, "invalid_request", None
+
+        now = time.time() if now_ts is None else float(now_ts)
+        aid = int(admin_id)
+        clean_code = str(code).strip()
+
+        with self._lock:
+            rec = self._recovery_records.get(aid)
+            if rec is None and self.firestore_repo and hasattr(self.firestore_repo, "get_admin_recovery_code"):
+                try:
+                    loaded = self.firestore_repo.get_admin_recovery_code(aid)
+                    if loaded and isinstance(loaded, dict):
+                        rec = loaded
+                        self._recovery_records[aid] = rec
+                except Exception as exc:
+                    logger.warning("Failed to load recovery record from Firestore: %s", exc)
+
+            if not rec:
+                return False, "invalid_or_expired_code", None
+
+            if int(rec.get("attempts", 0)) >= 5:
+                rec["consumed"] = True
+                if self.firestore_repo and hasattr(self.firestore_repo, "save_admin_recovery_code"):
+                    try:
+                        self.firestore_repo.save_admin_recovery_code(aid, rec)
+                    except Exception:
+                        pass
+                return False, "too_many_failed_attempts", None
+
+            if rec.get("consumed", False):
+                return False, "code_already_used", None
+
+            if now > float(rec.get("expires_at", 0.0)):
+                return False, "code_expired", None
+
+            cand_hash = hashlib.sha256(f"recovery:{clean_code}:{rec['salt']}".encode("utf-8")).hexdigest()
+            if not hmac.compare_digest(cand_hash, str(rec["code_hash"])):
+                new_attempts = int(rec.get("attempts", 0)) + 1
+                rec["attempts"] = new_attempts
+                if new_attempts >= 5:
+                    rec["consumed"] = True
+                    if self.firestore_repo and hasattr(self.firestore_repo, "save_admin_recovery_code"):
+                        try:
+                            self.firestore_repo.save_admin_recovery_code(aid, rec)
+                        except Exception:
+                            pass
+                    return False, "too_many_failed_attempts", None
+
+                if self.firestore_repo and hasattr(self.firestore_repo, "save_admin_recovery_code"):
+                    try:
+                        self.firestore_repo.save_admin_recovery_code(aid, rec)
+                    except Exception:
+                        pass
+                return False, "invalid_code", None
+
+            # Success! Mark code consumed and generate recovery_token
+            recovery_token = secrets.token_urlsafe(32)
+            rec["consumed"] = True
+            rec["recovery_token"] = recovery_token
+            rec["token_expires_at"] = now + 300.0  # 5 minutes to reset password
+
+            if self.firestore_repo and hasattr(self.firestore_repo, "save_admin_recovery_code"):
+                try:
+                    self.firestore_repo.save_admin_recovery_code(aid, rec)
+                except Exception:
+                    pass
+
+            logger.info("Recovery code verified for admin_id=%s. Issued reset ticket.", aid)
+            return True, None, recovery_token
+
+    def reset_password_with_recovery(
+        self,
+        admin_id: int,
+        recovery_token_or_code: str,
+        new_password: str,
+        confirm_password: str,
+        now_ts: Optional[float] = None,
+    ) -> Tuple[bool, Optional[str]]:
+        """
+        Validates recovery token (or valid unconsumed code) and updates password hash.
+        Fails if password is weak or passwords do not match.
+        """
+        if not admin_id or int(admin_id) <= 0 or not recovery_token_or_code:
+            return False, "invalid_request"
+
+        now = time.time() if now_ts is None else float(now_ts)
+        aid = int(admin_id)
+        ticket = str(recovery_token_or_code).strip()
+
+        with self._lock:
+            rec = self._recovery_records.get(aid)
+            if rec is None and self.firestore_repo and hasattr(self.firestore_repo, "get_admin_recovery_code"):
+                try:
+                    loaded = self.firestore_repo.get_admin_recovery_code(aid)
+                    if loaded and isinstance(loaded, dict):
+                        rec = loaded
+                        self._recovery_records[aid] = rec
+                except Exception as exc:
+                    logger.warning("Failed to load recovery record from Firestore: %s", exc)
+
+            if not rec:
+                return False, "invalid_recovery_ticket"
+
+            # Check if ticket matches recovery_token
+            valid_token = (
+                rec.get("recovery_token")
+                and hmac.compare_digest(str(rec["recovery_token"]), ticket)
+                and now <= float(rec.get("token_expires_at", 0.0))
+            )
+
+            # Or check direct code fallback
+            valid_code = False
+            if not valid_token and len(ticket) == 6 and not rec.get("consumed", False) and now <= float(rec.get("expires_at", 0.0)):
+                cand_hash = hashlib.sha256(f"recovery:{ticket}:{rec['salt']}".encode("utf-8")).hexdigest()
+                valid_code = hmac.compare_digest(cand_hash, str(rec["code_hash"]))
+
+            if not valid_token and not valid_code:
+                return False, "invalid_recovery_ticket"
+
+            if new_password != confirm_password:
+                return False, "passwords_do_not_match"
+
+            val_ok, err_msg = validate_password_strength(new_password)
+            if not val_ok:
+                return False, err_msg
+
+            hash_str = self.hash_password(new_password)
+            self.set_password_hash(hash_str, updated_by=f"recovery_{aid}")
+
+            # Clear recovery record
+            self._recovery_records.pop(aid, None)
+            if self.firestore_repo and hasattr(self.firestore_repo, "delete_admin_recovery_code"):
+                try:
+                    self.firestore_repo.delete_admin_recovery_code(aid)
+                except Exception:
+                    pass
+
+            self.rate_limiter.record_success(str(aid))
+            logger.info("Admin password reset successfully via recovery for admin_id=%s.", aid)
+            return True, None
+
     def reset_runtime(self) -> None:
         """Resets in-memory state and rate-limiting (for test isolation)."""
         with self._lock:
             self._in_memory_hash = None
             self._in_memory_updated_at = None
+            self._recovery_records.clear()
+            self._recovery_cooldown.clear()
             self.rate_limiter.reset()

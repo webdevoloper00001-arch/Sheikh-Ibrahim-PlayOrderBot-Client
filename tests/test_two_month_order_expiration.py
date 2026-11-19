@@ -115,7 +115,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertFalse(order["is_expired"])
 
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 75000)  # 10.00 USD * 75 BDT = 75000 paisa
+        self.assertEqual(bal["available_paisa"], 60000)  # 10.00 USD * 60 BDT = 60000 paisa
 
     # -------------------------------------------------------------------------
     # Scenario 2: Exact 30-Day Boundary -> Rejected, 0 Reward

@@ -114,11 +114,11 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(order["financial_status"], "CREDITED")
         self.assertEqual(order["item_type"], "GPC")
         self.assertEqual(order["rounded_amount"], 1.99)
-        # 1.99 * 85 BDT = 169.15 BDT = 16915 paisa
-        self.assertEqual(order["reward_amount_minor"], 16915)
+        # 1.99 * 75 BDT = 149.25 BDT = 14925 paisa
+        self.assertEqual(order["reward_amount_minor"], 14925)
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 16915)
+        self.assertEqual(bal["available_paisa"], 14925)
 
     # -------------------------------------------------------------------------
     # 2. USD units and nanos Parsing Precision
@@ -157,11 +157,11 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(tag, "VERIFIED")
         self.assertEqual(order["submission_status"], "APPROVED")
         self.assertEqual(order["financial_status"], "CREDITED")
-        # 2.49 * 85 BDT = 211.65 BDT = 21165 paisa
-        self.assertEqual(order["reward_amount_minor"], 21165)
+        # 2.49 * 75 BDT = 186.75 BDT = 18675 paisa
+        self.assertEqual(order["reward_amount_minor"], 18675)
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 21165)
+        self.assertEqual(bal["available_paisa"], 18675)
 
     # -------------------------------------------------------------------------
     # 3. Currency Mismatch Handling
@@ -364,8 +364,8 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(tag, "VERIFIED")
         self.assertEqual(order["item_type"], "Coupon")
-        # 4.00 * 75 BDT = 300.00 BDT = 30000 paisa
-        self.assertEqual(order["reward_amount_minor"], 30000)
+        # 4.00 * 60 BDT = 240.00 BDT = 24000 paisa
+        self.assertEqual(order["reward_amount_minor"], 24000)
 
     # -------------------------------------------------------------------------
     # 8. ROUND_HALF_UP Rounding Boundaries
@@ -488,9 +488,9 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(tag1, "VERIFIED")
         self.assertEqual(order1["submission_status"], "APPROVED")
         self.assertEqual(order1["financial_status"], "CREDITED")
-        self.assertEqual(order1["reward_amount_minor"], 8500)
+        self.assertEqual(order1["reward_amount_minor"], 7500)
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 0)
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 8500)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 7500)
 
         # Second submission is rejected
         ok2, tag2, order2 = self.order_service.submit_order_by_id(
@@ -501,9 +501,9 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertIn("DUPLICATE_FOUND", tag2)
         self.assertIsNone(order2)
 
-        # Balance remains exactly 8500 in available_paisa (credited once only)
+        # Balance remains exactly 7500 in available_paisa (credited once only)
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 0)
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 8500)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 7500)
 
 
 if __name__ == "__main__":

@@ -7,10 +7,10 @@ Enforces:
    - abs(List Price - Total) > 0.20 USD -> Coupon
 3. Authoritative Google Play List Price without rounding (exact List Price preserved).
 4. Category reward calculation:
-   - GPC Earning = Exact List Price * 85 (USD default)
-   - Coupon Earning = Exact List Price * 75 (USD default)
+   - GPC Earning = Exact List Price * 75 (USD default)
+   - Coupon Earning = Exact List Price * 60 (USD default)
    - HKD: reward_bdt = (Exact List Price / Decimal("7")) * rate
-   - Multi-currency rates preserved (CHF: 85, GBP: 80, HKD: 60/7).
+   - Multi-currency rates preserved (CHF: GPC 85 / Coupon 60, GBP: GPC 80 / Coupon 60, HKD: 60/7).
 5. User balance tracking (Available GPC, Available Coupon, Refunded GPC, Refunded Coupon).
 6. Safe failure handling on missing or invalid price data.
 """
@@ -26,18 +26,18 @@ logger = logging.getLogger("PlayOrderBot.Services.GpcCoupon")
 SUPPORTED_CURRENCIES = {"USD", "GBP", "HKD", "CHF"}
 
 DEFAULT_THRESHOLD_USD = Decimal("0.20")
-DEFAULT_GPC_RATE = Decimal("85.0")
-DEFAULT_COUPON_RATE = Decimal("75.0")
+DEFAULT_GPC_RATE = Decimal("75.0")
+DEFAULT_COUPON_RATE = Decimal("60.0")
 
 DEFAULT_RATES: Dict[str, Dict[str, Decimal]] = {
     "COUPON": {
-        "USD": Decimal("75.0"),
+        "USD": Decimal("60.0"),
         "GBP": Decimal("60.0"),
         "HKD": Decimal("60.0"),
         "CHF": Decimal("60.0"),
     },
     "GPC": {
-        "USD": Decimal("85.0"),
+        "USD": Decimal("75.0"),
         "GBP": Decimal("80.0"),
         "HKD": Decimal("60.0"),
         "CHF": Decimal("85.0"),
@@ -496,8 +496,8 @@ class GpcCouponService:
     ) -> Decimal:
         """
         Calculates final BDT reward using exact authoritative List Price:
-        - GPC Earning = Exact List Price * 85 (for USD)
-        - Coupon Earning = Exact List Price * 75 (for USD)
+        - GPC Earning = Exact List Price * 75 (for USD)
+        - Coupon Earning = Exact List Price * 60 (for USD)
         - For HKD: reward_bdt = (exact_list_price / Decimal("7")) * rate
         - For USD, GBP, CHF: reward_bdt = exact_list_price * rate
         Rounds only the final BDT monetary result to 2 decimal places (paisa).

@@ -12,9 +12,7 @@ import time
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-# Force emulator host
-os.environ["FIRESTORE_EMULATOR_HOST"] = "127.0.0.1:8080"
-os.environ["FIREBASE_PROJECT_ID"] = "playorderbot-a371b"
+# Force emulator host in setUpClass if running
 
 from app.database.firestore_repo import FirestoreRepository
 from app.services.user_service import UserService

@@ -72,6 +72,8 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         UserService._runtime_display_names.clear()
         OrderService._runtime_orders.clear()
         LedgerService._runtime_entries.clear()
+        SettingsService._runtime_settings.pop("eligibility_start_timestamp", None)
+        SettingsService._runtime_settings.pop("common_purchase_start_time", None)
 
         self.repo = FirestoreRepository(project_id="playorderbot-a371b", use_mock=True)
         self.settings_service = SettingsService(firestore_repo=self.repo)
@@ -116,20 +118,20 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
     def test_01_all_eight_default_rates(self):
         """Verifies default rates for all 8 supported configurations."""
         rates = self.settings_service.get_all_rates()
-        self.assertEqual(rates["rate_coupon_usd"], Decimal("75.00"))
+        self.assertEqual(rates["rate_coupon_usd"], Decimal("60.00"))
         self.assertEqual(rates["rate_coupon_gbp"], Decimal("60.00"))
         self.assertEqual(rates["rate_coupon_hkd"], Decimal("60.00"))
         self.assertEqual(rates["rate_coupon_chf"], Decimal("60.00"))
-        self.assertEqual(rates["rate_usa_gpc_usd"], Decimal("85.00"))
+        self.assertEqual(rates["rate_usa_gpc_usd"], Decimal("75.00"))
         self.assertEqual(rates["rate_uk_gpc_gbp"], Decimal("80.00"))
         self.assertEqual(rates["rate_hk_gpc_hkd"], Decimal("60.00"))
         self.assertEqual(rates["rate_chf_gpc_chf"], Decimal("85.00"))
 
     def test_02_reward_calculations_direct_currency(self):
         """Verifies reward calculations directly in native currencies without USD conversion."""
-        # 1. Coupon USD: 75 BDT per 1 USD
+        # 1. Coupon USD: 60 BDT per 1 USD
         r_usd = self.gpc_service.calculate_reward_bdt(Decimal("5.00"), "Coupon", currency="USD")
-        self.assertEqual(r_usd, Decimal("375.00"))
+        self.assertEqual(r_usd, Decimal("300.00"))
 
         # 2. Coupon GBP: 60 BDT per 1 GBP
         r_gbp = self.gpc_service.calculate_reward_bdt(Decimal("5.00"), "Coupon", currency="GBP")
@@ -145,9 +147,9 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         r_chf = self.gpc_service.calculate_reward_bdt(Decimal("4.00"), "Coupon", currency="CHF")
         self.assertEqual(r_chf, Decimal("240.00"))
 
-        # 5. USA GPC USD: 85 BDT per 1 USD
+        # 5. USA GPC USD: 75 BDT per 1 USD
         r_gpc_usd = self.gpc_service.calculate_reward_bdt(Decimal("10.00"), "GPC", currency="USD")
-        self.assertEqual(r_gpc_usd, Decimal("850.00"))
+        self.assertEqual(r_gpc_usd, Decimal("750.00"))
 
         # 6. UK GPC GBP: 80 BDT per 1 GBP
         r_gpc_gbp = self.gpc_service.calculate_reward_bdt(Decimal("10.00"), "GPC", currency="GBP")
@@ -300,11 +302,11 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         self.assertEqual(tag, "VERIFIED")
         self.assertEqual(order["submission_status"], "APPROVED")
         self.assertEqual(order["financial_status"], "CREDITED")
-        self.assertEqual(order["reward_amount_minor"], 85000)
+        self.assertEqual(order["reward_amount_minor"], 75000)
 
         # Balances immediately after submission: Auto-approved into Available Balance
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 85000, "Available balance must be credited immediately for verified GPC")
+        self.assertEqual(bal["available_paisa"], 75000, "Available balance must be credited immediately for verified GPC")
         self.assertEqual(bal["pending_paisa"], 0, "Pending balance must be 0 for auto-approved GPC")
 
         # Historical pending order approval workflow:
@@ -317,17 +319,17 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
             "item_type": "GPC",
             "submission_status": "PENDING_VERIFICATION",
             "financial_status": "PENDING_BALANCE",
-            "reward_amount_minor": 85000,
+            "reward_amount_minor": 75000,
             "currency": "USD",
         }
-        self.repo._mock_data["balances"][str(self.user_id)]["pending_paisa"] = 85000
+        self.repo._mock_data["balances"][str(self.user_id)]["pending_paisa"] = 75000
 
         # Historical pending GPC order manual review attempt is BLOCKED
         adm_ok, adm_msg = self.order_service.admin_review_order(
             order_code=hist_oid,
             admin_telegram_id=999999,
             decision="APPROVE",
-            reward_amount_paisa=85000,
+            reward_amount_paisa=75000,
         )
         self.assertFalse(adm_ok, "Manual admin approval of GPC orders must be disabled")
         self.assertIn("GPC_MANUAL_REVIEW_DISABLED", adm_msg)
@@ -351,14 +353,14 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         self.assertEqual(recon_res["eligible_for_reconciliation_count"], 1)
 
         bal_after = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal_after["available_paisa"], 170000, "Funds must move to Available upon reconciliation")
+        self.assertEqual(bal_after["available_paisa"], 150000, "Funds must move to Available upon reconciliation")
         self.assertEqual(bal_after["pending_paisa"], 0, "Pending balance must be 0 after reconciliation")
 
         # Duplicate reconciliation attempt must NOT double-credit
         dup_recon = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
         self.assertEqual(dup_recon["eligible_for_reconciliation_count"], 0)
         bal_dup = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal_dup["available_paisa"], 170000)
+        self.assertEqual(bal_dup["available_paisa"], 150000)
 
     def test_08_gpc_rejection_workflow(self):
         """Verifies rejecting an invalid historical GPC order removes pending balance without crediting available balance."""
@@ -471,11 +473,11 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         self.assertIn("Pending Balance: 150.00 BDT", text)
         self.assertIn("Telegram ID: `8880001`", text)
         # All 8 country-specific rates in My Profile:
-        self.assertIn("- USD: 75 BDT / 1 USD", text)
+        self.assertIn("- USD: 60 BDT / 1 USD", text)
         self.assertIn("- GBP: 60 BDT / 1 GBP", text)
         self.assertIn("- HKD: 60 BDT / 7 HKD", text)
         self.assertIn("- CHF: 60 BDT / 1 CHF", text)
-        self.assertIn("- USA USD: 85 BDT / 1 USD", text)
+        self.assertIn("- USA USD: 75 BDT / 1 USD", text)
         self.assertIn("- UK GBP: 80 BDT / 1 GBP", text)
         self.assertIn("- Hong Kong HKD: 60 BDT / 7 HKD", text)
         self.assertIn("- CHF: 85 BDT / 1 CHF", text)
@@ -501,11 +503,11 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         mock_msg.reply_text.assert_awaited_once()
         text = mock_msg.reply_text.call_args[0][0]
 
-        self.assertIn("USD Coupon: **75.00 BDT**", text)
+        self.assertIn("USD Coupon: **60.00 BDT**", text)
         self.assertIn("GBP Coupon: **60.00 BDT**", text)
         self.assertIn("HKD Coupon: **60.00 BDT**", text)
         self.assertIn("CHF Coupon: **60.00 BDT**", text)
-        self.assertIn("USA GPC (USD): **85.00 BDT**", text)
+        self.assertIn("USA GPC (USD): **75.00 BDT**", text)
         self.assertIn("UK GPC (GBP): **80.00 BDT**", text)
         self.assertIn("HK GPC (HKD): **60.00 BDT**", text)
         self.assertIn("CHF GPC (CHF): **85.00 BDT**", text)

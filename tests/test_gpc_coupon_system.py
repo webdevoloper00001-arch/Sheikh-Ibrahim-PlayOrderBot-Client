@@ -241,20 +241,20 @@ class TestGpcCouponSystem(unittest.TestCase):
     # =========================================================================
 
     def test_15_gpc_reward_calculation_at_85_bdt_rate(self):
-        """15. GPC reward calculation: 1.99 USD exact * 85 BDT = 169.15 BDT."""
+        """15. GPC reward calculation: 1.99 USD exact * 75 BDT = 149.25 BDT."""
         list_price = Decimal("1.99")
         rounded = self.gpc_coupon_service.round_reward_amount(list_price)
         reward = self.gpc_coupon_service.calculate_reward_bdt(rounded, "GPC")
         self.assertEqual(rounded, Decimal("1.99"))
-        self.assertEqual(reward, Decimal("169.15"))
+        self.assertEqual(reward, Decimal("149.25"))
 
     def test_16_coupon_reward_calculation_at_75_bdt_rate(self):
-        """16. Coupon reward calculation: 2.49 USD exact * 75 BDT = 186.75 BDT."""
+        """16. Coupon reward calculation: 2.49 USD exact * 60 BDT = 149.40 BDT."""
         list_price = Decimal("2.49")
         rounded = self.gpc_coupon_service.round_reward_amount(list_price)
         reward = self.gpc_coupon_service.calculate_reward_bdt(rounded, "Coupon")
         self.assertEqual(rounded, Decimal("2.49"))
-        self.assertEqual(reward, Decimal("186.75"))
+        self.assertEqual(reward, Decimal("149.40"))
 
     def test_17_dynamic_rate_configuration_updates(self):
         """17. Dynamic rate configuration updates (GPC -> 90 BDT, Coupon -> 80 BDT)."""
@@ -281,9 +281,9 @@ class TestGpcCouponSystem(unittest.TestCase):
         rounded_from_list = self.gpc_coupon_service.round_reward_amount(list_price)
         self.assertEqual(rounded_from_list, Decimal("2.49"))
 
-        # Reward = 2.49 * 75 = 186.75 BDT
+        # Reward = 2.49 * 60 = 149.40 BDT
         reward = self.gpc_coupon_service.calculate_reward_bdt(rounded_from_list, cat)
-        self.assertEqual(reward, Decimal("186.75"))
+        self.assertEqual(reward, Decimal("149.40"))
 
     # =========================================================================
     # Group 4: Balances & Profile (Scenarios 19-21)
@@ -306,7 +306,7 @@ class TestGpcCouponSystem(unittest.TestCase):
         self.assertTrue(ok_gpc)
         self.assertEqual(ord_gpc["item_type"], "GPC")
         self.assertEqual(ord_gpc["rounded_amount"], 1.99)
-        self.assertEqual(ord_gpc["reward_amount_minor"], 16915) # 1.99 * 85 = 169.15 BDT
+        self.assertEqual(ord_gpc["reward_amount_minor"], 14925) # 1.99 * 75 = 149.25 BDT
         self.assertEqual(ord_gpc["submission_status"], "APPROVED")
         self.assertEqual(ord_gpc["financial_status"], "CREDITED")
 
@@ -324,7 +324,7 @@ class TestGpcCouponSystem(unittest.TestCase):
         self.assertTrue(ok_cpn)
         self.assertEqual(ord_cpn["item_type"], "Coupon")
         self.assertEqual(ord_cpn["rounded_amount"], 2.49)
-        self.assertEqual(ord_cpn["reward_amount_minor"], 18675) # 2.49 * 75 = 186.75 BDT
+        self.assertEqual(ord_cpn["reward_amount_minor"], 14940) # 2.49 * 60 = 149.40 BDT
 
         # Check balances
         balances = self.user_service.get_user_product_balances(self.user_id)
@@ -387,7 +387,7 @@ class TestGpcCouponSystem(unittest.TestCase):
         self.assertNotIn("$-", card_text)
 
     def test_21_total_bdt_balance_calculation(self):
-        """21. Total BDT balance: (1.99 GPC * 85) + (2.49 Coupon * 75) = 169.15 + 186.75 = 355.90 BDT."""
+        """21. Total BDT balance: (1.99 GPC * 75) + (2.49 Coupon * 60) = 149.25 + 149.40 = 298.65 BDT."""
         # Submit 1.99 GPC and 2.49 Coupon orders
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.7777-1111-2222-00001",
@@ -427,7 +427,7 @@ class TestGpcCouponSystem(unittest.TestCase):
 
         args, _ = mock_query.edit_message_text.call_args
         card_text = args[0]
-        self.assertIn("- Total: `355.90` BDT", card_text)
+        self.assertIn("- Total: `298.65` BDT", card_text)
 
     # =========================================================================
     # Group 5: Refunds (Scenarios 22-23)

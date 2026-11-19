@@ -6,7 +6,7 @@ Calculates balances strictly from append-only ledger entries using integer minor
 from datetime import datetime
 import logging
 import sqlite3
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple, Union
 import uuid
 from app.database.connection import Database
 
@@ -16,9 +16,79 @@ logger = logging.getLogger("PlayOrderBot.Services.Ledger")
 class LedgerService:
     _runtime_entries: List[Dict[str, Any]] = []
 
-    def __init__(self, db: Optional[Database] = None, firestore_repo: Optional[Any] = None) -> None:
+    def __init__(
+        self,
+        db: Optional[Database] = None,
+        firestore_repo: Optional[Any] = None,
+        ledger_dao: Optional[Any] = None,
+        balance_dao: Optional[Any] = None,
+        double_entry_engine: Optional[Any] = None,
+    ) -> None:
         self.db = db
         self.firestore_repo = firestore_repo
+        self.ledger_dao = ledger_dao or getattr(firestore_repo, "ledger_dao", None)
+        self.balance_dao = balance_dao or getattr(firestore_repo, "balance_dao", None)
+        self._double_entry_engine = double_entry_engine
+
+    @property
+    def double_entry_engine(self) -> Any:
+        if self._double_entry_engine is None:
+            if self.ledger_dao is not None and self.balance_dao is not None:
+                from app.services.double_entry_ledger import DoubleEntryLedgerEngine
+                self._double_entry_engine = DoubleEntryLedgerEngine(
+                    ledger_dao=self.ledger_dao,
+                    balance_dao=self.balance_dao,
+                )
+        return self._double_entry_engine
+
+    def post_journal(
+        self,
+        journal: Any,
+        transaction: Optional[Any] = None,
+    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        """Posts a balanced double-entry journal through the DoubleEntryLedgerEngine."""
+        if self.double_entry_engine is not None:
+            return self.double_entry_engine.post_journal(journal, transaction=transaction)
+        return False, "ENGINE_NOT_INITIALIZED", None
+
+    def create_reversal(
+        self,
+        original_entry_code: str,
+        actor_id: str,
+        reason: str,
+        transaction: Optional[Any] = None,
+    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        """Creates an explicit compensating reversal for a previously posted journal."""
+        if self.double_entry_engine is not None:
+            return self.double_entry_engine.create_reversal(
+                original_entry_code, actor_id, reason, transaction=transaction
+            )
+        return False, "ENGINE_NOT_INITIALIZED", None
+
+    def create_administrative_adjustment(
+        self,
+        user_id: int,
+        amount_minor: int,
+        direction: str,
+        reason: str,
+        actor_id: str,
+        idempotency_key: Optional[str] = None,
+        reference_id: Optional[str] = None,
+        transaction: Optional[Any] = None,
+    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        """Executes an administrative balance adjustment through the DoubleEntryLedgerEngine."""
+        if self.double_entry_engine is not None:
+            return self.double_entry_engine.create_administrative_adjustment(
+                user_id=user_id,
+                amount_minor=amount_minor,
+                direction=direction,
+                reason=reason,
+                actor_id=actor_id,
+                idempotency_key=idempotency_key,
+                reference_id=reference_id,
+                transaction=transaction,
+            )
+        return False, "ENGINE_NOT_INITIALIZED", None
 
     def append_entry(
         self,
@@ -31,13 +101,16 @@ class LedgerService:
         reason: Optional[str] = None,
         idempotency_key: Optional[str] = None,
         conn: Optional[sqlite3.Connection] = None,
+        account_id: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Appends an immutable ledger entry. Supports sharing an existing transaction connection."""
+        """Appends an immutable ledger entry. Supports sharing an existing transaction connection and canonical account_id."""
         entry_code = f"TX-{uuid.uuid4().hex[:8].upper()}"
+        resolved_account_id = account_id or (f"telegram:{user_id}" if user_id else None)
         entry_dict = {
             "id": len(self._runtime_entries) + 1,
             "entry_code": entry_code,
             "user_id": user_id,
+            "account_id": resolved_account_id,
             "entry_type": entry_type,
             "amount_minor": amount_minor,
             "related_order_id": related_order_id,
@@ -49,7 +122,12 @@ class LedgerService:
         }
         self._runtime_entries.append(entry_dict)
 
-        if self.firestore_repo is not None:
+        if self.ledger_dao is not None:
+            try:
+                self.ledger_dao.append_entry(entry_dict)
+            except Exception as exc:
+                logger.warning("LedgerDAO append_entry fallback: %s", exc)
+        elif self.firestore_repo is not None:
             try:
                 self.firestore_repo.append_ledger_entry(entry_dict)
             except Exception as exc:
@@ -103,14 +181,27 @@ class LedgerService:
         - lifetime_credited_paisa: Total earned from approved orders & adjustments
         - lifetime_paid_paisa: Total successfully disbursed
         """
-        if self.firestore_repo is not None:
+        if self.balance_dao is not None:
+            try:
+                b = self.balance_dao.get_balance(user_id)
+                if b:
+                    return {
+                        "available_paisa": b.get("available_paisa", 0),
+                        "reserved_paisa": b.get("reserved_paisa", 0),
+                        "pending_paisa": b.get("pending_paisa", 0),
+                        "lifetime_credited_paisa": b.get("lifetime_credited_paisa", 0),
+                        "lifetime_paid_paisa": b.get("lifetime_paid_paisa", 0),
+                    }
+            except Exception:
+                pass
+        elif self.firestore_repo is not None:
             try:
                 b = self.firestore_repo.get_user_balance(user_id)
                 if b:
                     return {
                         "available_paisa": b.get("available_paisa", 0),
-                        "pending_paisa": b.get("pending_paisa", 0),
                         "reserved_paisa": b.get("reserved_paisa", 0),
+                        "pending_paisa": b.get("pending_paisa", 0),
                         "lifetime_credited_paisa": b.get("lifetime_credited_paisa", 0),
                         "lifetime_paid_paisa": b.get("lifetime_paid_paisa", 0),
                     }
@@ -174,8 +265,8 @@ class LedgerService:
 
                 return {
                     "available_paisa": max(0, available),
-                    "pending_paisa": pending,
                     "reserved_paisa": reserved,
+                    "pending_paisa": pending,
                     "lifetime_credited_paisa": lifetime_credited,
                     "lifetime_paid_paisa": lifetime_paid,
                 }
@@ -195,6 +286,12 @@ class LedgerService:
                 if etype in ("ORDER_CREDIT", "ADMIN_ADJUSTMENT", "REFERRAL_REWARD") and amount > 0:
                     lifetime_credited += amount
 
+        from app.services.order_service import OrderService
+        pending = 0
+        for o in OrderService._runtime_orders.values():
+            if o.get("user_id") == user_id and o.get("submission_status") == "PENDING_VERIFICATION":
+                pending += int(o.get("reward_amount_minor") or 0)
+
         from app.services.payout_service import PayoutService
         reserved = 0
         lifetime_paid = 0
@@ -205,22 +302,23 @@ class LedgerService:
                 elif p["status"] == 'PAID':
                     lifetime_paid += int(p["amount_minor"])
 
-        from app.services.order_service import OrderService
-        pending = 0
-        for o in OrderService._runtime_orders.values():
-            if o.get("user_id") == user_id and o.get("submission_status") == "PENDING_VERIFICATION":
-                pending += int(o.get("reward_amount_minor") or 0)
-
         return {
             "available_paisa": max(0, available),
-            "pending_paisa": pending,
             "reserved_paisa": reserved,
+            "pending_paisa": pending,
             "lifetime_credited_paisa": lifetime_credited,
             "lifetime_paid_paisa": lifetime_paid,
         }
 
     def list_user_transactions(self, user_id: int, limit: int = 10) -> List[Dict[str, Any]]:
-        if self.firestore_repo is not None:
+        if self.ledger_dao is not None:
+            try:
+                entries = self.ledger_dao.list_entries(user_id=user_id, limit=limit)
+                if entries:
+                    return entries
+            except Exception:
+                pass
+        elif self.firestore_repo is not None:
             try:
                 entries = self.firestore_repo.list_user_ledger_entries(user_id, limit=limit)
                 if entries:
@@ -246,7 +344,14 @@ class LedgerService:
         return list(reversed(user_txs[-limit:]))
 
     def list_all_transactions(self, limit: int = 25) -> List[Dict[str, Any]]:
-        if self.firestore_repo is not None:
+        if self.ledger_dao is not None:
+            try:
+                entries = self.ledger_dao.list_entries(limit=limit)
+                if entries:
+                    return entries
+            except Exception:
+                pass
+        elif self.firestore_repo is not None:
             try:
                 entries = self.firestore_repo.list_all_ledger_entries(limit=limit)
                 if entries:
@@ -270,4 +375,90 @@ class LedgerService:
             except Exception:
                 pass
         return list(reversed(self._runtime_entries[-limit:]))
+
+    def list_entries_paginated(
+        self,
+        account_id: Optional[str] = None,
+        user_id: Optional[Union[int, str]] = None,
+        entry_type: Optional[str] = None,
+        status: Optional[str] = None,
+        transaction_id: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """
+        Queries paginated ledger entries with filtering and accurate total count.
+        Delegates to LedgerDAO when available, with resilient in-memory/repository fallbacks.
+        """
+        dao = self.ledger_dao or getattr(self.firestore_repo, "ledger_dao", None)
+        if dao is not None:
+            entries = dao.list_entries(
+                account_id=account_id,
+                user_id=user_id,
+                entry_type=entry_type,
+                status=status,
+                transaction_id=transaction_id,
+                start_date=start_date,
+                end_date=end_date,
+                limit=limit,
+                offset=offset,
+            )
+            total = dao.count_entries(
+                account_id=account_id,
+                user_id=user_id,
+                entry_type=entry_type,
+                status=status,
+                transaction_id=transaction_id,
+                start_date=start_date,
+                end_date=end_date,
+            )
+            return entries, total
+
+        # Fallback to in-memory entries for hermetic tests and offline mode
+        records = list(self._runtime_entries)
+        target_uid: Optional[int] = None
+        if user_id is not None:
+            try:
+                target_uid = int(user_id)
+            except (ValueError, TypeError):
+                target_uid = None
+
+        filtered: List[Dict[str, Any]] = []
+        for r in records:
+            if transaction_id and r.get("entry_code") != str(transaction_id).strip():
+                continue
+            if target_uid is not None and r.get("user_id") != target_uid:
+                continue
+            if not target_uid and account_id and r.get("account_id") != str(account_id).strip():
+                continue
+            if entry_type and r.get("entry_type") != str(entry_type).strip():
+                continue
+            if status and r.get("status") != str(status).strip():
+                continue
+            c_at = str(r.get("created_at", ""))
+            if start_date and c_at < str(start_date).strip():
+                continue
+            if end_date and c_at > str(end_date).strip():
+                continue
+            filtered.append(r)
+
+        filtered.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+        total = len(filtered)
+        paginated = filtered[offset : offset + limit]
+        return paginated, total
+
+    def get_entry_by_code(self, entry_code: str) -> Optional[Dict[str, Any]]:
+        """Retrieves a single ledger entry by its unique entry_code."""
+        if not entry_code or not str(entry_code).strip():
+            return None
+        code = str(entry_code).strip()
+        dao = self.ledger_dao or getattr(self.firestore_repo, "ledger_dao", None)
+        if dao is not None:
+            return dao.get_by_entry_code(code)
+        for r in self._runtime_entries:
+            if r.get("entry_code") == code:
+                return dict(r)
+        return None
 

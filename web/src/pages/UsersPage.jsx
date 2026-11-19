@@ -8,7 +8,6 @@ import {
   Wallet,
   Clock,
   ShoppingCart,
-  ArrowDownLeft,
   ChevronLeft,
   ChevronRight,
   UserX,
@@ -19,10 +18,10 @@ import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/
 import { Badge } from '../components/common/Badge';
 import { Input } from '../components/common/Input';
 import { Button } from '../components/common/Button';
-import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { EmptyState } from '../components/common/EmptyState';
 import { AlertBanner } from '../components/common/AlertBanner';
+import { UserInspectionDrawer } from '../components/UserInspectionDrawer';
 import { usersApi } from '../api/client';
 
 const STATUS_TABS = [
@@ -46,20 +45,9 @@ export function UsersPage() {
   const [error, setError] = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
 
-  // User Profile Detail Modal state
-  const [selectedUser, setSelectedUser] = useState(null);
-  const [activeTab, setActiveTab] = useState('orders'); // 'orders' | 'withdrawals' | 'transactions'
-  const [historyLoading, setHistoryLoading] = useState(false);
-  const [userOrders, setUserOrders] = useState([]);
-  const [userWithdrawals, setUserWithdrawals] = useState([]);
-  const [userTransactions, setUserTransactions] = useState([]);
-
-  // Status Change State
-  const [statusModalOpen, setStatusModalOpen] = useState(false);
-  const [targetStatus, setTargetStatus] = useState('ACTIVE');
-  const [statusReason, setStatusReason] = useState('');
-  const [statusSubmitting, setStatusSubmitting] = useState(false);
-  const [statusError, setStatusError] = useState(null);
+  // User Inspection Drawer State (Phase 3, Milestone 3.3)
+  const [selectedUserId, setSelectedUserId] = useState(null);
+  const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
@@ -73,8 +61,8 @@ export function UsersPage() {
       });
 
       if (res.ok) {
-        setUsers(res.users || []);
-        setTotal(res.total || 0);
+        setUsers(Array.isArray(res.users) ? res.users : []);
+        setTotal(typeof res.total === 'number' ? res.total : 0);
       } else {
         setError(res.message || 'Failed to retrieve users.');
       }
@@ -95,70 +83,13 @@ export function UsersPage() {
     setSearchTerm(searchInput.trim());
   };
 
-  const handleOpenUser = async (userId) => {
-    setSelectedUser(null);
-    setActiveTab('orders');
-    setUserOrders([]);
-    setUserWithdrawals([]);
-    setUserTransactions([]);
-    try {
-      const res = await usersApi.get(userId);
-      if (res.ok && res.user) {
-        setSelectedUser(res.user);
-        loadSubHistory(userId, 'orders');
-      } else {
-        setError(res.message || 'Failed to load user profile.');
-      }
-    } catch (err) {
-      setError(err?.message || 'Error loading user profile.');
-    }
+  const handleOpenUser = (userId) => {
+    setSelectedUserId(userId);
+    setIsDrawerOpen(true);
   };
 
-  const loadSubHistory = async (userId, tab) => {
-    setActiveTab(tab);
-    setHistoryLoading(true);
-    try {
-      if (tab === 'orders') {
-        const res = await usersApi.getOrders(userId, 30);
-        if (res.ok) setUserOrders(res.orders || []);
-      } else if (tab === 'withdrawals') {
-        const res = await usersApi.getWithdrawals(userId, 30);
-        if (res.ok) setUserWithdrawals(res.withdrawals || []);
-      } else if (tab === 'transactions') {
-        const res = await usersApi.getTransactions(userId, 30);
-        if (res.ok) setUserTransactions(res.transactions || []);
-      }
-    } catch (err) {
-      console.error('Failed to load sub-history:', err);
-    } finally {
-      setHistoryLoading(false);
-    }
-  };
-
-  const handleStatusChangeSubmit = async () => {
-    if (!selectedUser) return;
-    setStatusSubmitting(true);
-    setStatusError(null);
-    try {
-      const res = await usersApi.setStatus(selectedUser.user_id, {
-        status: targetStatus,
-        reason: statusReason.trim(),
-      });
-
-      if (res.ok) {
-        setActionSuccess(`User ${selectedUser.user_id} status updated to ${targetStatus}.`);
-        setStatusModalOpen(false);
-        // Refresh detail and table
-        setSelectedUser((prev) => ({ ...prev, status: targetStatus }));
-        fetchUsers();
-      } else {
-        setStatusError(res.message || 'Failed to update user status.');
-      }
-    } catch (err) {
-      setStatusError(err?.message || 'Error updating user status.');
-    } finally {
-      setStatusSubmitting(false);
-    }
+  const handleCloseDrawer = () => {
+    setIsDrawerOpen(false);
   };
 
   const getStatusBadge = (status) => {
@@ -181,7 +112,7 @@ export function UsersPage() {
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight">User Directory</h2>
           <p className="text-xs text-slate-500 mt-1">
-            Server-side search, user balances, and complete double-entry transaction ledgers.
+            Server-side search, user balances, role-based inspection drawer, and double-entry transaction ledgers.
           </p>
         </div>
         <Button size="sm" variant="outline" onClick={fetchUsers} disabled={loading}>
@@ -249,7 +180,7 @@ export function UsersPage() {
           <div className="py-16 flex justify-center">
             <LoadingSpinner size="lg" text="Loading users from database..." />
           </div>
-        ) : users.length === 0 ? (
+        ) : (!Array.isArray(users) || users.length === 0) ? (
           <EmptyState
             title="No users found"
             description={searchTerm ? `No users matched "${searchTerm}".` : 'No users in this standing.'}
@@ -308,7 +239,7 @@ export function UsersPage() {
                           variant="ghost"
                           onClick={() => handleOpenUser(u.user_id)}
                         >
-                          Profile
+                          Inspect Profile
                         </Button>
                       </TableCell>
                     </TableRow>
@@ -349,228 +280,14 @@ export function UsersPage() {
         )}
       </Card>
 
-      {/* User Profile Modal */}
-      {selectedUser && (
-        <Modal
-          isOpen={true}
-          onClose={() => setSelectedUser(null)}
-          title={`User Profile: ${selectedUser.first_name || 'User'} (${selectedUser.user_id})`}
-          maxWidth="max-w-2xl"
-        >
-          <div className="space-y-4">
-            {/* User Overview Header */}
-            <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-              <div>
-                <span className="text-slate-400 block">Telegram ID</span>
-                <span className="font-mono font-semibold text-slate-900">{selectedUser.user_id}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Handle</span>
-                <span className="font-medium text-brand-600">
-                  {selectedUser.username ? `@${selectedUser.username}` : 'None'}
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Available Vault</span>
-                <span className="font-bold text-slate-900">
-                  ৳{((selectedUser.balance_minor || 0) / 100).toFixed(2)} BDT
-                </span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Status Standing</span>
-                <div className="flex items-center gap-2 mt-0.5">
-                  {getStatusBadge(selectedUser.status || 'ACTIVE')}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setTargetStatus(selectedUser.status || 'ACTIVE');
-                      setStatusReason('');
-                      setStatusModalOpen(true);
-                    }}
-                    className="text-[11px] text-brand-600 underline font-semibold ml-1"
-                  >
-                    Change
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            {/* Sub-history Navigation Tabs */}
-            <div className="flex gap-2 border-b border-slate-200 pb-2">
-              <button
-                type="button"
-                onClick={() => loadSubHistory(selectedUser.user_id, 'orders')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 ${
-                  activeTab === 'orders'
-                    ? 'bg-brand-50 text-brand-700'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <ShoppingCart className="w-3.5 h-3.5" />
-                Submitted Orders
-              </button>
-              <button
-                type="button"
-                onClick={() => loadSubHistory(selectedUser.user_id, 'withdrawals')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 ${
-                  activeTab === 'withdrawals'
-                    ? 'bg-brand-50 text-brand-700'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Wallet className="w-3.5 h-3.5" />
-                Withdrawal Requests
-              </button>
-              <button
-                type="button"
-                onClick={() => loadSubHistory(selectedUser.user_id, 'transactions')}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg flex items-center gap-1.5 ${
-                  activeTab === 'transactions'
-                    ? 'bg-brand-50 text-brand-700'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <FileText className="w-3.5 h-3.5" />
-                Ledger Entries
-              </button>
-            </div>
-
-            {/* Sub-history content */}
-            {historyLoading ? (
-              <div className="py-8 flex justify-center">
-                <LoadingSpinner size="sm" text="Loading history..." />
-              </div>
-            ) : activeTab === 'orders' ? (
-              userOrders.length === 0 ? (
-                <div className="text-center py-6 text-xs text-slate-400">No submitted orders found.</div>
-              ) : (
-                <div className="max-h-60 overflow-y-auto space-y-2">
-                  {userOrders.map((ord) => (
-                    <div key={ord.order_code} className="p-2.5 bg-slate-50 rounded-lg text-xs flex justify-between items-center">
-                      <div>
-                        <span className="font-mono font-semibold text-slate-800">{ord.order_code}</span>
-                        <span className="ml-2 text-slate-500">${ord.order_value_usd || 0} USD</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-slate-900">৳{(ord.reward_amount_bdt || 0).toFixed(2)}</span>
-                        {getStatusBadge(ord.status)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )
-            ) : activeTab === 'withdrawals' ? (
-              userWithdrawals.length === 0 ? (
-                <div className="text-center py-6 text-xs text-slate-400">No withdrawal requests found.</div>
-              ) : (
-                <div className="max-h-60 overflow-y-auto space-y-2">
-                  {userWithdrawals.map((wth) => (
-                    <div key={wth.payout_code} className="p-2.5 bg-slate-50 rounded-lg text-xs flex justify-between items-center">
-                      <div>
-                        <span className="font-mono font-semibold text-slate-800">{wth.payout_code}</span>
-                        <span className="ml-2 text-slate-500">{wth.method} ({wth.account_number})</span>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-slate-900">৳{((wth.amount_minor || 0) / 100).toFixed(2)}</span>
-                        <Badge variant={wth.status === 'PAID' ? 'success' : wth.status === 'REJECTED' ? 'danger' : 'warning'} size="sm">
-                          {wth.status}
-                        </Badge>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )
-            ) : (
-              userTransactions.length === 0 ? (
-                <div className="text-center py-6 text-xs text-slate-400">No ledger transactions found.</div>
-              ) : (
-                <div className="max-h-60 overflow-y-auto space-y-2">
-                  {userTransactions.map((tx) => (
-                    <div key={tx.id || Math.random()} className="p-2.5 bg-slate-50 rounded-lg text-xs flex justify-between items-center">
-                      <div>
-                        <span className="font-semibold text-slate-800 capitalize">{tx.tx_type || 'TX'}</span>
-                        <span className="ml-2 text-slate-400 text-[10px]">{tx.created_at || ''}</span>
-                        {tx.note && <div className="text-[11px] text-slate-500">{tx.note}</div>}
-                      </div>
-                      <div className="font-mono font-semibold text-slate-900">
-                        {tx.direction === 'CREDIT' ? '+' : '-'}৳{((tx.amount_minor || 0) / 100).toFixed(2)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )
-            )}
-          </div>
-        </Modal>
-      )}
-
-      {/* Account Status Change Modal */}
-      {statusModalOpen && selectedUser && (
-        <Modal
-          isOpen={true}
-          onClose={() => setStatusModalOpen(false)}
-          title={`Update Standing: User ${selectedUser.user_id}`}
-          maxWidth="max-w-md"
-        >
-          <div className="space-y-4">
-            {statusError && (
-              <AlertBanner
-                variant="error"
-                title="Update Error"
-                message={statusError}
-                onDismiss={() => setStatusError(null)}
-              />
-            )}
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Account Status
-              </label>
-              <select
-                value={targetStatus}
-                onChange={(e) => setTargetStatus(e.target.value)}
-                className="w-full text-xs rounded-xl border border-slate-200 p-2.5 bg-white text-slate-800 font-medium"
-              >
-                <option value="ACTIVE">ACTIVE (Full access)</option>
-                <option value="SUSPENDED">SUSPENDED (Temporarily restricted)</option>
-                <option value="BLOCKED">BLOCKED (Permanent ban)</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">
-                Reason / Administrative Note (Audited)
-              </label>
-              <textarea
-                rows={3}
-                placeholder="Required explanation for status modification..."
-                value={statusReason}
-                onChange={(e) => setStatusReason(e.target.value)}
-                className="w-full text-xs rounded-xl border border-slate-200 p-2.5 focus:ring-2 focus:ring-brand-500 outline-none"
-              />
-            </div>
-
-            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
-              <Button
-                size="sm"
-                variant="outline"
-                onClick={() => setStatusModalOpen(false)}
-                disabled={statusSubmitting}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                onClick={handleStatusChangeSubmit}
-                disabled={statusSubmitting}
-              >
-                {statusSubmitting ? 'Updating...' : 'Save Standing'}
-              </Button>
-            </div>
-          </div>
-        </Modal>
-      )}
+      {/* User Inspection Drawer (Phase 3, Milestone 3.3) */}
+      <UserInspectionDrawer
+        isOpen={isDrawerOpen}
+        onClose={handleCloseDrawer}
+        userId={selectedUserId}
+        onUserUpdated={fetchUsers}
+      />
     </div>
   );
 }
+export default UsersPage;

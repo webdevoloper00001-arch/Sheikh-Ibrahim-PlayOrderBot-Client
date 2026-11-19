@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import {
   Sliders,
   Save,
@@ -10,28 +10,48 @@ import {
   EyeOff,
   CheckCircle2,
   XCircle,
-  Clock,
-  Calendar,
-  AlertCircle,
   RefreshCw,
+  Clock,
+  AlertTriangle,
+  History,
+  Check,
+  Power,
+  Layers,
+  HelpCircle,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Input } from '../components/common/Input';
 import { Button } from '../components/common/Button';
+import { Badge } from '../components/common/Badge';
 import { AlertBanner } from '../components/common/AlertBanner';
-import { passwordApi, settingsApi } from '../api/client';
+import { Modal } from '../components/common/Modal';
+import { LoadingSpinner } from '../components/common/LoadingSpinner';
+import { settingsApi } from '../api/settings';
+import { passwordApi, getCachedUser } from '../api/client';
 
 export function SettingsPage() {
-  const [minWithdrawal, setMinWithdrawal] = useState('100');
-  const [maxWithdrawal, setMaxWithdrawal] = useState('25000');
-  const [maintenanceMode, setMaintenanceMode] = useState(false);
+  const [activeTab, setActiveTab] = useState('settings'); // 'settings' | 'history' | 'security'
+  const [settings, setSettings] = useState([]);
+  const [editValues, setEditValues] = useState({});
+  const [isLoading, setIsLoading] = useState(true);
+  const [isSaving, setIsSaving] = useState(false);
+  const [loadError, setLoadError] = useState(null);
+  const [saveSuccess, setSaveSuccess] = useState(null);
+  const [saveError, setSaveError] = useState(null);
+  const [changeReason, setChangeReason] = useState('');
 
-  // Common Purchase Start Date/Time State
-  const [purchaseStartTime, setPurchaseStartTime] = useState(null);
-  const [loadingStartTime, setLoadingStartTime] = useState(false);
-  const [initializingStartTime, setInitializingStartTime] = useState(false);
-  const [startTimeSuccess, setStartTimeSuccess] = useState(null);
-  const [startTimeError, setStartTimeError] = useState(null);
+  // History state
+  const [history, setHistory] = useState([]);
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+
+  // Critical Confirmation Modal state (for maintenance mode, etc.)
+  const [confirmModal, setConfirmModal] = useState({
+    isOpen: false,
+    key: null,
+    pendingValue: null,
+    title: '',
+    message: '',
+  });
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState('');
@@ -43,56 +63,189 @@ export function SettingsPage() {
   const [passwordSuccess, setPasswordSuccess] = useState(null);
   const [passwordError, setPasswordError] = useState(null);
 
-  const fetchPurchaseStartTime = async () => {
-    setLoadingStartTime(true);
+  // RBAC Resolution
+  const sessionUser = getCachedUser();
+  const effectiveRole = useMemo(() => {
+    if (sessionUser && sessionUser.role) {
+      return String(sessionUser.role).toLowerCase().replace(/[\s-]/g, '_');
+    }
+    return 'super_admin';
+  }, [sessionUser]);
+
+  const isSuperAdmin = effectiveRole === 'super_admin';
+  const isAuditor = effectiveRole === 'auditor' || effectiveRole === 'compliance';
+  const isSupportAgent = effectiveRole === 'support' || effectiveRole === 'support_agent';
+  const canEdit = isSuperAdmin;
+
+  // Load Settings from API
+  const fetchSettings = useCallback(async () => {
+    setIsLoading(true);
+    setLoadError(null);
     try {
-      const res = await settingsApi.getPurchaseStartTime();
-      if (res.ok) {
-        setPurchaseStartTime(res);
+      const res = await settingsApi.get();
+      if (res && res.success && Array.isArray(res.settings)) {
+        setSettings(res.settings);
+        const initialMap = {};
+        res.settings.forEach((s) => {
+          initialMap[s.key] = s.value;
+        });
+        setEditValues(initialMap);
       } else {
-        setStartTimeError(res.message || 'Failed to load purchase start date/time');
+        setLoadError(res?.message || 'Failed to load live bot settings.');
       }
     } catch (err) {
-      setStartTimeError(err?.message || 'Network error fetching purchase start time');
+      setLoadError(err?.message || 'Network error fetching settings.');
     } finally {
-      setLoadingStartTime(false);
+      setIsLoading(false);
     }
-  };
-
-  useEffect(() => {
-    fetchPurchaseStartTime();
   }, []);
 
-  const handleInitPurchaseStartTime = async () => {
-    if (purchaseStartTime?.is_locked) return;
-    const confirmed = window.confirm(
-      'Are you sure you want to permanently initialize the Common Purchase Start Date/Time to 17 November 2026, 01:00 PM (Asia/Dhaka)?\n\nOnce initialized, this setting is PERMANENTLY LOCKED and cannot be edited, overwritten, reset, or deleted.'
-    );
-    if (!confirmed) return;
-
-    setInitializingStartTime(true);
-    setStartTimeSuccess(null);
-    setStartTimeError(null);
-
+  // Load History from API
+  const fetchHistory = useCallback(async () => {
+    setIsLoadingHistory(true);
     try {
-      const res = await settingsApi.initPurchaseStartTime({
-        iso_timestamp: '2026-11-17T13:00:00+06:00',
-      });
-      if (res.ok) {
-        setStartTimeSuccess(res.message || 'Common purchase start date/time initialized and permanently locked.');
-        setPurchaseStartTime(res);
-      } else {
-        setStartTimeError(res.message || 'Failed to initialize common purchase start date/time.');
-        await fetchPurchaseStartTime();
+      const res = await settingsApi.getHistory();
+      if (res && res.success && Array.isArray(res.history)) {
+        setHistory(res.history);
       }
     } catch (err) {
-      setStartTimeError(err?.message || 'Network error initializing purchase start time.');
+      console.warn('Failed to load settings audit history:', err);
     } finally {
-      setInitializingStartTime(false);
+      setIsLoadingHistory(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchSettings();
+  }, [fetchSettings]);
+
+  useEffect(() => {
+    if (activeTab === 'history') {
+      fetchHistory();
+    }
+  }, [activeTab, fetchHistory]);
+
+  // Compute dirty changes
+  const hasChanges = useMemo(() => {
+    for (const s of settings) {
+      if (editValues[s.key] !== undefined && String(editValues[s.key]) !== String(s.value)) {
+        return true;
+      }
+    }
+    return false;
+  }, [settings, editValues]);
+
+  const changedCount = useMemo(() => {
+    let count = 0;
+    for (const s of settings) {
+      if (editValues[s.key] !== undefined && String(editValues[s.key]) !== String(s.value)) {
+        count++;
+      }
+    }
+    return count;
+  }, [settings, editValues]);
+
+  // Handle Input Changes
+  const handleValueChange = (key, val) => {
+    if (!canEdit) return;
+    setEditValues((prev) => ({
+      ...prev,
+      [key]: val,
+    }));
+  };
+
+  // Toggle boolean setting
+  const handleToggle = (key) => {
+    if (!canEdit) return;
+    const currentVal = editValues[key] === 'true' || editValues[key] === true;
+    const nextVal = !currentVal;
+
+    // Maintenance mode prompt
+    if (key === 'maintenance_mode' && nextVal === true) {
+      setConfirmModal({
+        isOpen: true,
+        key: 'maintenance_mode',
+        pendingValue: 'true',
+        title: 'Enable Maintenance Mode?',
+        message: 'Enabling maintenance mode immediately suspends order submissions and withdrawal requests for regular users with a maintenance notice.',
+      });
+      return;
+    }
+
+    handleValueChange(key, nextVal ? 'true' : 'false');
+  };
+
+  // Confirm modal action
+  const handleConfirmModal = () => {
+    if (confirmModal.key) {
+      handleValueChange(confirmModal.key, confirmModal.pendingValue);
+    }
+    setConfirmModal({ isOpen: false, key: null, pendingValue: null, title: '', message: '' });
+  };
+
+  // Save all modified settings
+  const handleSaveSettings = async () => {
+    if (!canEdit || !hasChanges) return;
+
+    setIsSaving(true);
+    setSaveSuccess(null);
+    setSaveError(null);
+
+    const changedMap = {};
+    for (const s of settings) {
+      if (editValues[s.key] !== undefined && String(editValues[s.key]) !== String(s.value)) {
+        changedMap[s.key] = editValues[s.key];
+      }
+    }
+
+    try {
+      const res = await settingsApi.update(changedMap, undefined, changeReason || 'Admin Control Center update');
+      if (res && res.success) {
+        setSaveSuccess(res.message || 'Settings updated successfully and applied to runtime.');
+        setChangeReason('');
+        await fetchSettings();
+      } else {
+        setSaveError(res?.message || 'Failed to update settings.');
+      }
+    } catch (err) {
+      setSaveError(err?.message || 'Network error updating settings.');
+    } finally {
+      setIsSaving(false);
     }
   };
 
-  // Strength validation
+  // Reset unsaved edits
+  const handleReset = () => {
+    const initialMap = {};
+    settings.forEach((s) => {
+      initialMap[s.key] = s.value;
+    });
+    setEditValues(initialMap);
+    setSaveError(null);
+  };
+
+  // Group settings by category
+  const categories = useMemo(() => {
+    const map = {
+      operations: { title: 'Operations & Availability', items: [] },
+      features: { title: 'Operational Feature Flags', items: [] },
+      limits: { title: 'Financial Withdrawal Limits', items: [] },
+      rates: { title: 'Reward Rates & Exchange Ratios', items: [] },
+      system: { title: 'System & Security Settings', items: [] },
+    };
+
+    settings.forEach((s) => {
+      const cat = s.category || 'system';
+      if (!map[cat]) {
+        map[cat] = { title: `${cat.charAt(0).toUpperCase() + cat.slice(1)} Settings`, items: [] };
+      }
+      map[cat].items.push(s);
+    });
+
+    return map;
+  }, [settings]);
+
+  // Password Strength & Form Validation
   const hasMinLength = newPassword.length >= 12;
   const isDifferent = newPassword.length > 0 && newPassword !== currentPassword;
   const classCount = [
@@ -130,182 +283,477 @@ export function SettingsPage() {
     }
   };
 
+  const getRuntimeBadge = (behavior, isReadOnly) => {
+    if (isReadOnly) {
+      return (
+        <Badge variant="neutral" size="sm">
+          Fixed Rule
+        </Badge>
+      );
+    }
+    if (behavior === 'runtime_dynamic') {
+      return (
+        <Badge variant="success" size="sm" dot>
+          Live Dynamic
+        </Badge>
+      );
+    }
+    if (behavior === 'restart_required') {
+      return (
+        <Badge variant="warning" size="sm">
+          Restart Required
+        </Badge>
+      );
+    }
+    return (
+      <Badge variant="neutral" size="sm">
+        Deployment Fixed
+      </Badge>
+    );
+  };
+
   return (
     <div className="space-y-6">
+      {/* Page Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
-          <h2 className="text-xl font-bold text-slate-900 tracking-tight">System & Bot Settings</h2>
-          <p className="text-xs text-slate-500 mt-1">Configure operational rules, withdrawal bounds, security credentials, and maintenance modes.</p>
+          <div className="flex items-center gap-2.5">
+            <h2 className="text-xl font-bold text-slate-900 tracking-tight">System & Bot Settings</h2>
+            <Badge variant={isSuperAdmin ? 'primary' : 'warning'} size="sm">
+              {isSuperAdmin ? 'Super Admin Mode' : `${effectiveRole.toUpperCase()} (View-Only)`}
+            </Badge>
+          </div>
+          <p className="text-xs text-slate-500 mt-1">
+            Configure live operational thresholds, reward rates, maintenance mode, and authentication credentials.
+          </p>
         </div>
-        <Button size="sm" icon={Save}>Save Settings</Button>
+
+        {activeTab === 'settings' && canEdit && (
+          <div className="flex items-center gap-2">
+            {hasChanges && (
+              <Button size="sm" variant="ghost" onClick={handleReset} disabled={isSaving}>
+                Discard
+              </Button>
+            )}
+            <Button
+              size="sm"
+              icon={Save}
+              onClick={handleSaveSettings}
+              isLoading={isSaving}
+              disabled={!hasChanges}
+            >
+              Save {changedCount > 0 ? `(${changedCount})` : ''} Changes
+            </Button>
+          </div>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* Common Purchase Start Date/Time Card (One-Time Global Cutoff) */}
-        <Card className="md:col-span-2">
-          <CardHeader
-            title="Common Purchase Start Date/Time"
-            subtitle="Authoritative global cutoff applying to all countries & currencies (USA - USD, UK - GBP, Hong Kong - HKD, Switzerland - CHF)."
-          />
-          <CardBody className="space-y-4">
-            {startTimeSuccess && (
-              <AlertBanner
-                variant="success"
-                title="Purchase Start Time Initialized"
-                message={startTimeSuccess}
-                onClose={() => setStartTimeSuccess(null)}
-              />
-            )}
-            {startTimeError && (
-              <AlertBanner
-                variant="error"
-                title="Configuration Error"
-                message={startTimeError}
-                onClose={() => setStartTimeError(null)}
-              />
-            )}
+      {/* RBAC Informational Banner */}
+      {!canEdit && (
+        <AlertBanner
+          variant="info"
+          title="View-Only Mode Active"
+          message="You are viewing system configuration with read-only permissions. Modifying operational settings, feature flags, or financial thresholds requires Super Administrator authorization."
+        />
+      )}
 
-            {loadingStartTime ? (
-              <div className="py-6 flex items-center justify-center text-xs text-slate-500 gap-2">
-                <RefreshCw className="w-4 h-4 animate-spin text-brand-600" />
-                Loading purchase cutoff configuration...
-              </div>
-            ) : purchaseStartTime?.is_locked ? (
-              <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 bg-slate-50 rounded-xl border border-slate-200">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300">
-                      <Lock className="w-3.5 h-3.5" /> Permanently Locked
+      {/* Save Alerts */}
+      {saveSuccess && (
+        <AlertBanner
+          variant="success"
+          title="Settings Successfully Updated"
+          message={saveSuccess}
+          onClose={() => setSaveSuccess(null)}
+        />
+      )}
+      {saveError && (
+        <AlertBanner
+          variant="error"
+          title="Failed to Update Settings"
+          message={saveError}
+          onClose={() => setSaveError(null)}
+        />
+      )}
+      {loadError && (
+        <AlertBanner
+          variant="error"
+          title="Error Loading Settings"
+          message={loadError}
+          onClose={() => setLoadError(null)}
+        />
+      )}
+
+      {/* Tab Navigation */}
+      <div className="flex border-b border-slate-200 gap-6">
+        <button
+          onClick={() => setActiveTab('settings')}
+          className={`pb-3 text-xs font-semibold flex items-center gap-2 transition-colors border-b-2 -mb-px ${
+            activeTab === 'settings'
+              ? 'border-brand-600 text-brand-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <Sliders className="w-4 h-4" />
+          Live Bot Settings
+        </button>
+
+        <button
+          onClick={() => setActiveTab('history')}
+          className={`pb-3 text-xs font-semibold flex items-center gap-2 transition-colors border-b-2 -mb-px ${
+            activeTab === 'history'
+              ? 'border-brand-600 text-brand-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <History className="w-4 h-4" />
+          Settings Audit History
+        </button>
+
+        <button
+          onClick={() => setActiveTab('security')}
+          className={`pb-3 text-xs font-semibold flex items-center gap-2 transition-colors border-b-2 -mb-px ${
+            activeTab === 'security'
+              ? 'border-brand-600 text-brand-600'
+              : 'border-transparent text-slate-500 hover:text-slate-800'
+          }`}
+        >
+          <KeyRound className="w-4 h-4" />
+          Administrator Password Security
+        </button>
+      </div>
+
+      {/* TAB 1: Live Bot Settings */}
+      {activeTab === 'settings' && (
+        <>
+          {isLoading ? (
+            <div className="py-16 flex flex-col items-center justify-center">
+              <LoadingSpinner size="lg" />
+              <p className="text-xs text-slate-500 mt-3 font-medium">Loading authoritative system settings...</p>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Change Reason Input (when changes are staged) */}
+              {hasChanges && canEdit && (
+                <div className="p-4 bg-amber-50/80 rounded-xl border border-amber-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-2 text-amber-800">
+                    <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600" />
+                    <span className="text-xs font-medium">
+                      You have <strong>{changedCount}</strong> unsaved setting {changedCount === 1 ? 'change' : 'changes'}. Provide an audit reason before saving:
                     </span>
-                    <span className="text-xs text-slate-600 font-medium">Setting key: <code className="text-[11px] bg-slate-200/80 px-1.5 py-0.5 rounded">common_purchase_start_time</code></span>
                   </div>
-                  <span className="text-[11px] text-slate-500">Enforced globally across all 4 countries</span>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-                      <Calendar className="w-3.5 h-3.5 text-brand-600" />
-                      <span>Asia/Dhaka Time</span>
-                    </div>
-                    <p className="text-sm font-bold text-slate-900">
-                      {purchaseStartTime.dhaka_timestamp || '17 November 2026, 01:00 PM (+06:00)'}
-                    </p>
-                  </div>
-
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-                      <Clock className="w-3.5 h-3.5 text-slate-600" />
-                      <span>UTC Equivalent</span>
-                    </div>
-                    <p className="text-sm font-bold text-slate-900">
-                      {purchaseStartTime.utc_timestamp || '2026-11-17 07:00:00Z'}
-                    </p>
-                  </div>
-
-                  <div className="p-3 bg-white rounded-xl border border-slate-200 space-y-1">
-                    <div className="flex items-center gap-1.5 text-xs text-slate-500 font-medium">
-                      <Lock className="w-3.5 h-3.5 text-emerald-600" />
-                      <span>ISO 8601 Format</span>
-                    </div>
-                    <p className="text-xs font-mono font-semibold text-slate-800 truncate" title={purchaseStartTime.iso_timestamp}>
-                      {purchaseStartTime.iso_timestamp || '2026-11-17T13:00:00+06:00'}
-                    </p>
+                  <div className="flex items-center gap-2 sm:w-1/2">
+                    <input
+                      type="text"
+                      value={changeReason}
+                      onChange={(e) => setChangeReason(e.target.value)}
+                      placeholder="e.g. Updating holiday exchange rate"
+                      className="w-full text-xs rounded-lg border border-amber-300 px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-amber-400 bg-white"
+                    />
                   </div>
                 </div>
+              )}
 
-                <div className="p-3.5 bg-emerald-50/50 rounded-xl border border-emerald-200/70 space-y-1.5 text-xs text-emerald-950">
-                  <div className="flex items-center gap-2 font-semibold text-emerald-900">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
-                    <span>Authoritative Purchase Verification Active</span>
-                  </div>
-                  <ul className="list-disc list-inside space-y-1 text-[11px] text-emerald-900/90 pl-1">
-                    <li>Orders with Google Play purchase timestamp on or before this cutoff will be rejected (<strong>PURCHASE_BEFORE_COMMON_START</strong>).</li>
-                    <li>Orders purchased after this start time must still pass the independent 30-day eligibility check (<strong>ORDER_EXPIRED</strong>).</li>
-                    <li>This setting was permanently locked upon initialization and cannot be modified, reset, or overwritten by any user or API.</li>
-                  </ul>
-                </div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* 1. Operations & Availability */}
+                {categories.operations?.items?.length > 0 && (
+                  <Card>
+                    <CardHeader
+                      title={categories.operations.title}
+                      subtitle="Control bot availability, maintenance status, and submission guards"
+                    />
+                    <CardBody className="space-y-4">
+                      {categories.operations.items.map((item) => {
+                        const isChecked = editValues[item.key] === 'true' || editValues[item.key] === true;
+                        return (
+                          <div
+                            key={item.key}
+                            className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors bg-white"
+                          >
+                            <div className="space-y-0.5 max-w-[70%]">
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-xs font-bold text-slate-900">{item.display_name}</h4>
+                                {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                              </div>
+                              <p className="text-[11px] text-slate-500 leading-relaxed">{item.description}</p>
+                              {item.updated_at && (
+                                <p className="text-[10px] text-slate-400">
+                                  Updated: {item.updated_at} by {item.updated_by}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleToggle(item.key)}
+                              disabled={!canEdit || item.is_read_only}
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${
+                                isChecked ? 'bg-brand-600' : 'bg-slate-300'
+                              } ${!canEdit || item.is_read_only ? 'opacity-50 cursor-not-allowed' : ''}`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                                  isChecked ? 'translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </CardBody>
+                  </Card>
+                )}
+
+                {/* 2. Feature Flags */}
+                {categories.features?.items?.length > 0 && (
+                  <Card>
+                    <CardHeader
+                      title={categories.features.title}
+                      subtitle="Enable or disable modular client capabilities"
+                    />
+                    <CardBody className="space-y-4">
+                      {categories.features.items.map((item) => {
+                        const isChecked = editValues[item.key] === 'true' || editValues[item.key] === true;
+                        return (
+                          <div
+                            key={item.key}
+                            className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors bg-white"
+                          >
+                            <div className="space-y-0.5 max-w-[70%]">
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-xs font-bold text-slate-900">{item.display_name}</h4>
+                                {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                              </div>
+                              <p className="text-[11px] text-slate-500 leading-relaxed">{item.description}</p>
+                              {item.updated_at && (
+                                <p className="text-[10px] text-slate-400">
+                                  Updated: {item.updated_at} by {item.updated_by}
+                                </p>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => handleToggle(item.key)}
+                              disabled={!canEdit || item.is_read_only}
+                              className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${
+                                isChecked ? 'bg-brand-600' : 'bg-slate-300'
+                              } ${!canEdit || item.is_read_only ? 'opacity-50 cursor-not-allowed' : ''}`}
+                            >
+                              <span
+                                className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                                  isChecked ? 'translate-x-5' : 'translate-x-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </CardBody>
+                  </Card>
+                )}
+
+                {/* 3. Financial Withdrawal Limits */}
+                {categories.limits?.items?.length > 0 && (
+                  <Card>
+                    <CardHeader
+                      title={categories.limits.title}
+                      subtitle="Paisa bounds per single withdrawal request (100 paisa = 1.00 BDT)"
+                    />
+                    <CardBody className="space-y-4">
+                      {categories.limits.items.map((item) => {
+                        const paisaVal = parseInt(editValues[item.key] || '0', 10);
+                        const bdtVal = (paisaVal / 100).toFixed(2);
+                        return (
+                          <div key={item.key} className="space-y-1.5 p-3 rounded-xl border border-slate-200 bg-slate-50/50">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                {item.display_name}
+                                {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                              </label>
+                              <span className="text-xs font-semibold text-brand-700 bg-brand-50 px-2 py-0.5 rounded-md border border-brand-200">
+                                ৳ {bdtVal} BDT
+                              </span>
+                            </div>
+                            <input
+                              type="number"
+                              disabled={!canEdit || item.is_read_only}
+                              value={editValues[item.key] || ''}
+                              onChange={(e) => handleValueChange(item.key, e.target.value)}
+                              className="w-full text-xs rounded-lg border border-slate-300 px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-100 disabled:text-slate-500"
+                            />
+                            <p className="text-[11px] text-slate-500">{item.description}</p>
+                          </div>
+                        );
+                      })}
+                    </CardBody>
+                  </Card>
+                )}
+
+                {/* 4. Rates & Exchange Ratios */}
+                {categories.rates?.items?.length > 0 && (
+                  <Card>
+                    <CardHeader
+                      title={categories.rates.title}
+                      subtitle="Cash rewards, GPC/Coupon pricing rates, and Binance conversion"
+                    />
+                    <CardBody className="space-y-4">
+                      {categories.rates.items.map((item) => {
+                        const isPaisa = item.key.endsWith('_paisa');
+                        const displayEquiv = isPaisa
+                          ? `(৳ ${(parseInt(editValues[item.key] || '0', 10) / 100).toFixed(2)} BDT)`
+                          : '';
+
+                        return (
+                          <div key={item.key} className="space-y-1.5 p-3 rounded-xl border border-slate-200 bg-slate-50/50">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                {item.display_name}
+                                {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                              </label>
+                              {displayEquiv && (
+                                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                  {displayEquiv}
+                                </span>
+                              )}
+                            </div>
+                            <input
+                              type="number"
+                              step={item.data_type === 'float' ? '0.1' : '1'}
+                              disabled={!canEdit || item.is_read_only}
+                              value={editValues[item.key] || ''}
+                              onChange={(e) => handleValueChange(item.key, e.target.value)}
+                              className="w-full text-xs rounded-lg border border-slate-300 px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-100 disabled:text-slate-500"
+                            />
+                            <p className="text-[11px] text-slate-500">{item.description}</p>
+                          </div>
+                        );
+                      })}
+                    </CardBody>
+                  </Card>
+                )}
+
+                {/* 5. System, Security & Fixed Rules */}
+                {categories.system?.items?.length > 0 && (
+                  <Card className="md:col-span-2">
+                    <CardHeader
+                      title={categories.system.title}
+                      subtitle="Security session timeouts, lockout limits, and fixed business rules"
+                    />
+                    <CardBody>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                        {categories.system.items.map((item) => (
+                          <div
+                            key={item.key}
+                            className={`space-y-2 p-3.5 rounded-xl border ${
+                              item.is_read_only ? 'bg-slate-100/70 border-slate-300/80' : 'bg-white border-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-xs font-bold text-slate-900 truncate">{item.display_name}</span>
+                              {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                            </div>
+                            <div className="relative">
+                              <input
+                                type={item.data_type === 'integer' || item.data_type === 'float' ? 'number' : 'text'}
+                                disabled={!canEdit || item.is_read_only}
+                                value={editValues[item.key] || ''}
+                                onChange={(e) => handleValueChange(item.key, e.target.value)}
+                                className={`w-full text-xs rounded-lg border px-3 py-2 focus:outline-none ${
+                                  item.is_read_only
+                                    ? 'bg-slate-200/60 border-slate-300 text-slate-600 font-medium cursor-not-allowed'
+                                    : 'bg-white border-slate-300 focus:ring-2 focus:ring-brand-200'
+                                }`}
+                              />
+                              {item.is_read_only && (
+                                <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5" />
+                              )}
+                            </div>
+                            <p className="text-[11px] text-slate-500 line-clamp-2">{item.description}</p>
+                          </div>
+                        ))}
+                      </div>
+                    </CardBody>
+                  </Card>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      )}
+
+      {/* TAB 2: Settings Audit History */}
+      {activeTab === 'history' && (
+        <Card>
+          <CardHeader
+            title="Institutional Settings Audit Trail"
+            subtitle="Chronological audit records for all live configuration and rate adjustments"
+          />
+          <CardBody>
+            <div className="flex justify-end mb-4">
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={RefreshCw}
+                onClick={fetchHistory}
+                isLoading={isLoadingHistory}
+              >
+                Refresh Log
+              </Button>
+            </div>
+
+            {isLoadingHistory ? (
+              <div className="py-12 flex justify-center">
+                <LoadingSpinner size="md" />
+              </div>
+            ) : history.length === 0 ? (
+              <div className="py-12 text-center text-slate-400 text-xs">
+                No setting changes recorded yet in the audit trail.
               </div>
             ) : (
-              <div className="space-y-4">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 bg-amber-50 rounded-xl border border-amber-200">
-                  <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300">
-                      <AlertCircle className="w-3.5 h-3.5" /> Unconfigured
-                    </span>
-                    <span className="text-xs text-amber-900 font-medium">One-Time Initialization Required</span>
-                  </div>
-                  <span className="text-[11px] text-amber-800">Order submissions are currently blocked</span>
-                </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="border-b border-slate-200 bg-slate-50 text-slate-600 font-semibold">
+                      <th className="py-2.5 px-3">Timestamp</th>
+                      <th className="py-2.5 px-3">Setting Key</th>
+                      <th className="py-2.5 px-3">Actor</th>
+                      <th className="py-2.5 px-3">Previous Value</th>
+                      <th className="py-2.5 px-3">New Value</th>
+                      <th className="py-2.5 px-3">Reason</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {history.map((h, idx) => {
+                      const details = h.raw_details || h.details || {};
+                      const settingKey = details.setting_key || h.entity_id || 'setting';
+                      const prevVal = details.previous_value ?? '—';
+                      const newVal = details.new_value ?? '—';
+                      const reason = details.reason || '—';
 
-                <div className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 space-y-2 text-xs">
-                  <p className="font-semibold text-slate-800">Intended Global Start Date/Time:</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-slate-700">
-                    <div><strong>Asia/Dhaka:</strong> 17 November 2026, 01:00 PM (+06:00)</div>
-                    <div><strong>UTC:</strong> 2026-11-17 07:00:00Z</div>
-                  </div>
-                  <p className="text-[11px] text-slate-500 pt-1">
-                    This single timestamp applies across all supported countries (USA, UK, Hong Kong, Switzerland).
-                    Once initialized, backend permanently locks this setting against all future modifications.
-                  </p>
-                </div>
-
-                <div className="flex items-center gap-3 pt-1">
-                  <Button
-                    size="sm"
-                    icon={Lock}
-                    onClick={handleInitPurchaseStartTime}
-                    isLoading={initializingStartTime}
-                  >
-                    Initialize & Lock Permanently
-                  </Button>
-                  <span className="text-[11px] text-slate-500">
-                    Irreversible action: Cannot be undone or reset.
-                  </span>
-                </div>
+                      return (
+                        <tr key={h.id || idx} className="hover:bg-slate-50/80 transition-colors">
+                          <td className="py-2.5 px-3 text-slate-500 whitespace-nowrap">{h.created_at || '—'}</td>
+                          <td className="py-2.5 px-3 font-semibold text-slate-800">{settingKey}</td>
+                          <td className="py-2.5 px-3 text-slate-600">
+                            <span className="font-mono text-[11px] bg-slate-100 px-1.5 py-0.5 rounded border border-slate-200">
+                              {h.actor_id || h.actor_telegram_id || 'System'}
+                            </span>
+                          </td>
+                          <td className="py-2.5 px-3 font-mono text-slate-500 line-through">{String(prevVal)}</td>
+                          <td className="py-2.5 px-3 font-mono text-emerald-700 font-semibold">{String(newVal)}</td>
+                          <td className="py-2.5 px-3 text-slate-600">{reason}</td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </CardBody>
         </Card>
+      )}
 
+      {/* TAB 3: Administrator Password Security (Existing form preserved) */}
+      {activeTab === 'security' && (
         <Card>
-          <CardHeader title="Withdrawal Limits" subtitle="Minimum and maximum threshold per transaction in BDT" />
-          <CardBody className="space-y-4">
-            <Input
-              label="Minimum Withdrawal (BDT)"
-              type="number"
-              value={minWithdrawal}
-              onChange={(e) => setMinWithdrawal(e.target.value)}
-            />
-            <Input
-              label="Maximum Single Withdrawal (BDT)"
-              type="number"
-              value={maxWithdrawal}
-              onChange={(e) => setMaxWithdrawal(e.target.value)}
-            />
-          </CardBody>
-        </Card>
-
-        <Card>
-          <CardHeader title="System Availability" subtitle="Control bot accessibility" />
-          <CardBody className="space-y-4">
-            <div className="flex items-center justify-between p-3 rounded-lg border border-slate-200">
-              <div>
-                <h4 className="text-sm font-semibold text-slate-900">Maintenance Mode</h4>
-                <p className="text-xs text-slate-500">Temporarily suspend order processing for updates.</p>
-              </div>
-              <input
-                type="checkbox"
-                checked={maintenanceMode}
-                onChange={(e) => setMaintenanceMode(e.target.checked)}
-                className="w-4 h-4 text-brand-600 rounded focus:ring-brand-500"
-              />
-            </div>
-          </CardBody>
-        </Card>
-
-        {/* Change Admin Password Card */}
-        <Card className="md:col-span-2">
           <CardHeader
             title="Administrator Password Security"
             subtitle="Manage your second-layer authentication password. Changing password revokes all other active sessions."
@@ -444,7 +892,35 @@ export function SettingsPage() {
             </form>
           </CardBody>
         </Card>
-      </div>
+      )}
+
+      {/* Critical Action Confirmation Modal */}
+      <Modal
+        isOpen={confirmModal.isOpen}
+        onClose={() => setConfirmModal({ isOpen: false, key: null, pendingValue: null, title: '', message: '' })}
+        title={confirmModal.title}
+        footer={
+          <div className="flex justify-end gap-2">
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() =>
+                setConfirmModal({ isOpen: false, key: null, pendingValue: null, title: '', message: '' })
+              }
+            >
+              Cancel
+            </Button>
+            <Button size="sm" variant="danger" onClick={handleConfirmModal}>
+              Confirm Action
+            </Button>
+          </div>
+        }
+      >
+        <div className="flex items-start gap-3 py-2">
+          <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+          <p className="text-xs text-slate-600 leading-relaxed">{confirmModal.message}</p>
+        </div>
+      </Modal>
     </div>
   );
 }

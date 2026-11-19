@@ -12,121 +12,20 @@ import logging
 import os
 from pathlib import Path
 import re
-from typing import Any, Dict, Optional, Set, Tuple
+import threading
+from typing import Any, Callable, Dict, Optional, Set, Tuple
 import urllib.parse
 from dotenv import load_dotenv
 
 logger = logging.getLogger("PlayOrderBot.Config")
 
-DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/saimbot556"
-DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@saimbot556"
-
-VALID_TELEGRAM_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
-RESERVED_TELEGRAM_ROUTES = {
-    "joinchat", "share", "addstickers", "addemoji", "iv",
-    "contact", "proxy", "socks", "setlanguage", "c", "login", "invoice", "s"
-}
-
-
-def parse_telegram_channel_url(
-    raw_url: Optional[str],
-    default_url: Optional[str] = DEFAULT_OFFICIAL_CHANNEL_URL,
-) -> Tuple[str, str]:
-    """
-    Parses and validates a Telegram channel URL, deriving its canonical URL and username.
-
-    Supported formats:
-        - https://t.me/channelname
-        - https://t.me/channelname/
-        - http://t.me/channelname (normalized to https)
-        - https://telegram.me/channelname
-        - t.me/channelname (normalized to https://t.me/channelname)
-        - @channelname (normalized to https://t.me/channelname)
-
-    Returns:
-        Tuple[str, str]: (canonical_url, channel_username)
-        e.g. ("https://t.me/saimbot556", "@saimbot556")
-
-    Raises:
-        ValueError: If raw_url is missing (when default_url is None) or is an invalid URL format.
-    """
-    candidate = raw_url
-    if candidate is None or not str(candidate).strip():
-        if default_url is not None:
-            candidate = default_url
-        else:
-            raise ValueError("OFFICIAL_CHANNEL_URL is required but was not provided.")
-
-    cleaned = str(candidate).strip().strip("'\"").strip()
-    if not cleaned:
-        if default_url is not None:
-            cleaned = default_url
-        else:
-            raise ValueError("OFFICIAL_CHANNEL_URL is empty.")
-
-    # Handle handle-only input like "@saimbot556" or "saimbot556"
-    if cleaned.startswith("@"):
-        uname = cleaned.lstrip("@").strip()
-        if not VALID_TELEGRAM_USERNAME_RE.match(uname) or uname.lower() in RESERVED_TELEGRAM_ROUTES:
-            raise ValueError(f"Invalid Telegram channel username format: '{cleaned}'")
-        return f"https://t.me/{uname}", f"@{uname}"
-
-    # Ensure URL scheme for parsing
-    if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
-        cleaned = f"https://{cleaned}"
-
-    try:
-        parsed = urllib.parse.urlparse(cleaned)
-    except Exception as exc:
-        raise ValueError(f"Malformed Telegram channel URL '{raw_url}': {exc}") from exc
-
-    hostname = (parsed.hostname or "").lower()
-    allowed_domains = {"t.me", "telegram.me", "www.t.me", "www.telegram.me"}
-    if hostname not in allowed_domains:
-        raise ValueError(
-            f"Invalid Telegram channel URL '{raw_url}': domain '{hostname}' is not a valid Telegram domain (expected 't.me' or 'telegram.me')."
-        )
-
-    if parsed.username or parsed.password or "@" in (parsed.netloc or ""):
-        raise ValueError(f"Invalid Telegram channel URL '{raw_url}': credentials/userinfo are not permitted.")
-
-    raw_path = parsed.path.strip("/")
-    if not raw_path:
-        raise ValueError(f"Invalid Telegram channel URL '{raw_url}': missing channel username path.")
-
-    # Reject multi-segment paths, e.g. /saimbot556/extra or /joinchat/xyz or /+xyz
-    path_segments = [seg for seg in raw_path.split("/") if seg]
-    if len(path_segments) != 1:
-        raise ValueError(
-            f"Invalid Telegram channel URL '{raw_url}': multi-segment or invite path '{raw_path}' is not supported for public channel verification."
-        )
-
-    channel_name = path_segments[0].lstrip("@").strip()
-    if channel_name.startswith("+"):
-        raise ValueError(
-            f"Invalid Telegram channel URL '{raw_url}': private invite links ('+{channel_name[1:]}') cannot be verified via public getChatMember."
-        )
-
-    if channel_name.lower() in RESERVED_TELEGRAM_ROUTES:
-        raise ValueError(
-            f"Invalid Telegram channel URL '{raw_url}': '{channel_name}' is a reserved Telegram route, not a channel username."
-        )
-
-    if not VALID_TELEGRAM_USERNAME_RE.match(channel_name):
-        raise ValueError(
-            f"Invalid Telegram channel URL '{raw_url}': channel username '{channel_name}' contains invalid characters or length."
-        )
-
-    canonical_url = f"https://t.me/{channel_name}"
-    channel_username = f"@{channel_name}"
-    return canonical_url, channel_username
-
 
 @dataclass(frozen=True)
 class AppConfig:
     """Strongly-typed application configuration."""
-    bot_token: str
+    bot_token: str = ""
     admin_ids: Set[int] = field(default_factory=set)
+    super_admin_ids: Set[int] = field(default_factory=set)
     port: int = 8080
     base_dir: Path = field(default_factory=lambda: Path(__file__).resolve().parent)
     google_service_account_path: Optional[Path] = field(default_factory=lambda: Path("secrets/google-service-account.json"))
@@ -140,10 +39,16 @@ class AppConfig:
     evidence_dir: Path = field(init=False)
     default_reward_bdt_paisa: int = 6000  # 60.00 BDT
     min_payout_bdt_paisa: int = 30000     # 300.00 BDT
+    max_payout_bdt_paisa: int = 2500000   # 25,000.00 BDT
+    currency_code: str = "BDT"            # 3-letter ISO currency code
+    currency_symbol: str = "৳"            # Display currency symbol
+    order_eligibility_days: int = 60      # Purchase receipt eligibility window in calendar days
+    gpc_coupon_threshold_usd: float = 0.20 # Boundary USD price between GPC and Coupon
     default_usd_bdt_rate: float = 60.0    # 1 USD = 60 BDT
+    binance_usdt_bdt_rate: float = 129.0  # 1 USDT = 129 BDT
     default_language: str = "en"          # Default UI language: 'en' or 'bn'
-    official_channel_username: str = DEFAULT_OFFICIAL_CHANNEL_USERNAME
-    official_channel_url: str = DEFAULT_OFFICIAL_CHANNEL_URL
+    official_channel_username: str = "@saimbot556"
+    official_channel_url: str = "https://t.me/saimbot556"
     official_channel_id: Optional[str] = None
     enable_admin_panel: bool = True
     enable_admin_api: bool = True
@@ -154,16 +59,34 @@ class AppConfig:
     enable_withdrawals: bool = True
     enable_payment_methods: bool = True
     enable_channel_guard: bool = True
+    maintenance_mode: bool = False
     webhook_mode: bool = False
     webhook_secret: str = ""
     webhook_lease_seconds: int = 65
     admin_web_dist_dir: Optional[str] = None
     admin_webapp_url: Optional[str] = None
-    firebase_project_id: str = "playorderbot-a371b"
+    firebase_project_id: str = "sheikh-ibrahim-playorderbot"
+    firestore_emulator_host: Optional[str] = None
+    firestore_allow_mock: bool = False
+    collection_prefix: str = ""
+    custom_collection_names: Dict[str, str] = field(default_factory=dict)
+    session_idle_timeout_seconds: float = 604800.0       # 7 days
+    session_absolute_cap_seconds: float = 7776000.0      # 90 days
+    nonce_registry_capacity: int = 1000
+    nonce_ttl_seconds: float = 600.0
+    password_max_attempts: int = 5
+    password_lockout_seconds: int = 60
+    reveal_rate_limit_capacity: int = 30
+    dashboard_cache_ttl_seconds: float = 30.0
+    pagination_default_limit: int = 20
+    pagination_max_limit: int = 100
+    broadcast_rate_limit_per_second: int = 25
     telegram_connect_timeout: float = 15.0
     telegram_read_timeout: float = 20.0
     telegram_write_timeout: float = 20.0
     telegram_pool_timeout: float = 10.0
+    disabled_payment_rails: Set[str] = field(default_factory=lambda: {"CellFin"})
+    supported_payment_rails: Set[str] = field(default_factory=lambda: {"bKash", "Nagad", "Bank", "Binance"})
 
     def is_feature_enabled(self, feature_name: str) -> bool:
         """Check whether a specific named feature flag is enabled."""
@@ -174,6 +97,24 @@ class AppConfig:
     def get_admin_webapp_url(self) -> Optional[str]:
         """Returns validated Admin Mini App URL, or None if missing or invalid."""
         return validate_admin_webapp_url(self.admin_webapp_url)
+
+    def get_collection(self, base_name: str) -> str:
+        """Dynamic collection resolver respecting custom overrides and optional namespace prefix."""
+        if self.custom_collection_names and base_name in self.custom_collection_names:
+            return self.custom_collection_names[base_name]
+        return f"{self.collection_prefix}{base_name}" if self.collection_prefix else base_name
+
+    def is_super_admin(self, telegram_id: Any) -> bool:
+        """Check if a given numeric or string Telegram ID belongs to a Super Administrator."""
+        if telegram_id is None:
+            return False
+        try:
+            tid = int(telegram_id)
+            if self.super_admin_ids:
+                return tid in self.super_admin_ids
+            return tid in self.admin_ids
+        except (ValueError, TypeError):
+            return False
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "data_dir", self.base_dir / "data")
@@ -248,6 +189,90 @@ def parse_admin_ids(raw_admin_ids: str) -> Set[int]:
         except ValueError:
             logger.warning("Invalid admin ID encountered and skipped: %s", cleaned)
     return admin_ids
+
+
+
+DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/saimbot556"
+DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@saimbot556"
+
+VALID_TELEGRAM_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
+RESERVED_TELEGRAM_ROUTES = {
+    "joinchat", "share", "addstickers", "addemoji", "iv",
+    "contact", "proxy", "socks", "setlanguage", "c", "login", "invoice", "s"
+}
+
+
+def parse_telegram_channel_url(
+    raw_url: Optional[str],
+    default_url: Optional[str] = DEFAULT_OFFICIAL_CHANNEL_URL,
+) -> Tuple[str, str]:
+    candidate = raw_url
+    if candidate is None or not str(candidate).strip():
+        if default_url is not None:
+            candidate = default_url
+        else:
+            raise ValueError("OFFICIAL_CHANNEL_URL is required but was not provided.")
+
+    cleaned = str(candidate).strip().strip("'\"").strip()
+    if not cleaned:
+        if default_url is not None:
+            cleaned = default_url
+        else:
+            raise ValueError("OFFICIAL_CHANNEL_URL is empty.")
+
+    if cleaned.startswith("@"):
+        uname = cleaned.lstrip("@").strip()
+        if not VALID_TELEGRAM_USERNAME_RE.match(uname) or uname.lower() in RESERVED_TELEGRAM_ROUTES:
+            raise ValueError(f"Invalid Telegram channel username format: '{cleaned}'")
+        return f"https://t.me/{uname}", f"@{uname}"
+
+    if not (cleaned.startswith("https://") or cleaned.startswith("http://")):
+        cleaned = f"https://{cleaned}"
+
+    try:
+        parsed = urllib.parse.urlparse(cleaned)
+    except Exception as exc:
+        raise ValueError(f"Malformed Telegram channel URL '{raw_url}': {exc}") from exc
+
+    hostname = (parsed.hostname or "").lower()
+    allowed_domains = {"t.me", "telegram.me", "www.t.me", "www.telegram.me"}
+    if hostname not in allowed_domains:
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': domain '{hostname}' is not a valid Telegram domain (expected 't.me' or 'telegram.me')."
+        )
+
+    if parsed.username or parsed.password or "@" in (parsed.netloc or ""):
+        raise ValueError(f"Invalid Telegram channel URL '{raw_url}': credentials/userinfo are not permitted.")
+
+    raw_path = parsed.path.strip("/")
+    if not raw_path:
+        raise ValueError(f"Invalid Telegram channel URL '{raw_url}': missing channel username path.")
+
+    path_segments = [seg for seg in raw_path.split("/") if seg]
+    if len(path_segments) != 1:
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': multi-segment or invite path '{raw_path}' is not supported for public channel verification."
+        )
+
+    channel_name = path_segments[0].lstrip("@").strip()
+    if channel_name.startswith("+"):
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': private invite links ('+{channel_name[1:]}') cannot be verified via public getChatMember."
+        )
+
+    if channel_name.lower() in RESERVED_TELEGRAM_ROUTES:
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': '{channel_name}' is a reserved Telegram route, not a channel username."
+        )
+
+    if not VALID_TELEGRAM_USERNAME_RE.match(channel_name):
+        raise ValueError(
+            f"Invalid Telegram channel URL '{raw_url}': channel username '{channel_name}' contains invalid characters (expected 3-32 alphanumeric or underscores)."
+        )
+
+    canonical_url = f"https://t.me/{channel_name}"
+    channel_username = f"@{channel_name}"
+    return canonical_url, channel_username
 
 
 def validate_admin_webapp_url(url: Optional[str]) -> Optional[str]:
@@ -435,7 +460,10 @@ def load_config(env_path: Path | None = None) -> AppConfig:
                 g_source = "missing"
                 logger.info("Google Play credential source selected: missing (no credentials configured).")
 
-    raw_owned = os.getenv("GOOGLE_PLAY_OWNED_PACKAGES", "com.imagefiletoolkit.image_file_toolkit,com.serenebyte.popshot").strip()
+    raw_owned = os.getenv(
+        "GOOGLE_PLAY_OWNED_PACKAGES",
+        "com.imagefiletoolkit.image_file_toolkit,com.serenebyte.popshot",
+    ).strip()
     owned_packages = {p.strip() for p in raw_owned.split(",") if p.strip()}
 
     raw_skus = os.getenv("GOOGLE_PLAY_ALLOWED_SKUS", "").strip()
@@ -446,8 +474,6 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         auto_verify_raw = os.getenv("GOOGLE_PLAY_AUTO_VERIFY", "true")
     auto_verify = auto_verify_raw.strip().lower() not in ("false", "0", "no", "off")
 
-    # Official Telegram Channel configuration
-    # Single environment variable OFFICIAL_CHANNEL_URL drives both join button URL and derived username.
     env_channel_url = os.getenv("OFFICIAL_CHANNEL_URL")
     if env_channel_url is not None:
         cleaned_env_url = env_channel_url.strip().strip("'\"").strip()
@@ -465,7 +491,6 @@ def load_config(env_path: Path | None = None) -> AppConfig:
             derived_channel_user,
         )
 
-    # Optional override for channel username if explicitly set in environment, otherwise derived
     explicit_user = os.getenv("OFFICIAL_CHANNEL_USERNAME", "").strip()
     if explicit_user:
         if not explicit_user.startswith("@") and not explicit_user.startswith("-"):
@@ -505,7 +530,7 @@ def load_config(env_path: Path | None = None) -> AppConfig:
     admin_dist = os.getenv("ADMIN_WEB_DIST_DIR", "").strip() or None
     raw_admin_webapp = (os.getenv("ADMIN_WEBAPP_URL") or os.getenv("ADMIN_MINI_APP_URL") or "").strip()
     admin_webapp_url = validate_admin_webapp_url(raw_admin_webapp)
-    firebase_proj = (os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT") or "playorderbot-a371b").strip()
+    firebase_proj = (os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT") or "sheikh-ibrahim-playorderbot").strip()
 
     def _parse_float_env(env_name: str, default: float) -> float:
         val = os.getenv(env_name)
@@ -522,9 +547,101 @@ def load_config(env_path: Path | None = None) -> AppConfig:
     tg_write_timeout = _parse_float_env("TELEGRAM_WRITE_TIMEOUT", 20.0)
     tg_pool_timeout = _parse_float_env("TELEGRAM_POOL_TIMEOUT", 10.0)
 
+    # Extended Centralized Configuration (Foundation Alignment)
+    raw_super = (os.getenv("SUPER_ADMIN_IDS") or "").strip()
+    super_admin_ids = parse_admin_ids(raw_super)
+
+    try:
+        max_payout = int(os.getenv("MAX_PAYOUT_BDT_PAISA", "2500000"))
+        if max_payout < min_payout:
+            max_payout = min_payout
+    except ValueError:
+        max_payout = 2500000
+
+    currency_code = (os.getenv("SYSTEM_CURRENCY_CODE") or os.getenv("CURRENCY_CODE") or "BDT").strip().upper() or "BDT"
+    currency_symbol = (os.getenv("SYSTEM_CURRENCY_SYMBOL") or os.getenv("CURRENCY_SYMBOL") or "৳").strip() or "৳"
+
+    try:
+        eligibility_days = int(os.getenv("ORDER_ELIGIBILITY_DAYS", "60"))
+        if not (1 <= eligibility_days <= 365):
+            eligibility_days = 60
+    except ValueError:
+        eligibility_days = 60
+
+    try:
+        gpc_threshold = float(os.getenv("GPC_COUPON_THRESHOLD_USD", "0.20"))
+        if gpc_threshold < 0:
+            gpc_threshold = 0.20
+    except ValueError:
+        gpc_threshold = 0.20
+
+    try:
+        usdt_rate = float(os.getenv("BINANCE_USDT_BDT_RATE", "129.0"))
+        if usdt_rate <= 0:
+            usdt_rate = 129.0
+    except ValueError:
+        usdt_rate = 129.0
+
+    collection_prefix = os.getenv("FIRESTORE_COLLECTION_PREFIX", "").strip()
+    maintenance_mode = _parse_bool_env("MAINTENANCE_MODE", default=False)
+
+    session_idle_timeout = _parse_float_env("SESSION_IDLE_TIMEOUT", 604800.0)
+    session_absolute_cap = _parse_float_env("SESSION_ABSOLUTE_CAP", 7776000.0)
+
+    try:
+        lockout_attempts = int(os.getenv("LOCKOUT_MAX_ATTEMPTS", "5"))
+        if not (3 <= lockout_attempts <= 20):
+            lockout_attempts = 5
+    except ValueError:
+        lockout_attempts = 5
+
+    try:
+        lockout_seconds = int(os.getenv("LOCKOUT_DURATION_SECONDS", "60"))
+        if lockout_seconds < 10:
+            lockout_seconds = 60
+    except ValueError:
+        lockout_seconds = 60
+
+    try:
+        reveal_capacity = int(os.getenv("REVEAL_RATE_LIMIT_CAPACITY", "30"))
+        if not (5 <= reveal_capacity <= 200):
+            reveal_capacity = 30
+    except ValueError:
+        reveal_capacity = 30
+
+    dashboard_cache_ttl = _parse_float_env("DASHBOARD_CACHE_TTL", 30.0)
+
+    try:
+        pag_default = int(os.getenv("PAGINATION_DEFAULT_LIMIT", "20"))
+        if not (1 <= pag_default <= 100):
+            pag_default = 20
+    except ValueError:
+        pag_default = 20
+
+    try:
+        pag_max = int(os.getenv("PAGINATION_MAX_LIMIT", "100"))
+        if pag_max < pag_default:
+            pag_max = 100
+    except ValueError:
+        pag_max = 100
+
+    try:
+        broadcast_rate = int(os.getenv("BROADCAST_RATE_LIMIT_PER_SEC", "25"))
+        if not (1 <= broadcast_rate <= 30):
+            broadcast_rate = 25
+    except ValueError:
+        broadcast_rate = 25
+
+    raw_disabled_rails = os.getenv("DISABLED_PAYMENT_RAILS", "CellFin").strip()
+    disabled_rails = {r.strip() for r in raw_disabled_rails.split(",") if r.strip()}
+
+    raw_supported_rails = os.getenv("SUPPORTED_PAYMENT_RAILS", "bKash,Nagad,Bank,Binance").strip()
+    supported_rails = {r.strip() for r in raw_supported_rails.split(",") if r.strip()}
+
     return AppConfig(
         bot_token=bot_token,
         admin_ids=admin_ids,
+        super_admin_ids=super_admin_ids,
         port=port,
         google_service_account_path=g_account_path,
         google_service_account_info=g_account_info,
@@ -534,7 +651,13 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         google_play_auto_verify=auto_verify,
         default_reward_bdt_paisa=reward_paisa,
         min_payout_bdt_paisa=min_payout,
+        max_payout_bdt_paisa=max_payout,
+        currency_code=currency_code,
+        currency_symbol=currency_symbol,
+        order_eligibility_days=eligibility_days,
+        gpc_coupon_threshold_usd=gpc_threshold,
         default_usd_bdt_rate=usd_rate,
+        binance_usdt_bdt_rate=usdt_rate,
         default_language=default_lang,
         official_channel_username=raw_channel_user,
         official_channel_url=raw_channel_url,
@@ -548,15 +671,60 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         enable_withdrawals=enable_withdrawals,
         enable_payment_methods=enable_payment_methods,
         enable_channel_guard=enable_channel_guard,
+        maintenance_mode=maintenance_mode,
         webhook_mode=webhook_mode,
         webhook_secret=webhook_secret,
         webhook_lease_seconds=lease_sec,
         admin_web_dist_dir=admin_dist,
         admin_webapp_url=admin_webapp_url,
         firebase_project_id=firebase_proj,
+        collection_prefix=collection_prefix,
+        session_idle_timeout_seconds=session_idle_timeout,
+        session_absolute_cap_seconds=session_absolute_cap,
+        password_max_attempts=lockout_attempts,
+        password_lockout_seconds=lockout_seconds,
+        reveal_rate_limit_capacity=reveal_capacity,
+        dashboard_cache_ttl_seconds=dashboard_cache_ttl,
+        pagination_default_limit=pag_default,
+        pagination_max_limit=pag_max,
+        broadcast_rate_limit_per_second=broadcast_rate,
         telegram_connect_timeout=tg_connect_timeout,
         telegram_read_timeout=tg_read_timeout,
         telegram_write_timeout=tg_write_timeout,
         telegram_pool_timeout=tg_pool_timeout,
+        disabled_payment_rails=disabled_rails,
+        supported_payment_rails=supported_rails,
     )
+
+
+# Thread-safe Singleton Management
+_GLOBAL_CONFIG: Optional[AppConfig] = None
+_CONFIG_LOCK = threading.Lock()
+
+
+def get_config(reload: bool = False, env_path: Optional[Path] = None) -> AppConfig:
+    """
+    Returns the singleton AppConfig instance.
+    Loads and caches on first call. Thread-safe.
+    """
+    global _GLOBAL_CONFIG
+    if _GLOBAL_CONFIG is None or reload:
+        with _CONFIG_LOCK:
+            if _GLOBAL_CONFIG is None or reload:
+                _GLOBAL_CONFIG = load_config(env_path=env_path)
+    return _GLOBAL_CONFIG
+
+
+def set_config(config: AppConfig) -> None:
+    """Explicitly injects or overrides singleton configuration (primarily for testing)."""
+    global _GLOBAL_CONFIG
+    with _CONFIG_LOCK:
+        _GLOBAL_CONFIG = config
+
+
+def reset_config() -> None:
+    """Resets the singleton configuration instance so the next get_config() reloads."""
+    global _GLOBAL_CONFIG
+    with _CONFIG_LOCK:
+        _GLOBAL_CONFIG = None
 

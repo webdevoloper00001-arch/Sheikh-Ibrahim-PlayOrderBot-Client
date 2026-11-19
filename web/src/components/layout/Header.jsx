@@ -3,6 +3,16 @@ import { Menu, Bell, ShieldCheck, Wifi, RefreshCw } from 'lucide-react';
 import { MODULES } from './Sidebar';
 import { Badge } from '../common/Badge';
 
+function getRoleDisplayName(user) {
+  if (!user) return 'Admin';
+  if (user.role_display) return user.role_display;
+  const r = String(user.role || '').toLowerCase().replace(/[\s-]/g, '_');
+  if (r === 'super_admin' || r === 'superadmin' || r === 'owner') return 'Super Admin';
+  if (r === 'support_agent' || r === 'support' || r === 'operator') return 'Support Agent';
+  if (r === 'auditor' || r === 'compliance') return 'Auditor';
+  return user.role || 'Admin';
+}
+
 export function Header({
   activeModule,
   onOpenMobileMenu,
@@ -63,7 +73,7 @@ export function Header({
         {/* Security Role Indicator */}
         <div className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-100 text-slate-700 text-xs font-medium">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-          <span>Super Admin</span>
+          <span>{getRoleDisplayName(adminUser)}</span>
         </div>
       </div>
     </header>

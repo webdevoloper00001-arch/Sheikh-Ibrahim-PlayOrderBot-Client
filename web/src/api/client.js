@@ -1,16 +1,18 @@
 /**
- * Saim556 Admin Control Center — Modular API Client
+ * PlayOrderBot Admin Control Center — Modular API Client
  *
- * Implements secure tab-scoped session management using sessionStorage.
+ * Implements persistent unified admin session management using localStorage
+ * with sessionStorage fallback and HttpOnly session cookies.
  * Strictly adheres to single-Render backend endpoints under /api/admin/*.
  */
 
 const SESSION_TOKEN_KEY = 'admin_session_token';
+const CSRF_TOKEN_KEY = 'admin_csrf_token';
 const USER_DATA_KEY = 'admin_user_data';
 
 export const getSessionToken = () => {
   try {
-    return sessionStorage.getItem(SESSION_TOKEN_KEY) || null;
+    return localStorage.getItem(SESSION_TOKEN_KEY) || sessionStorage.getItem(SESSION_TOKEN_KEY) || null;
   } catch {
     return null;
   }
@@ -19,27 +21,64 @@ export const getSessionToken = () => {
 export const setSessionToken = (token) => {
   try {
     if (token) {
+      localStorage.setItem(SESSION_TOKEN_KEY, token);
       sessionStorage.setItem(SESSION_TOKEN_KEY, token);
     } else {
+      localStorage.removeItem(SESSION_TOKEN_KEY);
       sessionStorage.removeItem(SESSION_TOKEN_KEY);
     }
   } catch (err) {
-    console.error('Failed to access sessionStorage:', err);
+    console.error('Failed to access storage:', err);
+  }
+};
+
+export const getCsrfToken = () => {
+  try {
+    return localStorage.getItem(CSRF_TOKEN_KEY) || sessionStorage.getItem(CSRF_TOKEN_KEY) || null;
+  } catch {
+    return null;
+  }
+};
+
+export const setCsrfToken = (token) => {
+  try {
+    if (token) {
+      localStorage.setItem(CSRF_TOKEN_KEY, token);
+      sessionStorage.setItem(CSRF_TOKEN_KEY, token);
+    } else {
+      localStorage.removeItem(CSRF_TOKEN_KEY);
+      sessionStorage.removeItem(CSRF_TOKEN_KEY);
+    }
+  } catch (err) {
+    console.error('Failed to access storage:', err);
+  }
+};
+
+export const clearCsrfToken = () => {
+  try {
+    localStorage.removeItem(CSRF_TOKEN_KEY);
+    sessionStorage.removeItem(CSRF_TOKEN_KEY);
+  } catch {
+    // ignore
   }
 };
 
 export const clearSessionToken = () => {
   try {
+    localStorage.removeItem(SESSION_TOKEN_KEY);
     sessionStorage.removeItem(SESSION_TOKEN_KEY);
+    localStorage.removeItem(CSRF_TOKEN_KEY);
+    sessionStorage.removeItem(CSRF_TOKEN_KEY);
+    localStorage.removeItem(USER_DATA_KEY);
     sessionStorage.removeItem(USER_DATA_KEY);
   } catch (err) {
-    console.error('Failed to clear sessionStorage:', err);
+    console.error('Failed to clear storage:', err);
   }
 };
 
 export const getCachedUser = () => {
   try {
-    const raw = sessionStorage.getItem(USER_DATA_KEY);
+    const raw = localStorage.getItem(USER_DATA_KEY) || sessionStorage.getItem(USER_DATA_KEY);
     return raw ? JSON.parse(raw) : null;
   } catch {
     return null;
@@ -49,8 +88,10 @@ export const getCachedUser = () => {
 export const setCachedUser = (userData) => {
   try {
     if (userData) {
+      localStorage.setItem(USER_DATA_KEY, JSON.stringify(userData));
       sessionStorage.setItem(USER_DATA_KEY, JSON.stringify(userData));
     } else {
+      localStorage.removeItem(USER_DATA_KEY);
       sessionStorage.removeItem(USER_DATA_KEY);
     }
   } catch (err) {
@@ -63,22 +104,32 @@ export const setCachedUser = (userData) => {
  */
 export async function apiClient(endpoint, options = {}) {
   const token = getSessionToken();
+  const csrfToken = getCsrfToken();
+  const method = (options.method || 'GET').toUpperCase();
+
   const headers = {
     'Content-Type': 'application/json',
     ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    ...(csrfToken && ['POST', 'PUT', 'DELETE', 'PATCH'].includes(method) ? { 'X-CSRF-Token': csrfToken } : {}),
     ...(options.headers || {}),
   };
 
   const url = endpoint.startsWith('/') ? endpoint : `/api/admin/${endpoint}`;
+  const timeoutMs = options.timeout || 25000;
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  const signal = options.signal || controller.signal;
 
   try {
     const response = await fetch(url, {
+      credentials: 'same-origin',
       ...options,
       headers,
+      signal,
     });
 
     // If session expired or unauthorized on protected route, clean up
-    if (response.status === 401 && !url.includes('/auth/session') && !url.includes('/auth/password')) {
+    if (response.status === 401 && !url.includes('/auth/session') && !url.includes('/auth/password') && !url.includes('/auth/login') && !url.includes('/auth/recovery')) {
       clearSessionToken();
     }
 
@@ -109,12 +160,22 @@ export async function apiClient(endpoint, options = {}) {
       ...data,
     };
   } catch (error) {
+    if (error?.name === 'AbortError') {
+      return {
+        ok: false,
+        status: 0,
+        error: 'timeout',
+        message: 'Request timed out after 25 seconds. Please check your connection and retry.',
+      };
+    }
     return {
       ok: false,
       status: 0,
       error: 'network_error',
       message: error?.message || 'Network request failed',
     };
+  } finally {
+    clearTimeout(timeoutId);
   }
 }
 
@@ -136,14 +197,27 @@ function buildQuery(params = {}) {
  * Authentication API methods
  */
 export const authApi = {
-  async createSession(initData) {
+  async getSession() {
     const res = await apiClient('/api/admin/auth/session', {
+      method: 'GET',
+    });
+    if (res.ok && res.csrf_token) {
+      setCsrfToken(res.csrf_token);
+    }
+    return res;
+  },
+
+  async login(username, password) {
+    const res = await apiClient('/api/admin/auth/login', {
       method: 'POST',
-      body: JSON.stringify({ initData }),
+      body: JSON.stringify({ username, password }),
     });
 
     if (res.ok && res.session_token) {
       setSessionToken(res.session_token);
+      if (res.csrf_token) {
+        setCsrfToken(res.csrf_token);
+      }
       if (res.user) {
         setCachedUser(res.user);
       }
@@ -152,10 +226,88 @@ export const authApi = {
     return res;
   },
 
+  async webLogin(password) {
+    return this.login('', password);
+  },
+
+  async setup(username, password, confirmPassword) {
+    const res = await apiClient('/api/admin/auth/setup', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, confirm_password: confirmPassword }),
+    });
+
+    if (res.ok && res.session_token) {
+      setSessionToken(res.session_token);
+      if (res.csrf_token) {
+        setCsrfToken(res.csrf_token);
+      }
+      if (res.user) {
+        setCachedUser(res.user);
+      }
+    }
+
+    return res;
+  },
+
+  async webSetup(password, confirmPassword) {
+    return this.setup('admin', password, confirmPassword);
+  },
+
+  async createSession(initData) {
+    const res = await apiClient('/api/admin/auth/session', {
+      method: 'POST',
+      body: JSON.stringify({ initData }),
+    });
+
+    if (res.ok && res.session_token) {
+      setSessionToken(res.session_token);
+      if (res.csrf_token) {
+        setCsrfToken(res.csrf_token);
+      }
+      if (res.user) {
+        setCachedUser(res.user);
+      }
+    }
+
+    return res;
+  },
+
+  async requestRecovery(username) {
+    return apiClient('/api/admin/auth/recovery/request', {
+      method: 'POST',
+      body: JSON.stringify({ username }),
+    });
+  },
+
+  async verifyRecovery(username, code) {
+    return apiClient('/api/admin/auth/recovery/verify', {
+      method: 'POST',
+      body: JSON.stringify({ username, code }),
+    });
+  },
+
+  async resetPasswordWithRecovery(username, recoveryTokenOrCode, newPassword, confirmPassword) {
+    const res = await apiClient('/api/admin/auth/recovery/reset', {
+      method: 'POST',
+      body: JSON.stringify({
+        username,
+        recovery_token: recoveryTokenOrCode,
+        new_password: newPassword,
+        confirm_password: confirmPassword,
+      }),
+    });
+    clearSessionToken();
+    return res;
+  },
+
   async refreshSession() {
-    return apiClient('/api/admin/auth/refresh', {
+    const res = await apiClient('/api/admin/auth/refresh', {
       method: 'POST',
     });
+    if (res.ok && res.csrf_token) {
+      setCsrfToken(res.csrf_token);
+    }
+    return res;
   },
 
   async logout() {
@@ -209,8 +361,11 @@ export const dashboardApi = {
     return apiClient(`/api/admin/overview${buildQuery({ period })}`);
   },
 
-  async getCharts(days = 7) {
-    return apiClient(`/api/admin/charts${buildQuery({ days })}`);
+  async getCharts(periodOrDays = 7) {
+    const params = typeof periodOrDays === 'number'
+      ? { days: periodOrDays, period: `${periodOrDays}d` }
+      : { period: periodOrDays };
+    return apiClient(`/api/admin/charts${buildQuery(params)}`);
   },
 
   async getRecentActivity(limit = 10) {
@@ -257,6 +412,10 @@ export const usersApi = {
     return apiClient(`/api/admin/users/${encodeURIComponent(userId)}`);
   },
 
+  async getFullProfile(userId) {
+    return apiClient(`/api/admin/users/${encodeURIComponent(userId)}/full-profile`);
+  },
+
   async getOrders(userId, limit = 20) {
     return apiClient(`/api/admin/users/${encodeURIComponent(userId)}/orders${buildQuery({ limit })}`);
   },
@@ -271,6 +430,28 @@ export const usersApi = {
 
   async setStatus(userId, payload = {}) {
     return apiClient(`/api/admin/users/${encodeURIComponent(userId)}/status`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getStatus(userId) {
+    return apiClient(`/api/admin/users/${encodeURIComponent(userId)}/status`);
+  },
+
+  async adjustBalance(userId, payload = {}) {
+    return apiClient(`/api/admin/users/${encodeURIComponent(userId)}/balance-adjustment`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async getNotes(userId, params = {}) {
+    return apiClient(`/api/admin/users/${encodeURIComponent(userId)}/notes${buildQuery(params)}`);
+  },
+
+  async addNote(userId, payload = {}) {
+    return apiClient(`/api/admin/users/${encodeURIComponent(userId)}/notes`, {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -309,20 +490,66 @@ export const withdrawalsApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  async revealAccount(payoutCode) {
+    return apiClient(`/api/admin/withdrawals/${encodeURIComponent(payoutCode)}/reveal-account`, {
+      method: 'POST',
+    });
+  },
 };
 
 /**
- * System Settings API
+ * Financial Double-Entry Ledger API (Phase 2, Milestone 2.4.2)
+ * Strictly read-only access to immutable ledger transactions.
  */
-export const settingsApi = {
-  async getPurchaseStartTime() {
-    return apiClient('/api/admin/settings/purchase-start-time');
+export const ledgerApi = {
+  async list(params = {}) {
+    return apiClient(`/api/admin/ledger${buildQuery(params)}`);
   },
 
-  async initPurchaseStartTime(payload = {}) {
-    return apiClient('/api/admin/settings/purchase-start-time', {
+  async get(entryCode) {
+    return apiClient(`/api/admin/ledger/${encodeURIComponent(entryCode)}`);
+  },
+};
+
+/**
+ * Authoritative Security & Audit Trail API (Phase 2, Milestone 2.4.2)
+ * Strictly read-only access to PII-sanitized audit log events.
+ */
+export const auditApi = {
+  async list(params = {}) {
+    return apiClient(`/api/admin/audit-logs${buildQuery(params)}`);
+  },
+
+  async get(logId) {
+    return apiClient(`/api/admin/audit-logs/${encodeURIComponent(logId)}`);
+  },
+};
+
+/**
+ * Dispute Management API (Phase 3, Milestone 3.2)
+ */
+export const disputesApi = {
+  async list(params = {}) {
+    return apiClient(`/api/admin/disputes${buildQuery(params)}`);
+  },
+
+  async get(disputeCode) {
+    return apiClient(`/api/admin/disputes/${encodeURIComponent(disputeCode)}`);
+  },
+
+  async create(payload = {}) {
+    return apiClient('/api/admin/disputes', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
   },
+
+  async updateStatus(disputeCode, payload = {}) {
+    return apiClient(`/api/admin/disputes/${encodeURIComponent(disputeCode)}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    });
+  },
 };
+

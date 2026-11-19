@@ -209,8 +209,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         # CHF: 85 BDT / 1 CHF
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="CHF"), Decimal("85.00"))
         self.assertEqual(svc.calculate_reward_bdt(Decimal("2.50"), "GPC", currency="CHF"), Decimal("212.50"))
-        # USA USD: 85 BDT / 1 USD
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="USD"), Decimal("85.00"))
+        # USA USD: 75 BDT / 1 USD
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="USD"), Decimal("75.00"))
         # UK GBP: 80 BDT / 1 GBP
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="GBP"), Decimal("80.00"))
         # HK HKD: 60 BDT / 7 HKD
@@ -221,8 +221,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         # CHF: 60 BDT / 1 CHF
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="CHF"), Decimal("60.00"))
         self.assertEqual(svc.calculate_reward_bdt(Decimal("5.00"), "Coupon", currency="CHF"), Decimal("300.00"))
-        # USD: 75 BDT / 1 USD
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="USD"), Decimal("75.00"))
+        # USD: 60 BDT / 1 USD
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="USD"), Decimal("60.00"))
         # GBP: 60 BDT / 1 GBP
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="GBP"), Decimal("60.00"))
         # HKD: 60 BDT / 7 HKD
@@ -309,8 +309,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(order["currency"], "USD")
-        self.assertEqual(order["category_rate"], 85.0)
-        self.assertEqual(order["reward_amount_minor"], 8500)
+        self.assertEqual(order["category_rate"], 75.0)
+        self.assertEqual(order["reward_amount_minor"], 7500)
 
     def test_07_uk_gpc_gbp_order_rate_80_bdt(self):
         """7. UK GPC order purchased in GBP: rate 80 BDT / GBP, reward 80.00 BDT."""
@@ -368,7 +368,7 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
     def test_09_all_four_coupon_currencies(self):
         """9. All four coupon currencies auto-approved with their respective rates."""
         test_cases = [
-            ("USD", "10000000", "0", 10.0, 75.0, 75000),      # 10 USD * 75 = 750 BDT
+            ("USD", "10000000", "0", 10.0, 60.0, 60000),      # 10 USD * 60 = 600 BDT
             ("GBP", "5000000", "0", 5.0, 60.0, 30000),        # 5 GBP * 60 = 300 BDT
             ("CHF", "2000000", "0", 2.0, 60.0, 12000),        # 2 CHF * 60 = 120 BDT
             ("HKD", "14000000", "0", 14.0, 60.0, 12000),      # (14 / 7) * 60 = 120 BDT
@@ -859,8 +859,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
 
         scenarios = [
             # currency, list_price, total_price, expected_type, expected_paisa, expected_rate
-            ("USD", "1000000", "1000000", "GPC", 8500, Decimal("85.0")),
-            ("USD", "1000000", "0", "Coupon", 7500, Decimal("75.0")),
+            ("USD", "1000000", "1000000", "GPC", 7500, Decimal("75.0")),
+            ("USD", "1000000", "0", "Coupon", 6000, Decimal("60.0")),
             ("GBP", "1000000", "1000000", "GPC", 8000, Decimal("80.0")),
             ("GBP", "1000000", "0", "Coupon", 6000, Decimal("60.0")),
             ("HKD", "7000000", "7000000", "GPC", 6000, Decimal("60.0")),

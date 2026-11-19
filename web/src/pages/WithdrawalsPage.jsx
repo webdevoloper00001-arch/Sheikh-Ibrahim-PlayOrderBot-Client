@@ -7,6 +7,9 @@ import {
   Search,
   RefreshCw,
   Eye,
+  EyeOff,
+  Copy,
+  Check,
   AlertCircle,
   ArrowUpRight,
   ShieldAlert,
@@ -32,6 +35,170 @@ const STATUS_TABS = [
   { key: 'PAID', label: 'Paid (Completed)' },
   { key: 'REJECTED', label: 'Rejected' },
 ];
+
+function PaymentMethodBadge({ method }) {
+  const cleanMethod = (method || '').trim();
+  const lower = cleanMethod.toLowerCase();
+
+  let label = cleanMethod;
+  let styleClass = 'bg-slate-100 text-slate-700 border-slate-300';
+
+  if (!cleanMethod || lower === 'method unavailable' || lower === 'unknown' || lower === 'n/a') {
+    return (
+      <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 text-slate-500 border border-slate-200">
+        Method unavailable
+      </span>
+    );
+  }
+
+  if (lower === 'bkash') {
+    label = 'bKash';
+    styleClass = 'bg-pink-50 text-pink-700 border-pink-200 font-semibold';
+  } else if (lower === 'nagad') {
+    label = 'Nagad';
+    styleClass = 'bg-orange-50 text-orange-700 border-orange-200 font-semibold';
+  } else if (lower === 'bank') {
+    label = 'Bank';
+    styleClass = 'bg-blue-50 text-blue-700 border-blue-200 font-semibold';
+  } else if (lower === 'binance') {
+    label = 'Binance';
+    styleClass = 'bg-amber-50 text-amber-800 border-amber-300 font-semibold';
+  }
+
+  return (
+    <span className={`inline-flex items-center px-2 py-0.5 rounded text-[11px] border ${styleClass}`}>
+      {label}
+    </span>
+  );
+}
+
+function AccountRevealControl({ payoutCode, maskedAccount, variant = 'table' }) {
+  const [revealed, setRevealed] = useState(false);
+  const [fullAccount, setFullAccount] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [copied, setCopied] = useState(false);
+
+  const handleToggleReveal = async () => {
+    if (revealed) {
+      setRevealed(false);
+      setFullAccount(null);
+      setError(null);
+      setCopied(false);
+      return;
+    }
+
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await withdrawalsApi.revealAccount(payoutCode);
+      if (res && res.ok && res.account_number) {
+        setFullAccount(res.account_number);
+        setRevealed(true);
+      } else {
+        setError(res?.message || res?.error || 'Super Admin authorization required');
+      }
+    } catch (err) {
+      setError(err?.message || 'Failed to reveal account');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCopy = async () => {
+    if (!fullAccount) return;
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(fullAccount);
+      } else {
+        const textArea = document.createElement('textarea');
+        textArea.value = fullAccount;
+        textArea.style.position = 'fixed';
+        textArea.style.left = '-999999px';
+        document.body.appendChild(textArea);
+        textArea.focus();
+        textArea.select();
+        document.execCommand('copy');
+        textArea.remove();
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Clipboard copy failed');
+    }
+  };
+
+  const displayedText = revealed && fullAccount ? fullAccount : (maskedAccount || '—');
+
+  return (
+    <div className={`flex flex-col ${variant === 'detail' ? 'gap-1' : 'gap-0.5'}`}>
+      <div className="inline-flex items-center gap-1.5 font-mono text-xs flex-wrap">
+        <span
+          className={`font-semibold tracking-wider transition-colors ${
+            revealed
+              ? 'text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded border border-emerald-200'
+              : 'text-slate-600'
+          }`}
+        >
+          {displayedText}
+        </span>
+
+        {/* Reveal / Hide Toggle Button */}
+        <button
+          type="button"
+          onClick={handleToggleReveal}
+          disabled={loading}
+          title={revealed ? 'Hide full account number' : 'Super Admin: Reveal full account number'}
+          className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded transition-colors disabled:opacity-50"
+          aria-label={revealed ? 'Hide full account number' : 'Reveal full account number'}
+        >
+          {loading ? (
+            <RefreshCw className="w-3.5 h-3.5 animate-spin text-slate-500" />
+          ) : revealed ? (
+            <EyeOff className="w-3.5 h-3.5 text-emerald-600" />
+          ) : (
+            <Eye className="w-3.5 h-3.5" />
+          )}
+        </button>
+
+        {/* Copy Button (Only available when revealed) */}
+        {revealed && fullAccount && (
+          <button
+            type="button"
+            onClick={handleCopy}
+            title={copied ? 'Copied to clipboard!' : 'Copy full account number'}
+            className={`inline-flex items-center gap-1 px-1.5 py-0.5 text-[11px] font-sans font-medium rounded transition-colors ${
+              copied
+                ? 'bg-emerald-600 text-white'
+                : 'text-slate-700 bg-slate-100 hover:bg-slate-200 hover:text-slate-900 border border-slate-300'
+            }`}
+            aria-label="Copy full account number"
+          >
+            {copied ? (
+              <>
+                <Check className="w-3 h-3 text-white" />
+                <span>Copied!</span>
+              </>
+            ) : (
+              <>
+                <Copy className="w-3 h-3" />
+                <span>Copy</span>
+              </>
+            )}
+          </button>
+        )}
+      </div>
+
+      {/* Inline Error Notice */}
+      {error && (
+        <span className="text-[10px] text-rose-600 font-sans flex items-center gap-1">
+          <AlertCircle className="w-2.5 h-2.5 flex-shrink-0" />
+          {error}
+        </span>
+      )}
+    </div>
+  );
+}
 
 export function WithdrawalsPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
@@ -66,8 +233,8 @@ export function WithdrawalsPage() {
       });
 
       if (res.ok) {
-        setWithdrawals(res.withdrawals || []);
-        setTotal(res.total || 0);
+        setWithdrawals(Array.isArray(res.withdrawals) ? res.withdrawals : []);
+        setTotal(typeof res.total === 'number' ? res.total : 0);
       } else {
         setError(res.message || 'Failed to retrieve withdrawals.');
       }
@@ -276,7 +443,7 @@ export function WithdrawalsPage() {
           <div className="py-16 flex justify-center">
             <LoadingSpinner size="lg" text="Retrieving payout requests from database..." />
           </div>
-        ) : withdrawals.length === 0 ? (
+        ) : (!Array.isArray(withdrawals) || withdrawals.length === 0) ? (
           <EmptyState
             title="No withdrawals found"
             description={searchTerm ? `No withdrawals matched "${searchTerm}".` : 'No payout requests in this queue.'}
@@ -296,7 +463,7 @@ export function WithdrawalsPage() {
                   <TableCell isHeader>FIFO Queue</TableCell>
                   <TableCell isHeader>Payout Code</TableCell>
                   <TableCell isHeader>User ID</TableCell>
-                  <TableCell isHeader>MFS Channel & Account</TableCell>
+                  <TableCell isHeader>Payment Method & Account</TableCell>
                   <TableCell isHeader>Amount (BDT)</TableCell>
                   <TableCell isHeader>Status</TableCell>
                   <TableCell isHeader>Requested At</TableCell>
@@ -325,9 +492,15 @@ export function WithdrawalsPage() {
                         {w.user_id}
                       </TableCell>
                       <TableCell>
-                        <div className="font-medium text-slate-800">{w.method}</div>
-                        <div className="text-xs font-mono text-slate-400">
-                          {w.account_number_masked || w.account_number}
+                        <div className="space-y-1">
+                          <div>
+                            <PaymentMethodBadge method={w.payment_method || w.method} />
+                          </div>
+                          <AccountRevealControl
+                            payoutCode={w.payout_code}
+                            maskedAccount={w.account_number_masked || w.account_number || w.recipient_wallet}
+                            variant="table"
+                          />
                         </div>
                       </TableCell>
                       <TableCell className="font-bold text-slate-900">
@@ -414,14 +587,16 @@ export function WithdrawalsPage() {
                 <div>{getStatusBadge(selectedPayout.status)}</div>
               </div>
               <div>
-                <span className="text-slate-400 block">Channel / Provider</span>
-                <span className="font-semibold text-slate-800">{selectedPayout.method}</span>
+                <span className="text-slate-400 block mb-1">Payment Method</span>
+                <PaymentMethodBadge method={selectedPayout.payment_method || selectedPayout.method} />
               </div>
               <div>
-                <span className="text-slate-400 block">Account Number</span>
-                <span className="font-mono font-semibold text-slate-900">
-                  {selectedPayout.account_number_masked || selectedPayout.account_number}
-                </span>
+                <span className="text-slate-400 block mb-1">Destination Account</span>
+                <AccountRevealControl
+                  payoutCode={selectedPayout.payout_code}
+                  maskedAccount={selectedPayout.account_number_masked || selectedPayout.account_number || selectedPayout.recipient_wallet}
+                  variant="detail"
+                />
               </div>
               <div>
                 <span className="text-slate-400 block">Payout Amount</span>
@@ -480,7 +655,11 @@ export function WithdrawalsPage() {
             ) : selectedPayout.status === 'APPROVED' ? (
               <div className="space-y-3 pt-2 border-t border-slate-100">
                 <div className="p-2.5 bg-brand-50 border border-brand-200 rounded-xl text-xs text-brand-900">
-                  <strong>Ready for Disbursal:</strong> Disburse ৳{((selectedPayout.amount_minor || 0) / 100).toFixed(2)} BDT to <code>{selectedPayout.account_number_masked || selectedPayout.account_number}</code> via {selectedPayout.method}, then enter the transaction ID below.
+                  <strong>Ready for Disbursal:</strong> Disburse ৳{((selectedPayout.amount_minor || 0) / 100).toFixed(2)} BDT via{' '}
+                  <strong className="underline decoration-brand-300">
+                    {selectedPayout.payment_method || selectedPayout.method || 'the verified method'}
+                  </strong>{' '}
+                  to the destination account above (use Reveal to view the full unmasked number), then enter the transaction ID below.
                 </div>
 
                 <div>
@@ -530,6 +709,7 @@ export function WithdrawalsPage() {
               <div className="p-3 bg-slate-50 rounded-xl text-xs text-slate-600 space-y-1">
                 <span className="font-semibold block text-slate-700">Disbursement Record:</span>
                 <div>Status: <strong>{selectedPayout.status}</strong></div>
+                <div>Payment Method: <strong className="font-medium text-slate-900">{selectedPayout.payment_method || selectedPayout.method || 'Method unavailable'}</strong></div>
                 {selectedPayout.payment_reference && (
                   <div>Transaction Reference: <strong className="font-mono">{selectedPayout.payment_reference}</strong></div>
                 )}

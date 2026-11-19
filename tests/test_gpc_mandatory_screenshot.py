@@ -127,12 +127,12 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         self.assertEqual(order_data["item_type"], "GPC")
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
-        self.assertEqual(order_data["reward_amount_minor"], 16915)
+        self.assertEqual(order_data["reward_amount_minor"], 14925)
 
         # Confirm Available Balance was credited directly and Pending Balance is 0
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal.get("pending_paisa", 0), 0)
-        self.assertEqual(bal.get("available_paisa", 0), 16915)
+        self.assertEqual(bal.get("available_paisa", 0), 14925)
 
     def test_02_gpc_submission_with_empty_screenshot_list_auto_verifies(self):
         """2. Backend: GPC order with empty list receipt_screenshots=[] auto-verifies successfully."""
@@ -164,7 +164,7 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         # Confirm Available Balance credited directly
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal.get("pending_paisa", 0), 0)
-        self.assertEqual(bal.get("available_paisa", 0), 16915)
+        self.assertEqual(bal.get("available_paisa", 0), 14925)
 
     def test_03_gpc_backend_auto_verifies_regardless_of_screenshot_payload(self):
         """3. Backend: GPC auto-verification succeeds and ignores screenshot payload."""
@@ -230,10 +230,10 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Available balance credited with 8500 (1.00 USD * 85 = 85 BDT)
+        # Available balance credited with 7500 (1.00 USD * 75 = 75 BDT)
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 8500)
+        self.assertEqual(bal["available_paisa"], 7500)
 
     # =========================================================================
     # 2. Coupon Invariance Verification
@@ -270,9 +270,9 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Available balance credited directly: 2.49 * 75 = 18675 paisa (186.75 BDT)
+        # Available balance credited directly: 2.49 * 60 = 14940 paisa (149.40 BDT)
         bal = self.firestore_repo.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 18675)
+        self.assertEqual(bal["available_paisa"], 14940)
         self.assertEqual(bal["pending_paisa"], 0)
 
     # =========================================================================

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { passwordApi } from '../../api/client';
+import { passwordApi, authApi } from '../../api/client';
 import { Button } from '../common/Button';
 import { AlertBanner } from '../common/AlertBanner';
 import {
@@ -11,26 +11,39 @@ import {
   CheckCircle2,
   XCircle,
   AlertTriangle,
-  LogOut,
-  RefreshCw,
+  ArrowLeft,
+  Send,
+  UserCheck,
 } from 'lucide-react';
 
-export function PasswordGate({ onUnlocked, onLogout, adminUser }) {
+export function PasswordGate({
+  onUnlocked,
+  onLogout,
+  adminUser,
+  onLogin,
+  onSetup,
+  onRequestRecovery,
+  onVerifyRecovery,
+  onResetPassword,
+}) {
+  const [viewMode, setViewMode] = useState('login'); // 'login' | 'setup' | 'recovery_request' | 'recovery_verify'
   const [statusLoading, setStatusLoading] = useState(true);
-  const [isConfigured, setIsConfigured] = useState(false);
-  const [isVerified, setIsVerified] = useState(false);
+  const [isConfigured, setIsConfigured] = useState(true);
   const [lockoutRemaining, setLockoutRemaining] = useState(0);
 
   // Form states
-  const [unlockPassword, setUnlockPassword] = useState('');
-  const [setupPassword, setSetupPassword] = useState('');
-  const [setupConfirm, setSetupConfirm] = useState('');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [recoveryCode, setRecoveryCode] = useState('');
+  const [recoveryToken, setRecoveryToken] = useState(null);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
 
-  // Check password status
+  // Check password configuration and lockout status on mount
   const checkStatus = useCallback(async () => {
     setStatusLoading(true);
     setErrorMessage(null);
@@ -38,24 +51,21 @@ export function PasswordGate({ onUnlocked, onLogout, adminUser }) {
       const res = await passwordApi.getStatus();
       if (res.ok) {
         setIsConfigured(Boolean(res.configured));
-        setIsVerified(Boolean(res.verified));
+        if (!res.configured) {
+          setViewMode('setup');
+        }
         if (res.locked && res.retry_after > 0) {
           setLockoutRemaining(res.retry_after);
         } else {
           setLockoutRemaining(0);
         }
-        if (res.verified) {
-          onUnlocked();
-        }
-      } else {
-        setErrorMessage(res.message || 'Failed to check admin password status.');
       }
-    } catch (err) {
-      setErrorMessage(err?.message || 'Network error checking password status.');
+    } catch {
+      // Safe fallback
     } finally {
       setStatusLoading(false);
     }
-  }, [onUnlocked]);
+  }, []);
 
   useEffect(() => {
     checkStatus();
@@ -77,169 +87,233 @@ export function PasswordGate({ onUnlocked, onLogout, adminUser }) {
     return () => clearInterval(interval);
   }, [lockoutRemaining, checkStatus]);
 
-  // Setup strength rules
-  const hasMinLength = setupPassword.length >= 12;
-  const hasDiversity = new Set(setupPassword).size >= 4;
+  // Password strength checklist rules
+  const targetPassword = viewMode === 'setup' || viewMode === 'recovery_verify' ? password : '';
+  const hasMinLength = targetPassword.length >= 12;
+  const hasDiversity = new Set(targetPassword).size >= 4;
   const classCount = [
-    /[a-z]/.test(setupPassword),
-    /[A-Z]/.test(setupPassword),
-    /[0-9]/.test(setupPassword),
-    /[^a-zA-Z0-9]/.test(setupPassword),
+    /[a-z]/.test(targetPassword),
+    /[A-Z]/.test(targetPassword),
+    /[0-9]/.test(targetPassword),
+    /[^a-zA-Z0-9]/.test(targetPassword),
   ].filter(Boolean).length;
   const hasComplexity = classCount >= 3;
-  const passwordsMatch = setupPassword.length > 0 && setupPassword === setupConfirm;
+  const passwordsMatch = targetPassword.length > 0 && targetPassword === confirmPassword;
   const isSetupValid = hasMinLength && hasDiversity && hasComplexity && passwordsMatch;
 
-  // Handle first-time password setup
+  // Handle Login
+  const handleLogin = async (e) => {
+    e.preventDefault();
+    if (!password || lockoutRemaining > 0) return;
+
+    setIsSubmitting(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const loginFn = onLogin || authApi.login;
+      const res = await loginFn(identifier, password);
+      if (res.ok && res.authenticated) {
+        setSuccessMessage('Administrator authenticated successfully!');
+        setTimeout(() => {
+          if (onUnlocked) onUnlocked();
+        }, 300);
+      } else {
+        if (res.retry_after) {
+          setLockoutRemaining(res.retry_after);
+        }
+        setErrorMessage(res.message || 'Login failed. Please check your credentials.');
+      }
+    } catch (err) {
+      setErrorMessage(err?.message || 'Network error during login.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Handle First-time Setup
   const handleSetup = async (e) => {
     e.preventDefault();
     if (!isSetupValid) return;
 
     setIsSubmitting(true);
     setErrorMessage(null);
+    setSuccessMessage(null);
     try {
-      const res = await passwordApi.setup(setupPassword, setupConfirm);
-      if (res.ok && res.verified) {
-        setIsVerified(true);
+      const setupFn = onSetup || authApi.setup;
+      const res = await setupFn(identifier || 'admin', password, confirmPassword);
+      if (res.ok && res.authenticated) {
         setIsConfigured(true);
-        setSuccessMessage('Admin password configured successfully!');
+        setSuccessMessage('Admin credentials initialized and session unlocked!');
         setTimeout(() => {
-          onUnlocked();
+          if (onUnlocked) onUnlocked();
         }, 400);
       } else {
-        setErrorMessage(res.message || 'Password setup failed.');
+        setErrorMessage(res.message || 'Setup failed.');
       }
     } catch (err) {
-      setErrorMessage(err?.message || 'Network error during password setup.');
+      setErrorMessage(err?.message || 'Network error during setup.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  // Handle password unlock
-  const handleUnlock = async (e) => {
+  // Handle Recovery Request
+  const handleRequestRecovery = async (e) => {
     e.preventDefault();
-    if (!unlockPassword || lockoutRemaining > 0) return;
+    setIsSubmitting(true);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    try {
+      const reqFn = onRequestRecovery || authApi.requestRecovery;
+      const res = await reqFn(identifier || 'admin');
+      if (res.ok) {
+        setSuccessMessage(res.message || 'Recovery code sent to your private Telegram chat.');
+        setViewMode('recovery_verify');
+      } else {
+        if (res.retry_after) {
+          setLockoutRemaining(res.retry_after);
+        }
+        setErrorMessage(res.message || 'Could not send recovery code.');
+      }
+    } catch (err) {
+      setErrorMessage(err?.message || 'Network error sending recovery code.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  // Handle Recovery Verify & Reset
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (!recoveryCode || !isSetupValid) return;
 
     setIsSubmitting(true);
     setErrorMessage(null);
+    setSuccessMessage(null);
     try {
-      const res = await passwordApi.verify(unlockPassword);
-      if (res.ok && res.verified) {
-        setIsVerified(true);
-        setUnlockPassword('');
-        onUnlocked();
+      const resetFn = onResetPassword || authApi.resetPasswordWithRecovery;
+      const res = await resetFn(
+        identifier || 'admin',
+        recoveryToken || recoveryCode,
+        password,
+        confirmPassword,
+      );
+      if (res.ok) {
+        setSuccessMessage('Password reset successfully! Please log in with your new password.');
+        setPassword('');
+        setConfirmPassword('');
+        setRecoveryCode('');
+        setViewMode('login');
       } else {
-        if (res.status === 429 || res.error === 'rate_limited') {
-          const waitTime = res.retry_after || 60;
-          setLockoutRemaining(waitTime);
-          setErrorMessage(`Too many failed attempts. Temporary lockout for ${waitTime} seconds.`);
-        } else {
-          setErrorMessage(res.message || 'Incorrect admin password.');
-        }
+        setErrorMessage(res.message || 'Password reset failed.');
       }
     } catch (err) {
-      setErrorMessage(err?.message || 'Network error during password verification.');
+      setErrorMessage(err?.message || 'Network error during password reset.');
     } finally {
       setIsSubmitting(false);
     }
   };
-
-  if (statusLoading) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
-        <div className="text-center space-y-3">
-          <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-brand-600"></div>
-          <p className="text-xs text-slate-500 font-medium">Checking security layer status...</p>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4">
       <div className="w-full max-w-md bg-white rounded-2xl shadow-elevated border border-slate-200/80 p-6 sm:p-8 space-y-6">
-        {/* Header Badge */}
+        {/* Header Icon & Title */}
         <div className="text-center space-y-2">
           <div className="mx-auto w-12 h-12 rounded-2xl bg-brand-600 text-white flex items-center justify-center shadow-md shadow-brand-500/20">
-            {isConfigured ? <Lock className="w-6 h-6" /> : <KeyRound className="w-6 h-6" />}
+            {viewMode === 'recovery_request' || viewMode === 'recovery_verify' ? (
+              <KeyRound className="w-6 h-6" />
+            ) : viewMode === 'setup' ? (
+              <UserCheck className="w-6 h-6" />
+            ) : (
+              <Shield className="w-6 h-6" />
+            )}
           </div>
           <h1 className="text-xl font-bold text-slate-900 tracking-tight">
-            {isConfigured ? 'Admin Verification Required' : 'First-Time Password Setup'}
+            {viewMode === 'setup'
+              ? 'Initialize Admin Credentials'
+              : viewMode === 'recovery_request'
+              ? 'Password Recovery'
+              : viewMode === 'recovery_verify'
+              ? 'Verify Code & Set Password'
+              : 'Admin Control Center'}
           </h1>
-          <p className="text-xs text-slate-500 max-w-xs mx-auto">
-            {isConfigured
-              ? 'Enter your second-layer administrator password to access the Control Center.'
-              : 'Initialize your secondary password to safeguard sensitive financial transactions.'}
+          <p className="text-xs text-slate-500">
+            {viewMode === 'setup'
+              ? 'Create a master password for persistent Admin access.'
+              : viewMode === 'recovery_request'
+              ? 'Receive a one-time code in your private Telegram chat.'
+              : viewMode === 'recovery_verify'
+              ? 'Enter the 6-digit code received via Telegram.'
+              : 'Sign in with your Admin Username/ID and Password.'}
           </p>
         </div>
 
-        {/* Telegram Admin Identity Tag */}
-        {adminUser && (
-          <div className="flex items-center justify-between px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/60 text-xs text-slate-600">
-            <div className="flex items-center gap-2">
-              <Shield className="w-4 h-4 text-brand-600 shrink-0" />
-              <span className="font-medium text-slate-800">
-                {adminUser.first_name || 'Admin'}
-                {adminUser.username ? ` (@${adminUser.username})` : ''}
-              </span>
-            </div>
-            <span className="text-[10px] font-semibold uppercase tracking-wider px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full">
-              Layer 1 OK
-            </span>
-          </div>
+        {/* Lockout Warning */}
+        {lockoutRemaining > 0 && (
+          <AlertBanner
+            variant="warning"
+            title="Temporary Access Lockout"
+            message={`Too many failed attempts. Please wait ${lockoutRemaining}s before retrying.`}
+          />
         )}
 
-        {/* Error / Alert Banners */}
+        {/* Error / Success Feedback */}
         {errorMessage && (
-          <AlertBanner
-            variant="error"
-            title="Authentication Error"
-            message={errorMessage}
-            onClose={() => setErrorMessage(null)}
-          />
+          <AlertBanner variant="error" title="Action Failed" message={errorMessage} />
         )}
         {successMessage && (
-          <AlertBanner
-            variant="success"
-            title="Setup Complete"
-            message={successMessage}
-          />
+          <AlertBanner variant="success" title="Success" message={successMessage} />
         )}
 
-        {/* Rate Limiting Active Banner */}
-        {lockoutRemaining > 0 && (
-          <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 flex items-start gap-3 text-amber-900 text-xs">
-            <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+        {/* =================================================================== */}
+        {/* VIEW 1: LOGIN                                                       */}
+        {/* =================================================================== */}
+        {viewMode === 'login' && (
+          <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <p className="font-semibold">Temporary Lockout Active</p>
-              <p className="text-amber-800 mt-0.5">
-                Too many failed attempts. You may retry in{' '}
-                <span className="font-bold text-amber-950 font-mono text-sm">{lockoutRemaining}s</span>.
-              </p>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                Admin Username or Telegram ID
+              </label>
+              <input
+                type="text"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="e.g. admin or 99887766"
+                disabled={isSubmitting || lockoutRemaining > 0}
+                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors"
+              />
             </div>
-          </div>
-        )}
 
-        {/* FORM 1: Unlock Existing Password */}
-        {isConfigured ? (
-          <form onSubmit={handleUnlock} className="space-y-4">
-            <div className="space-y-1">
-              <label className="block text-xs font-medium text-slate-700">Admin Password</label>
+            <div>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                  Admin Password
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                    setViewMode('recovery_request');
+                  }}
+                  className="text-xs text-brand-600 hover:text-brand-700 font-medium hover:underline"
+                >
+                  Forgot Password?
+                </button>
+              </div>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  value={unlockPassword}
-                  onChange={(e) => setUnlockPassword(e.target.value)}
-                  placeholder="Enter administrator password"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="Enter admin password"
                   disabled={isSubmitting || lockoutRemaining > 0}
-                  autoFocus
-                  className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 pr-10 focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-500 disabled:bg-slate-50 disabled:text-slate-400"
+                  className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors pr-10"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -250,92 +324,88 @@ export function PasswordGate({ onUnlocked, onLogout, adminUser }) {
               type="submit"
               fullWidth
               size="md"
-              isLoading={isSubmitting}
-              disabled={!unlockPassword.trim() || lockoutRemaining > 0}
+              loading={isSubmitting}
+              disabled={!password || lockoutRemaining > 0}
               icon={Lock}
             >
-              {lockoutRemaining > 0 ? `Locked (${lockoutRemaining}s)` : 'Unlock Admin Panel'}
+              Sign In to Admin Panel
             </Button>
           </form>
-        ) : (
-          /* FORM 2: First-Time Password Setup */
+        )}
+
+        {/* =================================================================== */}
+        {/* VIEW 2: FIRST-TIME SETUP                                            */}
+        {/* =================================================================== */}
+        {viewMode === 'setup' && (
           <form onSubmit={handleSetup} className="space-y-4">
-            <div className="space-y-1">
-              <label className="block text-xs font-medium text-slate-700">New Admin Password</label>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                Admin Username or Telegram ID
+              </label>
+              <input
+                type="text"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="e.g. admin or 99887766"
+                disabled={isSubmitting}
+                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                New Master Password
+              </label>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  value={setupPassword}
-                  onChange={(e) => setSetupPassword(e.target.value)}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
                   placeholder="At least 12 characters"
                   disabled={isSubmitting}
-                  autoFocus
-                  className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 pr-10 focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-500 disabled:bg-slate-50"
+                  className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors pr-10"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
 
-            <div className="space-y-1">
-              <label className="block text-xs font-medium text-slate-700">Confirm Password</label>
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                Confirm Password
+              </label>
               <input
-                type={showPassword ? 'text' : 'password'}
-                value={setupConfirm}
-                onChange={(e) => setSetupConfirm(e.target.value)}
-                placeholder="Re-type new password"
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter password"
                 disabled={isSubmitting}
-                className="w-full text-sm rounded-lg border border-slate-300 px-3 py-2 focus:outline-none focus:ring-2 focus:ring-brand-200 focus:border-brand-500 disabled:bg-slate-50"
+                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors"
               />
             </div>
 
             {/* Password Policy Checklist */}
-            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1.5 text-[11px]">
-              <p className="font-semibold text-slate-700 mb-1">Security Requirements:</p>
-              <div className="flex items-center gap-1.5">
-                {hasMinLength ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                ) : (
-                  <XCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                )}
-                <span className={hasMinLength ? 'text-emerald-800 font-medium' : 'text-slate-500'}>
-                  At least 12 characters long ({setupPassword.length}/12)
-                </span>
+            <div className="bg-slate-50 rounded-xl p-3 space-y-1.5 text-xs text-slate-600 border border-slate-200/60">
+              <div className="flex items-center gap-2">
+                {hasMinLength ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-slate-400" />}
+                <span>At least 12 characters</span>
               </div>
-              <div className="flex items-center gap-1.5">
-                {hasComplexity ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                ) : (
-                  <XCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                )}
-                <span className={hasComplexity ? 'text-emerald-800 font-medium' : 'text-slate-500'}>
-                  Mix of uppercase, lowercase, numbers, or symbols ({classCount}/3)
-                </span>
+              <div className="flex items-center gap-2">
+                {hasDiversity ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Sufficient character variety</span>
               </div>
-              <div className="flex items-center gap-1.5">
-                {hasDiversity ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                ) : (
-                  <XCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                )}
-                <span className={hasDiversity ? 'text-emerald-800 font-medium' : 'text-slate-500'}>
-                  High entropy (not repetitive or sequential)
-                </span>
+              <div className="flex items-center gap-2">
+                {hasComplexity ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-slate-400" />}
+                <span>3 of uppercase, lowercase, numbers, symbols</span>
               </div>
-              <div className="flex items-center gap-1.5">
-                {passwordsMatch ? (
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                ) : (
-                  <XCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                )}
-                <span className={passwordsMatch ? 'text-emerald-800 font-medium' : 'text-slate-500'}>
-                  Passwords match
-                </span>
+              <div className="flex items-center gap-2">
+                {passwordsMatch ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Passwords match</span>
               </div>
             </div>
 
@@ -343,40 +413,163 @@ export function PasswordGate({ onUnlocked, onLogout, adminUser }) {
               type="submit"
               fullWidth
               size="md"
-              isLoading={isSubmitting}
+              loading={isSubmitting}
               disabled={!isSetupValid}
-              icon={KeyRound}
+              icon={CheckCircle2}
             >
-              Set Admin Password & Unlock
+              Initialize Master Password
             </Button>
           </form>
         )}
 
-        {/* Footer actions */}
-        <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-          <button
-            type="button"
-            onClick={checkStatus}
-            className="inline-flex items-center gap-1 hover:text-slate-700 transition-colors"
-          >
-            <RefreshCw className="w-3.5 h-3.5" />
-            <span>Check Status</span>
-          </button>
+        {/* =================================================================== */}
+        {/* VIEW 3: RECOVERY REQUEST                                            */}
+        {/* =================================================================== */}
+        {viewMode === 'recovery_request' && (
+          <form onSubmit={handleRequestRecovery} className="space-y-4">
+            <div className="bg-blue-50 border border-blue-200/80 rounded-xl p-3 text-xs text-blue-800 leading-relaxed">
+              Enter your Admin Username or numeric Telegram Admin ID. The bot will send a 6-digit recovery code directly to your private Telegram chat.
+            </div>
 
-          {onLogout && (
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                Admin Username or Telegram ID
+              </label>
+              <input
+                type="text"
+                value={identifier}
+                onChange={(e) => setIdentifier(e.target.value)}
+                placeholder="e.g. admin or 99887766"
+                disabled={isSubmitting || lockoutRemaining > 0}
+                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors"
+              />
+            </div>
+
+            <Button
+              type="submit"
+              fullWidth
+              size="md"
+              loading={isSubmitting}
+              disabled={lockoutRemaining > 0}
+              icon={Send}
+            >
+              Send Recovery Code to Telegram
+            </Button>
+
             <button
               type="button"
-              onClick={onLogout}
-              className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-700 transition-colors font-medium"
+              onClick={() => {
+                setErrorMessage(null);
+                setSuccessMessage(null);
+                setViewMode('login');
+              }}
+              className="w-full text-center text-xs text-slate-600 hover:text-slate-800 font-medium py-1.5 flex items-center justify-center gap-1.5"
             >
-              <LogOut className="w-3.5 h-3.5" />
-              <span>Exit Admin Session</span>
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Login
             </button>
-          )}
-        </div>
+          </form>
+        )}
+
+        {/* =================================================================== */}
+        {/* VIEW 4: RECOVERY VERIFY & RESET                                     */}
+        {/* =================================================================== */}
+        {viewMode === 'recovery_verify' && (
+          <form onSubmit={handleResetPassword} className="space-y-4">
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                6-Digit Telegram Recovery Code
+              </label>
+              <input
+                type="text"
+                maxLength={6}
+                value={recoveryCode}
+                onChange={(e) => setRecoveryCode(e.target.value.replace(/\D/g, ''))}
+                placeholder="123456"
+                disabled={isSubmitting}
+                className="w-full tracking-widest text-center text-lg font-mono font-bold px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                New Master Password
+              </label>
+              <div className="relative">
+                <input
+                  type={showPassword ? 'text' : 'password'}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="At least 12 characters"
+                  disabled={isSubmitting}
+                  className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword(!showPassword)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                >
+                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 uppercase tracking-wider mb-1.5">
+                Confirm New Password
+              </label>
+              <input
+                type="password"
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                placeholder="Re-enter password"
+                disabled={isSubmitting}
+                className="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors"
+              />
+            </div>
+
+            {/* Password Policy Checklist */}
+            <div className="bg-slate-50 rounded-xl p-3 space-y-1.5 text-xs text-slate-600 border border-slate-200/60">
+              <div className="flex items-center gap-2">
+                {hasMinLength ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-slate-400" />}
+                <span>At least 12 characters</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {hasComplexity ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-slate-400" />}
+                <span>3 of uppercase, lowercase, numbers, symbols</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {passwordsMatch ? <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> : <XCircle className="w-3.5 h-3.5 text-slate-400" />}
+                <span>Passwords match</span>
+              </div>
+            </div>
+
+            <Button
+              type="submit"
+              fullWidth
+              size="md"
+              loading={isSubmitting}
+              disabled={recoveryCode.length !== 6 || !isSetupValid}
+              icon={CheckCircle2}
+            >
+              Reset Password & Unlock
+            </Button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setErrorMessage(null);
+                setSuccessMessage(null);
+                setViewMode('login');
+              }}
+              className="w-full text-center text-xs text-slate-600 hover:text-slate-800 font-medium py-1.5 flex items-center justify-center gap-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              Back to Login
+            </button>
+          </form>
+        )}
       </div>
     </div>
   );
 }
-
-export default PasswordGate;

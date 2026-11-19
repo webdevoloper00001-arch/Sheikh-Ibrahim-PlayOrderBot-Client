@@ -78,6 +78,8 @@ class TestGpcHistoricalReconciliationAndTelegramAudit(unittest.IsolatedAsyncioTe
 
         self.eval_now = datetime(2026, 11, 19, 12, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_now(self.eval_now)
+        SettingsService._runtime_settings.pop("common_purchase_start_time", None)
+        SettingsService._runtime_settings.pop("eligibility_start_timestamp", None)
         self.settings_service.set("common_purchase_start_time", "2026-01-01 00:00:00")
         self.settings_service.set("eligibility_start_timestamp", "2026-01-01 00:00:00")
 
@@ -201,13 +203,13 @@ class TestGpcHistoricalReconciliationAndTelegramAudit(unittest.IsolatedAsyncioTe
         res1 = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
         self.assertEqual(res1["eligible_for_reconciliation_count"], 1)
         bal1 = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal1["available_paisa"], 8500)
+        self.assertEqual(bal1["available_paisa"], 7500)
 
         # 2. Second reconciliation run must find 0 eligible orders and NOT double credit
         res2 = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
         self.assertEqual(res2["eligible_for_reconciliation_count"], 0)
         bal2 = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal2["available_paisa"], 8500, "Balance must not be double credited")
+        self.assertEqual(bal2["available_paisa"], 7500, "Balance must not be double credited")
 
     # -------------------------------------------------------------------------
     # 4. API outages cause safe retry
@@ -260,7 +262,7 @@ class TestGpcHistoricalReconciliationAndTelegramAudit(unittest.IsolatedAsyncioTe
         res_recovered = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
         self.assertEqual(res_recovered["eligible_for_reconciliation_count"], 1)
         bal_rec = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal_rec["available_paisa"], 8500)
+        self.assertEqual(bal_rec["available_paisa"], 7500)
 
     # -------------------------------------------------------------------------
     # 5. Unrelated manual review remains functional

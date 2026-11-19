@@ -168,21 +168,30 @@ class TestSessionSecurityPhase3(unittest.TestCase):
         self.assertEqual(session.token_digest, expected_digest)
         self.assertNotIn(raw_token, session.__dict__.values())
 
-    def test_04_new_login_revokes_previous_session_for_same_admin(self):
-        """4. A fresh login for the same Admin immediately revokes their prior session."""
+    def test_04_concurrent_sessions_and_cap_for_same_admin(self):
+        """4. Same Admin can maintain concurrent sessions across devices up to MAX_SESSIONS_PER_ADMIN (10)."""
         mgr = AdminSessionManager()
         t1, s1 = mgr.create_session(user_id=self.admin_id_1, user_data={"id": self.admin_id_1}, now_ts=self.fixed_now)
         self.assertIsNotNone(mgr.validate_session(t1, now_ts=self.fixed_now))
 
-        # Second login by the same admin
+        # Second login by the same admin on another client (e.g. Chrome + TMA)
         t2, s2 = mgr.create_session(user_id=self.admin_id_1, user_data={"id": self.admin_id_1}, now_ts=self.fixed_now + 10)
 
-        # Prior session is revoked
-        self.assertIsNone(mgr.validate_session(t1, now_ts=self.fixed_now + 10))
-        # New session is valid
+        # Both sessions remain active (cross-client support)
+        self.assertIsNotNone(mgr.validate_session(t1, now_ts=self.fixed_now + 10))
         self.assertIsNotNone(mgr.validate_session(t2, now_ts=self.fixed_now + 10))
-        # Manager holds only 1 session for this admin
-        self.assertEqual(mgr.active_session_count, 1)
+        self.assertEqual(mgr.active_session_count, 2)
+
+        # Test cap of 10 sessions: creating 9 more should prune the oldest (t1)
+        last_token = None
+        for i in range(3, 12):
+            last_token, _ = mgr.create_session(user_id=self.admin_id_1, user_data={"id": self.admin_id_1}, now_ts=self.fixed_now + i * 10)
+
+        # Oldest session (t1) was pruned to maintain cap of 10
+        self.assertIsNone(mgr.validate_session(t1, now_ts=self.fixed_now + 200))
+        # Most recent sessions remain valid
+        self.assertIsNotNone(mgr.validate_session(last_token, now_ts=self.fixed_now + 200))
+        self.assertEqual(mgr.active_session_count, 10)
 
     def test_05_different_admins_can_have_separate_sessions(self):
         """5. Different Admins can have independent active sessions simultaneously."""
@@ -261,29 +270,29 @@ class TestSessionSecurityPhase3(unittest.TestCase):
         self.assertEqual(err, "invalid_or_expired_session")
 
     def test_10_expired_idle_session_rejected(self):
-        """10. Session is rejected after 1800 seconds (30 minutes) of inactivity."""
+        """10. Session is rejected after IDLE_SESSION_TIMEOUT_SECONDS (7 days) of inactivity."""
         mgr = AdminSessionManager()
         token, _ = mgr.create_session(user_id=self.admin_id_1, user_data={"id": self.admin_id_1}, now_ts=self.fixed_now)
 
-        # 1801 seconds later without activity
-        expired_ts = self.fixed_now + 1801.0
+        # 604801 seconds later without activity (past 7-day idle window)
+        expired_ts = self.fixed_now + IDLE_SESSION_TIMEOUT_SECONDS + 1.0
         session = mgr.validate_session(token, now_ts=expired_ts)
         self.assertIsNone(session)
 
     def test_11_absolute_8_hour_expiry_enforced(self):
-        """11. Session expires after 8 hours (28800s) even with constant activity."""
+        """11. Session expires after ABSOLUTE_SESSION_LIFETIME_SECONDS (90 days) even with constant activity."""
         mgr = AdminSessionManager()
         token, _ = mgr.create_session(user_id=self.admin_id_1, user_data={"id": self.admin_id_1}, now_ts=self.fixed_now)
 
-        # Keep session active every 20 minutes (1200s) up to 7 hours 50 minutes (28200s)
+        # Keep session active every 6 days (518400s) up to 89 days (7689600s)
         curr = self.fixed_now
-        while curr < self.fixed_now + 28200.0:
-            curr += 1200.0
+        while curr < self.fixed_now + ABSOLUTE_SESSION_LIFETIME_SECONDS - 86400.0:
+            curr += 518400.0
             s = mgr.validate_session(token, now_ts=curr, update_activity=True)
             self.assertIsNotNone(s)
 
-        # 8 hours and 1 second from creation (only 601s since last activity, well under 1800s idle window)
-        over_ts = self.fixed_now + 28801.0
+        # 90 days and 1 second from creation (only 86401s since last activity, well under 7-day idle window)
+        over_ts = self.fixed_now + ABSOLUTE_SESSION_LIFETIME_SECONDS + 1.0
         s2 = mgr.validate_session(token, now_ts=over_ts)
         self.assertIsNone(s2)
 
@@ -305,18 +314,18 @@ class TestSessionSecurityPhase3(unittest.TestCase):
         self.assertIsNotNone(s_40m)
 
     def test_13_activity_never_extends_absolute_lifetime(self):
-        """13. Constant activity every 10 minutes cannot exceed the 8-hour absolute cap."""
+        """13. Constant activity cannot exceed the 90-day absolute cap."""
         mgr = AdminSessionManager()
         token, _ = mgr.create_session(user_id=self.admin_id_1, user_data={"id": self.admin_id_1}, now_ts=self.fixed_now)
 
-        # Ping every 10 minutes (600s) up to 8 hours
+        # Ping every 3 days (259200s) up to 90 days (30 steps = 7776000s)
         current = self.fixed_now
-        for step in range(48):  # 48 * 600s = 28800s (8h)
-            current += 600.0
+        for step in range(30):
+            current += 259200.0
             sess = mgr.validate_session(token, now_ts=current, update_activity=True)
             self.assertIsNotNone(sess, f"Failed at step {step}")
 
-        # Now 1 second past 8 hours
+        # Now 1 second past absolute lifetime
         current += 1.0
         sess_expired = mgr.validate_session(token, now_ts=current)
         self.assertIsNone(sess_expired)
@@ -501,22 +510,22 @@ class TestSessionSecurityPhase3(unittest.TestCase):
         resp = json.loads(body.decode("utf-8"))
         self.assertTrue(resp["ok"])
         self.assertTrue(resp["success"])
-        self.assertEqual(resp["expires_in"], 1800)
-        self.assertEqual(resp["absolute_expires_in"], 28800 - 600)
+        self.assertEqual(resp["expires_in"], int(IDLE_SESSION_TIMEOUT_SECONDS))
+        self.assertEqual(resp["absolute_expires_in"], int(ABSOLUTE_SESSION_LIFETIME_SECONDS - 600))
 
     def test_22_refresh_does_not_exceed_absolute_expiry(self):
-        """22. Refresh near 8h caps expires_in at remaining absolute time, and 401s after 8h."""
+        """22. Refresh near absolute cap caps expires_in at remaining absolute time, and 401s after absolute cap."""
         mgr = AdminSessionManager()
         token, _ = mgr.create_session(user_id=self.admin_id_1, user_data={"id": self.admin_id_1}, now_ts=self.fixed_now)
 
-        # Keep session active up to 7 hours 40 minutes (27600s)
+        # Keep session active up to 89 days (7689600s)
         curr = self.fixed_now
-        while curr < self.fixed_now + 27600.0:
-            curr += 1200.0
+        while curr < self.fixed_now + ABSOLUTE_SESSION_LIFETIME_SECONDS - 86400.0:
+            curr += 518400.0
             mgr.validate_session(token, now_ts=curr, update_activity=True)
 
-        # At 7 hours 55 minutes (28500s from creation, only 900s since last activity at 27600s, 300s remaining on 8h cap)
-        t_near = self.fixed_now + 28500.0
+        # At 300s before absolute expiration
+        t_near = self.fixed_now + ABSOLUTE_SESSION_LIFETIME_SECONDS - 300.0
         status, _, body = handle_admin_api_request(
             method="POST",
             path="/api/admin/auth/refresh",
@@ -528,12 +537,12 @@ class TestSessionSecurityPhase3(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         resp = json.loads(body.decode("utf-8"))
-        # Must be capped at remaining absolute time (300s), NOT 1800s!
+        # Must be capped at remaining absolute time (300s), NOT IDLE_SESSION_TIMEOUT_SECONDS!
         self.assertEqual(resp["expires_in"], 300)
         self.assertEqual(resp["absolute_expires_in"], 300)
 
-        # At 8 hours + 1 second (28801s)
-        t_over = self.fixed_now + 28801.0
+        # At absolute cap + 1 second
+        t_over = self.fixed_now + ABSOLUTE_SESSION_LIFETIME_SECONDS + 1.0
         status_over, _, body_over = handle_admin_api_request(
             method="POST",
             path="/api/admin/auth/refresh",

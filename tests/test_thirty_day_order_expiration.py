@@ -100,10 +100,10 @@ class TestThirtyDayOrderExpiration(unittest.TestCase):
         self.assertEqual(tag, "VERIFIED")
         self.assertFalse(order["is_expired"])
         self.assertEqual(order["financial_status"], "CREDITED")
-        self.assertEqual(order["reward_amount_minor"], 16915)
+        self.assertEqual(order["reward_amount_minor"], 14925)
 
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 16915)
+        self.assertEqual(bal["available_paisa"], 14925)
 
     def test_02_boundary_30_days_plus_one_second_expired(self):
         """Order at 30 days + 1 second is expired and rejected with 0 credit."""
@@ -153,11 +153,11 @@ class TestThirtyDayOrderExpiration(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(tag, "VERIFIED")
         self.assertFalse(order["is_expired"])
-        # Coupon $1.01 * 75 = 75.75 BDT = 7575 paisa
-        self.assertEqual(order["reward_amount_minor"], 7575)
+        # Coupon $1.01 * 60 = 60.60 BDT = 6060 paisa
+        self.assertEqual(order["reward_amount_minor"], 6060)
 
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 7575)
+        self.assertEqual(bal["available_paisa"], 6060)
 
     def test_04_boundary_31_days_old_expired(self):
         """Order at 31 days old is expired and rejected with 0 credit."""
@@ -264,7 +264,7 @@ class TestThirtyDayOrderExpiration(unittest.TestCase):
         self.assertTrue(ok1)
         self.assertEqual(tag1, "VERIFIED")
         self.assertEqual(ord1["item_type"], "GPC")
-        self.assertEqual(ord1["reward_amount_minor"], 8585)  # $1.01 * 85 = 85.85 BDT = 8585 paisa
+        self.assertEqual(ord1["reward_amount_minor"], 7575)  # $1.01 * 75 = 75.75 BDT = 7575 paisa
 
         # 2. Expired GPC (32 days old > 30: Nov 8) -> rejected with 0 credit
         p_gpc_exp = datetime(2026, 11, 18, 12, 0, 0, tzinfo=timezone.utc)
@@ -281,7 +281,7 @@ class TestThirtyDayOrderExpiration(unittest.TestCase):
         self.assertEqual(tag2, "ORDER_EXPIRED")
         self.assertEqual(ord2["reward_amount_minor"], 0)
 
-        # 3. Eligible Coupon (20 days old < 30: Nov 20) -> auto-verified at 75 BDT/USD
+        # 3. Eligible Coupon (20 days old < 30: Nov 20) -> auto-verified at 60 BDT/USD
         self.order_service.set_now(now_dt)
         p_cpn_valid = now_dt - timedelta(days=20)
         self.mock_client.orders().get.return_value.execute.return_value = {
@@ -294,7 +294,7 @@ class TestThirtyDayOrderExpiration(unittest.TestCase):
         self.assertTrue(ok3)
         self.assertEqual(tag3, "VERIFIED")
         self.assertEqual(ord3["item_type"], "Coupon")
-        self.assertEqual(ord3["reward_amount_minor"], 14925)  # $1.99 * 75 = 149.25 BDT = 14925 paisa
+        self.assertEqual(ord3["reward_amount_minor"], 11940)  # $1.99 * 60 = 119.40 BDT = 11940 paisa
 
         # 4. Expired Coupon (35 days old > 30) -> rejected with 0 credit
         p_cpn_exp = datetime(2026, 11, 18, 12, 0, 0, tzinfo=timezone.utc)
@@ -311,9 +311,9 @@ class TestThirtyDayOrderExpiration(unittest.TestCase):
         self.assertEqual(tag4, "ORDER_EXPIRED")
         self.assertEqual(ord4["reward_amount_minor"], 0)
 
-        # Ledger check: only valid GPC (8585) + valid Coupon (14925) = 23510 paisa
+        # Ledger check: only valid GPC (7575) + valid Coupon (11940) = 19515 paisa
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 23510)
+        self.assertEqual(bal["available_paisa"], 19515)
 
     # =========================================================================
     # 5. Historical GPC Reconciliation & Exactly-Once Crediting
@@ -378,9 +378,9 @@ class TestThirtyDayOrderExpiration(unittest.TestCase):
         self.assertEqual(report1["ineligible_records"][0]["order_code"], "ORD-HIST-EXPIRED")
         self.assertIn("30-day", report1["ineligible_records"][0]["reason"])
 
-        # Check balance: credited exactly once (1.00 USD * 85 = 8500 paisa)
+        # Check balance: credited exactly once (1.00 USD * 75 = 7500 paisa)
         bal1 = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal1["available_paisa"], 8500)
+        self.assertEqual(bal1["available_paisa"], 7500)
 
         # Second reconciliation run (Idempotency check: no duplicate credit!)
         report2 = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
@@ -389,7 +389,7 @@ class TestThirtyDayOrderExpiration(unittest.TestCase):
         self.assertEqual(report2["ineligible_count"], 0)
 
         bal2 = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal2["available_paisa"], 8500)
+        self.assertEqual(bal2["available_paisa"], 7500)
 
     # =========================================================================
     # 6. Timezone Handling

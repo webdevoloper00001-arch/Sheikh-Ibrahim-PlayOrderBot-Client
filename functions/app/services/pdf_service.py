@@ -498,7 +498,7 @@ class PdfService:
                     if o.get("reward_amount_minor") is not None and int(o.get("reward_amount_minor", 0)) > 0:
                         order_reward = Decimal(str(o["reward_amount_minor"])) / Decimal("100")
                     else:
-                        rate = Decimal("75") if cat_clean == "Coupon" else Decimal("85")
+                        rate = Decimal("60") if cat_clean == "Coupon" else Decimal("75")
                         order_reward = amt * rate
 
                     if cat_clean == "GPC":

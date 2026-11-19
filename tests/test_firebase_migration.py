@@ -156,15 +156,15 @@ class TestFirebaseMigration(unittest.TestCase):
         self.assertEqual(self.gpc_coupon_service.round_reward_amount(Decimal("1.25")), Decimal("1.25"))
 
         # Rates
-        self.assertEqual(self.gpc_coupon_service.get_category_rate("GPC"), Decimal("85.00"))
-        self.assertEqual(self.gpc_coupon_service.get_category_rate("COUPON"), Decimal("75.00"))
+        self.assertEqual(self.gpc_coupon_service.get_category_rate("GPC"), Decimal("75.00"))
+        self.assertEqual(self.gpc_coupon_service.get_category_rate("COUPON"), Decimal("60.00"))
 
         # Reward BDT
-        reward_gpc = self.gpc_coupon_service.calculate_reward_bdt(Decimal("2.00"), "GPC", Decimal("85.00"))
-        self.assertEqual(reward_gpc, Decimal("170.00"))  # 2.00 * 85 = 170 BDT
+        reward_gpc = self.gpc_coupon_service.calculate_reward_bdt(Decimal("2.00"), "GPC", Decimal("75.00"))
+        self.assertEqual(reward_gpc, Decimal("150.00"))  # 2.00 * 75 = 150 BDT
 
-        reward_cpn = self.gpc_coupon_service.calculate_reward_bdt(Decimal("5.00"), "COUPON", Decimal("75.00"))
-        self.assertEqual(reward_cpn, Decimal("375.00"))  # 5.00 * 75 = 375 BDT
+        reward_cpn = self.gpc_coupon_service.calculate_reward_bdt(Decimal("5.00"), "COUPON", Decimal("60.00"))
+        self.assertEqual(reward_cpn, Decimal("300.00"))  # 5.00 * 60 = 300 BDT
 
         # Binance Rate
         binance_rate = self.settings_service.get("binance_usdt_bdt_rate")
@@ -1284,7 +1284,7 @@ class TestPhase4FinancialIdempotencyAndWebhookRecovery(unittest.TestCase):
         self.assertEqual(self.repo.get_user_balance(uid)["available_paisa"], 0)
         self.assertEqual(len(self.repo._mock_data["ledger_transactions"]), 0)
 
-        # Attempt 2 (retry): succeeds cleanly and credits exactly once (5.00 * 75 = 375 BDT = 37500 paisa)
+        # Attempt 2 (retry): succeeds cleanly and credits exactly once (5.00 * 60 = 300 BDT = 30000 paisa)
         ok2, status2, row2 = order_service.submit_order_by_id(
             user_id=uid,
             raw_order_id="GPA.3344-5566-7788-99001",
@@ -1294,7 +1294,7 @@ class TestPhase4FinancialIdempotencyAndWebhookRecovery(unittest.TestCase):
         self.assertIsNotNone(row2)
         self.assertEqual(row2["submission_status"], "APPROVED")
         self.assertEqual(row2["financial_status"], "CREDITED")
-        self.assertEqual(self.repo.get_user_balance(uid)["available_paisa"], 37500)
+        self.assertEqual(self.repo.get_user_balance(uid)["available_paisa"], 30000)
         self.assertEqual(len(self.repo._mock_data["orders"]), 1)
         self.assertEqual(len(self.repo._mock_data["ledger_transactions"]), 1)
 

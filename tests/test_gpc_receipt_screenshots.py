@@ -174,9 +174,9 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertEqual(order_data.get("submission_status"), "APPROVED")
         self.assertEqual(order_data.get("financial_status"), "CREDITED")
 
-        # Verify Available Balance is credited with 85000 paisa (10 USD * 85)
+        # Verify Available Balance is credited with 75000 paisa (10 USD * 75)
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 85000)
+        self.assertEqual(bal["available_paisa"], 75000)
         self.assertEqual(bal["pending_paisa"], 0)
 
         # Attempt with empty list []
@@ -191,7 +191,7 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertTrue(ok2)
         self.assertEqual(tag2, "VERIFIED")
         bal2 = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal2["available_paisa"], 170000)
+        self.assertEqual(bal2["available_paisa"], 150000)
         self.assertEqual(bal2["pending_paisa"], 0)
 
     def test_02_gpc_submission_with_single_screenshot_succeeds(self):
@@ -219,12 +219,12 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Rate for USA GPC USD = 85 BDT per 1 USD => 10 USD = 850 BDT = 85000 paisa
-        self.assertEqual(order_data["reward_amount_minor"], 85000)
+        # Rate for USA GPC USD = 75 BDT per 1 USD => 10 USD = 750 BDT = 75000 paisa
+        self.assertEqual(order_data["reward_amount_minor"], 75000)
 
-        # Check balances: Available Balance = 85000, Pending Balance = 0
+        # Check balances: Available Balance = 75000, Pending Balance = 0
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 85000)
+        self.assertEqual(bal["available_paisa"], 75000)
         self.assertEqual(bal["pending_paisa"], 0)
 
     def test_03_gpc_submission_with_multiple_screenshots_succeeds(self):
@@ -486,9 +486,9 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Verify Available Balance is credited directly (10 USD @ 85 BDT = 85000 paisa)
+        # Verify Available Balance is credited directly (10 USD @ 75 BDT = 75000 paisa)
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 85000)
+        self.assertEqual(bal["available_paisa"], 75000)
         self.assertEqual(bal["pending_paisa"], 0)
 
         # Verify it does NOT show up in pending orders queue
@@ -512,7 +512,7 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         )
         self.assertTrue(ok)
         order_code = order_data["order_code"]
-        expected_reward = 85000  # 10 USD @ 85 BDT = 85000 paisa
+        expected_reward = 75000  # 10 USD @ 75 BDT = 75000 paisa
 
         bal1 = self.ledger_service.get_user_balance(self.user1["id"])
         self.assertEqual(bal1["pending_paisa"], 0)
@@ -620,12 +620,12 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertEqual(order_data["financial_status"], "CREDITED")
         self.assertEqual(order_data["order_type"], "Coupon")
 
-        # Rate for Coupon USD = 75 BDT per 1 USD => 1 USD = 75 BDT = 7500 paisa
-        self.assertEqual(order_data["reward_amount_minor"], 7500)
+        # Rate for Coupon USD = 60 BDT per 1 USD => 1 USD = 60 BDT = 6000 paisa
+        self.assertEqual(order_data["reward_amount_minor"], 6000)
 
         # Check balances: Available Balance credited directly! Pending Balance = 0!
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 7500)
+        self.assertEqual(bal["available_paisa"], 6000)
         self.assertEqual(bal["pending_paisa"], 0)
 
     def test_12_ui_keyboard_rendering_and_action_callbacks(self):

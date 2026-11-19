@@ -278,7 +278,7 @@ class TestAdminRoutingDemultiplexer(unittest.TestCase):
     # -------------------------------------------------------------------------
     def test_admin_api_not_implemented_placeholder(self):
         """Unimplemented /api/admin/* endpoints return 501 Not Implemented."""
-        for path in ("/api/admin", "/api/admin/", "/api/admin/unimplemented", "/api/admin/auth/session"):
+        for path in ("/api/admin", "/api/admin/", "/api/admin/unimplemented", "/api/admin/unknown_feature"):
             status, headers, body = handle_webhook_request("GET", path, {}, b"")
             self.assertEqual(status, 501, f"Failed on path {path}")
             self.assertEqual(headers["Content-Type"], "application/json; charset=utf-8")

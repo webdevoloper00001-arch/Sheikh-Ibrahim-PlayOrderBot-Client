@@ -1,0 +1,1587 @@
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+  X,
+  User,
+  Shield,
+  ShieldCheck,
+  ShieldAlert,
+  Lock,
+  RefreshCw,
+  Wallet,
+  CreditCard,
+  ShoppingCart,
+  FileText,
+  StickyNote,
+  AlertCircle,
+  CheckCircle2,
+  Clock,
+  ArrowUpRight,
+  ArrowDownLeft,
+  Sliders,
+  Plus,
+  AlertTriangle,
+  Tag,
+  Calendar,
+  MessageSquare,
+  Send,
+  Eye,
+  Info,
+  DollarSign,
+  Check,
+  UserX,
+  UserCheck,
+  Ban,
+  Share2,
+  ChevronRight,
+  ExternalLink,
+} from 'lucide-react';
+import { Button } from './common/Button';
+import { Badge } from './common/Badge';
+import { Card } from './common/Card';
+import { Input } from './common/Input';
+import { LoadingSpinner } from './common/LoadingSpinner';
+import { AlertBanner } from './common/AlertBanner';
+import { Modal } from './common/Modal';
+import { usersApi, disputesApi, getCachedUser } from '../api/client';
+
+const DRAWER_TABS = [
+  { key: 'overview', label: 'Overview', icon: User },
+  { key: 'payment_methods', label: 'Payment Methods', icon: CreditCard },
+  { key: 'orders', label: 'Orders', icon: ShoppingCart },
+  { key: 'financial', label: 'Financial Activity', icon: Wallet },
+  { key: 'notes', label: 'Admin Notes', icon: StickyNote },
+  { key: 'disputes', label: 'Disputes', icon: AlertCircle },
+  { key: 'actions', label: 'Management Actions', icon: Sliders },
+];
+
+const NOTE_CATEGORIES = [
+  { value: 'GENERAL', label: 'General Note', color: 'neutral' },
+  { value: 'DISPUTE', label: 'Dispute Investigation', color: 'warning' },
+  { value: 'RISK_ALERT', label: 'Risk / Security Alert', color: 'danger' },
+  { value: 'SYSTEM', label: 'System Generated', color: 'info' },
+];
+
+export function UserInspectionDrawer({
+  isOpen,
+  onClose,
+  userId,
+  onUserUpdated,
+  currentUserRole = null,
+}) {
+  const [activeTab, setActiveTab] = useState('overview');
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [actionSuccess, setActionSuccess] = useState(null);
+
+  // Profile data from GET /api/admin/users/{user_id}/full-profile
+  const [profile, setProfile] = useState(null);
+
+  // Admin Notes state
+  const [notes, setNotes] = useState([]);
+  const [notesLoading, setNotesLoading] = useState(false);
+  const [noteContent, setNoteContent] = useState('');
+  const [noteCategory, setNoteCategory] = useState('GENERAL');
+  const [noteSubmitting, setNoteSubmitting] = useState(false);
+  const [noteError, setNoteError] = useState(null);
+
+  // Disputes state
+  const [disputes, setDisputes] = useState([]);
+  const [disputesLoading, setDisputesLoading] = useState(false);
+  const [disputeError, setDisputeError] = useState(null);
+  const [selectedDispute, setSelectedDispute] = useState(null);
+  const [disputeResolutionNote, setDisputeResolutionNote] = useState('');
+  const [disputeTargetStatus, setDisputeTargetStatus] = useState('RESOLVED');
+  const [disputeSubmitting, setDisputeSubmitting] = useState(false);
+
+  // Account Status Action State
+  const [statusConfirmOpen, setStatusConfirmOpen] = useState(false);
+  const [targetStatus, setTargetStatus] = useState('ACTIVE');
+  const [statusReason, setStatusReason] = useState('');
+  const [statusSubmitting, setStatusSubmitting] = useState(false);
+  const [statusError, setStatusError] = useState(null);
+
+  // Balance Adjustment Action State (Super Admin Only)
+  const [balanceConfirmOpen, setBalanceConfirmOpen] = useState(false);
+  const [adjustmentDirection, setAdjustmentDirection] = useState('CREDIT');
+  const [adjustmentBdt, setAdjustmentBdt] = useState('');
+  const [adjustmentReason, setAdjustmentReason] = useState('');
+  const [adjustmentReference, setAdjustmentReference] = useState('');
+  const [balanceSubmitting, setBalanceSubmitting] = useState(false);
+  const [balanceError, setBalanceError] = useState(null);
+
+  // Role detection
+  const sessionUser = useMemo(() => {
+    try {
+      return getCachedUser();
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const effectiveRole = useMemo(() => {
+    // Prefer authoritative actor_role returned from profile if available
+    if (profile && profile.actor_role) {
+      return profile.actor_role.toLowerCase();
+    }
+    if (currentUserRole) {
+      return currentUserRole.toLowerCase();
+    }
+    if (sessionUser && sessionUser.role) {
+      return sessionUser.role.toLowerCase();
+    }
+    return 'super_admin';
+  }, [profile, currentUserRole, sessionUser]);
+
+  const isSuperAdmin = effectiveRole === 'super_admin';
+  const isSupportAgent = effectiveRole === 'support_agent';
+  const isAuditor = effectiveRole === 'auditor';
+
+  // Permission guards
+  const canModifyStatus = isSuperAdmin; // Strictly Super Admin only per Phase 3.2 authoritative RBAC
+  const canAdjustBalance = isSuperAdmin; // Strictly Super Admin only!
+  const canManageNotes = isSuperAdmin || isSupportAgent;
+  const canResolveDisputes = isSuperAdmin || isSupportAgent;
+
+  // 1. Prevent background scrolling when drawer is open
+  useEffect(() => {
+    if (isOpen) {
+      document.body.style.overflow = 'hidden';
+    } else {
+      document.body.style.overflow = 'unset';
+    }
+    return () => {
+      document.body.style.overflow = 'unset';
+    };
+  }, [isOpen]);
+
+  // 2. Keyboard accessibility: close drawer on Escape key
+  useEffect(() => {
+    const handleKeyDown = (e) => {
+      if (e.key === 'Escape' && isOpen) {
+        // Only close drawer if confirmation modals are not open
+        if (!statusConfirmOpen && !balanceConfirmOpen && !selectedDispute) {
+          onClose?.();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [isOpen, onClose, statusConfirmOpen, balanceConfirmOpen, selectedDispute]);
+
+  // 3. Data fetching
+  const fetchFullProfile = useCallback(async (targetId) => {
+    if (!targetId) return;
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await usersApi.getFullProfile(targetId);
+      if (res && res.ok && res.profile) {
+        setProfile(res.profile);
+        setTargetStatus(res.profile.status || 'ACTIVE');
+      } else {
+        setError(res?.message || 'Failed to retrieve user profile.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Network error fetching user profile.');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  const fetchNotes = useCallback(async (targetId) => {
+    if (!targetId) return;
+    setNotesLoading(true);
+    setNoteError(null);
+    try {
+      const res = await usersApi.getNotes(targetId);
+      if (res && res.ok) {
+        setNotes(Array.isArray(res.notes) ? res.notes : []);
+      } else {
+        setNoteError(res?.message || 'Failed to load administrative notes.');
+      }
+    } catch (err) {
+      setNoteError(err?.message || 'Network error retrieving notes.');
+    } finally {
+      setNotesLoading(false);
+    }
+  }, []);
+
+  const fetchDisputes = useCallback(async (targetId) => {
+    if (!targetId) return;
+    setDisputesLoading(true);
+    setDisputeError(null);
+    try {
+      const res = await disputesApi.list({ user_id: targetId, limit: 50 });
+      if (res && res.ok) {
+        setDisputes(Array.isArray(res.disputes) ? res.disputes : []);
+      } else {
+        setDisputeError(res?.message || 'Failed to retrieve dispute logs.');
+      }
+    } catch (err) {
+      setDisputeError(err?.message || 'Network error querying disputes.');
+    } finally {
+      setDisputesLoading(false);
+    }
+  }, []);
+
+  // 4. Reset & fetch when user changes or drawer opens (Preempts stale data display)
+  useEffect(() => {
+    if (isOpen && userId) {
+      // Clear previous user's data to eliminate stale data display
+      setProfile(null);
+      setError(null);
+      setActionSuccess(null);
+      setNotes([]);
+      setDisputes([]);
+      setActiveTab('overview');
+      setAdjustmentBdt('');
+      setAdjustmentReason('');
+      setAdjustmentReference('');
+      setStatusReason('');
+
+      fetchFullProfile(userId);
+    }
+  }, [isOpen, userId, fetchFullProfile]);
+
+  // 5. Lazy-load secondary resources on tab change
+  useEffect(() => {
+    if (isOpen && userId) {
+      if (activeTab === 'notes' && notes.length === 0 && !notesLoading) {
+        fetchNotes(userId);
+      } else if (activeTab === 'disputes' && disputes.length === 0 && !disputesLoading) {
+        fetchDisputes(userId);
+      }
+    }
+  }, [activeTab, isOpen, userId, notes.length, disputes.length, notesLoading, disputesLoading, fetchNotes, fetchDisputes]);
+
+  // Handler: Add Administrative Note
+  const handleAddNote = async (e) => {
+    e.preventDefault();
+    if (!noteContent.trim()) {
+      setNoteError('Note content cannot be empty.');
+      return;
+    }
+    if (noteContent.length > 2000) {
+      setNoteError('Note content exceeds maximum allowed length (2,000 characters).');
+      return;
+    }
+    setNoteSubmitting(true);
+    setNoteError(null);
+    try {
+      const res = await usersApi.addNote(userId, {
+        note: noteContent.trim(),
+        category: noteCategory,
+      });
+      if (res && res.ok) {
+        setNoteContent('');
+        setActionSuccess('Administrative note recorded successfully.');
+        fetchNotes(userId);
+      } else {
+        setNoteError(res?.message || 'Failed to save note.');
+      }
+    } catch (err) {
+      setNoteError(err?.message || 'Network error saving note.');
+    } finally {
+      setNoteSubmitting(false);
+    }
+  };
+
+  // Handler: Execute Account Standing Mutation
+  const handleExecuteStatusChange = async () => {
+    if (!statusReason.trim()) {
+      setStatusError('A justification reason is required for status mutations.');
+      return;
+    }
+    setStatusSubmitting(true);
+    setStatusError(null);
+    try {
+      const res = await usersApi.setStatus(userId, {
+        status: targetStatus,
+        reason: statusReason.trim(),
+      });
+      if (res && res.ok) {
+        setStatusConfirmOpen(false);
+        setStatusReason('');
+        setActionSuccess(`User status successfully changed to ${targetStatus}.`);
+        fetchFullProfile(userId);
+        onUserUpdated?.();
+      } else {
+        setStatusError(res?.message || 'Failed to update user standing.');
+      }
+    } catch (err) {
+      setStatusError(err?.message || 'Network error updating user standing.');
+    } finally {
+      setStatusSubmitting(false);
+    }
+  };
+
+  // Handler: Execute Balance Adjustment (Super Admin Only)
+  const handleExecuteBalanceAdjustment = async () => {
+    const numBdt = parseFloat(adjustmentBdt);
+    if (isNaN(numBdt) || numBdt <= 0) {
+      setBalanceError('Adjustment amount must be a positive number greater than 0.');
+      return;
+    }
+    if (!adjustmentReason.trim()) {
+      setBalanceError('An administrative justification reason is mandatory.');
+      return;
+    }
+
+    const amountPaisa = Math.round(numBdt * 100);
+    setBalanceSubmitting(true);
+    setBalanceError(null);
+    try {
+      const payload = {
+        amount_paisa: amountPaisa,
+        direction: adjustmentDirection,
+        reason: adjustmentReason.trim(),
+      };
+      if (adjustmentReference.trim()) {
+        payload.reference_id = adjustmentReference.trim();
+      }
+
+      const res = await usersApi.adjustBalance(userId, payload);
+      if (res && res.ok) {
+        setBalanceConfirmOpen(false);
+        setAdjustmentBdt('');
+        setAdjustmentReason('');
+        setAdjustmentReference('');
+        setActionSuccess(
+          `Balance adjustment of ৳${numBdt.toFixed(2)} BDT (${adjustmentDirection}) executed and ledgered.`
+        );
+        fetchFullProfile(userId);
+        onUserUpdated?.();
+      } else {
+        setBalanceError(res?.message || 'Failed to execute balance adjustment.');
+      }
+    } catch (err) {
+      setBalanceError(err?.message || 'Network error executing balance adjustment.');
+    } finally {
+      setBalanceSubmitting(false);
+    }
+  };
+
+  // Handler: Execute Dispute Resolution
+  const handleUpdateDisputeStatus = async () => {
+    if (!selectedDispute) return;
+    setDisputeSubmitting(true);
+    setDisputeError(null);
+    try {
+      const res = await disputesApi.updateStatus(selectedDispute.dispute_id, {
+        status: disputeTargetStatus,
+        resolution_note: disputeResolutionNote.trim(),
+      });
+      if (res && res.ok) {
+        setSelectedDispute(null);
+        setDisputeResolutionNote('');
+        setActionSuccess(`Dispute ${selectedDispute.dispute_code || selectedDispute.dispute_id} updated.`);
+        fetchDisputes(userId);
+      } else {
+        setDisputeError(res?.message || 'Failed to update dispute status.');
+      }
+    } catch (err) {
+      setDisputeError(err?.message || 'Network error updating dispute.');
+    } finally {
+      setDisputeSubmitting(false);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  // Status badge styling helper
+  const renderStatusBadge = (status) => {
+    switch (status) {
+      case 'ACTIVE':
+        return <Badge variant="success" dot>Active</Badge>;
+      case 'SUSPENDED':
+        return <Badge variant="warning" dot>Suspended</Badge>;
+      case 'BLOCKED':
+        return <Badge variant="danger" dot>Blocked</Badge>;
+      default:
+        return <Badge variant="neutral">{status || 'Unknown'}</Badge>;
+    }
+  };
+
+  // Safe financial value helpers
+  const finSummary = profile?.financial_summary || {};
+  const availBdt = typeof finSummary.available_bdt === 'number'
+    ? finSummary.available_bdt
+    : (finSummary.available_paisa || 0) / 100;
+  const reservedBdt = typeof finSummary.reserved_bdt === 'number'
+    ? finSummary.reserved_bdt
+    : (finSummary.reserved_paisa || 0) / 100;
+  const lifetimeBdt = typeof finSummary.lifetime_paid_bdt === 'number'
+    ? finSummary.lifetime_paid_bdt
+    : (finSummary.lifetime_paid_paisa || 0) / 100;
+
+  const ordersList = Array.isArray(profile?.orders) ? profile.orders : [];
+  const withdrawalsList = Array.isArray(profile?.withdrawals) ? profile.withdrawals : [];
+  const paymentMethods = profile?.payment_methods || {};
+  const ordersSummary = profile?.orders_summary || {
+    total_orders: ordersList.length,
+    approved_orders: ordersList.filter((o) => o.status === 'APPROVED').length,
+    pending_orders: ordersList.filter((o) => o.status === 'PENDING').length,
+    rejected_orders: ordersList.filter((o) => o.status === 'REJECTED').length,
+  };
+
+  const isMaskedView = profile?.privacy_mode === 'masked' || isAuditor || isSupportAgent;
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="User Inspection Drawer"
+      className="fixed inset-0 z-50 overflow-hidden"
+    >
+      {/* Backdrop */}
+      <div
+        className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+        onClick={onClose}
+      />
+
+      <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-10">
+        {/* Sliding Drawer Container */}
+        <div className="w-screen max-w-2xl md:max-w-3xl bg-white shadow-2xl flex flex-col h-full border-l border-slate-200 animate-in slide-in-from-right duration-300">
+          
+          {/* Header */}
+          <div className="p-5 sm:p-6 border-b border-slate-200 bg-slate-50/70">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <div className="w-12 h-12 rounded-2xl bg-brand-100 text-brand-700 flex items-center justify-center font-bold text-lg shadow-xs shrink-0">
+                  {profile?.first_name ? profile.first_name[0].toUpperCase() : 'U'}
+                </div>
+                <div>
+                  <div className="flex items-center gap-2">
+                    <h2 className="text-lg font-bold text-slate-900 tracking-tight">
+                      {profile ? (
+                        `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || 'Anonymous User'
+                      ) : (
+                        `User: ${userId}`
+                      )}
+                    </h2>
+                    {profile && renderStatusBadge(profile.status || profile.account_status)}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1">
+                    <span className="font-mono text-slate-700 font-semibold">ID: {userId}</span>
+                    {profile?.username && (
+                      <span className="text-brand-600 font-medium">@{profile.username}</span>
+                    )}
+                    {profile?.created_at && (
+                      <span className="flex items-center gap-1 text-slate-400">
+                        <Calendar className="w-3 h-3" />
+                        Joined {profile.created_at.split('T')[0]}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* Action Buttons: Refresh & Close */}
+              <div className="flex items-center gap-2 shrink-0">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => fetchFullProfile(userId)}
+                  disabled={loading}
+                  title="Reload Profile"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+                </Button>
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/60 transition-colors"
+                  aria-label="Close user inspection drawer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Privacy & Role Status Bar */}
+            <div className="mt-4 pt-3 border-t border-slate-200/80 flex items-center justify-between text-xs">
+              <div className="flex items-center gap-2">
+                <span className="text-slate-500 font-medium">Inspector Role:</span>
+                <Badge
+                  variant={isSuperAdmin ? 'primary' : isAuditor ? 'warning' : 'neutral'}
+                  size="sm"
+                >
+                  {effectiveRole.toUpperCase().replace('_', ' ')}
+                </Badge>
+              </div>
+              <div className="flex items-center gap-1.5 font-medium">
+                {isMaskedView ? (
+                  <span className="inline-flex items-center gap-1 text-amber-700 bg-amber-50 px-2.5 py-0.5 rounded-full border border-amber-200 text-[11px]">
+                    <Lock className="w-3 h-3" />
+                    Role-Based Privacy Masking (Masked)
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-emerald-700 bg-emerald-50 px-2.5 py-0.5 rounded-full border border-emerald-200 text-[11px]">
+                    <ShieldCheck className="w-3 h-3" />
+                    Super Admin Unmasked View
+                  </span>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Tab Navigation */}
+          <div className="border-b border-slate-200 bg-white px-4 sm:px-6 overflow-x-auto scrollbar-none flex gap-1">
+            {DRAWER_TABS.map((tab) => {
+              const TabIcon = tab.icon;
+              const isActive = activeTab === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setActiveTab(tab.key)}
+                  className={`
+                    flex items-center gap-1.5 py-3 px-3 border-b-2 text-xs font-semibold whitespace-nowrap transition-colors
+                    ${
+                      isActive
+                        ? 'border-brand-600 text-brand-600'
+                        : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                    }
+                  `}
+                >
+                  <TabIcon className="w-3.5 h-3.5" />
+                  <span>{tab.label}</span>
+                  {tab.key === 'notes' && notes.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-slate-100 text-slate-600">
+                      {notes.length}
+                    </span>
+                  )}
+                  {tab.key === 'disputes' && disputes.length > 0 && (
+                    <span className="ml-1 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-100 text-amber-700 font-bold">
+                      {disputes.length}
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {/* Feedback Banners */}
+          {actionSuccess && (
+            <div className="p-4 bg-emerald-50 border-b border-emerald-200">
+              <AlertBanner
+                variant="success"
+                title="Action Successful"
+                message={actionSuccess}
+                onDismiss={() => setActionSuccess(null)}
+              />
+            </div>
+          )}
+
+          {error && (
+            <div className="p-4 bg-rose-50 border-b border-rose-200">
+              <AlertBanner
+                variant="error"
+                title="Profile Query Notice"
+                message={error}
+                onDismiss={() => setError(null)}
+              />
+            </div>
+          )}
+
+          {/* Drawer Body Content */}
+          <div className="flex-1 overflow-y-auto p-5 sm:p-6 space-y-6">
+            {loading ? (
+              <div className="py-20 flex flex-col items-center justify-center">
+                <LoadingSpinner size="lg" text="Retrieving complete user profile & audit ledger..." />
+              </div>
+            ) : !profile ? (
+              <div className="py-16 text-center">
+                <AlertCircle className="w-10 h-10 text-slate-300 mx-auto mb-3" />
+                <h3 className="text-sm font-semibold text-slate-800">No profile data available</h3>
+                <p className="text-xs text-slate-500 mt-1">Unable to load details for user ID: {userId}</p>
+                <Button size="sm" variant="outline" className="mt-4" onClick={() => fetchFullProfile(userId)}>
+                  Retry Query
+                </Button>
+              </div>
+            ) : (
+              <>
+                {/* TAB 1: OVERVIEW */}
+                {activeTab === 'overview' && (
+                  <div className="space-y-6">
+                    {/* Financial Metric Cards */}
+                    <div>
+                      <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
+                        Financial Standing (Double-Entry Authoritative)
+                      </h3>
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                        <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                          <span className="text-[11px] text-slate-500 block font-medium">Available Vault</span>
+                          <span className="text-lg font-bold text-slate-900 mt-1 block">
+                            ৳{availBdt.toFixed(2)} BDT
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {finSummary.available_paisa ?? Math.round(availBdt * 100)} paisa
+                          </span>
+                        </div>
+
+                        <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                          <span className="text-[11px] text-slate-500 block font-medium">Pending Payouts</span>
+                          <span className="text-lg font-bold text-amber-700 mt-1 block">
+                            ৳{reservedBdt.toFixed(2)} BDT
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {finSummary.reserved_paisa ?? Math.round(reservedBdt * 100)} paisa
+                          </span>
+                        </div>
+
+                        <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                          <span className="text-[11px] text-slate-500 block font-medium">Lifetime Disbursed</span>
+                          <span className="text-lg font-bold text-emerald-700 mt-1 block">
+                            ৳{lifetimeBdt.toFixed(2)} BDT
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {finSummary.lifetime_paid_paisa ?? Math.round(lifetimeBdt * 100)} paisa
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Orders Summary Cards */}
+                    <div>
+                      <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
+                        Google Play Orders Activity
+                      </h3>
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                        <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
+                          <span className="text-xl font-bold text-slate-900">{ordersSummary.total_orders || 0}</span>
+                          <span className="text-[11px] text-slate-500 block mt-0.5">Total Orders</span>
+                        </div>
+                        <div className="p-3 bg-emerald-50 rounded-xl border border-emerald-200">
+                          <span className="text-xl font-bold text-emerald-700">{ordersSummary.approved_orders || 0}</span>
+                          <span className="text-[11px] text-emerald-700 block mt-0.5">Approved</span>
+                        </div>
+                        <div className="p-3 bg-amber-50 rounded-xl border border-amber-200">
+                          <span className="text-xl font-bold text-amber-700">{ordersSummary.pending_orders || 0}</span>
+                          <span className="text-[11px] text-amber-700 block mt-0.5">In Review</span>
+                        </div>
+                        <div className="p-3 bg-rose-50 rounded-xl border border-rose-200">
+                          <span className="text-xl font-bold text-rose-700">{ordersSummary.rejected_orders || 0}</span>
+                          <span className="text-[11px] text-rose-700 block mt-0.5">Rejected</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Referral & Growth Metrics */}
+                    <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <Share2 className="w-3.5 h-3.5 text-brand-600" />
+                          Referral Network & Affiliations
+                        </h4>
+                        <Badge variant="neutral" size="sm">
+                          {profile?.referrals?.referral_count ?? 0} Referrals
+                        </Badge>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">User Referral Code</span>
+                          <span className="font-mono font-semibold text-slate-800">
+                            {profile?.referrals?.referral_code || profile?.referral_code || 'None'}
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Referred By</span>
+                          <span className="font-mono font-semibold text-slate-800">
+                            {profile?.referrals?.referred_by || profile?.referred_by || 'Organic Signup'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* System & Identity Details */}
+                    <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-2 text-xs">
+                      <h4 className="text-xs font-bold text-slate-800">System Identification</h4>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 pt-1">
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Telegram ID</span>
+                          <span className="font-mono text-slate-900 font-semibold">{profile.telegram_id || profile.user_id}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">App Language</span>
+                          <span className="text-slate-800 font-semibold uppercase">{profile.language || 'EN'}</span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Standing Status</span>
+                          <span className="font-semibold text-slate-900">{profile.status || profile.account_status}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 2: PAYMENT METHODS */}
+                {activeTab === 'payment_methods' && (
+                  <div className="space-y-4">
+                    {/* Privacy Policy Banner */}
+                    <div className={`p-4 rounded-xl border flex items-start gap-3 ${
+                      isMaskedView
+                        ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                        : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                    }`}>
+                      {isMaskedView ? (
+                        <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                      ) : (
+                        <ShieldCheck className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                      )}
+                      <div className="text-xs">
+                        <span className="font-bold block">
+                          {isMaskedView
+                            ? 'Role-Based Privacy Masking Enforced'
+                            : 'Super Admin Unmasked Payment View'}
+                        </span>
+                        <p className="mt-0.5 text-slate-600">
+                          {isMaskedView
+                            ? 'Auditors and Support Agents see only masked PII account numbers. Account credentials cannot be revealed from this interface.'
+                            : 'You are authenticated as Super Administrator. Authoritative raw payment destination data is presented for operational integrity.'}
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Method Cards */}
+                    {Object.keys(paymentMethods).length === 0 ? (
+                      <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                        <CreditCard className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                        No disbursement payment methods configured for this user.
+                      </div>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3">
+                        {/* bKash */}
+                        {paymentMethods.bkash && (
+                          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-pink-700">bKash</span>
+                                <Badge variant="neutral" size="sm">
+                                  {paymentMethods.bkash.account_type || 'Personal'}
+                                </Badge>
+                              </div>
+                              <div className="font-mono text-sm font-bold text-slate-900 mt-1">
+                                {paymentMethods.bkash.account_number || paymentMethods.bkash.number || 'N/A'}
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-slate-400">Mobile Financial</span>
+                          </div>
+                        )}
+
+                        {/* Nagad */}
+                        {paymentMethods.nagad && (
+                          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-orange-700">Nagad</span>
+                                <Badge variant="neutral" size="sm">
+                                  {paymentMethods.nagad.account_type || 'Personal'}
+                                </Badge>
+                              </div>
+                              <div className="font-mono text-sm font-bold text-slate-900 mt-1">
+                                {paymentMethods.nagad.account_number || paymentMethods.nagad.number || 'N/A'}
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-slate-400">Mobile Financial</span>
+                          </div>
+                        )}
+
+                        {/* Cellfin */}
+                        {paymentMethods.cellfin && (
+                          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-emerald-700">Cellfin</span>
+                                <Badge variant="neutral" size="sm">IBBL</Badge>
+                              </div>
+                              <div className="font-mono text-sm font-bold text-slate-900 mt-1">
+                                {paymentMethods.cellfin.account_number || paymentMethods.cellfin.number || 'N/A'}
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-slate-400">Digital Banking</span>
+                          </div>
+                        )}
+
+                        {/* Bank Account */}
+                        {paymentMethods.bank && (
+                          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
+                            <div className="flex items-center justify-between">
+                              <span className="font-bold text-indigo-700">Commercial Bank Transfer</span>
+                              <span className="text-[11px] text-slate-400">EFTN / NPSB</span>
+                            </div>
+                            <div className="font-mono text-sm font-bold text-slate-900">
+                              {paymentMethods.bank.account_number || 'N/A'}
+                            </div>
+                            <div className="text-slate-600 flex gap-3 text-[11px]">
+                              <span>Bank: <b>{paymentMethods.bank.bank_name || 'N/A'}</b></span>
+                              <span>Branch: <b>{paymentMethods.bank.branch_name || 'N/A'}</b></span>
+                              <span>Holder: <b>{paymentMethods.bank.account_holder || 'N/A'}</b></span>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Binance Pay */}
+                        {paymentMethods.binance && (
+                          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-yellow-700">Binance Pay</span>
+                                <Badge variant="neutral" size="sm">Crypto</Badge>
+                              </div>
+                              <div className="font-mono text-sm font-bold text-slate-900 mt-1">
+                                {paymentMethods.binance.binance_id || paymentMethods.binance.pay_id || 'N/A'}
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-slate-400">USDT / Web3</span>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 3: ORDERS */}
+                {activeTab === 'orders' && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                        Submitted Play Orders ({ordersList.length})
+                      </h3>
+                    </div>
+
+                    {ordersList.length === 0 ? (
+                      <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                        <ShoppingCart className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                        No orders recorded for this user account.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {ordersList.map((ord) => (
+                          <div
+                            key={ord.order_code || ord.order_id}
+                            className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex flex-col sm:flex-row justify-between sm:items-center gap-2"
+                          >
+                            <div className="space-y-0.5">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold text-slate-900">
+                                  {ord.order_code || ord.order_id}
+                                </span>
+                                {renderStatusBadge(ord.status)}
+                              </div>
+                              <div className="text-[11px] text-slate-500 flex gap-2">
+                                <span>Google Play Order</span>
+                                {ord.created_at && (
+                                  <span>• {ord.created_at.split('T')[0]}</span>
+                                )}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-4 text-right">
+                              <div>
+                                <span className="text-[10px] text-slate-400 block">Reward</span>
+                                <span className="font-bold text-slate-900">
+                                  ৳{(ord.reward_amount_bdt || (ord.reward_minor || 0) / 100).toFixed(2)} BDT
+                                </span>
+                              </div>
+                              {ord.order_value_usd && (
+                                <div className="text-slate-500 text-[11px]">
+                                  ${ord.order_value_usd} USD
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 4: FINANCIAL ACTIVITY */}
+                {activeTab === 'financial' && (
+                  <div className="space-y-4">
+                    <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                      Withdrawal Disbursals ({withdrawalsList.length})
+                    </h3>
+
+                    {withdrawalsList.length === 0 ? (
+                      <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                        <Wallet className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                        No payout records found for this account.
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        {withdrawalsList.map((wth) => {
+                          const wthBdt = typeof wth.amount_bdt === 'number'
+                            ? wth.amount_bdt
+                            : (wth.amount_minor || 0) / 100;
+                          return (
+                            <div
+                              key={wth.payout_code || wth.id}
+                              className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex justify-between items-center"
+                            >
+                              <div>
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono font-bold text-slate-900">
+                                    {wth.payout_code}
+                                  </span>
+                                  <Badge
+                                    variant={
+                                      wth.status === 'PAID'
+                                        ? 'success'
+                                        : wth.status === 'REJECTED'
+                                        ? 'danger'
+                                        : 'warning'
+                                    }
+                                    size="sm"
+                                  >
+                                    {wth.status}
+                                  </Badge>
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  Method: <b>{wth.method}</b> ({wth.account_number || 'Masked'})
+                                </div>
+                              </div>
+                              <div className="text-right">
+                                <span className="font-bold text-slate-900 text-sm">
+                                  ৳{wthBdt.toFixed(2)} BDT
+                                </span>
+                                {wth.created_at && (
+                                  <span className="text-[10px] text-slate-400 block">
+                                    {wth.created_at.split('T')[0]}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 5: ADMIN NOTES */}
+                {activeTab === 'notes' && (
+                  <div className="space-y-5">
+                    {/* Add Note Form (Super Admin & Support Agent Only) */}
+                    {canManageNotes ? (
+                      <form onSubmit={handleAddNote} className="bg-slate-50 p-4 rounded-xl border border-slate-200 space-y-3">
+                        <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <MessageSquare className="w-3.5 h-3.5 text-brand-600" />
+                          Record Internal Administrative Note
+                        </h4>
+
+                        {noteError && (
+                          <AlertBanner
+                            variant="error"
+                            title="Note Error"
+                            message={noteError}
+                            onDismiss={() => setNoteError(null)}
+                          />
+                        )}
+
+                        <div className="flex gap-2">
+                          <select
+                            value={noteCategory}
+                            onChange={(e) => setNoteCategory(e.target.value)}
+                            className="text-xs rounded-lg border border-slate-200 bg-white p-2 font-medium text-slate-800 focus:ring-1 focus:ring-brand-500 outline-none"
+                          >
+                            {NOTE_CATEGORIES.map((cat) => (
+                              <option key={cat.value} value={cat.value}>
+                                {cat.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <textarea
+                          rows={3}
+                          placeholder="Type internal case note, risk assessment, or customer communication details..."
+                          value={noteContent}
+                          onChange={(e) => setNoteContent(e.target.value)}
+                          maxLength={2000}
+                          className="w-full text-xs rounded-xl border border-slate-200 p-2.5 focus:ring-2 focus:ring-brand-500 outline-none bg-white"
+                        />
+
+                        <div className="flex items-center justify-between text-[11px] text-slate-400">
+                          <span>{noteContent.length} / 2,000 characters</span>
+                          <Button
+                            size="sm"
+                            type="submit"
+                            variant="primary"
+                            isLoading={noteSubmitting}
+                            disabled={!noteContent.trim() || noteSubmitting}
+                          >
+                            Save Audit Note
+                          </Button>
+                        </div>
+                      </form>
+                    ) : (
+                      <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-800 flex items-center gap-2">
+                        <Lock className="w-4 h-4 shrink-0" />
+                        Auditor standing is read-only. Note creation is restricted to Support Agents and Super Administrators.
+                      </div>
+                    )}
+
+                    {/* Notes List */}
+                    <div className="space-y-3">
+                      <h4 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                        Audit Trail Notes ({notes.length})
+                      </h4>
+
+                      {notesLoading ? (
+                        <div className="py-8 flex justify-center">
+                          <LoadingSpinner size="sm" text="Loading notes..." />
+                        </div>
+                      ) : notes.length === 0 ? (
+                        <div className="py-10 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                          <StickyNote className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                          No administrative notes recorded for this user profile.
+                        </div>
+                      ) : (
+                        notes.map((note, idx) => (
+                          <div
+                            key={note.note_id || idx}
+                            className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2"
+                          >
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <Badge
+                                  variant={
+                                    note.category === 'RISK_ALERT'
+                                      ? 'danger'
+                                      : note.category === 'DISPUTE'
+                                      ? 'warning'
+                                      : 'neutral'
+                                  }
+                                  size="sm"
+                                >
+                                  {note.category || 'GENERAL'}
+                                </Badge>
+                                <span className="font-semibold text-slate-700">
+                                  {note.created_by || 'Admin'}
+                                </span>
+                              </div>
+                              <span className="text-[11px] text-slate-400">
+                                {note.created_at ? note.created_at.replace('T', ' ').split('.')[0] : ''}
+                              </span>
+                            </div>
+                            <p className="text-slate-800 whitespace-pre-wrap leading-relaxed">
+                              {note.note}
+                            </p>
+                          </div>
+                        ))
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* TAB 6: DISPUTES */}
+                {activeTab === 'disputes' && (
+                  <div className="space-y-4">
+                    <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                      Dispute Cases & Claims ({disputes.length})
+                    </h3>
+
+                    {disputesLoading ? (
+                      <div className="py-8 flex justify-center">
+                        <LoadingSpinner size="sm" text="Loading dispute records..." />
+                      </div>
+                    ) : disputes.length === 0 ? (
+                      <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                        <CheckCircle2 className="w-8 h-8 mx-auto text-emerald-400 mb-2" />
+                        No active disputes or claims on this user account.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {disputes.map((disp) => (
+                          <div
+                            key={disp.dispute_id || disp.id}
+                            className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2"
+                          >
+                            <div className="flex items-center justify-between">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold text-slate-900">
+                                  {disp.dispute_code || disp.dispute_id}
+                                </span>
+                                <Badge
+                                  variant={
+                                    disp.status === 'RESOLVED'
+                                      ? 'success'
+                                      : disp.status === 'REJECTED'
+                                      ? 'danger'
+                                      : 'warning'
+                                  }
+                                  size="sm"
+                                >
+                                  {disp.status}
+                                </Badge>
+                              </div>
+                              <span className="text-[11px] text-slate-400">
+                                {disp.created_at ? disp.created_at.split('T')[0] : ''}
+                              </span>
+                            </div>
+
+                            <div className="text-slate-700">
+                              <span className="font-medium text-slate-500 block text-[11px]">Reason</span>
+                              {disp.reason}
+                            </div>
+
+                            {disp.resolution_note && (
+                              <div className="p-2.5 bg-emerald-50/70 border border-emerald-200 rounded-lg text-emerald-900 text-[11px]">
+                                <span className="font-bold block">Resolution Details:</span>
+                                {disp.resolution_note}
+                              </div>
+                            )}
+
+                            {canResolveDisputes && disp.status !== 'RESOLVED' && disp.status !== 'REJECTED' && (
+                              <div className="pt-2 flex justify-end">
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => {
+                                    setSelectedDispute(disp);
+                                    setDisputeTargetStatus('RESOLVED');
+                                    setDisputeResolutionNote('');
+                                  }}
+                                >
+                                  Update / Resolve Dispute
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* TAB 7: MANAGEMENT ACTIONS */}
+                {activeTab === 'actions' && (
+                  <div className="space-y-6">
+                    {/* Read-Only Notice for Auditor */}
+                    {isAuditor && (
+                      <div className="p-4 bg-amber-50 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-start gap-3">
+                        <Lock className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                        <div>
+                          <span className="font-bold block">Auditor Read-Only Mode</span>
+                          <p className="mt-0.5 text-slate-600">
+                            Your account is assigned the Auditor role. Standing changes, balance adjustments, and dispute mutations are disabled.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Section A: User Standing Management (Super Admin ONLY!) */}
+                    <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                            <Shield className="w-4 h-4 text-brand-600" />
+                            Account Standing & Access Control
+                          </h4>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Modify user standing to ACTIVE, SUSPENDED, or BLOCKED. Every state change is immutably logged.
+                          </p>
+                        </div>
+                        {renderStatusBadge(profile.status || profile.account_status)}
+                      </div>
+
+                      {canModifyStatus ? (
+                        <div className="space-y-3 pt-2 border-t border-slate-200">
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              New Target Standing
+                            </label>
+                            <select
+                              value={targetStatus}
+                              onChange={(e) => setTargetStatus(e.target.value)}
+                              className="w-full text-xs rounded-xl border border-slate-200 p-2.5 bg-white text-slate-800 font-medium focus:ring-2 focus:ring-brand-500 outline-none"
+                            >
+                              <option value="ACTIVE">ACTIVE (Full access to submissions and withdrawals)</option>
+                              <option value="SUSPENDED">SUSPENDED (Temporary restriction pending verification)</option>
+                              <option value="BLOCKED">BLOCKED (Permanent ban; all submissions rejected)</option>
+                            </select>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Audit Justification Reason <span className="text-rose-500">*</span>
+                            </label>
+                            <textarea
+                              rows={2}
+                              placeholder="Required administrative reason for standing mutation (audited)..."
+                              value={statusReason}
+                              onChange={(e) => setStatusReason(e.target.value)}
+                              className="w-full text-xs rounded-xl border border-slate-200 p-2.5 bg-white focus:ring-2 focus:ring-brand-500 outline-none"
+                            />
+                          </div>
+
+                          <div className="flex justify-end pt-2">
+                            <Button
+                              size="sm"
+                              variant={targetStatus === 'BLOCKED' ? 'danger' : 'primary'}
+                              disabled={!statusReason.trim()}
+                              onClick={() => {
+                                setStatusError(null);
+                                setStatusConfirmOpen(true);
+                              }}
+                            >
+                              Apply Standing Change
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center gap-2">
+                          <Lock className="w-4 h-4 shrink-0 text-amber-600" />
+                          <span>
+                            <b>Privilege Restricted:</b> User account standing modification requires Super Administrator privileges. Support Agents and Auditors cannot mutate account status.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Section B: Financial Balance Adjustment (Super Admin ONLY!) */}
+                    <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 space-y-4">
+                      <div>
+                        <div className="flex items-center justify-between">
+                          <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                            <DollarSign className="w-4 h-4 text-emerald-600" />
+                            Double-Entry Ledger Balance Adjustment
+                          </h4>
+                          <span className="text-xs font-bold text-slate-800">
+                            Current: ৳{availBdt.toFixed(2)} BDT
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          Directly mutates available vault balances with authoritative double-entry ledger bookkeeping.
+                        </p>
+                      </div>
+
+                      {canAdjustBalance ? (
+                        <div className="space-y-3 pt-2 border-t border-slate-200">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                Adjustment Direction
+                              </label>
+                              <div className="grid grid-cols-2 gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => setAdjustmentDirection('CREDIT')}
+                                  className={`p-2 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-1 ${
+                                    adjustmentDirection === 'CREDIT'
+                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                                      : 'bg-white border-slate-200 text-slate-600'
+                                  }`}
+                                >
+                                  <ArrowDownLeft className="w-3.5 h-3.5" />
+                                  CREDIT (+)
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setAdjustmentDirection('DEBIT')}
+                                  className={`p-2 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-1 ${
+                                    adjustmentDirection === 'DEBIT'
+                                      ? 'bg-rose-50 border-rose-300 text-rose-700'
+                                      : 'bg-white border-slate-200 text-slate-600'
+                                  }`}
+                                >
+                                  <ArrowUpRight className="w-3.5 h-3.5" />
+                                  DEBIT (-)
+                                </button>
+                              </div>
+                            </div>
+
+                            <div>
+                              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                                Amount in BDT <span className="text-rose-500">*</span>
+                              </label>
+                              <Input
+                                type="number"
+                                step="0.01"
+                                min="0.01"
+                                placeholder="e.g. 500.00"
+                                value={adjustmentBdt}
+                                onChange={(e) => setAdjustmentBdt(e.target.value)}
+                              />
+                              {adjustmentBdt && !isNaN(parseFloat(adjustmentBdt)) && (
+                                <span className="text-[10px] text-slate-400 font-mono mt-1 block">
+                                  = {Math.round(parseFloat(adjustmentBdt) * 100)} integer paisa
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Mandatory Justification Reason <span className="text-rose-500">*</span>
+                            </label>
+                            <textarea
+                              rows={2}
+                              placeholder="Audit explanation (e.g. Compensation for order verification delay, ticket #4912)..."
+                              value={adjustmentReason}
+                              onChange={(e) => setAdjustmentReason(e.target.value)}
+                              className="w-full text-xs rounded-xl border border-slate-200 p-2.5 bg-white focus:ring-2 focus:ring-brand-500 outline-none"
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-xs font-semibold text-slate-700 mb-1">
+                              Reference ID / Ticket (Optional)
+                            </label>
+                            <Input
+                              placeholder="e.g. TICKET-9921 or ORDER-XYZ"
+                              value={adjustmentReference}
+                              onChange={(e) => setAdjustmentReference(e.target.value)}
+                            />
+                          </div>
+
+                          <div className="flex justify-end pt-2">
+                            <Button
+                              size="sm"
+                              variant="primary"
+                              disabled={!adjustmentBdt || !adjustmentReason.trim()}
+                              onClick={() => {
+                                setBalanceError(null);
+                                setBalanceConfirmOpen(true);
+                              }}
+                            >
+                              Review & Adjust Balance
+                            </Button>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="p-3 bg-amber-50/70 border border-amber-200 rounded-xl text-xs text-amber-900 flex items-center gap-2">
+                          <Lock className="w-4 h-4 shrink-0 text-amber-600" />
+                          <span>
+                            <b>Privilege Restricted:</b> Direct financial balance adjustment requires Super Administrator role. Support Agents cannot modify ledger accounts.
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Confirmation Modal: Account Standing */}
+      {statusConfirmOpen && (
+        <Modal
+          isOpen={true}
+          onClose={() => setStatusConfirmOpen(false)}
+          title="Confirm Standing Mutation"
+          maxWidth="max-w-md"
+        >
+          <div className="space-y-4">
+            {statusError && (
+              <AlertBanner
+                variant="error"
+                title="Mutation Error"
+                message={statusError}
+                onDismiss={() => setStatusError(null)}
+              />
+            )}
+
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Target User:</span>
+                <span className="font-mono font-bold text-slate-800">{userId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Current Standing:</span>
+                <span className="font-bold text-slate-800">{profile?.status || 'ACTIVE'}</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500">New Standing:</span>
+                {renderStatusBadge(targetStatus)}
+              </div>
+              <div className="pt-2 border-t border-slate-200">
+                <span className="text-slate-500 block text-[11px]">Audit Reason:</span>
+                <p className="font-medium text-slate-800 italic">{statusReason}</p>
+              </div>
+            </div>
+
+            {targetStatus === 'BLOCKED' && (
+              <div className="p-3 bg-rose-50 border border-rose-200 rounded-xl text-rose-800 text-xs flex gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>
+                  <b>Caution:</b> Blocking a user permanently denies bot operations and rejects order claims.
+                </span>
+              </div>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setStatusConfirmOpen(false)}
+                disabled={statusSubmitting}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant={targetStatus === 'BLOCKED' ? 'danger' : 'primary'}
+                isLoading={statusSubmitting}
+                onClick={handleExecuteStatusChange}
+              >
+                Confirm Standing Update
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Confirmation Modal: Balance Adjustment */}
+      {balanceConfirmOpen && (
+        <Modal
+          isOpen={true}
+          onClose={() => setBalanceConfirmOpen(false)}
+          title="Authoritative Balance Adjustment"
+          maxWidth="max-w-md"
+        >
+          <div className="space-y-4">
+            {balanceError && (
+              <AlertBanner
+                variant="error"
+                title="Adjustment Error"
+                message={balanceError}
+                onDismiss={() => setBalanceError(null)}
+              />
+            )}
+
+            <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
+              <div className="flex justify-between">
+                <span className="text-slate-500">User ID:</span>
+                <span className="font-mono font-bold text-slate-800">{userId}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Current Balance:</span>
+                <span className="font-bold text-slate-800">৳{availBdt.toFixed(2)} BDT</span>
+              </div>
+              <div className="flex justify-between items-center">
+                <span className="text-slate-500">Adjustment:</span>
+                <span className={`font-bold font-mono ${
+                  adjustmentDirection === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'
+                }`}>
+                  {adjustmentDirection === 'CREDIT' ? '+' : '-'}৳{parseFloat(adjustmentBdt || '0').toFixed(2)} BDT
+                </span>
+              </div>
+              <div className="flex justify-between items-center pt-2 border-t border-slate-200">
+                <span className="text-slate-700 font-semibold">New Estimated Balance:</span>
+                <span className="font-bold text-slate-900 font-mono">
+                  ৳{(
+                    adjustmentDirection === 'CREDIT'
+                      ? availBdt + (parseFloat(adjustmentBdt) || 0)
+                      : availBdt - (parseFloat(adjustmentBdt) || 0)
+                  ).toFixed(2)} BDT
+                </span>
+              </div>
+              <div className="pt-2 border-t border-slate-200">
+                <span className="text-slate-500 block text-[11px]">Audit Reason:</span>
+                <p className="font-medium text-slate-800 italic">{adjustmentReason}</p>
+              </div>
+            </div>
+
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-xl text-amber-900 text-[11px] flex gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+              <span>
+                Double-entry transaction will be appended to the ledger and cannot be deleted or unlogged.
+              </span>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setBalanceConfirmOpen(false)}
+                disabled={balanceSubmitting}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                isLoading={balanceSubmitting}
+                onClick={handleExecuteBalanceAdjustment}
+              >
+                Confirm Ledger Mutation
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Dispute Resolution Modal */}
+      {selectedDispute && (
+        <Modal
+          isOpen={true}
+          onClose={() => setSelectedDispute(null)}
+          title={`Update Dispute: ${selectedDispute.dispute_code || selectedDispute.dispute_id}`}
+          maxWidth="max-w-md"
+        >
+          <div className="space-y-4">
+            {disputeError && (
+              <AlertBanner
+                variant="error"
+                title="Dispute Error"
+                message={disputeError}
+                onDismiss={() => setDisputeError(null)}
+              />
+            )}
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Dispute Status
+              </label>
+              <select
+                value={disputeTargetStatus}
+                onChange={(e) => setDisputeTargetStatus(e.target.value)}
+                className="w-full text-xs rounded-xl border border-slate-200 p-2.5 bg-white text-slate-800 font-medium outline-none focus:ring-2 focus:ring-brand-500"
+              >
+                <option value="RESOLVED">RESOLVED (Claim validated / remedy applied)</option>
+                <option value="REJECTED">REJECTED (Claim invalidated)</option>
+                <option value="IN_REVIEW">IN_REVIEW (Under investigation)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Resolution Explanation Note
+              </label>
+              <textarea
+                rows={3}
+                placeholder="Required resolution details for the audit log..."
+                value={disputeResolutionNote}
+                onChange={(e) => setDisputeResolutionNote(e.target.value)}
+                className="w-full text-xs rounded-xl border border-slate-200 p-2.5 outline-none focus:ring-2 focus:ring-brand-500"
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setSelectedDispute(null)}
+                disabled={disputeSubmitting}
+              >
+                Cancel
+              </Button>
+              <Button
+                size="sm"
+                variant="primary"
+                isLoading={disputeSubmitting}
+                onClick={handleUpdateDisputeStatus}
+              >
+                Save Dispute Resolution
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}

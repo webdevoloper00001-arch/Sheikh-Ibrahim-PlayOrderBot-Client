@@ -23,8 +23,16 @@ import logging
 import os
 from pathlib import Path
 import threading
-from typing import Any, Dict, List, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import uuid
+
+from app.database.daos.ledger_dao import LedgerDAO
+from app.database.daos.audit_dao import AuditDAO
+from app.database.daos.balance_dao import BalanceDAO
+from app.database.daos.settings_dao import SettingsDAO
+from app.database.daos.payment_method_dao import PaymentMethodDAO
+from app.database.daos.broadcast_dao import BroadcastDAO
+from app.database.daos.admin_dao import AdminDAO
 
 logger = logging.getLogger("PlayOrderBot.Firestore")
 
@@ -206,6 +214,28 @@ def _get_or_init_firebase_app(
         )
 
 
+class _PrefixedFirestoreClient:
+    """
+    Transparent proxy around Firestore Client that intercepts collection()
+    to apply dynamic collection name resolution and prefixing.
+    All other methods and attributes pass through directly to the underlying client.
+    """
+
+    def __init__(self, real_client: Any, resolver: Callable[[str], str]) -> None:
+        object.__setattr__(self, "_real_client", real_client)
+        object.__setattr__(self, "_resolver", resolver)
+
+    def collection(self, name: str, *args: Any, **kwargs: Any) -> Any:
+        resolved = self._resolver(name)
+        return self._real_client.collection(resolved, *args, **kwargs)
+
+    def __getattr__(self, item: str) -> Any:
+        return getattr(self._real_client, item)
+
+    def __setattr__(self, key: str, value: Any) -> None:
+        setattr(self._real_client, key, value)
+
+
 class FirestoreRepository:
     """
     Production Firestore repository with atomic transactions,
@@ -219,6 +249,10 @@ class FirestoreRepository:
         use_mock: bool = False,
         credentials: Optional[Any] = None,
         strict: Optional[bool] = None,
+        collection_prefix: Optional[str] = None,
+        collection_resolver: Optional[Callable[[str], str]] = None,
+        config: Optional[Any] = None,
+        custom_collection_names: Optional[Dict[str, str]] = None,
     ) -> None:
         explicit_project = project_id or os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT")
         self.project_id = explicit_project or "playorderbot-a371b"
@@ -226,21 +260,46 @@ class FirestoreRepository:
         self.use_mock = use_mock
         self.auth_source = "mock" if use_mock else ("emulator" if self.emulator_host else "adc_default")
 
+        self.config = config
+        self._custom_collection_names = custom_collection_names or {}
+        self._collection_prefix = (
+            collection_prefix
+            if collection_prefix is not None
+            else (
+                getattr(self.config, "collection_prefix", None)
+                or os.getenv("FIRESTORE_COLLECTION_PREFIX", "").strip()
+            )
+        )
+        self.collection_resolver = collection_resolver
+
         # Internal in-memory fallback/mock state for isolated hermetic tests
-        self._mock_data: Dict[str, Dict[str, Dict[str, Any]]] = {
-            "users": {},
-            "balances": {},
-            "orders": {},
-            "ledger_transactions": {},
-            "withdrawals": {},
-            "payment_methods": {},
-            "settings": {},
-            "support_records": {},
-            "disputes": {},
-            "audit_logs": {},
-            "bot_state": {},
-            "webhook_updates": {},
-        }
+        base_collections = [
+            "users",
+            "balances",
+            "orders",
+            "ledger_transactions",
+            "withdrawals",
+            "payment_methods",
+            "settings",
+            "system_payment_methods",
+            "broadcast_campaigns",
+            "admin_accounts",
+            "support_records",
+            "disputes",
+            "admin_notes",
+            "audit_logs",
+            "bot_state",
+            "webhook_updates",
+            "admin_sessions",
+            "admin_recovery_codes",
+        ]
+        self._mock_data: Dict[str, Dict[str, Dict[str, Any]]] = {}
+        for col in base_collections:
+            self._mock_data[col] = {}
+            resolved = self.get_collection_name(col)
+            if resolved != col:
+                self._mock_data[resolved] = self._mock_data[col]
+
         self._mock_transactions_lock = False
         self._mock_lock = threading.RLock()
 
@@ -257,6 +316,48 @@ class FirestoreRepository:
 
         self.client: Optional[Any] = None
         self.firebase_app: Optional[Any] = None
+
+        self.ledger_dao = LedgerDAO(
+            client=self.client,
+            collection_resolver=self.get_collection_name,
+            mock_storage=self._mock_data.get("ledger_transactions"),
+            config=self.config,
+        )
+        self.audit_dao = AuditDAO(
+            client=self.client,
+            collection_resolver=self.get_collection_name,
+            mock_storage=self._mock_data.get("audit_logs"),
+            config=self.config,
+        )
+        self.balance_dao = BalanceDAO(
+            client=self.client,
+            collection_resolver=self.get_collection_name,
+            mock_storage=self._mock_data.get("balances"),
+            config=self.config,
+        )
+        self.settings_dao = SettingsDAO(
+            client=self.client,
+            collection_resolver=self.get_collection_name,
+            mock_storage=self._mock_data.get("settings"),
+            config=self.config,
+        )
+        self.payment_method_dao = PaymentMethodDAO(
+            client=self.client,
+            collection_resolver=self.get_collection_name,
+            mock_storage=self._mock_data.get("system_payment_methods"),
+            config=self.config,
+        )
+        self.broadcast_dao = BroadcastDAO(
+            client=self.client,
+            collection_resolver=self.get_collection_name,
+            mock_storage=self._mock_data.get("broadcast_campaigns"),
+        )
+        self.admin_dao = AdminDAO(
+            client=self.client,
+            collection_resolver=self.get_collection_name,
+            mock_storage=self._mock_data.get("admin_accounts"),
+        )
+
         if not self.use_mock and HAS_FIRESTORE:
             try:
                 if self.emulator_host:
@@ -289,6 +390,17 @@ class FirestoreRepository:
                         self.client = firestore.Client(project=self.project_id, credentials=resolved_creds)
                     else:
                         self.client = firestore.Client(project=self.project_id)
+
+                if self.client is not None:
+                    self.client = _PrefixedFirestoreClient(self.client, self.get_collection_name)
+                    self.ledger_dao.client = self.client
+                    self.audit_dao.client = self.client
+                    self.balance_dao.client = self.client
+                    self.settings_dao.client = self.client
+                    self.payment_method_dao.client = self.client
+                    self.broadcast_dao.client = self.client
+                    self.admin_dao.client = self.client
+
                 logger.info(
                     "Connected to Firestore via Firebase Admin SDK (project=%s, emulator=%s, auth=%s)",
                     self.project_id,
@@ -303,10 +415,41 @@ class FirestoreRepository:
                 logger.warning("Failed to initialize native Firestore Client, falling back to mock: %s", exc)
                 self.client = None
                 self.use_mock = True
+                self.ledger_dao.client = None
+                self.audit_dao.client = None
+                self.balance_dao.client = None
+                self.settings_dao.client = None
+                self.payment_method_dao.client = None
         else:
             if require_real and not HAS_FIRESTORE:
                 raise RuntimeError("google-cloud-firestore is not installed while USE_FIRESTORE=true.")
             self.use_mock = True
+            self.ledger_dao.client = None
+            self.audit_dao.client = None
+            self.balance_dao.client = None
+            self.settings_dao.client = None
+            self.payment_method_dao.client = None
+
+    def get_collection_name(self, base_name: str) -> str:
+        """
+        Resolves canonical collection name with optional namespace prefix or custom mapping.
+        Defaults to base_name if no prefix or mapping is configured.
+        """
+        if self._custom_collection_names and base_name in self._custom_collection_names:
+            return self._custom_collection_names[base_name]
+        if self.collection_resolver and callable(self.collection_resolver):
+            return self.collection_resolver(base_name)
+        if self.config and hasattr(self.config, "get_collection"):
+            return self.config.get_collection(base_name)
+        if self._collection_prefix:
+            return f"{self._collection_prefix}{base_name}"
+        return base_name
+
+    def collection(self, base_name: str) -> Any:
+        """Convenience accessor returning a CollectionReference for the resolved collection name."""
+        if self.client is None:
+            raise RuntimeError("Firestore client is not initialized.")
+        return self.client.collection(self.get_collection_name(base_name))
 
     # -------------------------------------------------------------------------
     # USER OPERATIONS
@@ -481,25 +624,19 @@ class FirestoreRepository:
             "bank_account_holder": None,
             "bank_name": None,
             "bank_account_number": None,
-            "branch": None,
-            "bank_branch": None,
-            "routing_number": None,
-            "bank_routing_number": None,
             "binance_uid": None,
             "binance_username": None,
-            "binance_pay_id": None,
-            "pay_id": None,
             "preferred_method": None,
         }
         if not self.use_mock and self.client is not None:
             doc = self.client.collection("payment_methods").document(doc_id).get()
             if doc.exists:
                 data = doc.to_dict() or {}
-                default_methods.update(data)
+                default_methods.update({k: v for k, v in data.items() if k in default_methods})
             return default_methods
 
         stored = self._mock_data["payment_methods"].get(doc_id, {})
-        default_methods.update(stored)
+        default_methods.update({k: v for k, v in stored.items() if k in default_methods})
         return default_methods
 
     def set_user_payment_method(self, telegram_id: int, method: str, value: str) -> None:
@@ -513,9 +650,6 @@ class FirestoreRepository:
             "binance": "binance_uid",
             "binance_uid": "binance_uid",
             "binance_username": "binance_username",
-            "binance_pay_id": "binance_pay_id",
-            "pay_id": "pay_id",
-            "preferred_method": "preferred_method",
         }
         key = field_map.get(method.lower(), method.lower())
         clean_v = str(value).replace("UID:", "").strip() if key == "binance_uid" else str(value).strip()
@@ -536,6 +670,7 @@ class FirestoreRepository:
         account_number: str,
         branch: Optional[str] = None,
         routing_number: Optional[str] = None,
+        **kwargs: Any,
     ) -> None:
         """Persists structured bank account details."""
         doc_id = str(int(telegram_id))
@@ -548,11 +683,11 @@ class FirestoreRepository:
             "updated_at": _get_utc_now_str(),
         }
         if branch:
-            payload["branch"] = branch.strip()
             payload["bank_branch"] = branch.strip()
+            payload["branch"] = branch.strip()
         if routing_number:
-            payload["routing_number"] = routing_number.strip()
             payload["bank_routing_number"] = routing_number.strip()
+            payload["routing_number"] = routing_number.strip()
         if not self.use_mock and self.client is not None:
             self.client.collection("payment_methods").document(doc_id).set(payload, merge=True)
             return
@@ -587,10 +722,6 @@ class FirestoreRepository:
             "bank_account_holder": None,
             "bank_name": None,
             "bank_account_number": None,
-            "branch": None,
-            "bank_branch": None,
-            "routing_number": None,
-            "bank_routing_number": None,
             "updated_at": now_str,
         }
         if not self.use_mock and self.client is not None:
@@ -602,7 +733,7 @@ class FirestoreRepository:
             return
 
         if doc_id in self._mock_data["payment_methods"]:
-            for k in ("bank", "bank_account_holder", "bank_name", "bank_account_number", "branch", "bank_branch", "routing_number", "bank_routing_number"):
+            for k in ("bank", "bank_account_holder", "bank_name", "bank_account_number"):
                 self._mock_data["payment_methods"][doc_id][k] = None
             if self._mock_data["payment_methods"][doc_id].get("preferred_method") in ("bank", "Bank"):
                 self._mock_data["payment_methods"][doc_id]["preferred_method"] = None
@@ -626,13 +757,15 @@ class FirestoreRepository:
     def get_user_balance(self, user_id: int) -> Dict[str, Any]:
         """
         Retrieves user financial balance in integer paisa and GPC/Coupon counts.
+        Delegates data access to BalanceDAO.
         """
+        if hasattr(self, "balance_dao") and self.balance_dao is not None:
+            return self.balance_dao.get_balance(user_id)
         doc_id = str(int(user_id))
         defaults = {
             "user_id": int(user_id),
             "telegram_id": int(user_id),
             "available_paisa": 0,
-            "pending_paisa": 0,
             "reserved_paisa": 0,
             "lifetime_credited_paisa": 0,
             "lifetime_paid_paisa": 0,
@@ -2029,7 +2162,9 @@ class FirestoreRepository:
     # -------------------------------------------------------------------------
 
     def get_setting(self, key: str, default: Optional[str] = None) -> Optional[str]:
-        """Reads a system setting value."""
+        """Reads a system setting value. Delegates data access to SettingsDAO."""
+        if hasattr(self, "settings_dao") and self.settings_dao is not None:
+            return self.settings_dao.get_value(key, default=default)
         if not self.use_mock and self.client is not None:
             doc = self.client.collection("settings").document(key).get()
             if doc.exists:
@@ -2038,25 +2173,48 @@ class FirestoreRepository:
         s = self._mock_data["settings"].get(key)
         return s.get("value", default) if s else default
 
-    def set_setting(self, key: str, value: str, updated_by: str = "SYSTEM") -> None:
-        """Sets a system setting value."""
+    def get_setting_record(self, key: str) -> Optional[Dict[str, Any]]:
+        """Reads full setting document with metadata. Delegates to SettingsDAO."""
+        if hasattr(self, "settings_dao") and self.settings_dao is not None:
+            return self.settings_dao.get(key)
+        if not self.use_mock and self.client is not None:
+            doc = self.client.collection("settings").document(key).get()
+            if doc.exists:
+                return doc.to_dict() or {}
+            return None
+        return self._mock_data["settings"].get(key)
+
+    def set_setting(
+        self,
+        key: str,
+        value: str,
+        updated_by: str = "SYSTEM",
+        version: Optional[int] = None,
+        reason: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Sets a system setting value. Delegates data access to SettingsDAO."""
+        if hasattr(self, "settings_dao") and self.settings_dao is not None:
+            return self.settings_dao.set(
+                key=key,
+                value=value,
+                updated_by=updated_by,
+                version=version,
+                reason=reason,
+            )
         payload = {
             "key": key,
             "value": str(value),
             "updated_by": str(updated_by),
             "updated_at": _get_utc_now_str(),
+            "version": version or 1,
         }
+        if reason:
+            payload["reason"] = str(reason).strip()
         if not self.use_mock and self.client is not None:
             self.client.collection("settings").document(key).set(payload)
-            return
+            return payload
         self._mock_data["settings"][key] = payload
-
-    def get_all_settings(self) -> Dict[str, str]:
-        """Returns all system settings as key-value pairs."""
-        if not self.use_mock and self.client is not None:
-            docs = self.client.collection("settings").stream()
-            return {d.id: (d.to_dict() or {}).get("value", "") for d in docs}
-        return {k: v.get("value", "") for k, v in self._mock_data["settings"].items()}
+        return payload
 
     def get_or_init_setting(self, key: str, default_value: str, updated_by: str = "SYSTEM_INIT") -> str:
         """
@@ -2132,19 +2290,57 @@ class FirestoreRepository:
             existing_val = s.get("value") if isinstance(s, dict) else s
             return False, str(existing_val)
 
+    def get_all_settings(self) -> Dict[str, str]:
+        """Returns all system settings as key-value pairs. Delegates to SettingsDAO."""
+        if hasattr(self, "settings_dao") and self.settings_dao is not None:
+            return self.settings_dao.get_all_values()
+        if not self.use_mock and self.client is not None:
+            docs = self.client.collection("settings").stream()
+            return {d.id: (d.to_dict() or {}).get("value", "") for d in docs}
+        return {k: v.get("value", "") for k, v in self._mock_data["settings"].items()}
+
+    def get_all_setting_records(self) -> Dict[str, Dict[str, Any]]:
+        """Returns all system settings documents with metadata. Delegates to SettingsDAO."""
+        if hasattr(self, "settings_dao") and self.settings_dao is not None:
+            return self.settings_dao.get_all()
+        return {k: dict(v) for k, v in self._mock_data["settings"].items()}
+
     def record_audit(
         self,
-        actor_telegram_id: int,
-        action: str,
-        entity_type: str,
+        actor_telegram_id: Optional[int] = None,
+        action: str = "",
+        entity_type: str = "",
         entity_id: Optional[str] = None,
         details: Optional[str] = None,
+        actor_id: Optional[str] = None,
     ) -> None:
-        """Records an audit trail event."""
+        """Records an audit trail event supporting canonical actor_id and actor_telegram_id. Delegates to AuditDAO."""
+        if hasattr(self, "audit_dao") and self.audit_dao is not None:
+            self.audit_dao.append_log({
+                "actor_id": actor_id,
+                "actor_telegram_id": actor_telegram_id,
+                "action": action,
+                "entity_type": entity_type,
+                "entity_id": entity_id,
+                "details": details,
+            })
+            return
         log_id = f"AUD-{uuid.uuid4().hex[:12].upper()}"
+        resolved_actor_id = actor_id or (f"telegram:{actor_telegram_id}" if actor_telegram_id is not None else "")
+        resolved_telegram_id = actor_telegram_id
+        if resolved_telegram_id is None and resolved_actor_id:
+            try:
+                if resolved_actor_id.startswith("telegram:"):
+                    resolved_telegram_id = int(resolved_actor_id.split(":", 1)[1])
+                elif resolved_actor_id.isdigit():
+                    resolved_telegram_id = int(resolved_actor_id)
+            except Exception:
+                resolved_telegram_id = None
+
         payload = {
             "id": log_id,
-            "actor_telegram_id": int(actor_telegram_id),
+            "actor_id": resolved_actor_id,
+            "actor_telegram_id": int(resolved_telegram_id) if resolved_telegram_id is not None else 0,
             "action": action,
             "entity_type": entity_type,
             "entity_id": str(entity_id) if entity_id else None,
@@ -2173,6 +2369,129 @@ class FirestoreRepository:
             entity_id=target_id,
             details=det_str,
         )
+
+    # -------------------------------------------------------------------------
+    # PERSISTENT ADMIN SESSIONS
+    # -------------------------------------------------------------------------
+
+    def get_admin_session(self, token_digest: str) -> Optional[Dict[str, Any]]:
+        """Retrieves an admin session document by token digest."""
+        if not token_digest:
+            return None
+        if not self.use_mock and self.client is not None:
+            try:
+                doc = self.client.collection("admin_sessions").document(token_digest).get()
+                if doc.exists:
+                    return doc.to_dict()
+                return None
+            except Exception as exc:
+                logger.warning("Firestore get_admin_session failed: %s", exc)
+                return None
+        return self._mock_data.get("admin_sessions", {}).get(token_digest)
+
+    def save_admin_session(self, token_digest: str, session_data: Dict[str, Any]) -> None:
+        """Saves or updates an admin session document by token digest."""
+        if not token_digest or not session_data:
+            return
+        clean_data = dict(session_data)
+        clean_data["token_digest"] = token_digest
+        if not self.use_mock and self.client is not None:
+            try:
+                self.client.collection("admin_sessions").document(token_digest).set(clean_data, merge=True)
+                return
+            except Exception as exc:
+                logger.warning("Firestore save_admin_session failed: %s", exc)
+                return
+        self._mock_data.setdefault("admin_sessions", {})[token_digest] = clean_data
+
+    def delete_admin_session(self, token_digest: str) -> None:
+        """Deletes an admin session document."""
+        if not token_digest:
+            return
+        if not self.use_mock and self.client is not None:
+            try:
+                self.client.collection("admin_sessions").document(token_digest).delete()
+                return
+            except Exception as exc:
+                logger.warning("Firestore delete_admin_session failed: %s", exc)
+                return
+        self._mock_data.get("admin_sessions", {}).pop(token_digest, None)
+
+    def revoke_all_admin_sessions(self, user_id: Optional[int] = None) -> int:
+        """Revokes all active admin sessions (or for a specific user_id)."""
+        count = 0
+        if not self.use_mock and self.client is not None:
+            try:
+                query = self.client.collection("admin_sessions")
+                if user_id is not None:
+                    query = query.where("user_id", "==", int(user_id))
+                docs = list(query.stream())
+                for d in docs:
+                    d.reference.delete()
+                    count += 1
+                return count
+            except Exception as exc:
+                logger.warning("Firestore revoke_all_admin_sessions failed: %s", exc)
+                return count
+        sessions = self._mock_data.setdefault("admin_sessions", {})
+        to_del = [
+            digest for digest, sess in sessions.items()
+            if user_id is None or sess.get("user_id") == int(user_id)
+        ]
+        for d in to_del:
+            sessions.pop(d, None)
+            count += 1
+        return count
+
+    # -------------------------------------------------------------------------
+    # ADMIN PASSWORD RECOVERY CODES
+    # -------------------------------------------------------------------------
+
+    def get_admin_recovery_code(self, admin_id: int) -> Optional[Dict[str, Any]]:
+        """Retrieves an active password recovery record by admin_id."""
+        if not admin_id:
+            return None
+        doc_key = str(admin_id)
+        if not self.use_mock and self.client is not None:
+            try:
+                doc = self.client.collection("admin_recovery_codes").document(doc_key).get()
+                if doc.exists:
+                    return doc.to_dict()
+                return None
+            except Exception as exc:
+                logger.warning("Firestore get_admin_recovery_code failed: %s", exc)
+                return None
+        return self._mock_data.get("admin_recovery_codes", {}).get(doc_key)
+
+    def save_admin_recovery_code(self, admin_id: int, recovery_data: Dict[str, Any]) -> None:
+        """Saves or updates a password recovery record for admin_id."""
+        if not admin_id or not recovery_data:
+            return
+        doc_key = str(admin_id)
+        clean_data = dict(recovery_data)
+        clean_data["admin_id"] = int(admin_id)
+        if not self.use_mock and self.client is not None:
+            try:
+                self.client.collection("admin_recovery_codes").document(doc_key).set(clean_data, merge=True)
+                return
+            except Exception as exc:
+                logger.warning("Firestore save_admin_recovery_code failed: %s", exc)
+                return
+        self._mock_data.setdefault("admin_recovery_codes", {})[doc_key] = clean_data
+
+    def delete_admin_recovery_code(self, admin_id: int) -> None:
+        """Deletes a consumed or expired recovery record."""
+        if not admin_id:
+            return
+        doc_key = str(admin_id)
+        if not self.use_mock and self.client is not None:
+            try:
+                self.client.collection("admin_recovery_codes").document(doc_key).delete()
+                return
+            except Exception as exc:
+                logger.warning("Firestore delete_admin_recovery_code failed: %s", exc)
+                return
+        self._mock_data.setdefault("admin_recovery_codes", {}).pop(doc_key, None)
 
     # -------------------------------------------------------------------------
     # SUPPORT TICKETS & DISPUTES
@@ -2310,6 +2629,191 @@ class FirestoreRepository:
             return True
         return False
 
+    def get_dispute(self, dispute_code: str) -> Optional[Dict[str, Any]]:
+        """Retrieves a single dispute by its dispute_code or ID."""
+        if not dispute_code or not str(dispute_code).strip():
+            return None
+        code = str(dispute_code).strip()
+        col = self.get_collection_name("disputes")
+        if not self.use_mock and self.client is not None:
+            try:
+                doc = self.client.collection(col).document(code).get()
+                if doc.exists:
+                    return doc.to_dict()
+                query = self.client.collection(col).where("dispute_code", "==", code).limit(1)
+                docs = list(query.stream())
+                if docs:
+                    return docs[0].to_dict()
+            except Exception as exc:
+                logger.warning("Error fetching dispute %s: %s", code, exc)
+            return None
+        for d in self._mock_data.get("disputes", {}).values():
+            if str(d.get("dispute_code") or "") == code or str(d.get("id") or "") == code:
+                return dict(d)
+        raw = self._mock_data.get("disputes", {}).get(code)
+        return dict(raw) if raw is not None else None
+
+    def list_disputes_paginated(
+        self,
+        status: Optional[str] = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Lists disputes with optional status filtering and pagination."""
+        col = self.get_collection_name("disputes")
+        if not self.use_mock and self.client is not None:
+            try:
+                query = self.client.collection(col)
+                if status and status.upper() != "ALL":
+                    query = query.where("status", "==", status.upper())
+                docs = [d.to_dict() for d in query.stream()]
+                docs.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+                total = len(docs)
+                return docs[offset : offset + limit], total
+            except Exception as exc:
+                logger.warning("Error listing disputes paginated: %s", exc)
+                return [], 0
+
+        disputes = list(self._mock_data.get("disputes", {}).values())
+        if status and status.upper() != "ALL":
+            disputes = [d for d in disputes if str(d.get("status") or "").upper() == status.upper()]
+        disputes.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+        total = len(disputes)
+        return [dict(d) for d in disputes[offset : offset + limit]], total
+
+    def update_dispute_status(
+        self,
+        dispute_code: str,
+        new_status: str,
+        admin_id: int,
+        reason: Optional[str] = None,
+    ) -> Tuple[bool, Optional[str], Optional[Dict[str, Any]]]:
+        """Updates dispute status through validated state transitions."""
+        d = self.get_dispute(dispute_code)
+        if not d:
+            return False, f"Dispute '{dispute_code}' not found.", None
+
+        cur_status = str(d.get("status") or "OPEN").upper()
+        target_status = str(new_status or "").strip().upper()
+
+        allowed_statuses = {"OPEN", "UNDER_REVIEW", "RESOLVED", "UPHELD", "REVERSED", "DISMISSED"}
+        if target_status not in allowed_statuses:
+            return False, f"Invalid dispute status '{new_status}'. Allowed: {', '.join(sorted(allowed_statuses))}.", None
+
+        # State transition validation
+        valid_transitions = {
+            "OPEN": {"UNDER_REVIEW", "RESOLVED", "UPHELD", "REVERSED", "DISMISSED"},
+            "UNDER_REVIEW": {"OPEN", "RESOLVED", "UPHELD", "REVERSED", "DISMISSED"},
+            "RESOLVED": {"UNDER_REVIEW", "OPEN"},
+            "UPHELD": {"UNDER_REVIEW", "OPEN"},
+            "REVERSED": {"UNDER_REVIEW", "OPEN"},
+            "DISMISSED": {"UNDER_REVIEW", "OPEN"},
+        }
+
+        if target_status == cur_status:
+            return False, f"Dispute is already in status '{cur_status}'.", None
+
+        allowed_next = valid_transitions.get(cur_status, set())
+        if target_status not in allowed_next:
+            return False, f"Invalid dispute transition from '{cur_status}' to '{target_status}'.", None
+
+        now_str = _get_utc_now_str()
+        updates = {
+            "status": target_status,
+            "updated_at": now_str,
+            "resolved_by": int(admin_id),
+        }
+        if reason:
+            updates["admin_notes"] = str(reason).strip()
+            updates["resolution_reason"] = str(reason).strip()
+        if target_status in ("RESOLVED", "UPHELD", "REVERSED", "DISMISSED"):
+            updates["resolved_at"] = now_str
+
+        col = self.get_collection_name("disputes")
+        code = str(d.get("dispute_code") or dispute_code)
+        if not self.use_mock and self.client is not None:
+            self.client.collection(col).document(code).update(updates)
+        if code in self._mock_data.get("disputes", {}):
+            self._mock_data["disputes"][code].update(updates)
+
+        updated_doc = dict(d)
+        updated_doc.update(updates)
+        return True, None, updated_doc
+
+    # -------------------------------------------------------------------------
+    # ADMIN NOTES MANAGEMENT (Phase 3, Milestone 3.2)
+    # -------------------------------------------------------------------------
+
+    def create_admin_note(
+        self,
+        user_id: int,
+        note_text: str,
+        admin_id: int,
+        category: str = "GENERAL",
+        admin_username: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Creates an immutable administrative note for a user."""
+        note_id = f"NOTE-{uuid.uuid4().hex[:10].upper()}"
+        now_str = _get_utc_now_str()
+        doc = {
+            "note_id": note_id,
+            "id": note_id,
+            "user_id": int(user_id),
+            "telegram_id": int(user_id),
+            "admin_id": int(admin_id),
+            "admin_username": admin_username or f"Admin_{admin_id}",
+            "actor_id": f"telegram:{admin_id}",
+            "note": str(note_text).strip(),
+            "category": str(category or "GENERAL").strip().upper(),
+            "created_at": now_str,
+            "updated_at": now_str,
+        }
+        col_name = self.get_collection_name("admin_notes")
+        if not self.use_mock and self.client is not None:
+            self.client.collection(col_name).document(note_id).set(doc)
+            return doc
+        self._mock_data.setdefault("admin_notes", {})[note_id] = doc
+        return doc
+
+    def list_admin_notes(
+        self,
+        user_id: int,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> Tuple[List[Dict[str, Any]], int]:
+        """Lists admin notes associated with a given user ordered newest first."""
+        uid = int(user_id)
+        if not self.use_mock and self.client is not None:
+            col_name = self.get_collection_name("admin_notes")
+            query = self.client.collection(col_name).where("user_id", "==", uid)
+            docs = [d.to_dict() for d in query.stream()]
+            docs.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+            total = len(docs)
+            return docs[offset : offset + limit], total
+
+        notes = [
+            dict(n) for n in self._mock_data.get("admin_notes", {}).values()
+            if int(n.get("user_id") or n.get("telegram_id") or 0) == uid
+        ]
+        notes.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+        total = len(notes)
+        return notes[offset : offset + limit], total
+
+    def get_admin_note(self, note_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieves a single admin note by ID."""
+        nid = str(note_id).strip()
+        if not self.use_mock and self.client is not None:
+            col_name = self.get_collection_name("admin_notes")
+            doc = self.client.collection(col_name).document(nid).get()
+            if doc.exists:
+                return doc.to_dict()
+            return None
+        for n in self._mock_data.get("admin_notes", {}).values():
+            if str(n.get("note_id") or "") == nid:
+                return dict(n)
+        raw = self._mock_data.get("admin_notes", {}).get(nid)
+        return dict(raw) if raw is not None else None
+
     # -------------------------------------------------------------------------
     # USER CONVENIENCE OPERATIONS
     # -------------------------------------------------------------------------
@@ -2337,7 +2841,10 @@ class FirestoreRepository:
     # -------------------------------------------------------------------------
 
     def update_balances(self, user_id: int, **fields: Any) -> None:
-        """Updates balance document fields for a user."""
+        """Updates balance document fields for a user. Delegates data access to BalanceDAO."""
+        if hasattr(self, "balance_dao") and self.balance_dao is not None:
+            self.balance_dao.update_balance_fields(user_id, **fields)
+            return
         doc_id = str(int(user_id))
         fields["updated_at"] = _get_utc_now_str()
         if not self.use_mock and self.client is not None:
@@ -2369,7 +2876,9 @@ class FirestoreRepository:
             self._mock_data["withdrawals"][payout_code].update(fields)
 
     def list_ledger_transactions_for_user(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
-        """Lists ledger transactions for a user."""
+        """Lists ledger transactions for a user. Delegates to LedgerDAO."""
+        if hasattr(self, "ledger_dao") and self.ledger_dao is not None:
+            return self.ledger_dao.list_entries(user_id=user_id, limit=limit)
         uid = int(user_id)
         if not self.use_mock and self.client is not None:
             query = (
@@ -2393,7 +2902,7 @@ class FirestoreRepository:
         return sum(1 for o in self._mock_data["orders"].values() if o.get("user_id") == uid)
 
     def get_pending_orders(self, limit: int = 20, include_gpc: bool = False) -> List[Dict[str, Any]]:
-        """Retrieves orders waiting for review. By default (include_gpc=False), excludes GPC orders from the normal manual review queue."""
+        """Retrieves orders waiting for review."""
         if not self.use_mock and self.client is not None:
             if include_gpc:
                 query = (
@@ -2402,37 +2911,44 @@ class FirestoreRepository:
                     .order_by("created_at", direction=firestore.Query.ASCENDING)
                     .limit(limit)
                 )
+                return [d.to_dict() for d in query.stream()]
             else:
                 query = (
                     self.client.collection("orders")
                     .where("submission_status", "==", "PENDING_REVIEW")
                     .order_by("created_at", direction=firestore.Query.ASCENDING)
-                    .limit(limit)
+                    .limit(limit * 2)
                 )
-            results = [d.to_dict() for d in query.stream()]
-            if not include_gpc:
-                results = [o for o in results if (o.get("item_type") or "").upper() not in ("GPC", "COUPON")]
-            return results
+                res = []
+                for d in query.stream():
+                    data = d.to_dict()
+                    itype = str(data.get("item_type") or "").strip().upper()
+                    if itype not in ("GPC", "COUPON"):
+                        res.append(data)
+                        if len(res) >= limit:
+                            break
+                return res
         if include_gpc:
-            pending = [o for o in self._mock_data["orders"].values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION")]
+            pending = [
+                o for o in self._mock_data["orders"].values()
+                if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION")
+            ]
         else:
             pending = [
                 o for o in self._mock_data["orders"].values()
-                if o.get("submission_status") == "PENDING_REVIEW" and (o.get("item_type") or "").upper() not in ("GPC", "COUPON")
+                if o.get("submission_status") == "PENDING_REVIEW"
+                and (not o.get("item_type") or str(o.get("item_type")).strip().upper() not in ("GPC", "COUPON"))
             ]
         pending.sort(key=lambda x: x.get("created_at", ""))
         return pending[:limit]
 
-    def count_pending_orders(self, include_gpc: bool = False) -> int:
-        """Counts pending orders waiting for manual review."""
+    def count_pending_orders(self) -> int:
+        """Counts pending orders."""
         if not self.use_mock and self.client is not None:
-            return len(self.get_pending_orders(limit=1000, include_gpc=include_gpc))
-        if include_gpc:
-            return sum(1 for o in self._mock_data["orders"].values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION"))
-        return sum(
-            1 for o in self._mock_data["orders"].values()
-            if o.get("submission_status") == "PENDING_REVIEW" and (o.get("item_type") or "").upper() not in ("GPC", "COUPON")
-        )
+            query = self.client.collection("orders").where("submission_status", "==", "PENDING_REVIEW").count()
+            results = query.get()
+            return int(results[0][0].value) if results else 0
+        return sum(1 for o in self._mock_data["orders"].values() if o.get("submission_status") == "PENDING_REVIEW")
 
     def list_refunded_orders(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
         """Lists refunded or reversed orders for user."""
@@ -2538,55 +3054,100 @@ class FirestoreRepository:
         status: Optional[str] = None,
         item_type: Optional[str] = None,
         search: Optional[str] = None,
+        start_date: Optional[str] = None,
+        end_date: Optional[str] = None,
+        sort_by: Optional[str] = None,
+        sort_dir: Optional[str] = "desc",
         limit: int = 20,
         offset: int = 0,
     ) -> Tuple[List[Dict[str, Any]], int]:
-        """Lists orders with server-side filtering, searching, and pagination."""
+        """Lists orders with server-side filtering, searching, date filtering, sorting, and pagination."""
         limit = max(1, min(limit, 100))
         offset = max(0, offset)
 
         if not self.use_mock and self.client is not None:
             coll = self.client.collection("orders")
-            query = coll
-            if status and status.upper() not in ("ALL", ""):
-                if status.upper() == "PENDING":
-                    query = query.where("submission_status", "in", ["PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION"])
-                else:
-                    query = query.where("submission_status", "==", status.upper())
-            if item_type and item_type.upper() not in ("ALL", ""):
-                query = query.where("item_type", "==", item_type.upper())
+            try:
+                all_docs = [d.to_dict() for d in coll.order_by("created_at", direction=firestore.Query.DESCENDING).stream()]
+            except Exception as exc:
+                logger.warning("Firestore order_by('created_at') query fallback to unindexed stream: %s", exc)
+                try:
+                    all_docs = [d.to_dict() for d in coll.stream()]
+                except Exception as exc2:
+                    logger.error("Firestore stream failed in list_orders_paginated: %s", exc2)
+                    all_docs = []
+        else:
+            with self._mock_lock:
+                all_docs = [dict(o) for o in self._mock_data.get("orders", {}).values()]
 
-            all_docs = [d.to_dict() for d in query.order_by("created_at", direction=firestore.Query.DESCENDING).stream()]
-            if search and search.strip():
-                s_term = search.strip().lower()
-                all_docs = [
-                    d for d in all_docs
-                    if s_term in str(d.get("order_code", "")).lower()
-                    or s_term in str(d.get("user_id", "")).lower()
-                    or s_term in str(d.get("developer_reference", "")).lower()
-                ]
-            total = len(all_docs)
-            return all_docs[offset : offset + limit], total
-
-        orders = list(self._mock_data["orders"].values())
+        # Filter by status (case-insensitive across submission_status and status fields)
         if status and status.upper() not in ("ALL", ""):
-            if status.upper() == "PENDING":
-                orders = [o for o in orders if str(o.get("submission_status", "")).upper() in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION")]
-            else:
-                orders = [o for o in orders if str(o.get("submission_status", "")).upper() == status.upper()]
+            target_status = status.upper()
+            all_docs = [
+                o for o in all_docs
+                if str(o.get("submission_status") or o.get("status") or "").upper() == target_status
+            ]
+
+        # Filter by item_type (case-insensitive: GPC, COUPON)
         if item_type and item_type.upper() not in ("ALL", ""):
-            orders = [o for o in orders if str(o.get("item_type", "")).upper() == item_type.upper()]
+            target_type = item_type.upper()
+            all_docs = [
+                o for o in all_docs
+                if str(o.get("item_type") or "").upper() == target_type
+            ]
+
+        # Filter by date range (start_date, end_date) against created_at or purchase_date
+        if start_date and str(start_date).strip():
+            s_date = str(start_date).strip()
+            all_docs = [
+                o for o in all_docs
+                if str(o.get("created_at") or o.get("purchase_date") or "")[:10] >= s_date
+            ]
+        if end_date and str(end_date).strip():
+            e_date = str(end_date).strip()
+            all_docs = [
+                o for o in all_docs
+                if str(o.get("created_at") or o.get("purchase_date") or "")[:10] <= e_date
+            ]
+
+        # Filter by search term
         if search and search.strip():
             s_term = search.strip().lower()
-            orders = [
-                o for o in orders
+            all_docs = [
+                o for o in all_docs
                 if s_term in str(o.get("order_code", "")).lower()
                 or s_term in str(o.get("user_id", "")).lower()
+                or s_term in str(o.get("telegram_id", "")).lower()
+                or s_term in str(o.get("order_id_normalized", "")).lower()
                 or s_term in str(o.get("developer_reference", "")).lower()
             ]
-        orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
-        total = len(orders)
-        return orders[offset : offset + limit], total
+
+        # Sorting
+        sort_field = (sort_by or "created_at").strip().lower()
+        reverse = (sort_dir or "desc").strip().lower() == "desc"
+
+        def _sort_key(doc: Dict[str, Any]) -> Any:
+            if sort_field in ("created_at", "updated_at", "purchase_date"):
+                return str(doc.get(sort_field) or "")
+            if sort_field in ("order_value_usd", "total_price", "list_price"):
+                try:
+                    val = doc.get("total_price") or doc.get("list_price") or doc.get("rounded_amount") or doc.get("order_value_usd") or 0
+                    return float(val)
+                except Exception:
+                    return 0.0
+            if sort_field in ("reward_amount_bdt", "reward_amount_minor", "amount_minor"):
+                try:
+                    val = doc.get("reward_amount_minor") or doc.get("reward_amount_paisa") or 0
+                    return int(val)
+                except Exception:
+                    return 0
+            if sort_field == "order_code":
+                return str(doc.get("order_code") or "")
+            return str(doc.get("created_at") or "")
+
+        all_docs.sort(key=_sort_key, reverse=reverse)
+        total = len(all_docs)
+        return all_docs[offset : offset + limit], total
 
     def list_withdrawals_paginated(
         self,
@@ -2620,6 +3181,10 @@ class FirestoreRepository:
                     d for d in all_docs
                     if s_term in str(d.get("payout_code", "")).lower()
                     or s_term in str(d.get("user_id", "")).lower()
+                    or s_term in str(d.get("payment_method", "")).lower()
+                    or s_term in str(d.get("method", "")).lower()
+                    or s_term in str(d.get("recipient_wallet", "")).lower()
+                    or s_term in str(d.get("account_number", "")).lower()
                     or s_term in str(d.get("wallet_details", "")).lower()
                 ]
             total = len(all_docs)
@@ -2638,6 +3203,10 @@ class FirestoreRepository:
                 w for w in withdrawals
                 if s_term in str(w.get("payout_code", "")).lower()
                 or s_term in str(w.get("user_id", "")).lower()
+                or s_term in str(w.get("payment_method", "")).lower()
+                or s_term in str(w.get("method", "")).lower()
+                or s_term in str(w.get("recipient_wallet", "")).lower()
+                or s_term in str(w.get("account_number", "")).lower()
                 or s_term in str(w.get("wallet_details", "")).lower()
             ]
 
@@ -2716,7 +3285,9 @@ class FirestoreRepository:
     # -------------------------------------------------------------------------
 
     def append_ledger_entry(self, entry_dict: Dict[str, Any]) -> Dict[str, Any]:
-        """Appends an immutable ledger transaction."""
+        """Appends an immutable ledger transaction. Delegates to LedgerDAO."""
+        if hasattr(self, "ledger_dao") and self.ledger_dao is not None:
+            return self.ledger_dao.append_entry(entry_dict)
         code = entry_dict.get("entry_code") or f"TX-{uuid.uuid4().hex[:8].upper()}"
         d = dict(entry_dict)
         d["entry_code"] = code
@@ -2728,7 +3299,9 @@ class FirestoreRepository:
         return d
 
     def list_user_ledger_entries(self, user_id: int, limit: int = 10) -> List[Dict[str, Any]]:
-        """Lists ledger entries for user."""
+        """Lists ledger entries for user. Delegates to LedgerDAO."""
+        if hasattr(self, "ledger_dao") and self.ledger_dao is not None:
+            return self.ledger_dao.list_entries(user_id=user_id, limit=limit)
         uid = int(user_id)
         if not self.use_mock and self.client is not None:
             query = (
@@ -2743,7 +3316,9 @@ class FirestoreRepository:
         return entries[:limit]
 
     def list_all_ledger_entries(self, limit: int = 25) -> List[Dict[str, Any]]:
-        """Lists all ledger entries across platform."""
+        """Lists all ledger entries across platform. Delegates to LedgerDAO."""
+        if hasattr(self, "ledger_dao") and self.ledger_dao is not None:
+            return self.ledger_dao.list_entries(limit=limit)
         if not self.use_mock and self.client is not None:
             query = (
                 self.client.collection("ledger_transactions")
@@ -2754,6 +3329,73 @@ class FirestoreRepository:
         entries = list(self._mock_data["ledger_transactions"].values())
         entries.sort(key=lambda x: x.get("created_at", ""), reverse=True)
         return entries[:limit]
+
+    def get_all_orders(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Lists all orders across platform. Queries live Firestore or fallback mock."""
+        if not self.use_mock and self.client is not None:
+            col = self.get_collection_name("orders") if hasattr(self, "get_collection_name") else "orders"
+            query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
+            if limit is not None and limit > 0:
+                query = query.limit(limit)
+            return [d.to_dict() for d in query.stream()]
+        orders = list(self._mock_data.get("orders", {}).values())
+        orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+        return orders[:limit] if limit is not None else orders
+
+    def list_all_orders(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Alias for get_all_orders."""
+        return self.get_all_orders(limit=limit)
+
+    def get_all_withdrawals(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Lists all withdrawals across platform. Queries live Firestore or fallback mock."""
+        if not self.use_mock and self.client is not None:
+            col = self.get_collection_name("withdrawals") if hasattr(self, "get_collection_name") else "withdrawals"
+            query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
+            if limit is not None and limit > 0:
+                query = query.limit(limit)
+            return [d.to_dict() for d in query.stream()]
+        withdrawals = list(self._mock_data.get("withdrawals", {}).values())
+        withdrawals.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+        return withdrawals[:limit] if limit is not None else withdrawals
+
+    def list_all_withdrawals(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Alias for get_all_withdrawals."""
+        return self.get_all_withdrawals(limit=limit)
+
+    def get_all_users(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Lists all users across platform. Queries live Firestore or fallback mock."""
+        if not self.use_mock and self.client is not None:
+            col = self.get_collection_name("users") if hasattr(self, "get_collection_name") else "users"
+            query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
+            if limit is not None and limit > 0:
+                query = query.limit(limit)
+            return [d.to_dict() for d in query.stream()]
+        users = list(self._mock_data.get("users", {}).values())
+        users.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+        return users[:limit] if limit is not None else users
+
+    def get_all_balances(self) -> List[Dict[str, Any]]:
+        """Lists all balance records across platform. Queries live Firestore or fallback mock."""
+        if not self.use_mock and self.client is not None:
+            col = self.get_collection_name("balances") if hasattr(self, "get_collection_name") else "balances"
+            return [d.to_dict() for d in self.client.collection(col).stream()]
+        return list(self._mock_data.get("balances", {}).values())
+
+    def get_recent_audit_logs(self, limit: int = 25) -> List[Dict[str, Any]]:
+        """Lists recent audit logs across platform. Delegates to AuditDAO or live Firestore."""
+        if hasattr(self, "audit_dao") and self.audit_dao is not None:
+            return self.audit_dao.list_logs(limit=limit)
+        if not self.use_mock and self.client is not None:
+            col = self.get_collection_name("audit_logs") if hasattr(self, "get_collection_name") else "audit_logs"
+            query = (
+                self.client.collection(col)
+                .order_by("created_at", direction=firestore.Query.DESCENDING)
+                .limit(limit)
+            )
+            return [d.to_dict() for d in query.stream()]
+        logs = list(self._mock_data.get("audit_logs", {}).values())
+        logs.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+        return logs[:limit]
 
     # -------------------------------------------------------------------------
     # CONNECTIVITY, WEBHOOK DEDUPLICATION & BOT STATE PERSISTENCE
@@ -3064,5 +3706,46 @@ class FirestoreRepository:
             return results
         bucket = self._mock_data.setdefault("bot_state", {})
         return {k: dict(v) for k, v in bucket.items() if k.startswith(prefix)}
+
+    # ---------------------------------------------------------
+    # System Payment Methods
+    # ---------------------------------------------------------
+
+    def list_system_payment_methods(self, include_inactive: bool = True) -> List[Dict[str, Any]]:
+        """Retrieves system payment methods via payment_method_dao."""
+        return self.payment_method_dao.list_payment_methods(include_inactive=include_inactive)
+
+    def get_system_payment_method(self, method_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieves a system payment method by ID."""
+        return self.payment_method_dao.get_payment_method(method_id)
+
+    def set_system_payment_method(self, method_id: str, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Creates or updates a system payment method."""
+        return self.payment_method_dao.set_payment_method(method_id, data)
+
+    def delete_system_payment_method(self, method_id: str) -> bool:
+        """Deletes a system payment method."""
+        return self.payment_method_dao.delete_payment_method(method_id)
+
+    # ---------------------------------------------------------
+    # Broadcast Campaigns
+    # ---------------------------------------------------------
+
+    def create_broadcast_campaign(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """Creates a new broadcast campaign record."""
+        return self.broadcast_dao.create(data)
+
+    def get_broadcast_campaign(self, campaign_id: str) -> Optional[Dict[str, Any]]:
+        """Retrieves a broadcast campaign by ID."""
+        return self.broadcast_dao.get(campaign_id)
+
+    def list_broadcast_campaigns(self, limit: int = 50) -> List[Dict[str, Any]]:
+        """Lists broadcast campaigns in reverse chronological order."""
+        return self.broadcast_dao.list_all(limit=limit)
+
+    def update_broadcast_campaign(self, campaign_id: str, fields: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        """Updates attributes of a broadcast campaign."""
+        return self.broadcast_dao.update(campaign_id, fields)
+
 
 

@@ -26,8 +26,7 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 # Guarantee emulator host before repository/client imports
-os.environ.setdefault("FIRESTORE_EMULATOR_HOST", "127.0.0.1:8080")
-os.environ.setdefault("FIREBASE_PROJECT_ID", "playorderbot-a371b")
+# (Moved to setUpClass to avoid process-wide contamination when emulator is offline)
 
 from app.database.bot_persistence import FirestoreBotPersistence
 from app.database.firestore_repo import FirestoreRepository
@@ -78,12 +77,7 @@ class TestPhase5EmulatorIntegration(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        emu_host = os.environ.get("FIRESTORE_EMULATOR_HOST", "").strip()
-        if not emu_host.startswith(("127.0.0.1:", "localhost:")):
-            raise RuntimeError(
-                f"SAFETY STOP: FIRESTORE_EMULATOR_HOST={emu_host!r} is not localhost!"
-            )
-
+        emu_host = "127.0.0.1:8080"
         host, _, port_str = emu_host.partition(":")
         port = int(port_str or "8080")
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -94,6 +88,8 @@ class TestPhase5EmulatorIntegration(unittest.TestCase):
             raise unittest.SkipTest(
                 f"Firestore Emulator not listening on {emu_host}; skipping Phase 5 emulator suite."
             )
+        os.environ["FIRESTORE_EMULATOR_HOST"] = emu_host
+        os.environ["FIREBASE_PROJECT_ID"] = "playorderbot-a371b"
 
         cls.repo = FirestoreRepository(
             project_id="playorderbot-a371b",
