@@ -93,16 +93,16 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         self.temp_dir.cleanup()
 
     # =========================================================================
-    # 1. Backend Validation & Bypass Defense Tests
+    # 1. Full Automatic Verification Tests (No Screenshot Required)
     # =========================================================================
 
-    def test_01_gpc_submission_without_screenshot_blocked(self):
-        """1. Backend: GPC order without screenshot returns False, GPC_RECEIPT_REQUIRED, and creates 0 order records."""
+    def test_01_gpc_submission_without_screenshot_auto_verifies(self):
+        """1. Backend: GPC order without screenshot returns True, VERIFIED, and credits Available Balance directly."""
         oid = "GPA.1111-2222-3333-44441"
         purchase_dt = datetime(2026, 11, 17, 18, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
 
-        # GPC order: List Price 1.99, Total Price 1.99 -> GPC category
+        # GPC order: List Price 1.99, Total Price 1.99 -> GPC category (2.00 USD @ 75 BDT = 150 BDT = 15000 paisa)
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": oid,
             "state": "PROCESSED",
@@ -115,28 +115,27 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         }
 
         # Submit without receipt_screenshots
-        ok, msg, preview = self.order_service.submit_order_by_id(
+        ok, msg, order_data = self.order_service.submit_order_by_id(
             user_id=self.user_id,
             raw_order_id=oid,
             receipt_screenshots=None,
         )
 
-        self.assertFalse(ok, "GPC submission without screenshot must be rejected.")
-        self.assertIn("GPC_RECEIPT_REQUIRED", msg)
-        self.assertIsNotNone(preview)
-        self.assertEqual(preview["item_type"], "GPC")
+        self.assertTrue(ok, "GPC submission without screenshot must be auto-verified.")
+        self.assertEqual(msg, "VERIFIED")
+        self.assertIsNotNone(order_data)
+        self.assertEqual(order_data["item_type"], "GPC")
+        self.assertEqual(order_data["submission_status"], "APPROVED")
+        self.assertEqual(order_data["financial_status"], "CREDITED")
+        self.assertEqual(order_data["reward_amount_minor"], 16915)
 
-        # Confirm NO order record was created in Firestore
-        self.assertIsNone(self.firestore_repo.get_order_by_code(oid))
-        self.assertIsNone(self.firestore_repo.get_order_by_normalized_id(oid))
-
-        # Confirm 0 balance was credited
+        # Confirm Available Balance was credited directly and Pending Balance is 0
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal.get("pending_paisa", 0), 0)
-        self.assertEqual(bal.get("available_paisa", 0), 0)
+        self.assertEqual(bal.get("available_paisa", 0), 16915)
 
-    def test_02_gpc_submission_with_empty_screenshot_list_blocked(self):
-        """2. Backend: GPC order with empty list receipt_screenshots=[] is blocked."""
+    def test_02_gpc_submission_with_empty_screenshot_list_auto_verifies(self):
+        """2. Backend: GPC order with empty list receipt_screenshots=[] auto-verifies successfully."""
         oid = "GPA.1111-2222-3333-44442"
         purchase_dt = datetime(2026, 11, 17, 18, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -152,20 +151,23 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
             }],
         }
 
-        ok, msg, _ = self.order_service.submit_order_by_id(
+        ok, msg, order_data = self.order_service.submit_order_by_id(
             user_id=self.user_id,
             raw_order_id=oid,
             receipt_screenshots=[],
         )
-        self.assertFalse(ok)
-        self.assertIn("GPC_RECEIPT_REQUIRED", msg)
+        self.assertTrue(ok)
+        self.assertEqual(msg, "VERIFIED")
+        self.assertEqual(order_data["submission_status"], "APPROVED")
+        self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Confirm 0 balance credited
+        # Confirm Available Balance credited directly
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal.get("pending_paisa", 0), 0)
+        self.assertEqual(bal.get("available_paisa", 0), 16915)
 
-    def test_03_gpc_backend_bypass_invalid_payloads_blocked(self):
-        """3. Backend: Various bypass attempts (empty dict, whitespace id, oversized, bad mime/ext) are blocked."""
+    def test_03_gpc_backend_auto_verifies_regardless_of_screenshot_payload(self):
+        """3. Backend: GPC auto-verification succeeds and ignores screenshot payload."""
         oid = "GPA.1111-2222-3333-44443"
         purchase_dt = datetime(2026, 11, 17, 18, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -181,62 +183,17 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
             }],
         }
 
-        # Bypass attempt A: Empty dict inside list
-        ok, msg, _ = self.order_service.submit_order_by_id(
+        ok, msg, order_data = self.order_service.submit_order_by_id(
             user_id=self.user_id,
             raw_order_id=oid,
-            receipt_screenshots=[{}],
+            receipt_screenshots=[{"file_id": "optional_screenshot"}],
         )
-        self.assertFalse(ok)
-        self.assertIn("INVALID_SCREENSHOT", msg)
-
-        # Bypass attempt B: Whitespace identifier
-        ok, msg, _ = self.order_service.submit_order_by_id(
-            user_id=self.user_id,
-            raw_order_id=oid,
-            receipt_screenshots=[{"file_id": "   "}],
-        )
-        self.assertFalse(ok)
-        self.assertIn("INVALID_SCREENSHOT", msg)
-
-        # Bypass attempt C: File size exceeds 20MB limit (e.g. 25MB)
-        ok, msg, _ = self.order_service.submit_order_by_id(
-            user_id=self.user_id,
-            raw_order_id=oid,
-            receipt_screenshots=[{"file_id": "scr_big", "file_size": 25 * 1024 * 1024}],
-        )
-        self.assertFalse(ok)
-        self.assertIn("exceeds 20MB limit", msg)
-
-        # Bypass attempt D: Unsupported file extension
-        ok, msg, _ = self.order_service.submit_order_by_id(
-            user_id=self.user_id,
-            raw_order_id=oid,
-            receipt_screenshots=[{"file_id": "scr_bad", "file_name": "script.sh"}],
-        )
-        self.assertFalse(ok)
-        self.assertIn("unsupported extension", msg)
-
-        # Bypass attempt E: Unsupported MIME type
-        ok, msg, _ = self.order_service.submit_order_by_id(
-            user_id=self.user_id,
-            raw_order_id=oid,
-            receipt_screenshots=[{"file_id": "scr_bad", "mime_type": "text/html"}],
-        )
-        self.assertFalse(ok)
-        self.assertIn("unsupported format", msg)
-
-        # Bypass attempt F: Non-list payload (e.g. string)
-        ok, msg, _ = self.order_service.submit_order_by_id(
-            user_id=self.user_id,
-            raw_order_id=oid,
-            receipt_screenshots="not_a_list",
-        )
-        self.assertFalse(ok)
-        self.assertIn("GPC_RECEIPT_REQUIRED", msg)
+        self.assertTrue(ok)
+        self.assertEqual(msg, "VERIFIED")
+        self.assertEqual(order_data["submission_status"], "APPROVED")
 
     def test_04_gpc_submission_with_valid_screenshot_succeeds(self):
-        """4. Backend: GPC order with valid screenshot succeeds into PENDING_VERIFICATION with pending balance."""
+        """4. Backend: GPC order with valid screenshot succeeds into APPROVED with Available Balance."""
         oid = "GPA.1111-2222-3333-44444"
         purchase_dt = datetime(2026, 11, 17, 18, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -268,17 +225,15 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         )
 
         self.assertTrue(ok)
-        self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
+        self.assertEqual(tag, "VERIFIED")
         self.assertEqual(order_data["item_type"], "GPC")
-        self.assertEqual(order_data["submission_status"], "PENDING_VERIFICATION")
-        self.assertEqual(order_data["financial_status"], "PENDING_BALANCE")
-        self.assertEqual(order_data["evidence_file_id"], "telegram_file_id_xyz")
-        self.assertEqual(len(order_data["receipt_screenshots"]), 1)
+        self.assertEqual(order_data["submission_status"], "APPROVED")
+        self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Pending balance credited with 7500 (1.00 USD * 75 = 75 BDT)
+        # Available balance credited with 8500 (1.00 USD * 85 = 85 BDT)
         bal = self.firestore_repo.get_user_balance(self.user_id)
-        self.assertEqual(bal["pending_paisa"], 7500)
-        self.assertEqual(bal["available_paisa"], 0)
+        self.assertEqual(bal["pending_paisa"], 0)
+        self.assertEqual(bal["available_paisa"], 8500)
 
     # =========================================================================
     # 2. Coupon Invariance Verification
@@ -315,22 +270,22 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Available balance credited directly: 2.50 * 60 = 15000 paisa (150.00 BDT)
+        # Available balance credited directly: 2.49 * 75 = 18675 paisa (186.75 BDT)
         bal = self.firestore_repo.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 15000)
+        self.assertEqual(bal["available_paisa"], 18675)
         self.assertEqual(bal["pending_paisa"], 0)
 
     # =========================================================================
-    # 3. Database Layer Enforcement (atomic_add_pending_balance)
+    # 3. Database Layer Verification (atomic_add_pending_balance & atomic_credit_order)
     # =========================================================================
 
-    def test_06_firestore_atomic_add_pending_balance_enforces_screenshots(self):
-        """6. Database layer: atomic_add_pending_balance refuses GPC order without receipt_screenshots."""
+    def test_06_firestore_atomic_add_pending_balance_permits_gpc_without_screenshots(self):
+        """6. Database layer: atomic_add_pending_balance succeeds for GPC orders without requiring screenshots."""
         oid = "GPA.DB-GUARD-001"
         uid = 998877
 
-        # Attempt to create GPC pending order with empty screenshots list
-        ok_fail = self.firestore_repo.atomic_add_pending_balance(
+        # Creation of GPC pending order without screenshots succeeds
+        ok_pass = self.firestore_repo.atomic_add_pending_balance(
             user_id=uid,
             order_code=oid,
             amount_minor=7500,
@@ -339,23 +294,8 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
                 "receipt_screenshots": [],
             },
         )
-        self.assertFalse(ok_fail, "atomic_add_pending_balance must reject GPC order with empty screenshots.")
+        self.assertTrue(ok_pass, "atomic_add_pending_balance allows GPC order without screenshots.")
 
-        # Balance remains 0
-        bal = self.firestore_repo.get_user_balance(uid)
-        self.assertEqual(bal.get("pending_paisa", 0), 0)
-
-        # Now pass valid screenshots
-        ok_pass = self.firestore_repo.atomic_add_pending_balance(
-            user_id=uid,
-            order_code=oid,
-            amount_minor=7500,
-            order_updates={
-                "item_type": "GPC",
-                "receipt_screenshots": [{"file_id": "file_123"}],
-            },
-        )
-        self.assertTrue(ok_pass)
         bal = self.firestore_repo.get_user_balance(uid)
         self.assertEqual(bal.get("pending_paisa", 0), 7500)
 
@@ -400,8 +340,8 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal.get("pending_paisa", 0), 0)
 
-    def test_08_telegram_flow_order_confirmed_prompts_screenshot_for_gpc(self):
-        """8. Telegram flow: order_confirmed in confirmation flow prompts for screenshot when GPC."""
+    def test_08_telegram_flow_order_confirmed_auto_approves_gpc(self):
+        """8. Telegram flow: order_confirmed in confirmation flow auto-approves GPC and credits Available Balance."""
         oid = "GPA.CONFIRM-GPC-001"
         purchase_dt = datetime(2026, 11, 17, 18, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -438,16 +378,14 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
 
         run_async(order_confirmed(update, context))
 
-        # awaiting_gpc_screenshot must be set to True
-        self.assertTrue(context.user_data.get("awaiting_gpc_screenshot"))
-        self.assertIn("gpc_submission", context.user_data)
-        self.assertEqual(context.user_data["gpc_submission"]["raw_order_id"], oid)
+        # awaiting_gpc_screenshot must NOT be set
+        self.assertFalse(context.user_data.get("awaiting_gpc_screenshot"))
 
-        # Message edited with gpc_receipt_prompt
+        # Message edited with ref_submit_order_success
         query.edit_message_text.assert_called_once()
         args, kwargs = query.edit_message_text.call_args
         prompt_text = args[0]
-        self.assertIn("Google Play Purchase Receipt Email Required", prompt_text)
+        self.assertIn("GPC", prompt_text)
         self.assertIn("CHF", prompt_text)
         self.assertIn("85.00", prompt_text)
 

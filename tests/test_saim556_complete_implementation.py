@@ -116,20 +116,20 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
     def test_01_all_eight_default_rates(self):
         """Verifies default rates for all 8 supported configurations."""
         rates = self.settings_service.get_all_rates()
-        self.assertEqual(rates["rate_coupon_usd"], Decimal("60.00"))
+        self.assertEqual(rates["rate_coupon_usd"], Decimal("75.00"))
         self.assertEqual(rates["rate_coupon_gbp"], Decimal("60.00"))
         self.assertEqual(rates["rate_coupon_hkd"], Decimal("60.00"))
         self.assertEqual(rates["rate_coupon_chf"], Decimal("60.00"))
-        self.assertEqual(rates["rate_usa_gpc_usd"], Decimal("75.00"))
+        self.assertEqual(rates["rate_usa_gpc_usd"], Decimal("85.00"))
         self.assertEqual(rates["rate_uk_gpc_gbp"], Decimal("80.00"))
         self.assertEqual(rates["rate_hk_gpc_hkd"], Decimal("60.00"))
         self.assertEqual(rates["rate_chf_gpc_chf"], Decimal("85.00"))
 
     def test_02_reward_calculations_direct_currency(self):
         """Verifies reward calculations directly in native currencies without USD conversion."""
-        # 1. Coupon USD: 60 BDT per 1 USD
+        # 1. Coupon USD: 75 BDT per 1 USD
         r_usd = self.gpc_service.calculate_reward_bdt(Decimal("5.00"), "Coupon", currency="USD")
-        self.assertEqual(r_usd, Decimal("300.00"))
+        self.assertEqual(r_usd, Decimal("375.00"))
 
         # 2. Coupon GBP: 60 BDT per 1 GBP
         r_gbp = self.gpc_service.calculate_reward_bdt(Decimal("5.00"), "Coupon", currency="GBP")
@@ -145,9 +145,9 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         r_chf = self.gpc_service.calculate_reward_bdt(Decimal("4.00"), "Coupon", currency="CHF")
         self.assertEqual(r_chf, Decimal("240.00"))
 
-        # 5. USA GPC USD: 75 BDT per 1 USD
+        # 5. USA GPC USD: 85 BDT per 1 USD
         r_gpc_usd = self.gpc_service.calculate_reward_bdt(Decimal("10.00"), "GPC", currency="USD")
-        self.assertEqual(r_gpc_usd, Decimal("750.00"))
+        self.assertEqual(r_gpc_usd, Decimal("850.00"))
 
         # 6. UK GPC GBP: 80 BDT per 1 GBP
         r_gpc_gbp = self.gpc_service.calculate_reward_bdt(Decimal("10.00"), "GPC", currency="GBP")
@@ -297,77 +297,114 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
             receipt_screenshots=[{"file_id": "test_scr", "file_name": "receipt.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
         )
         self.assertTrue(ok)
-        self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
-        self.assertEqual(order["submission_status"], "PENDING_VERIFICATION")
-        self.assertEqual(order["financial_status"], "PENDING_BALANCE")
-        self.assertEqual(order["reward_amount_minor"], 75000)
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order["submission_status"], "APPROVED")
+        self.assertEqual(order["financial_status"], "CREDITED")
+        self.assertEqual(order["reward_amount_minor"], 85000)
 
-        # Balances immediately after submission
+        # Balances immediately after submission: Auto-approved into Available Balance
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 0, "Available balance must remain 0 for unverified GPC")
-        self.assertEqual(bal["pending_paisa"], 75000, "Pending balance must hold expected earnings")
+        self.assertEqual(bal["available_paisa"], 85000, "Available balance must be credited immediately for verified GPC")
+        self.assertEqual(bal["pending_paisa"], 0, "Pending balance must be 0 for auto-approved GPC")
 
-        # Pending orders listing includes PENDING_VERIFICATION
-        pending = self.repo.get_pending_orders()
-        self.assertTrue(any(o["order_code"] == order["order_code"] for o in pending))
+        # Historical pending order approval workflow:
+        hist_oid = "GPA.HISTORICAL-PENDING-001"
+        self.repo._mock_data["orders"][hist_oid] = {
+            "order_code": hist_oid,
+            "order_id_normalized": hist_oid,
+            "user_id": self.user_id,
+            "telegram_id": self.user_id,
+            "item_type": "GPC",
+            "submission_status": "PENDING_VERIFICATION",
+            "financial_status": "PENDING_BALANCE",
+            "reward_amount_minor": 85000,
+            "currency": "USD",
+        }
+        self.repo._mock_data["balances"][str(self.user_id)]["pending_paisa"] = 85000
 
-        # Admin Approval: Moves from Pending to Available
+        # Historical pending GPC order manual review attempt is BLOCKED
         adm_ok, adm_msg = self.order_service.admin_review_order(
-            order_code=order["order_code"],
+            order_code=hist_oid,
             admin_telegram_id=999999,
             decision="APPROVE",
-            reward_amount_paisa=75000,
+            reward_amount_paisa=85000,
         )
-        self.assertTrue(adm_ok)
-        bal_after = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal_after["available_paisa"], 75000, "Funds must move to Available upon approval")
-        self.assertEqual(bal_after["pending_paisa"], 0, "Pending balance must be 0 after approval")
+        self.assertFalse(adm_ok, "Manual admin approval of GPC orders must be disabled")
+        self.assertIn("GPC_MANUAL_REVIEW_DISABLED", adm_msg)
 
-        # Duplicate approval attempt blocked
-        dup_ok, dup_msg = self.order_service.admin_review_order(
-            order_code=order["order_code"],
-            admin_telegram_id=999999,
-            decision="APPROVE",
-            reward_amount_paisa=75000,
-        )
-        self.assertFalse(dup_ok)
-        self.assertIn("already_reviewed", dup_msg.lower())
+        # Google Play API authoritative verification via reconciliation
+        self.mock_client.orders().get.return_value.execute.return_value = {
+            "orderId": hist_oid,
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(now_dt.timestamp() * 1000)),
+            "lineItems": [
+                {
+                    "productId": "pro_tier",
+                    "listPrice": {"currency": "USD", "priceMicros": "10000000"},
+                    "totalPrice": {"currency": "USD", "priceMicros": "10000000"},
+                }
+            ],
+        }
+
+        # Safe historical reconciliation process
+        recon_res = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(recon_res["eligible_for_reconciliation_count"], 1)
+
+        bal_after = self.ledger_service.get_user_balance(self.user_id)
+        self.assertEqual(bal_after["available_paisa"], 170000, "Funds must move to Available upon reconciliation")
+        self.assertEqual(bal_after["pending_paisa"], 0, "Pending balance must be 0 after reconciliation")
+
+        # Duplicate reconciliation attempt must NOT double-credit
+        dup_recon = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(dup_recon["eligible_for_reconciliation_count"], 0)
+        bal_dup = self.ledger_service.get_user_balance(self.user_id)
+        self.assertEqual(bal_dup["available_paisa"], 170000)
 
     def test_08_gpc_rejection_workflow(self):
-        """Verifies rejecting a GPC order removes pending balance without crediting available balance."""
+        """Verifies rejecting an invalid historical GPC order removes pending balance without crediting available balance."""
         now_dt = datetime(2026, 6, 1, 12, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_now(now_dt)
 
         oid = "GPA.1234-GPC2-0000-00002"
-        p_dt = now_dt - timedelta(days=2)
-        millis = str(int(p_dt.timestamp() * 1000))
-        self.mock_client.orders().get.return_value.execute.return_value = {
-            "orderId": oid,
-            "state": "PROCESSED",
-            "purchaseTimeMillis": millis,
-            "lineItems": [{"productId": "gpc_item", "listPrice": {"priceMicros": "5000000", "currency": "USD"}, "totalPrice": {"priceMicros": "5000000", "currency": "USD"}}],
+        self.repo._mock_data["orders"][oid] = {
+            "order_code": oid,
+            "order_id_normalized": oid,
+            "user_id": self.user_id,
+            "telegram_id": self.user_id,
+            "item_type": "GPC",
+            "submission_status": "PENDING_VERIFICATION",
+            "financial_status": "PENDING_BALANCE",
+            "reward_amount_minor": 37500,
+            "currency": "USD",
+        }
+        self.repo._mock_data["balances"][str(self.user_id)] = {
+            "user_id": self.user_id,
+            "telegram_id": self.user_id,
+            "available_paisa": 0,
+            "pending_paisa": 37500,
         }
 
-        ok, tag, order = self.order_service.submit_order_by_id(
-            self.user_id,
-            oid,
-            receipt_screenshots=[{"file_id": "test_scr", "file_name": "receipt.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
-        )
-        self.assertTrue(ok)
-        self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
-
-        # Balances after submission
-        bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["pending_paisa"], 37500)  # 5.00 * 75 = 375 BDT = 37500 paisa
-
-        # Admin Reject: Deducts pending balance, 0 available
+        # Admin manual review attempt is BLOCKED
         adm_ok, adm_msg = self.order_service.admin_review_order(
-            order_code=order["order_code"],
+            order_code=oid,
             admin_telegram_id=999999,
             decision="REJECT",
             review_note="Invalid receipt screenshot",
         )
-        self.assertTrue(adm_ok)
+        self.assertFalse(adm_ok, "Manual admin rejection of GPC orders must be disabled")
+        self.assertIn("GPC_MANUAL_REVIEW_DISABLED", adm_msg)
+
+        # Google Play API returns canceled status
+        self.mock_client.orders().get.return_value.execute.return_value = {
+            "orderId": oid,
+            "state": "CANCELED",
+            "purchaseTimeMillis": str(int(now_dt.timestamp() * 1000)),
+        }
+
+        # Safe historical reconciliation marks ineligible and rejects
+        recon_res = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(recon_res["ineligible_count"], 1)
+
         bal_after = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal_after["available_paisa"], 0)
         self.assertEqual(bal_after["pending_paisa"], 0)
@@ -434,11 +471,11 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         self.assertIn("Pending Balance: 150.00 BDT", text)
         self.assertIn("Telegram ID: `8880001`", text)
         # All 8 country-specific rates in My Profile:
-        self.assertIn("- USD: 60 BDT / 1 USD", text)
+        self.assertIn("- USD: 75 BDT / 1 USD", text)
         self.assertIn("- GBP: 60 BDT / 1 GBP", text)
         self.assertIn("- HKD: 60 BDT / 7 HKD", text)
         self.assertIn("- CHF: 60 BDT / 1 CHF", text)
-        self.assertIn("- USA USD: 75 BDT / 1 USD", text)
+        self.assertIn("- USA USD: 85 BDT / 1 USD", text)
         self.assertIn("- UK GBP: 80 BDT / 1 GBP", text)
         self.assertIn("- Hong Kong HKD: 60 BDT / 7 HKD", text)
         self.assertIn("- CHF: 85 BDT / 1 CHF", text)
@@ -464,11 +501,11 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         mock_msg.reply_text.assert_awaited_once()
         text = mock_msg.reply_text.call_args[0][0]
 
-        self.assertIn("USD Coupon: **60.00 BDT**", text)
+        self.assertIn("USD Coupon: **75.00 BDT**", text)
         self.assertIn("GBP Coupon: **60.00 BDT**", text)
         self.assertIn("HKD Coupon: **60.00 BDT**", text)
         self.assertIn("CHF Coupon: **60.00 BDT**", text)
-        self.assertIn("USA GPC (USD): **75.00 BDT**", text)
+        self.assertIn("USA GPC (USD): **85.00 BDT**", text)
         self.assertIn("UK GPC (GBP): **80.00 BDT**", text)
         self.assertIn("HK GPC (HKD): **60.00 BDT**", text)
         self.assertIn("CHF GPC (CHF): **85.00 BDT**", text)
@@ -518,7 +555,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         self.assertFalse(ok1)
         self.assertEqual(tag1, "PURCHASE_BEFORE_SYSTEM_START")
 
-        # Case 2: Purchased AFTER start timestamp (2026-05-05) and within 30 days -> Accepted!
+        # Case 2: Purchased AFTER start timestamp (2026-05-05) and within 60 days -> Accepted!
         p_valid = datetime(2026, 5, 5, 12, 0, 0, tzinfo=timezone.utc)
         millis_valid = str(int(p_valid.timestamp() * 1000))
         self.mock_client.orders().get.return_value.execute.return_value = {
@@ -558,6 +595,10 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         # At exactly 30 days: not expired
         is_exp_at, _ = check_order_expiration(p_date, exp_date, days=30)
         self.assertFalse(is_exp_at)
+
+        # Using default days=30
+        is_exp_default, _ = check_order_expiration(p_date, exp_date)
+        self.assertFalse(is_exp_default)
 
         # 1 second past 30 days: expired
         is_exp_past, _ = check_order_expiration(p_date, exp_date + timedelta(seconds=1), days=30)

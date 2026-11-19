@@ -137,11 +137,11 @@ class TestMyProfileScreen(unittest.TestCase):
 
         # Default rates check
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
-        self.assertIn("- USD: 60 BDT / 1 USD", card_text)
+        self.assertIn("- USD: 75 BDT / 1 USD", card_text)
         self.assertIn("- GBP: 60 BDT / 1 GBP", card_text)
         self.assertIn("- HKD: 60 BDT / 7 HKD", card_text)
         self.assertIn("- CHF: 60 BDT / 1 CHF", card_text)
-        self.assertIn("- USA USD: 75 BDT / 1 USD", card_text)
+        self.assertIn("- USA USD: 85 BDT / 1 USD", card_text)
         self.assertIn("- UK GBP: 80 BDT / 1 GBP", card_text)
         self.assertIn("- Hong Kong HKD: 60 BDT / 7 HKD", card_text)
         self.assertIn("- CHF: 85 BDT / 1 CHF", card_text)
@@ -169,7 +169,7 @@ class TestMyProfileScreen(unittest.TestCase):
 
     def test_05_correct_total_bdt_calculation(self):
         """5. Verify Total BDT calculation = (available_gpc * gpc_rate) + (available_coupon * coupon_rate)."""
-        # gpc_rate=75, coupon_rate=60. 4 GPC (300) + 2 Coupon (120) = 420 BDT
+        # gpc_rate=85, coupon_rate=75. 4 GPC (340) + 2 Coupon (150) = 490 BDT
         self.user_service.update_product_balances(
             telegram_id=987654321,
             gpc_balance=4,
@@ -178,7 +178,7 @@ class TestMyProfileScreen(unittest.TestCase):
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
-        self.assertIn("- Total: `420` BDT", card_text)
+        self.assertIn("- Total: `490` BDT", card_text)
 
     def test_06_refunded_balances(self):
         """6. Verify user-specific refunded balances are accurately displayed."""
@@ -281,8 +281,8 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("`@crypto_trader`", card_text, "Username must be formatted with backticks for copy-on-tap")
         self.assertIn("- GPC: `7`", card_text, "Available GPC must be formatted with backticks for copy-on-tap")
         self.assertIn("- Coupon: `2`", card_text, "Available Coupon must be formatted with backticks for copy-on-tap")
-        # 7*75 + 2*60 = 525 + 120 = 645
-        self.assertIn("- Total: `645` BDT", card_text, "Total BDT must be formatted with backticks for copy-on-tap")
+        # 7*85 + 2*75 = 595 + 150 = 745
+        self.assertIn("- Total: `745` BDT", card_text, "Total BDT must be formatted with backticks for copy-on-tap")
         self.assertIn("`1`", card_text, "Refunded GPC must be formatted with backticks for copy-on-tap")
         self.assertIn("`0`", card_text, "Refunded Coupon must be formatted with backticks for copy-on-tap")
         self.assertIn("`77889900`", card_text, "Binance UID must be formatted with backticks for copy-on-tap")
@@ -341,9 +341,9 @@ class TestMyProfileScreen(unittest.TestCase):
         min_payout_paisa = self.settings_service.get_int("min_payout_bdt_paisa", 30000)
         self.assertEqual(min_payout_paisa, 30000)
 
-        # 4. Default USD-BDT rate remains 60.0
-        default_usd_rate = self.settings_service.get_float("default_usd_bdt_rate", 60.0)
-        self.assertEqual(default_usd_rate, 60.0)
+        # 4. Default USD-BDT rate is 75.0
+        default_usd_rate = self.settings_service.get_float("default_usd_bdt_rate", 75.0)
+        self.assertEqual(default_usd_rate, 75.0)
 
     def test_15_profile_reply_keyboard_persistence_and_no_main_menu_button(self):
         """15. Verify My Profile sends persistent ReplyKeyboardMarkup without any 🏠 Main Menu button."""

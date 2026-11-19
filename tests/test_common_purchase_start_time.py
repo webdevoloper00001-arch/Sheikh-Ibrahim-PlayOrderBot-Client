@@ -324,11 +324,11 @@ class TestCommonPurchaseStartTime(unittest.TestCase):
         self.order_service.set_eligibility_start_timestamp(datetime(2025, 1, 1, tzinfo=timezone.utc))
 
         # Cutoff: 2026-11-17 07:00:00 UTC
-        # Current time: 2026-12-25 12:00:00 UTC
-        now_dt = datetime(2026, 12, 25, 12, 0, 0, tzinfo=timezone.utc)
+        # Current time: 2027-01-20 12:00:00 UTC
+        now_dt = datetime(2027, 1, 20, 12, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_now(now_dt)
 
-        # Case A: Purchased 2026-11-18 (after cutoff, but 37 days before current time -> EXPIRED)
+        # Case A: Purchased 2026-11-18 (after cutoff, but 63 days before current time -> EXPIRED)
         p_expired = datetime(2026, 11, 18, 12, 0, 0, tzinfo=timezone.utc)
         millis_expired = str(int(p_expired.timestamp() * 1000))
         self.mock_client.orders().get.return_value.execute.return_value = {
@@ -345,8 +345,8 @@ class TestCommonPurchaseStartTime(unittest.TestCase):
         self.assertFalse(ok_a)
         self.assertEqual(tag_a, "ORDER_EXPIRED")
 
-        # Case B: Purchased 2026-12-05 (after cutoff, and 20 days before current time -> ACCEPTED)
-        p_valid = datetime(2026, 12, 5, 12, 0, 0, tzinfo=timezone.utc)
+        # Case B: Purchased 2027-01-05 (after cutoff, and 15 days before current time -> ACCEPTED)
+        p_valid = datetime(2027, 1, 5, 12, 0, 0, tzinfo=timezone.utc)
         millis_valid = str(int(p_valid.timestamp() * 1000))
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.CUTOFF-PASS-VALID",

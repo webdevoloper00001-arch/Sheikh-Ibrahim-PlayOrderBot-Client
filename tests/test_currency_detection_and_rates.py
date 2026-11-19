@@ -209,8 +209,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         # CHF: 85 BDT / 1 CHF
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="CHF"), Decimal("85.00"))
         self.assertEqual(svc.calculate_reward_bdt(Decimal("2.50"), "GPC", currency="CHF"), Decimal("212.50"))
-        # USA USD: 75 BDT / 1 USD
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="USD"), Decimal("75.00"))
+        # USA USD: 85 BDT / 1 USD
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="USD"), Decimal("85.00"))
         # UK GBP: 80 BDT / 1 GBP
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="GBP"), Decimal("80.00"))
         # HK HKD: 60 BDT / 7 HKD
@@ -221,8 +221,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         # CHF: 60 BDT / 1 CHF
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="CHF"), Decimal("60.00"))
         self.assertEqual(svc.calculate_reward_bdt(Decimal("5.00"), "Coupon", currency="CHF"), Decimal("300.00"))
-        # USD: 60 BDT / 1 USD
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="USD"), Decimal("60.00"))
+        # USD: 75 BDT / 1 USD
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="USD"), Decimal("75.00"))
         # GBP: 60 BDT / 1 GBP
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="GBP"), Decimal("60.00"))
         # HKD: 60 BDT / 7 HKD
@@ -259,57 +259,28 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             }],
         }
 
-        # Step 1: Initial submission without screenshot -> prompts receipt upload with exact CHF amount
-        ok1, tag1, preview = self.order_service.submit_order_by_id(
+        # Submission -> auto-approved and verified with exact CHF amount (85 BDT rate)
+        ok, tag, order = self.order_service.submit_order_by_id(
             user_id=self.user_id,
             raw_order_id=oid,
             receipt_screenshots=None,
         )
-        self.assertFalse(ok1)
-        self.assertIn("GPC_RECEIPT_REQUIRED", tag1)
-        self.assertIsNotNone(preview)
+        self.assertTrue(ok)
+        self.assertEqual(tag, "VERIFIED")
+        self.assertIsNotNone(order)
         # CRITICAL ASSERTION: Currency is CHF, NOT USD!
-        self.assertEqual(preview["currency"], "CHF")
-        self.assertEqual(preview["list_price"], 1.0)
-        self.assertEqual(preview["rounded_amount"], 1.0)
-        self.assertEqual(preview["category_rate"], 85.0)  # 85 BDT rate!
-        self.assertEqual(preview["reward_amount_minor"], 8500)  # 85.00 BDT = 8500 paisa!
-
-        # Step 2: Submission with receipt screenshot
-        ok2, tag2, order = self.order_service.submit_order_by_id(
-            user_id=self.user_id,
-            raw_order_id=oid,
-            receipt_screenshots=self._make_receipt_screenshot(),
-        )
-        self.assertTrue(ok2)
-        self.assertEqual(tag2, "GPC_PENDING_VERIFICATION")
-        self.assertEqual(order["order_id_normalized"], oid)
-        self.assertEqual(order["item_type"], "GPC")
-        # CRITICAL ASSERTIONS ON ORDER RECORD
-        self.assertEqual(order["currency"], "CHF")  # Preserved in order record!
+        self.assertEqual(order["currency"], "CHF")
+        self.assertEqual(order["list_price"], 1.0)
         self.assertEqual(order["rounded_amount"], 1.0)
-        self.assertEqual(order["category_rate"], 85.0)
-        self.assertEqual(order["reward_amount_minor"], 8500)  # 85.00 BDT!
-        self.assertEqual(order["financial_status"], "PENDING_BALANCE")
-        self.assertEqual(order["submission_status"], "PENDING_VERIFICATION")
+        self.assertEqual(order["category_rate"], 85.0)  # 85 BDT rate!
+        self.assertEqual(order["reward_amount_minor"], 8500)  # 85.00 BDT = 8500 paisa!
+        self.assertEqual(order["financial_status"], "CREDITED")
+        self.assertEqual(order["submission_status"], "APPROVED")
 
-        # Step 3: Verify Pending Balance in Ledger
+        # Verify Available Balance in Ledger
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["pending_paisa"], 8500)  # Exactly 8500 paisa (85 BDT) in Pending Balance!
-        self.assertEqual(bal["available_paisa"], 0)
-
-        # Step 4: Admin approval moves exactly 8500 paisa to Available Balance
-        adm_ok, adm_tag = self.order_service.admin_review_order(
-            order_code=order["order_code"],
-            admin_telegram_id=999000,
-            decision="APPROVE",
-        )
-        self.assertTrue(adm_ok)
-        self.assertEqual(adm_tag, "APPROVED")
-
-        bal_after = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal_after["pending_paisa"], 0)
-        self.assertEqual(bal_after["available_paisa"], 8500)  # 85.00 BDT credited!
+        self.assertEqual(bal["pending_paisa"], 0)
+        self.assertEqual(bal["available_paisa"], 8500)  # 85.00 BDT credited directly!
 
     # =========================================================================
     # 3. All 4 Supported Currencies End-to-End Tests
@@ -338,8 +309,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(order["currency"], "USD")
-        self.assertEqual(order["category_rate"], 75.0)
-        self.assertEqual(order["reward_amount_minor"], 7500)
+        self.assertEqual(order["category_rate"], 85.0)
+        self.assertEqual(order["reward_amount_minor"], 8500)
 
     def test_07_uk_gpc_gbp_order_rate_80_bdt(self):
         """7. UK GPC order purchased in GBP: rate 80 BDT / GBP, reward 80.00 BDT."""
@@ -397,7 +368,7 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
     def test_09_all_four_coupon_currencies(self):
         """9. All four coupon currencies auto-approved with their respective rates."""
         test_cases = [
-            ("USD", "10000000", "0", 10.0, 60.0, 60000),      # 10 USD * 60 = 600 BDT
+            ("USD", "10000000", "0", 10.0, 75.0, 75000),      # 10 USD * 75 = 750 BDT
             ("GBP", "5000000", "0", 5.0, 60.0, 30000),        # 5 GBP * 60 = 300 BDT
             ("CHF", "2000000", "0", 2.0, 60.0, 12000),        # 2 CHF * 60 = 120 BDT
             ("HKD", "14000000", "0", 14.0, 60.0, 12000),      # (14 / 7) * 60 = 120 BDT
@@ -597,15 +568,31 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             "available_gpc": 0,
         }
 
-        # Admin approves the order
+        # Admin manual approval is BLOCKED for GPC orders
         ok, msg = ord_svc.admin_review_order(
             order_code=oid,
             admin_telegram_id=999,
             decision="APPROVE",
             review_note="Verified CHF receipt",
         )
-        self.assertTrue(ok, f"Approval failed: {msg}")
-        self.assertEqual(msg, "APPROVED")
+        self.assertFalse(ok)
+        self.assertIn("GPC_MANUAL_REVIEW_DISABLED", msg)
+
+        # Reconcile via authoritative Google Play API
+        self.mock_client.orders().get.return_value.execute.return_value = {
+            "orderId": oid,
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(self.eval_now.timestamp() * 1000)),
+            "lineItems": [
+                {
+                    "productId": "chf_tier",
+                    "listPrice": {"currency": "CHF", "priceMicros": "1000000"},
+                    "totalPrice": {"currency": "CHF", "priceMicros": "1000000"},
+                }
+            ],
+        }
+        recon_res = ord_svc.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(recon_res["eligible_for_reconciliation_count"], 1)
 
         # Balance verification:
         # - Available balance MUST increase by exactly 8500 (৳85.00): 1000 + 8500 = 9500
@@ -659,15 +646,30 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             "available_gpc": 0,
         }
 
-        # First approval
-        ok1, msg1 = ord_svc.admin_review_order(order_code=oid, admin_telegram_id=999, decision="APPROVE")
-        self.assertTrue(ok1)
-        self.assertEqual(msg1, "APPROVED")
+        # Manual approval blocked for GPC order
+        ok_man, msg_man = ord_svc.admin_review_order(order_code=oid, admin_telegram_id=999, decision="APPROVE")
+        self.assertFalse(ok_man)
+        self.assertIn("GPC_MANUAL_REVIEW_DISABLED", msg_man)
 
-        # Second approval attempt
-        ok2, msg2 = ord_svc.admin_review_order(order_code=oid, admin_telegram_id=999, decision="APPROVE")
-        self.assertFalse(ok2)
-        self.assertIn("ALREADY_REVIEWED", msg2)
+        # First reconciliation
+        self.mock_client.orders().get.return_value.execute.return_value = {
+            "orderId": oid,
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(self.eval_now.timestamp() * 1000)),
+            "lineItems": [
+                {
+                    "productId": "chf_tier",
+                    "listPrice": {"currency": "CHF", "priceMicros": "1000000"},
+                    "totalPrice": {"currency": "CHF", "priceMicros": "1000000"},
+                }
+            ],
+        }
+        res1 = ord_svc.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(res1["eligible_for_reconciliation_count"], 1)
+
+        # Second reconciliation attempt: exactly once
+        res2 = ord_svc.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(res2["eligible_for_reconciliation_count"], 0)
 
         # Balances must NOT be double credited
         bal = mock_repo._mock_data["balances"][str(uid)]
@@ -711,10 +713,19 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             "available_gpc": 0,
         }
 
-        # Admin rejects the order
+        # Manual rejection blocked
         ok_rej, msg_rej = ord_svc.admin_review_order(order_code=oid, admin_telegram_id=999, decision="REJECT")
-        self.assertTrue(ok_rej)
-        self.assertEqual(msg_rej, "REJECTED")
+        self.assertFalse(ok_rej)
+        self.assertIn("GPC_MANUAL_REVIEW_DISABLED", msg_rej)
+
+        # Google Play API returns canceled status for reconciliation
+        self.mock_client.orders().get.return_value.execute.return_value = {
+            "orderId": oid,
+            "state": "CANCELED",
+            "purchaseTimeMillis": str(int(self.eval_now.timestamp() * 1000)),
+        }
+        res_rej = ord_svc.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(res_rej["ineligible_count"], 1)
 
         # Pending balance deducted, available balance untouched
         bal = mock_repo._mock_data["balances"][str(uid)]
@@ -724,11 +735,10 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         # Subsequent approval must be blocked
         ok_app, msg_app = ord_svc.admin_review_order(order_code=oid, admin_telegram_id=999, decision="APPROVE")
         self.assertFalse(ok_app)
-        self.assertIn("ALREADY_REVIEWED", msg_app)
         self.assertEqual(bal["available_paisa"], 0)
 
     def test_17_approval_followed_by_rejection_safely_blocked(self):
-        """17. After approval, subsequent rejection attempt is safely blocked."""
+        """17. Manual review remains functional for unrelated order types."""
         from app.database.firestore_repo import FirestoreRepository
 
         mock_repo = FirestoreRepository(use_mock=True)
@@ -742,15 +752,16 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         )
         ord_svc.set_now(self.eval_now)
 
-        oid = "GPA.3396-7177-9165-05354"
+        oid = "GPA.UNRELATED-ORDER-001"
         uid = 55667788
 
+        # Unrelated order (non-GPC) in PENDING_REVIEW
         mock_repo._mock_data["orders"][oid] = {
             "order_code": oid,
             "user_id": uid,
             "currency": "CHF",
-            "item_type": "GPC",
-            "submission_status": "PENDING_VERIFICATION",
+            "item_type": "OTHER",
+            "submission_status": "PENDING_REVIEW",
             "reward_amount_minor": 7500,
             "purchase_date": "2026-11-17 14:00:00",
             "verification_data": {"orderId": oid, "priceCurrencyCode": "CHF"},
@@ -763,17 +774,18 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             "available_gpc": 0,
         }
 
-        # Approve
-        ok1, _ = ord_svc.admin_review_order(order_code=oid, admin_telegram_id=999, decision="APPROVE")
+        # Approve unrelated order via admin_review_order succeeds
+        ok1, msg1 = ord_svc.admin_review_order(order_code=oid, admin_telegram_id=999, decision="APPROVE")
         self.assertTrue(ok1)
+        self.assertEqual(msg1, "APPROVED")
 
-        # Attempt rejection
+        # Attempt duplicate rejection on approved order is safely blocked
         ok2, msg2 = ord_svc.admin_review_order(order_code=oid, admin_telegram_id=999, decision="REJECT")
         self.assertFalse(ok2)
         self.assertIn("ALREADY_REVIEWED", msg2)
 
         bal = mock_repo._mock_data["balances"][str(uid)]
-        self.assertEqual(bal["available_paisa"], 8500)
+        self.assertEqual(bal["available_paisa"], 7500)
 
     def test_18_firestore_atomic_approve_gpc_order_reconciliation(self):
         """18. Directly tests FirestoreRepository.atomic_approve_gpc_order with reconciliation parameters."""
@@ -847,8 +859,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
 
         scenarios = [
             # currency, list_price, total_price, expected_type, expected_paisa, expected_rate
-            ("USD", "1000000", "1000000", "GPC", 7500, Decimal("75.0")),
-            ("USD", "1000000", "0", "Coupon", 6000, Decimal("60.0")),
+            ("USD", "1000000", "1000000", "GPC", 8500, Decimal("85.0")),
+            ("USD", "1000000", "0", "Coupon", 7500, Decimal("75.0")),
             ("GBP", "1000000", "1000000", "GPC", 8000, Decimal("80.0")),
             ("GBP", "1000000", "0", "Coupon", 6000, Decimal("60.0")),
             ("HKD", "7000000", "7000000", "GPC", 6000, Decimal("60.0")),
@@ -883,12 +895,9 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             self.assertEqual(order["reward_amount_minor"], exp_paisa, f"Paisa mismatch for {oid}")
             self.assertEqual(Decimal(str(order["category_rate"])), exp_rate, f"Rate mismatch for {oid}")
 
-            if exp_type == "GPC":
-                self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
-                self.assertEqual(order["financial_status"], "PENDING_BALANCE")
-            else:
-                self.assertEqual(tag, "VERIFIED")
-                self.assertEqual(order["financial_status"], "CREDITED")
+            self.assertEqual(tag, "VERIFIED")
+            self.assertEqual(order["financial_status"], "CREDITED")
+            self.assertEqual(order["submission_status"], "APPROVED")
 
     def test_20_currency_extraction_from_symbols_and_region_codes(self):
         """20. extract_currency properly extracts currency from symbols, Money micros, and region codes."""

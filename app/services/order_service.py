@@ -8,7 +8,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone, timedelta
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import uuid
 from app.database.connection import Database
@@ -83,6 +83,7 @@ def check_order_expiration(
     Evaluates whether an order is expired based on a 30-day limit.
     Boundary condition: orders up to exactly 30 days old are eligible ((now_dt - purchase_dt) <= timedelta(days=days)).
     Orders older than 30 days are expired ((now_dt - purchase_dt) > timedelta(days=days)).
+    Future purchase dates beyond clock skew tolerance are rejected safely as ineligible/expired.
     Returns: (is_expired: bool, expiration_dt: datetime)
     """
     if now_dt is None:
@@ -93,7 +94,8 @@ def check_order_expiration(
         purchase_dt = purchase_dt.replace(tzinfo=timezone.utc)
 
     expiration_dt = purchase_dt + timedelta(days=days)
-    is_expired = (now_dt - purchase_dt) > timedelta(days=days)
+    clock_skew = timedelta(seconds=kwargs.get("clock_skew_seconds", 60))
+    is_expired = ((now_dt - purchase_dt) > timedelta(days=days)) or (purchase_dt > (now_dt + clock_skew))
     return is_expired, expiration_dt
 
 
@@ -272,6 +274,7 @@ class OrderService:
         auto_verify: bool = True,
         reward_amount_paisa: int = 6000,
         receipt_screenshots: Optional[List[Dict[str, Any]]] = None,
+        item_type: Optional[str] = None,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         """
         Validates and records a new order submission.
@@ -311,6 +314,7 @@ class OrderService:
                 )
 
         order_code = f"ORD-{uuid.uuid4().hex[:8].upper()}"
+        effective_item_type = item_type if item_type is not None else "OTHER"
 
         order_dict = {
             "id": len(self._runtime_orders) + 1,
@@ -324,6 +328,7 @@ class OrderService:
             "product_description": product_description.strip(),
             "purchase_date": purchase_date.strip(),
             "evidence_file_id": evidence_file_id,
+            "item_type": effective_item_type,
             "submission_status": "PENDING_REVIEW",
             "verification_status": "NOT_CHECKED",
             "financial_status": "NOT_ELIGIBLE",
@@ -368,8 +373,9 @@ class OrderService:
                             order_code, user_id, application_package, developer_reference,
                             order_id_normalized, product_id, purchase_token_hash,
                             product_description, purchase_date, evidence_file_id,
-                            submission_status, verification_status, financial_status
-                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_REVIEW', 'NOT_CHECKED', 'NOT_ELIGIBLE');
+                            submission_status, verification_status, financial_status,
+                            item_type
+                        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'PENDING_REVIEW', 'NOT_CHECKED', 'NOT_ELIGIBLE', ?);
                         """,
                         (
                             order_code,
@@ -382,6 +388,7 @@ class OrderService:
                             product_description.strip(),
                             purchase_date.strip(),
                             evidence_file_id,
+                            effective_item_type,
                         ),
                     )
                     order_db_id = cursor.lastrowid
@@ -483,19 +490,24 @@ class OrderService:
                         return False, f"PERSISTENCE_ERROR: {exc}", None
                 return False, "PURCHASE_BEFORE_SYSTEM_START", dict(order_dict)
 
-            is_expired, expiration_dt = check_order_expiration(purchase_utc, self.get_now(), days=30)
+            now_curr = self.get_now()
+            is_future = purchase_utc > (now_curr + timedelta(seconds=60))
+            is_expired, expiration_dt = check_order_expiration(purchase_utc, now_curr, days=30)
             exp_date_str = expiration_dt.strftime("%Y-%m-%d %H:%M:%S")
             order_dict["purchase_date"] = p_date_str
             order_dict["expiration_date"] = exp_date_str
             order_dict["expire_at"] = exp_date_str
             order_dict["is_expired"] = is_expired
+            order_dict["is_future"] = is_future
 
-            if is_expired:
+            if is_expired or is_future:
+                status_tag = "FUTURE_PURCHASE_DATE" if is_future else "ORDER_EXPIRED"
+                note = f"Order purchase date in future: purchased {p_date_str}" if is_future else f"Order expired: purchased {p_date_str}, expired {exp_date_str}"
                 order_dict["submission_status"] = "REJECTED"
-                order_dict["verification_status"] = "ORDER_EXPIRED"
+                order_dict["verification_status"] = status_tag
                 order_dict["financial_status"] = "NOT_ELIGIBLE"
                 order_dict["reward_amount_minor"] = 0
-                order_dict["review_note"] = f"Order expired: purchased {p_date_str}, expired {exp_date_str}"
+                order_dict["review_note"] = note
                 order_dict["verification_data"] = v_data
                 order_dict["updated_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
                 if self.firestore_repo is not None:
@@ -506,7 +518,7 @@ class OrderService:
                         self._runtime_orders.pop(order_code, None)
                         logger.error("Firestore create_order failed: %s", exc)
                         return False, f"PERSISTENCE_ERROR: {exc}", None
-                return False, "ORDER_EXPIRED", dict(order_dict)
+                return False, status_tag, dict(order_dict)
 
             now_verified_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
             approval_fields = {
@@ -925,6 +937,25 @@ class OrderService:
             logger.info("Order %s (%s) queued for manual review (auto-verify off, in-memory).", order_code, normalized_id)
             return True, "MANUAL_REVIEW_QUEUED", dict(order_dict)
 
+        # Optional Screenshot Validation (if screenshots were provided)
+        if receipt_screenshots:
+            if not isinstance(receipt_screenshots, list):
+                receipt_screenshots = [receipt_screenshots]
+            for scr in receipt_screenshots:
+                if not isinstance(scr, dict) or not scr.get("file_id") or not str(scr.get("file_id")).strip():
+                    return False, "INVALID_SCREENSHOT: Every screenshot must have a valid non-empty 'file_id'", None
+                sz = scr.get("file_size")
+                if sz is not None and isinstance(sz, (int, float)) and sz > MAX_SCREENSHOT_BYTES:
+                    return False, f"INVALID_SCREENSHOT: File size {sz} exceeds 20MB limit", None
+                fn = scr.get("file_name", "")
+                if fn and "." in fn:
+                    ext = f".{fn.rsplit('.', 1)[-1].lower()}"
+                    if ext not in VALID_SCREENSHOT_EXTENSIONS:
+                        return False, f"INVALID_SCREENSHOT: File '{fn}' has unsupported extension '{ext}'", None
+                mime = scr.get("mime_type", "")
+                if mime and not (mime.startswith("image/") or mime == "application/pdf"):
+                    return False, f"INVALID_SCREENSHOT: Unsupported format '{mime}'", None
+
         # 3. Authoritative Google Play Lookup via orders.get
         logger.info("Invoking Google Play orders.get for orderId=%s (order_code=%s)", normalized_id, order_code)
         verify_res: VerificationResult = self.google_play_service.verify_order_by_id(normalized_id)
@@ -1208,12 +1239,15 @@ class OrderService:
 
             # Condition 2: Must be purchased within 30 days of submission
             now_dt = self.get_now()
+            is_future = purchase_utc > (now_dt + timedelta(seconds=60))
             is_expired, expiration_dt = check_order_expiration(purchase_utc, now_dt, days=30)
             expiration_date_str = expiration_dt.strftime("%Y-%m-%d %H:%M:%S")
             expire_at_str = expiration_date_str
 
-            if is_expired:
-                # ORDER EXPIRED: Reject immediately with 0 credit!
+            if is_expired or is_future:
+                # ORDER EXPIRED / INELIGIBLE: Reject immediately with 0 credit!
+                status_tag = "FUTURE_PURCHASE_DATE" if is_future else "ORDER_EXPIRED"
+                note = f"Order purchase date in future: purchased {purchase_date_str}" if is_future else f"Order expired: purchased {purchase_date_str}, expired {expiration_date_str}"
                 order_dict = {
                     "id": len(self._runtime_orders) + 1,
                     "order_code": order_code,
@@ -1228,11 +1262,12 @@ class OrderService:
                     "expiration_date": expiration_date_str,
                     "expire_at": expire_at_str,
                     "is_expired": True,
+                    "is_future": is_future,
                     "submission_status": "REJECTED",
-                    "verification_status": "ORDER_EXPIRED",
+                    "verification_status": status_tag,
                     "financial_status": "NOT_ELIGIBLE",
                     "reward_amount_minor": 0,
-                    "review_note": f"Order expired: purchased {purchase_date_str}, expired {expiration_date_str}",
+                    "review_note": note,
                     "verification_data": v_data,
                     "verified_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
                     "created_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
@@ -1262,7 +1297,7 @@ class OrderService:
                                     ?, ?, ?, 'GooglePlay',
                                     ?, ?, ?,
                                     ?, ?,
-                                    'REJECTED', 'ORDER_EXPIRED', 'NOT_ELIGIBLE',
+                                    'REJECTED', ?, 'NOT_ELIGIBLE',
                                     ?, ?, CURRENT_TIMESTAMP
                                 );
                                 """,
@@ -1275,7 +1310,8 @@ class OrderService:
                                     tok_hash,
                                     f"Product: {verify_res.product_id or 'Unknown'}",
                                     purchase_date_str,
-                                    f"Order expired: purchased {purchase_date_str}, expired {expiration_date_str}",
+                                    status_tag,
+                                    note,
                                     v_data,
                                 ),
                             )
@@ -1284,8 +1320,8 @@ class OrderService:
                     except Exception as exc:
                         logger.warning("DB expired order fallback: %s", exc)
 
-                logger.warning("Order %s (%s) rejected: EXPIRED (purchased=%s, expired=%s)", order_code, normalized_id, purchase_date_str, expiration_date_str)
-                return False, "ORDER_EXPIRED", dict(order_dict)
+                logger.warning("Order %s (%s) rejected: %s (purchased=%s, expired=%s)", order_code, normalized_id, status_tag, purchase_date_str, expiration_date_str)
+                return False, status_tag, dict(order_dict)
 
             list_price = verify_res.list_price
             total_price = verify_res.total_price
@@ -1434,9 +1470,12 @@ class OrderService:
                     total_price=total_price,
                 )
 
-            # Strict Financial Safety Guard 5: Rounding and Reward Calculation
+            # Strict Financial Safety Guard 5: Exact List Price and Reward Calculation
             try:
-                rounded_amount = self.gpc_coupon_service.round_reward_amount(list_price)
+                exact_list_price = self.gpc_coupon_service.parse_price(list_price)
+                if exact_list_price is None or exact_list_price <= Decimal("0"):
+                    raise ValueError(f"Invalid list_price: {list_price}")
+                rounded_amount = exact_list_price
             except Exception as exc:
                 return self._create_manual_review_order(
                     order_code=order_code,
@@ -1448,12 +1487,12 @@ class OrderService:
                     purchase_date_str=purchase_date_str,
                     expiration_date_str=expiration_date_str,
                     expire_at_str=expire_at_str,
-                    review_note=f"Failed to round list price: {exc}; queued for manual review",
+                    review_note=f"Failed to parse list price: {exc}; queued for manual review",
                     list_price=list_price,
                     total_price=total_price,
                 )
 
-            if rounded_amount <= Decimal("0"):
+            if exact_list_price <= Decimal("0"):
                 return self._create_manual_review_order(
                     order_code=order_code,
                     user_id=user_id,
@@ -1464,14 +1503,14 @@ class OrderService:
                     purchase_date_str=purchase_date_str,
                     expiration_date_str=expiration_date_str,
                     expire_at_str=expire_at_str,
-                    review_note="Order rounded amount is zero; queued for manual review",
+                    review_note="Order list price is zero; queued for manual review",
                     list_price=list_price,
                     total_price=total_price,
                 )
 
             category_rate = self.gpc_coupon_service.get_rate(detected_category, order_currency)
-            reward_bdt = self.gpc_coupon_service.calculate_reward_bdt(rounded_amount, detected_category, category_rate, currency=order_currency)
-            paisa_to_credit = int(reward_bdt * Decimal("100"))
+            reward_bdt = self.gpc_coupon_service.calculate_reward_bdt(exact_list_price, detected_category, category_rate, currency=order_currency)
+            paisa_to_credit = int((reward_bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
             if paisa_to_credit <= 0:
                 return self._create_manual_review_order(
@@ -1492,181 +1531,7 @@ class OrderService:
             item_type = detected_category
             now_verified_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
 
-            if item_type == "GPC":
-                # GPC: Validate receipt screenshots: at least one screenshot required
-                if not receipt_screenshots or not isinstance(receipt_screenshots, list) or len(receipt_screenshots) == 0:
-                    preview_info = {
-                        "order_id_normalized": normalized_id,
-                        "item_type": "GPC",
-                        "order_type": "GPC",
-                        "currency": order_currency,
-                        "list_price": float(list_price) if list_price is not None else None,
-                        "total_price": float(total_price) if total_price is not None else None,
-                        "rounded_amount": float(rounded_amount) if rounded_amount is not None else None,
-                        "category_rate": float(category_rate) if category_rate is not None else None,
-                        "reward_amount_minor": paisa_to_credit,
-                        "purchase_date": purchase_date_str,
-                        "package_name": verify_res.package_name,
-                        "product_id": verify_res.product_id,
-                    }
-                    logger.info("GPC order %s submitted without receipt screenshots. Prompting upload.", normalized_id)
-                    return (
-                        False,
-                        "GPC_RECEIPT_REQUIRED: Please upload the Google Play purchase receipt email screenshot for this Order ID. Make sure the Order ID, purchase date, product name, and purchase amount/currency are visible.",
-                        preview_info,
-                    )
-
-                # Validate screenshot objects
-                validated_screenshots = []
-                for idx, scr in enumerate(receipt_screenshots):
-                    if not isinstance(scr, dict):
-                        return False, f"INVALID_SCREENSHOT: Screenshot #{idx+1} format is invalid.", None
-                    scr_id = scr.get("id") or scr.get("file_id") or scr.get("url")
-                    if not scr_id or not str(scr_id).strip():
-                        return False, f"INVALID_SCREENSHOT: Screenshot #{idx+1} missing identifier.", None
-                    f_size = scr.get("file_size")
-                    if f_size is not None:
-                        try:
-                            if int(f_size) <= 0 or int(f_size) > 20 * 1024 * 1024:
-                                return False, f"INVALID_SCREENSHOT: Screenshot #{idx+1} size invalid or exceeds 20MB limit.", None
-                        except (ValueError, TypeError):
-                            return False, f"INVALID_SCREENSHOT: Screenshot #{idx+1} has invalid file size.", None
-                    m_type = str(scr.get("mime_type") or "").lower()
-                    f_name = str(scr.get("file_name") or "").lower()
-                    allowed_exts = (".jpg", ".jpeg", ".png", ".webp", ".pdf")
-                    if m_type and not (m_type.startswith("image/") or m_type == "application/pdf"):
-                        return False, f"INVALID_SCREENSHOT: Screenshot #{idx+1} has unsupported format {m_type}.", None
-                    if not m_type and f_name and not any(f_name.endswith(ext) for ext in allowed_exts):
-                        return False, f"INVALID_SCREENSHOT: Screenshot #{idx+1} filename has unsupported extension.", None
-
-                    validated_screenshots.append({
-                        "id": scr.get("id") or f"scr_{uuid.uuid4().hex[:8]}",
-                        "file_id": str(scr.get("file_id") or scr_id).strip(),
-                        "file_unique_id": scr.get("file_unique_id"),
-                        "file_name": scr.get("file_name") or f"receipt_{idx+1}.jpg",
-                        "mime_type": scr.get("mime_type") or "image/jpeg",
-                        "file_size": int(f_size) if f_size is not None else 0,
-                        "file_path": scr.get("file_path"),
-                        "url": scr.get("url"),
-                        "uploaded_at": scr.get("uploaded_at") or now_verified_str,
-                    })
-
-                if not validated_screenshots or len(validated_screenshots) == 0:
-                    return (
-                        False,
-                        "GPC_RECEIPT_REQUIRED: Please upload the Google Play purchase receipt email screenshot for this Order ID. Make sure the Order ID, purchase date, product name, and purchase amount/currency are visible.",
-                        preview_info if 'preview_info' in locals() else None,
-                    )
-
-                first_file_id = validated_screenshots[0]["file_id"]
-
-                # GPC: MUST require manual admin verification. Expected earnings to Pending Balance.
-                order_dict = {
-                    "id": len(self._runtime_orders) + 1,
-                    "order_code": order_code,
-                    "user_id": user_id,
-                    "application_package": verify_res.package_name,
-                    "developer_reference": "GooglePlay",
-                    "order_id_normalized": normalized_id,
-                    "product_id": verify_res.product_id,
-                    "purchase_token_hash": tok_hash,
-                    "product_description": f"In-App Product: {verify_res.product_id or 'Auto-Detected'}",
-                    "purchase_date": purchase_date_str,
-                    "expiration_date": expiration_date_str,
-                    "expire_at": expire_at_str,
-                    "is_expired": False,
-                    "item_type": item_type,
-                    "order_type": item_type,
-                    "currency": order_currency,
-                    "list_price": float(list_price) if list_price is not None else None,
-                    "total_price": float(total_price) if total_price is not None else None,
-                    "rounded_amount": float(rounded_amount) if rounded_amount is not None else None,
-                    "category_rate": float(category_rate) if category_rate is not None else None,
-                    "submission_status": "PENDING_VERIFICATION",
-                    "verification_status": "GOOGLE_API_CONFIRMED",
-                    "financial_status": "PENDING_BALANCE",
-                    "reward_amount_minor": paisa_to_credit,
-                    "reviewed_by": 0,
-                    "reviewed_at": None,
-                    "review_note": f"GPC order verified by Google Play. Held in Pending Balance awaiting admin manual verification ({item_type}: List={list_price}, Total={total_price}, Rounded={rounded_amount})",
-                    "verification_data": v_data,
-                    "verified_at": now_verified_str,
-                    "created_at": now_verified_str,
-                    "updated_at": now_verified_str,
-                    "receipt_screenshots": validated_screenshots,
-                    "evidence_file_id": first_file_id,
-                }
-                self._runtime_orders[order_code] = order_dict
-
-                if self.firestore_repo is not None:
-                    try:
-                        add_ok = self.firestore_repo.atomic_add_pending_balance(
-                            user_id=user_id,
-                            order_code=order_code,
-                            amount_minor=paisa_to_credit,
-                            order_updates=order_dict,
-                        )
-                        if not add_ok:
-                            logger.error("Firestore atomic_add_pending_balance returned False for %s", order_code)
-                            return False, "PERSISTENCE_TRANSACTION_FAILED", None
-                        logger.info("Order %s (%s) verified as GPC and queued for manual review with %s paisa pending balance in Firestore.", order_code, normalized_id, paisa_to_credit)
-                        return True, "GPC_PENDING_VERIFICATION", dict(order_dict)
-                    except Exception as exc:
-                        logger.error("Firestore atomic_add_pending_balance error: %s", exc)
-                        return False, f"PERSISTENCE_ERROR: {exc}", None
-
-                if self.db is not None:
-                    try:
-                        with self.db.transaction() as conn:
-                            cursor = conn.execute(
-                                """
-                                INSERT INTO orders (
-                                    order_code, user_id, application_package, developer_reference,
-                                    order_id_normalized, product_id, purchase_token_hash,
-                                    product_description, purchase_date, item_type,
-                                    list_price, total_price, rounded_amount, category_rate,
-                                    submission_status, verification_status, financial_status,
-                                    reward_amount_minor, reviewed_by, reviewed_at, review_note,
-                                    verification_data, verified_at, evidence_file_id, receipt_screenshots
-                                ) VALUES (
-                                    ?, ?, ?, 'GooglePlay',
-                                    ?, ?, ?,
-                                    ?, ?, ?,
-                                    ?, ?, ?, ?,
-                                    'PENDING_VERIFICATION', 'GOOGLE_API_CONFIRMED', 'PENDING_BALANCE',
-                                    ?, 0, NULL, 'GPC order held in Pending Balance awaiting admin manual verification',
-                                    ?, CURRENT_TIMESTAMP, ?, ?
-                                );
-                                """,
-                                (
-                                    order_code,
-                                    user_id,
-                                    verify_res.package_name,
-                                    normalized_id,
-                                    verify_res.product_id,
-                                    tok_hash,
-                                    f"In-App Product: {verify_res.product_id or 'Auto-Detected'}",
-                                    purchase_date_str,
-                                    item_type,
-                                    float(list_price) if list_price is not None else None,
-                                    float(total_price) if total_price is not None else None,
-                                    float(rounded_amount) if rounded_amount is not None else None,
-                                    float(category_rate) if category_rate is not None else None,
-                                    paisa_to_credit,
-                                    v_data,
-                                    first_file_id,
-                                    json.dumps(validated_screenshots),
-                                ),
-                            )
-                            order_db_id = cursor.lastrowid
-                            order_dict["id"] = order_db_id
-                            return True, "GPC_PENDING_VERIFICATION", dict(order_dict)
-                    except Exception as exc:
-                        logger.warning("DB GPC pending order fallback: %s", exc)
-
-                return True, "GPC_PENDING_VERIFICATION", dict(order_dict)
-
-            # Coupon orders: auto-approved directly to available balance
+            # Auto-approved directly to available balance for both GPC and Coupon orders
             approval_fields = {
                 "submission_status": "APPROVED",
                 "verification_status": "GOOGLE_API_CONFIRMED",
@@ -1681,7 +1546,11 @@ class OrderService:
             }
             if receipt_screenshots:
                 approval_fields["receipt_screenshots"] = receipt_screenshots
-                approval_fields["evidence_file_id"] = receipt_screenshots[0].get("file_id")
+                approval_fields["evidence_file_id"] = (
+                    receipt_screenshots[0].get("file_id")
+                    if isinstance(receipt_screenshots[0], dict)
+                    else str(receipt_screenshots[0])
+                )
             order_dict = {
                 "id": len(self._runtime_orders) + 1,
                 "order_code": order_code,
@@ -1703,10 +1572,10 @@ class OrderService:
                 "total_price": float(total_price) if total_price is not None else None,
                 "rounded_amount": float(rounded_amount) if rounded_amount is not None else None,
                 "category_rate": float(category_rate) if category_rate is not None else None,
-                "submission_status": "PENDING_REVIEW",
+                "submission_status": "APPROVED",
                 "verification_status": "GOOGLE_API_CONFIRMED",
-                "financial_status": "AWAITING_CREDIT",
-                "reward_amount_minor": 0,
+                "financial_status": "CREDITED",
+                "reward_amount_minor": paisa_to_credit,
                 "reviewed_by": 0,
                 "reviewed_at": now_verified_str,
                 "review_note": f"Auto-verified by Google Play Developer API orders.get ({item_type}: List={list_price}, Total={total_price}, Rounded={rounded_amount})",
@@ -1715,6 +1584,10 @@ class OrderService:
                 "created_at": now_verified_str,
                 "updated_at": now_verified_str,
             }
+            if receipt_screenshots:
+                order_dict["receipt_screenshots"] = receipt_screenshots
+                order_dict["evidence_file_id"] = approval_fields.get("evidence_file_id")
+
             order_db_id = order_dict["id"]
 
             if self.firestore_repo is not None:
@@ -1968,6 +1841,24 @@ class OrderService:
             logger.info("Order %s (%s) payment pending on Google Play (in-memory).", order_code, normalized_id)
             return True, "PURCHASE_PENDING", dict(order_dict)
 
+        elif verify_res.status == VerificationStatus.RETRYABLE_ERROR:
+            logger.warning(
+                "Google Play API temporary error for order %s (%s): %s",
+                order_code,
+                normalized_id,
+                verify_res.message,
+            )
+            return False, "API_UNAVAILABLE: Google Play API is temporarily unavailable. Please retry in a few moments.", None
+
+        elif verify_res.status == VerificationStatus.UNSUPPORTED_PRODUCT:
+            logger.warning(
+                "Order %s (%s) belongs to unsupported package/product: %s",
+                order_code,
+                normalized_id,
+                verify_res.message,
+            )
+            return False, f"UNSUPPORTED_PACKAGE: {verify_res.message}", None
+
         else:
             # Temporary errors, configuration issues, timeouts, or unowned app: retain in PENDING_REVIEW for manual inspection
             order_dict = {
@@ -2172,10 +2063,14 @@ class OrderService:
                 scrs = []
         return True, "SUCCESS", list(scrs)
 
-    def get_pending_orders(self, limit: int = 20) -> List[Dict[str, Any]]:
+    def get_pending_orders(self, limit: int = 20, include_gpc: bool = False) -> List[Dict[str, Any]]:
+        """
+        Retrieves orders waiting for review.
+        By default (include_gpc=False), excludes GPC orders from the normal business manual review queue.
+        """
         if self.firestore_repo is not None:
             try:
-                orders = self.firestore_repo.get_pending_orders(limit=limit)
+                orders = self.firestore_repo.get_pending_orders(limit=limit, include_gpc=include_gpc)
                 if orders:
                     return orders
             except Exception:
@@ -2183,17 +2078,26 @@ class OrderService:
         if self.db is not None:
             try:
                 with self.db.get_connection() as conn:
-                    cursor = conn.execute(
-                        """
+                    if include_gpc:
+                        query = """
                         SELECT o.*, u.telegram_id, u.username
                         FROM orders o
                         JOIN users u ON o.user_id = u.id
                         WHERE o.submission_status IN ('PENDING_REVIEW', 'PENDING_VERIFICATION')
                         ORDER BY o.created_at ASC
                         LIMIT ?;
-                        """,
-                        (limit,),
-                    )
+                        """
+                    else:
+                        query = """
+                        SELECT o.*, u.telegram_id, u.username
+                        FROM orders o
+                        JOIN users u ON o.user_id = u.id
+                        WHERE o.submission_status = 'PENDING_REVIEW'
+                          AND (o.item_type IS NULL OR o.item_type NOT IN ('GPC', 'COUPON', 'Coupon'))
+                        ORDER BY o.created_at ASC
+                        LIMIT ?;
+                        """
+                    cursor = conn.execute(query, (limit,))
                     rows = cursor.fetchall()
                     res_rows = []
                     for r in rows:
@@ -2207,7 +2111,13 @@ class OrderService:
                     return res_rows
             except Exception:
                 pass
-        pending = [dict(o) for o in self._runtime_orders.values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION")]
+        if include_gpc:
+            pending = [dict(o) for o in self._runtime_orders.values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION")]
+        else:
+            pending = [
+                dict(o) for o in self._runtime_orders.values()
+                if o.get("submission_status") == "PENDING_REVIEW" and (o.get("item_type") or "").upper() not in ("GPC", "COUPON")
+            ]
         pending.sort(key=lambda x: x.get("created_at") or "")
         from app.services.user_service import UserService
         for p in pending:
@@ -2217,23 +2127,273 @@ class OrderService:
                 p.setdefault("username", u.get("username"))
         return pending[:limit]
 
-    def count_pending_orders(self) -> int:
+    def count_pending_orders(self, include_gpc: bool = False) -> int:
+        """Counts pending orders waiting for manual review."""
         if self.firestore_repo is not None:
             try:
-                return self.firestore_repo.count_pending_orders()
+                return self.firestore_repo.count_pending_orders(include_gpc=include_gpc)
             except Exception:
                 pass
         if self.db is not None:
             try:
                 with self.db.get_connection() as conn:
-                    cursor = conn.execute(
-                        "SELECT COUNT(*) as cnt FROM orders WHERE submission_status IN ('PENDING_REVIEW', 'PENDING_VERIFICATION');"
-                    )
+                    if include_gpc:
+                        query = "SELECT COUNT(*) as cnt FROM orders WHERE submission_status IN ('PENDING_REVIEW', 'PENDING_VERIFICATION');"
+                    else:
+                        query = "SELECT COUNT(*) as cnt FROM orders WHERE submission_status = 'PENDING_REVIEW' AND (item_type IS NULL OR item_type NOT IN ('GPC', 'COUPON', 'Coupon'));"
+                    cursor = conn.execute(query)
                     row = cursor.fetchone()
                     return int(row["cnt"]) if row else 0
             except Exception:
                 pass
-        return sum(1 for o in self._runtime_orders.values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION"))
+        if include_gpc:
+            return sum(1 for o in self._runtime_orders.values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION"))
+        return sum(
+            1 for o in self._runtime_orders.values()
+            if o.get("submission_status") == "PENDING_REVIEW" and (o.get("item_type") or "").upper() not in ("GPC", "COUPON")
+        )
+
+    def reconcile_historical_gpc_orders(self, dry_run: bool = True) -> Dict[str, Any]:
+        """
+        Executes a safe, non-destructive reconciliation plan for historical pending GPC orders
+        using authoritative Google Play Developer API (orders.get) verification.
+
+        Safety Guarantees:
+        - Does NOT automatically credit unverified orders.
+        - Does NOT delete historical records.
+        - Does NOT silently approve or reject orders.
+        - Uses authoritative Google Play API verification (package name, order state, total Money, purchase date).
+        - Reports any records that cannot be automatically reconciled (e.g. API unavailable, not found).
+        - Preserves all historical audit data and ledger integrity.
+        """
+        historical_orders = self.get_pending_orders(limit=500, include_gpc=True)
+        pending_gpc = [
+            o for o in historical_orders
+            if o.get("submission_status") == "PENDING_VERIFICATION"
+            or (o.get("item_type") == "GPC" and o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION"))
+        ]
+
+        eligible_records = []
+        ineligible_records = []
+        unreconciled_records = []
+
+        for ord_data in pending_gpc:
+            order_code = ord_data.get("order_code") or ord_data.get("order_id_normalized")
+            raw_id = ord_data.get("order_id_normalized") or ord_data.get("order_code") or ""
+            norm_id = self.normalize_order_id(raw_id)
+            user_id = ord_data.get("user_id")
+            stored_pending_paisa = int(ord_data.get("reward_amount_minor") or 0)
+
+            # Exactly once protection: skip if already credited or approved
+            if ord_data.get("financial_status") == "CREDITED" or ord_data.get("submission_status") == "APPROVED":
+                continue
+
+            # Query authoritative Google Play Developer API
+            verify_res = self.google_play_service.verify_order_by_id(norm_id)
+
+            if verify_res.status == VerificationStatus.VERIFIED:
+                raw_purchase_time = (
+                    verify_res.purchase_time_millis
+                    or (verify_res.sanitized_details.get("purchase_time_millis") if verify_res.sanitized_details else None)
+                )
+                purchase_dt = parse_purchase_datetime(raw_purchase_time)
+                if not purchase_dt:
+                    unreconciled_records.append({
+                        "order_code": order_code,
+                        "order_id": norm_id,
+                        "user_id": user_id,
+                        "reason": "Missing or unparseable purchase timestamp from Google Play API",
+                        "status": "HELD_FOR_MANUAL_AUDIT",
+                    })
+                    continue
+
+                # Expiration check: orders older than 30 days cannot be credited
+                is_expired, _ = check_order_expiration(purchase_dt, self.get_now(), days=30)
+                if is_expired:
+                    record_info = {
+                        "order_code": order_code,
+                        "order_id": norm_id,
+                        "user_id": user_id,
+                        "reason": "Order exceeded 30-day eligibility limit",
+                        "pending_paisa_to_deduct": stored_pending_paisa,
+                        "action": "DEDUCT_PENDING_ZERO_CREDIT" if not dry_run else "PROPOSED_REJECTION",
+                    }
+                    if not dry_run:
+                        if self.firestore_repo is not None:
+                            self.firestore_repo.atomic_reject_gpc_order(
+                                user_id=int(user_id),
+                                order_code=order_code,
+                                admin_id=0,
+                                review_note="Historical GPC reconciliation rejected: Order exceeded 30-day eligibility limit",
+                                pending_amount_minor=stored_pending_paisa,
+                            )
+                        elif self.db is not None:
+                            with self.db.transaction() as conn:
+                                conn.execute(
+                                    "UPDATE orders SET submission_status = 'REJECTED', verification_status = 'ORDER_EXPIRED', financial_status = 'NOT_ELIGIBLE', updated_at = CURRENT_TIMESTAMP WHERE order_code = ?;",
+                                    (order_code,),
+                                )
+                        if order_code in self._runtime_orders:
+                            self._runtime_orders[order_code]["submission_status"] = "REJECTED"
+                            self._runtime_orders[order_code]["verification_status"] = "ORDER_EXPIRED"
+                            self._runtime_orders[order_code]["financial_status"] = "NOT_ELIGIBLE"
+                    ineligible_records.append(record_info)
+                    continue
+
+                list_price = verify_res.list_price
+                total_price = verify_res.total_price
+                order_currency = verify_res.currency
+                if not order_currency and verify_res.sanitized_details:
+                    order_currency = verify_res.sanitized_details.get("currency")
+                if not order_currency:
+                    order_currency = ord_data.get("currency") or "USD"
+
+                try:
+                    exact_list_price = self.gpc_coupon_service.parse_price(list_price) if list_price else Decimal("1.0")
+                    cat_rate = self.gpc_coupon_service.get_rate("GPC", order_currency)
+                    reward_bdt = self.gpc_coupon_service.calculate_reward_bdt(exact_list_price, "GPC", cat_rate, currency=order_currency)
+                    authoritative_paisa = int((reward_bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                except Exception as exc:
+                    unreconciled_records.append({
+                        "order_code": order_code,
+                        "order_id": norm_id,
+                        "user_id": user_id,
+                        "reason": f"Rate calculation error: {exc}",
+                        "status": "HELD_FOR_MANUAL_AUDIT",
+                    })
+                    continue
+
+                record_info = {
+                    "order_code": order_code,
+                    "order_id": norm_id,
+                    "user_id": user_id,
+                    "order_state": verify_res.order_state,
+                    "currency": order_currency,
+                    "list_price": float(list_price) if list_price is not None else None,
+                    "authoritative_earning_paisa": authoritative_paisa,
+                    "pending_paisa_to_deduct": stored_pending_paisa,
+                    "action": "CREDIT_AVAILABLE_DEDUCT_PENDING" if not dry_run else "PROPOSED_CREDIT",
+                }
+
+                if not dry_run:
+                    if self.firestore_repo is not None:
+                        self.firestore_repo.atomic_approve_gpc_order(
+                            user_id=int(user_id),
+                            order_code=order_code,
+                            admin_id=0,
+                            review_note=f"Reconciled via authoritative Google Play orders.get ({order_currency} @ rate {cat_rate})",
+                            amount_minor=authoritative_paisa,
+                            pending_amount_minor=stored_pending_paisa,
+                        )
+                        if order_currency and hasattr(self.firestore_repo, "update_order"):
+                            try:
+                                self.firestore_repo.update_order(order_code, currency=order_currency)
+                            except Exception:
+                                pass
+                    elif self.db is not None:
+                        with self.db.transaction() as conn:
+                            conn.execute(
+                                """
+                                UPDATE orders
+                                SET submission_status = 'APPROVED',
+                                    verification_status = 'GOOGLE_API_CONFIRMED',
+                                    financial_status = 'CREDITED',
+                                    reward_amount_minor = ?,
+                                    reviewed_at = CURRENT_TIMESTAMP,
+                                    review_note = ?,
+                                    updated_at = CURRENT_TIMESTAMP
+                                WHERE order_code = ?;
+                                """,
+                                (authoritative_paisa, f"Reconciled via authoritative Google Play orders.get ({order_currency} @ rate {cat_rate})", order_code),
+                            )
+                            if self.ledger_service:
+                                self.ledger_service.append_entry(
+                                    user_id=int(user_id),
+                                    entry_type="ORDER_CREDIT",
+                                    amount_minor=authoritative_paisa,
+                                    created_by="SYSTEM_RECONCILIATION",
+                                    related_order_id=None,
+                                    reason=f"Historical GPC reconciliation for {order_code}",
+                                    idempotency_key=f"recon_credit_{order_code}",
+                                    conn=conn,
+                                )
+                    if order_code in self._runtime_orders:
+                        self._runtime_orders[order_code]["submission_status"] = "APPROVED"
+                        self._runtime_orders[order_code]["verification_status"] = "GOOGLE_API_CONFIRMED"
+                        self._runtime_orders[order_code]["financial_status"] = "CREDITED"
+                        self._runtime_orders[order_code]["reward_amount_minor"] = authoritative_paisa
+                eligible_records.append(record_info)
+
+            elif verify_res.status in (VerificationStatus.PURCHASE_CANCELED, VerificationStatus.INVALID_PURCHASE):
+                record_info = {
+                    "order_code": order_code,
+                    "order_id": norm_id,
+                    "user_id": user_id,
+                    "reason": verify_res.message,
+                    "pending_paisa_to_deduct": stored_pending_paisa,
+                    "action": "DEDUCT_PENDING_ZERO_CREDIT" if not dry_run else "PROPOSED_REJECTION",
+                }
+                if not dry_run:
+                    if self.firestore_repo is not None:
+                        self.firestore_repo.atomic_reject_gpc_order(
+                            user_id=int(user_id),
+                            order_code=order_code,
+                            admin_id=0,
+                            review_note=f"Historical GPC reconciliation rejected: {verify_res.message}",
+                            pending_amount_minor=stored_pending_paisa,
+                        )
+                    elif self.db is not None:
+                        with self.db.transaction() as conn:
+                            conn.execute(
+                                """
+                                UPDATE orders
+                                SET submission_status = 'REJECTED',
+                                    verification_status = 'REJECTED_BY_API',
+                                    financial_status = 'NOT_ELIGIBLE',
+                                    reviewed_at = CURRENT_TIMESTAMP,
+                                    review_note = ?,
+                                    updated_at = CURRENT_TIMESTAMP
+                                WHERE order_code = ?;
+                                """,
+                                (f"Historical GPC reconciliation rejected: {verify_res.message}", order_code),
+                            )
+                    if order_code in self._runtime_orders:
+                        self._runtime_orders[order_code]["submission_status"] = "REJECTED"
+                        self._runtime_orders[order_code]["verification_status"] = "REJECTED_BY_API"
+                        self._runtime_orders[order_code]["financial_status"] = "NOT_ELIGIBLE"
+                ineligible_records.append(record_info)
+
+            elif verify_res.status == VerificationStatus.RETRYABLE_ERROR:
+                unreconciled_records.append({
+                    "order_code": order_code,
+                    "order_id": norm_id,
+                    "user_id": user_id,
+                    "status_code": verify_res.status.value,
+                    "reason": f"API unavailable / transient error ({verify_res.message}); held for safe retry",
+                    "status": "SAFE_RETRY_HELD_WITHOUT_CHANGE",
+                })
+
+            else:
+                unreconciled_records.append({
+                    "order_code": order_code,
+                    "order_id": norm_id,
+                    "user_id": user_id,
+                    "status_code": verify_res.status.value,
+                    "reason": verify_res.message,
+                    "status": "UNRECONCILED_PRESERVED_WITHOUT_CHANGE",
+                })
+
+        return {
+            "dry_run": dry_run,
+            "total_pending_gpc": len(pending_gpc),
+            "eligible_for_reconciliation_count": len(eligible_records),
+            "ineligible_count": len(ineligible_records),
+            "unreconciled_count": len(unreconciled_records),
+            "eligible_records": eligible_records,
+            "ineligible_records": ineligible_records,
+            "unreconciled_records": unreconciled_records,
+            "generated_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC"),
+        }
 
     def search_order(self, query: str) -> Optional[Dict[str, Any]]:
         """Looks up an order by normalized order ID or internal order code, including claimant details."""
@@ -2478,6 +2638,11 @@ class OrderService:
                 if status not in ("PENDING_REVIEW", "PENDING_VERIFICATION"):
                     return False, f"ALREADY_REVIEWED: Current status is {status}"
                 user_id = int(order.get("user_id") or 1)
+                item_type = (order.get("item_type") or "GPC").upper()
+                if (item_type in ("GPC", "COUPON") or status == "PENDING_VERIFICATION") and decision in ("APPROVE", "REJECT", "NEEDS_INFO"):
+                    return False, "GPC_MANUAL_REVIEW_DISABLED: GPC and Coupon orders are verified automatically via Google Play API and cannot be manually reviewed. Use historical reconciliation."
+                if (order.get("verification_status") or "").upper() == "DATE_UNVERIFIABLE" and decision == "APPROVE":
+                    return False, "CANNOT_APPROVE_UNVERIFIABLE_DATE: Order with unverifiable Google Play purchase date cannot be approved or credited."
                 if decision == "REFUND":
                     refund_ok, refund_msg, _ = self.process_order_refund(order_code, admin_telegram_id, review_note)
                     return refund_ok, refund_msg
@@ -2488,6 +2653,8 @@ class OrderService:
                     common_start_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
 
                     p_date_raw = order.get("purchase_date")
+                    if not p_date_raw and order.get("developer_reference") == "GooglePlay":
+                        return False, "CANNOT_APPROVE_UNVERIFIABLE_DATE: Order cannot be approved without an authoritative Google Play purchase date."
                     if p_date_raw:
                         p_dt = parse_purchase_datetime(p_date_raw)
                         if p_dt:
@@ -2518,12 +2685,13 @@ class OrderService:
                     authoritative_paisa = stored_paisa
                     if item_type in ("GPC", "COUPON") and order_currency and self.gpc_coupon_service is not None:
                         try:
+                            raw_lp = order.get("list_price") or order.get("rounded_amount") or 1
                             authoritative_bdt = self.gpc_coupon_service.calculate_reward_bdt(
-                                rounded_amount=1,
+                                list_price=raw_lp,
                                 category=item_type,
                                 currency=order_currency,
                             )
-                            authoritative_paisa = int(authoritative_bdt * 100)
+                            authoritative_paisa = int((authoritative_bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
                         except Exception:
                             pass
 
@@ -2629,6 +2797,13 @@ class OrderService:
 
                     order_id = int(order["id"])
                     user_id = int(order["user_id"])
+                    item_type = (order["item_type"] if "item_type" in order.keys() and order["item_type"] else "GPC").upper()
+                    status = order["submission_status"]
+                    if (item_type in ("GPC", "COUPON") or status == "PENDING_VERIFICATION") and decision in ("APPROVE", "REJECT", "NEEDS_INFO"):
+                        return False, "GPC_MANUAL_REVIEW_DISABLED: GPC and Coupon orders are verified automatically via Google Play API and cannot be manually reviewed. Use historical reconciliation."
+                    v_stat = (order["verification_status"] if "verification_status" in order.keys() and order["verification_status"] else "").upper()
+                    if v_stat == "DATE_UNVERIFIABLE" and decision == "APPROVE":
+                        return False, "CANNOT_APPROVE_UNVERIFIABLE_DATE: Order with unverifiable Google Play purchase date cannot be approved or credited."
 
                     if decision == "REFUND":
                         refund_ok, refund_msg, _ = self.process_order_refund(order_code, admin_telegram_id, review_note)
@@ -2641,6 +2816,9 @@ class OrderService:
                         common_start_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
 
                         p_date_raw = order["purchase_date"] if "purchase_date" in order.keys() else None
+                        dev_ref = order["developer_reference"] if "developer_reference" in order.keys() else None
+                        if not p_date_raw and dev_ref == "GooglePlay":
+                            return False, "CANNOT_APPROVE_UNVERIFIABLE_DATE: Order cannot be approved without an authoritative Google Play purchase date."
                         if p_date_raw:
                             p_dt = parse_purchase_datetime(p_date_raw)
                             if p_dt:
@@ -2671,12 +2849,13 @@ class OrderService:
                         authoritative_paisa = stored_paisa
                         if item_type in ("GPC", "COUPON") and order_currency and self.gpc_coupon_service is not None:
                             try:
+                                raw_lp = order.get("list_price") or order.get("rounded_amount") or 1
                                 authoritative_bdt = self.gpc_coupon_service.calculate_reward_bdt(
-                                    rounded_amount=1,
+                                    list_price=raw_lp,
                                     category=item_type,
                                     currency=order_currency,
                                 )
-                                authoritative_paisa = int(authoritative_bdt * 100)
+                                authoritative_paisa = int((authoritative_bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
                             except Exception:
                                 pass
 
@@ -2776,6 +2955,12 @@ class OrderService:
 
         order_id = int(mem_order.get("id") or 1)
         user_id = int(mem_order.get("user_id") or 1)
+        item_type = (mem_order.get("item_type") or "GPC").upper()
+        status = mem_order.get("submission_status")
+        if (item_type in ("GPC", "COUPON") or status == "PENDING_VERIFICATION") and decision in ("APPROVE", "REJECT", "NEEDS_INFO"):
+            return False, "GPC_MANUAL_REVIEW_DISABLED: GPC and Coupon orders are verified automatically via Google Play API and cannot be manually reviewed. Use historical reconciliation."
+        if (mem_order.get("verification_status") or "").upper() == "DATE_UNVERIFIABLE" and decision == "APPROVE":
+            return False, "CANNOT_APPROVE_UNVERIFIABLE_DATE: Order with unverifiable Google Play purchase date cannot be approved or credited."
 
         if decision == "REFUND":
             refund_ok, refund_msg, _ = self.process_order_refund(order_code, admin_telegram_id, review_note)
@@ -2788,6 +2973,8 @@ class OrderService:
             common_start_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
 
             p_date_raw = mem_order.get("purchase_date")
+            if not p_date_raw and mem_order.get("developer_reference") == "GooglePlay":
+                return False, "CANNOT_APPROVE_UNVERIFIABLE_DATE: Order cannot be approved without an authoritative Google Play purchase date."
             if p_date_raw:
                 p_dt = parse_purchase_datetime(p_date_raw)
                 if p_dt:

@@ -235,7 +235,8 @@ async def configure_chat_menu_button(
     """
     Configures the persistent Telegram Bot Menu Button for a specific private chat.
     - Authorized Admins: Configures MenuButtonWebApp(text="Admin Panel", web_app=WebAppInfo(url=admin_webapp_url)).
-    - Normal Users / Invalid URL: Configures MenuButtonCommands(), ensuring non-admins never see Admin Panel.
+    - Normal Users / Invalid URL: Configures MenuButtonDefault(), ensuring non-admins never see Admin Panel
+      and restoring Telegram's native compact four-square grid icon (avoiding the blue 'Menu' text pill).
     """
     is_admin = False
     if config is not None and user_id is not None and hasattr(config, "is_admin"):
@@ -263,12 +264,12 @@ async def configure_chat_menu_button(
             button = MenuButtonWebApp(text="Admin Panel", web_app=WebAppInfo(url=validated_url))
         else:
             logger.warning(
-                "configure_chat_menu_button: admin_webapp_url is missing or invalid (%r); falling back to MenuButtonCommands",
+                "configure_chat_menu_button: admin_webapp_url is missing or invalid (%r); falling back to MenuButtonDefault",
                 admin_url,
             )
-            button = MenuButtonCommands()
+            button = MenuButtonDefault()
     else:
-        button = MenuButtonCommands()
+        button = MenuButtonDefault()
 
     try:
         import inspect
@@ -290,15 +291,16 @@ async def configure_chat_menu_button(
 
 async def configure_global_menu_button(bot: Any) -> bool:
     """
-    Sets the global default menu button to MenuButtonCommands() for all users.
-    Guarantees that the Admin WebApp is never exposed globally.
+    Sets the global default menu button to MenuButtonDefault() for all users.
+    Restores Telegram's native compact four-square menu button appearance (no 'Menu' text pill)
+    while guaranteeing that the Admin WebApp is never exposed globally.
     """
     try:
         import inspect
-        res = bot.set_chat_menu_button(menu_button=MenuButtonCommands())
+        res = bot.set_chat_menu_button(menu_button=MenuButtonDefault())
         if inspect.isawaitable(res):
             await res
-        logger.info("Successfully configured global default menu button (MenuButtonCommands).")
+        logger.info("Successfully configured global default menu button (MenuButtonDefault).")
         return True
     except Exception as exc:
         logger.warning("Failed to configure global default menu button: %s", exc)
@@ -436,6 +438,88 @@ async def register_bot_commands(bot: Any, config: Optional[Any] = None) -> bool:
             logger.info("Registered admin bot commands for admin_id=%s", admin_chat_id)
         except Exception as exc:
             logger.warning("Failed to register admin bot commands for admin %s: %s", admin_id, exc)
+
+    return all_success
+
+
+async def clear_bot_commands(bot: Any, config: Optional[Any] = None) -> bool:
+    """
+    Safely clears all registered bot commands across all scopes and language codes
+    using Telegram Bot API's deleteMyCommands.
+
+    Removing registered commands ensures that Telegram clients (especially Android v8.7+)
+    suppress the blue 'Menu' text pill button on the message composer, and instead
+    render the compact four-square Reply Keyboard toggle icon (⊞) for the persistent
+    9-button ReplyKeyboardMarkup.
+
+    Command handlers (/start, /menu, /help, /language, /cancel, /admin) remain registered
+    and fully functional in Python application code.
+    """
+    import inspect
+
+    languages = [None, "en", "bn", "zh"]
+    all_success = True
+
+    # 1. Clear for All Private Chats scope
+    for lang_code in languages:
+        try:
+            res = bot.delete_my_commands(
+                scope=BotCommandScopeAllPrivateChats(),
+                language_code=lang_code,
+            )
+            if inspect.isawaitable(res):
+                await res
+            logger.info("Cleared bot commands for AllPrivateChats (lang=%s)", lang_code or "default")
+        except Exception as exc:
+            logger.warning("Failed to clear commands for AllPrivateChats (lang=%s): %s", lang_code, exc)
+            all_success = False
+
+    # 2. Clear for Default scope
+    for lang_code in languages:
+        try:
+            res = bot.delete_my_commands(
+                scope=BotCommandScopeDefault(),
+                language_code=lang_code,
+            )
+            if inspect.isawaitable(res):
+                await res
+            logger.info("Cleared bot commands for Default scope (lang=%s)", lang_code or "default")
+        except Exception as exc:
+            logger.warning("Failed to clear commands for Default scope (lang=%s): %s", lang_code, exc)
+            all_success = False
+
+    # 3. Clear for Admin Chats (if any admin-specific scope was previously set)
+    admin_ids = []
+    if config and getattr(config, "admin_ids", None):
+        admin_ids = list(config.admin_ids)
+    else:
+        import os
+        from config import parse_admin_ids
+        admin_ids = list(parse_admin_ids(os.getenv("TELEGRAM_ADMIN_IDS", "")))
+
+    for admin_id in admin_ids:
+        try:
+            admin_chat_id = int(admin_id)
+            for lang_code in languages:
+                try:
+                    res = bot.delete_my_commands(
+                        scope=BotCommandScopeChat(chat_id=admin_chat_id),
+                        language_code=lang_code,
+                    )
+                    if inspect.isawaitable(res):
+                        await res
+                except Exception as exc:
+                    logger.warning(
+                        "Failed to clear admin bot commands for admin %s (lang=%s): %s",
+                        admin_id,
+                        lang_code,
+                        exc,
+                    )
+                    all_success = False
+            logger.info("Cleared admin bot commands for admin_id=%s", admin_chat_id)
+        except Exception as exc:
+            logger.warning("Failed to clear admin bot commands for admin %s: %s", admin_id, exc)
+            all_success = False
 
     return all_success
 

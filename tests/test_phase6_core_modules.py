@@ -296,7 +296,7 @@ class TestOrderManagementModule(BasePhase6TestCase):
         order = data["order"]
         self.assertEqual(order["order_code"], "ORD-4040")
 
-    def test_approve_order_60_day_rule_enforcement(self):
+    def test_approve_order_30_day_rule_enforcement(self):
         """Approving an order with purchase_date older than 30 days must be rejected."""
         old_date = (datetime.now(timezone.utc) - timedelta(days=35)).strftime("%Y-%m-%d")
         self.mock_repo.get_order_by_code.return_value = {
@@ -319,13 +319,13 @@ class TestOrderManagementModule(BasePhase6TestCase):
         # Ensure service was never called
         self.mock_order_service.admin_review_order.assert_not_called()
 
-    def test_approve_order_valid_within_60_days(self):
+    def test_approve_order_valid_within_30_days(self):
         """Approving valid order within 30 days invokes OrderService and creates audit log."""
         recent_date = (datetime.now(timezone.utc) - timedelta(days=5)).strftime("%Y-%m-%d")
         self.mock_repo.get_order_by_code.return_value = {
             "order_code": "ORD-VALID",
             "user_id": 4004,
-            "item_type": "GPC",
+            "item_type": "OTHER",
             "purchase_date": recent_date,
             "submission_status": "PENDING_REVIEW",
         }

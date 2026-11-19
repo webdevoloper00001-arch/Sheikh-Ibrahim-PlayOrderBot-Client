@@ -110,13 +110,15 @@ class Database:
         defaults = {
             "default_reward_bdt_paisa": "6000",
             "min_payout_bdt_paisa": "30000",
-            "default_usd_bdt_rate": "60.0",
+            "default_usd_bdt_rate": "75.0",
             "maintenance_mode": "false",
             "commission_rate_percent": "0",
             "profile_rate_gpc_bdt": "85",
             "profile_rate_coupon_bdt": "75",
             "rate_gpc_bdt": "85",
             "rate_coupon_bdt": "75",
+            "rate_usa_gpc_usd": "85.0",
+            "rate_coupon_usd": "75.0",
             "gpc_coupon_threshold_usd": "0.20",
             "binance_usdt_bdt_rate": "129",
         }

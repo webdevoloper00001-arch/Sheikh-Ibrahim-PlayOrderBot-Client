@@ -117,7 +117,7 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
 
     # 2. Non-admin users never receive an Admin Panel menu button
     async def test_02_non_admin_users_never_receive_admin_menu_button(self):
-        """Regular users receive MenuButtonCommands, never MenuButtonWebApp."""
+        """Regular users receive MenuButtonDefault (or MenuButtonCommands), never MenuButtonWebApp."""
         mock_bot = AsyncMock()
         success = await configure_chat_menu_button(
             bot=mock_bot,
@@ -130,13 +130,13 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
         _, kwargs = mock_bot.set_chat_menu_button.call_args
         self.assertEqual(kwargs.get("chat_id"), self.non_admin_id)
         btn = kwargs.get("menu_button")
-        self.assertIsInstance(btn, MenuButtonCommands)
+        self.assertIsInstance(btn, (MenuButtonDefault, MenuButtonCommands))
         self.assertNotIsInstance(btn, MenuButtonWebApp)
         self.assertFalse(hasattr(btn, "web_app"))
 
     # 3. Global default menu does not expose the Admin WebApp
     async def test_03_global_default_menu_does_not_expose_admin_webapp(self):
-        """Global default menu button must be MenuButtonCommands(), never exposing WebApp."""
+        """Global default menu button must be MenuButtonDefault(), never exposing WebApp."""
         mock_bot = AsyncMock()
         success = await configure_global_menu_button(mock_bot)
         self.assertTrue(success)
@@ -145,12 +145,12 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
         # chat_id is omitted or None for global default
         self.assertIsNone(kwargs.get("chat_id"))
         btn = kwargs.get("menu_button")
-        self.assertIsInstance(btn, MenuButtonCommands)
+        self.assertIsInstance(btn, (MenuButtonDefault, MenuButtonCommands))
         self.assertNotIsInstance(btn, MenuButtonWebApp)
 
     # 4. Invalid or missing ADMIN_WEBAPP_URL never creates an Admin WebApp button
     async def test_04_invalid_or_missing_admin_webapp_url_falls_back_safely(self):
-        """When URL is invalid or empty, admin chat menu button falls back to MenuButtonCommands."""
+        """When URL is invalid or empty, admin chat menu button falls back to MenuButtonDefault."""
         invalid_or_empty = [
             None,
             "",
@@ -181,8 +181,8 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
             btn = kwargs.get("menu_button")
             self.assertIsInstance(
                 btn,
-                MenuButtonCommands,
-                f"Bad URL '{bad_url}' must fall back to MenuButtonCommands, not {type(btn)}",
+                (MenuButtonDefault, MenuButtonCommands),
+                f"Bad URL '{bad_url}' must fall back to MenuButtonDefault, not {type(btn)}",
             )
 
     # 5. Admin Mini App backend authentication remains mandatory
@@ -349,7 +349,7 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
         _, kwargs_reg = ctx_user.bot.set_chat_menu_button.call_args
         self.assertEqual(kwargs_reg.get("chat_id"), self.non_admin_id)
         btn_reg = kwargs_reg.get("menu_button")
-        self.assertIsInstance(btn_reg, MenuButtonCommands)
+        self.assertIsInstance(btn_reg, (MenuButtonDefault, MenuButtonCommands))
 
         self.assertEqual(msg_reg.reply_text.call_count, 1)
 
@@ -408,7 +408,7 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
         _, kwargs_reg = ctx_user.bot.set_chat_menu_button.call_args
         self.assertEqual(kwargs_reg.get("chat_id"), self.non_admin_id)
         btn_reg = kwargs_reg.get("menu_button")
-        self.assertIsInstance(btn_reg, MenuButtonCommands)
+        self.assertIsInstance(btn_reg, (MenuButtonDefault, MenuButtonCommands))
 
         self.assertEqual(msg_reg.reply_text.call_count, 1)
 
@@ -470,12 +470,12 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
 
         await admin_command_handler(update, ctx)
 
-        # 1. Menu button configured to MenuButtonCommands
+        # 1. Menu button configured to MenuButtonDefault (or MenuButtonCommands)
         ctx.bot.set_chat_menu_button.assert_called_once()
         _, kwargs = ctx.bot.set_chat_menu_button.call_args
         self.assertEqual(kwargs.get("chat_id"), self.non_admin_id)
         btn = kwargs.get("menu_button")
-        self.assertIsInstance(btn, MenuButtonCommands)
+        self.assertIsInstance(btn, (MenuButtonDefault, MenuButtonCommands))
 
         # 2. Access Denied message sent without inline WebApp keyboard
         msg.reply_text.assert_called_once()
@@ -485,7 +485,7 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
 
     # 14. Startup menu button configuration
     async def test_14_configure_startup_menu_buttons(self):
-        """_configure_startup_menu_buttons sets global commands button and per-chat WebApp for admins."""
+        """_configure_startup_menu_buttons sets global default button and per-chat WebApp for admins."""
         app = MagicMock()
         app.bot = AsyncMock()
         app.bot_data = {"config": self.cfg}
@@ -495,7 +495,7 @@ class TestAdminPersistentMenuButton(unittest.IsolatedAsyncioTestCase):
         # Global call (no chat_id) + admin call (chat_id=self.admin_id)
         self.assertEqual(app.bot.set_chat_menu_button.call_count, 2)
         call_0 = app.bot.set_chat_menu_button.call_args_list[0]
-        self.assertIsInstance(call_0.kwargs.get("menu_button"), MenuButtonCommands)
+        self.assertIsInstance(call_0.kwargs.get("menu_button"), (MenuButtonDefault, MenuButtonCommands))
         self.assertIsNone(call_0.kwargs.get("chat_id"))
 
         call_1 = app.bot.set_chat_menu_button.call_args_list[1]

@@ -22,6 +22,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -153,9 +154,9 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.mock_client.orders().get.return_value.execute.return_value = order_resp
         return order_resp
 
-    def test_01_gpc_submission_without_screenshot_rejected(self):
-        """1. GPC submission without a screenshot is rejected: returns GPC_RECEIPT_REQUIRED,
-        does not create an order record, and does not credit any balance."""
+    def test_01_gpc_submission_without_screenshot_auto_verifies(self):
+        """1. GPC submission without a screenshot is auto-verified: returns VERIFIED,
+        creates an order record with CREDITED status, and credits Available Balance directly."""
         oid = "GPA.3333-4444-5555-66666"
         self._setup_mock_order(oid, item_type="GPC", price_micros="10000000", currency="USD")
 
@@ -166,36 +167,36 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
             auto_verify=True,
             receipt_screenshots=None,
         )
-        self.assertFalse(ok)
-        self.assertTrue("GPC_RECEIPT_REQUIRED" in tag)
+        self.assertTrue(ok)
+        self.assertEqual(tag, "VERIFIED")
         self.assertIsNotNone(order_data)
-        self.assertEqual(order_data.get("order_type"), "GPC")
+        self.assertEqual(order_data.get("item_type"), "GPC")
+        self.assertEqual(order_data.get("submission_status"), "APPROVED")
+        self.assertEqual(order_data.get("financial_status"), "CREDITED")
 
-        # Verify no order record exists in database
-        order = self.order_service.get_order_by_code(oid)
-        self.assertIsNone(order)
-        self.assertEqual(self.order_service.count_pending_orders(), 0)
-
-        # Verify balance remains 0
+        # Verify Available Balance is credited with 85000 paisa (10 USD * 85)
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 0)
+        self.assertEqual(bal["available_paisa"], 85000)
         self.assertEqual(bal["pending_paisa"], 0)
 
         # Attempt with empty list []
-        ok2, tag2, _ = self.order_service.submit_order_by_id(
+        oid2 = "GPA.3333-4444-5555-66667"
+        self._setup_mock_order(oid2, item_type="GPC", price_micros="10000000", currency="USD")
+        ok2, tag2, order_data2 = self.order_service.submit_order_by_id(
             user_id=self.user1["id"],
-            raw_order_id=oid,
+            raw_order_id=oid2,
             auto_verify=True,
             receipt_screenshots=[],
         )
-        self.assertFalse(ok2)
-        self.assertTrue("GPC_RECEIPT_REQUIRED" in tag2)
+        self.assertTrue(ok2)
+        self.assertEqual(tag2, "VERIFIED")
         bal2 = self.ledger_service.get_user_balance(self.user1["id"])
+        self.assertEqual(bal2["available_paisa"], 170000)
         self.assertEqual(bal2["pending_paisa"], 0)
 
     def test_02_gpc_submission_with_single_screenshot_succeeds(self):
-        """2. GPC submission with 1 valid screenshot succeeds: creates order in PENDING_VERIFICATION,
-        credits Pending Balance, and leaves Available Balance unchanged."""
+        """2. GPC submission with 1 valid screenshot succeeds: creates order in APPROVED,
+        credits Available Balance directly, and leaves Pending Balance at 0."""
         oid = "GPA.3333-4444-5555-66666"
         self._setup_mock_order(oid, item_type="GPC", price_micros="10000000", currency="USD")
 
@@ -214,20 +215,20 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
             receipt_screenshots=single_screenshot,
         )
         self.assertTrue(ok)
-        self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
-        self.assertEqual(order_data["submission_status"], "PENDING_VERIFICATION")
-        self.assertEqual(order_data["financial_status"], "PENDING_BALANCE")
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order_data["submission_status"], "APPROVED")
+        self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Rate for USA GPC USD = 75 BDT per 1 USD => 10 USD = 750 BDT = 75000 paisa
-        self.assertEqual(order_data["reward_amount_minor"], 75000)
+        # Rate for USA GPC USD = 85 BDT per 1 USD => 10 USD = 850 BDT = 85000 paisa
+        self.assertEqual(order_data["reward_amount_minor"], 85000)
 
-        # Check balances: Pending Balance = 75000, Available Balance = 0
+        # Check balances: Available Balance = 85000, Pending Balance = 0
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["pending_paisa"], 75000)
-        self.assertEqual(bal["available_paisa"], 0)
+        self.assertEqual(bal["available_paisa"], 85000)
+        self.assertEqual(bal["pending_paisa"], 0)
 
     def test_03_gpc_submission_with_multiple_screenshots_succeeds(self):
-        """3. GPC submission with multiple screenshots succeeds and links all uploaded items."""
+        """3. GPC submission with multiple screenshots succeeds, auto-verifies, and links all uploaded items."""
         oid = "GPA.3333-4444-5555-66666"
         self._setup_mock_order(oid, item_type="GPC", price_micros="10000000", currency="USD")
 
@@ -262,7 +263,8 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
             receipt_screenshots=multiple_screenshots,
         )
         self.assertTrue(ok)
-        self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order_data["submission_status"], "APPROVED")
 
         # Verify order persisted with all 3 screenshots
         order = self.order_service.get_order_by_code(order_data["order_code"])
@@ -467,8 +469,8 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertFalse(ok_anon)
         self.assertTrue("ACCESS_DENIED" in msg_anon)
 
-    def test_09_gpc_orders_remain_pending_until_manual_admin_approval(self):
-        """9. GPC orders always remain in PENDING_VERIFICATION and are NEVER auto-approved."""
+    def test_09_gpc_orders_auto_approved_upon_google_play_verification(self):
+        """9. GPC orders are automatically verified and credited to Available Balance upon submission."""
         oid = "GPA.3333-4444-5555-66666"
         self._setup_mock_order(oid, item_type="GPC", price_micros="10000000", currency="USD")
 
@@ -476,24 +478,28 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         ok, tag, order_data = self.order_service.submit_order_by_id(
             user_id=self.user1["id"],
             raw_order_id=oid,
-            auto_verify=True,  # Even with auto_verify=True, GPC must remain pending!
+            auto_verify=True,
             receipt_screenshots=screenshots,
         )
         self.assertTrue(ok)
-        self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
-        self.assertEqual(order_data["submission_status"], "PENDING_VERIFICATION")
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order_data["submission_status"], "APPROVED")
+        self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Verify it shows up in pending orders queue
+        # Verify Available Balance is credited directly (10 USD @ 85 BDT = 85000 paisa)
+        bal = self.ledger_service.get_user_balance(self.user1["id"])
+        self.assertEqual(bal["available_paisa"], 85000)
+        self.assertEqual(bal["pending_paisa"], 0)
+
+        # Verify it does NOT show up in pending orders queue
         pending_orders = self.order_service.get_pending_orders(limit=10)
-        self.assertEqual(len(pending_orders), 1)
-        self.assertEqual(pending_orders[0]["order_code"], order_data["order_code"])
-        self.assertEqual(pending_orders[0]["submission_status"], "PENDING_VERIFICATION")
+        self.assertEqual(len(pending_orders), 0)
 
     def test_10_balance_safety_lifecycle(self):
         """10. Pending and Available Balance updates remain strictly correct:
-        Submit -> Pending increases, Available unchanged.
-        Admin Approve -> Pending decreases, Available increases.
-        Admin Reject -> Pending decreases, Available unchanged."""
+        Submit -> Available increases directly, Pending = 0.
+        Historical Admin Approve -> Pending decreases, Available increases.
+        Historical Admin Reject -> Pending decreases, Available unchanged."""
         oid1 = "GPA.3333-4444-5555-66666"
         self._setup_mock_order(oid1, item_type="GPC", price_micros="10000000", currency="USD")
         screenshots = [{"file_id": "scr_10", "file_name": "proof.jpg", "file_size": 10000, "mime_type": "image/jpeg"}]
@@ -506,53 +512,94 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         )
         self.assertTrue(ok)
         order_code = order_data["order_code"]
-        expected_reward = 75000  # 10 USD @ 75 BDT = 75000 paisa
+        expected_reward = 85000  # 10 USD @ 85 BDT = 85000 paisa
 
         bal1 = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal1["pending_paisa"], expected_reward)
-        self.assertEqual(bal1["available_paisa"], 0)
+        self.assertEqual(bal1["pending_paisa"], 0)
+        self.assertEqual(bal1["available_paisa"], expected_reward)
 
-        # --- STEP 2: ADMIN APPROVAL ---
-        ok_app, _ = self.order_service.admin_review_order(
-            order_code=order_code,
+        # --- STEP 2: HISTORICAL PENDING ORDER ADMIN APPROVAL ATTEMPT BLOCKED ---
+        hist_oid = "GPA.HISTORICAL-GPC-001"
+        self.repo._mock_data["orders"][hist_oid] = {
+            "order_code": hist_oid,
+            "order_id_normalized": hist_oid,
+            "user_id": self.user1["id"],
+            "telegram_id": self.user1["id"],
+            "item_type": "GPC",
+            "submission_status": "PENDING_VERIFICATION",
+            "financial_status": "PENDING_BALANCE",
+            "reward_amount_minor": expected_reward,
+            "currency": "USD",
+        }
+        self.repo._mock_data["balances"][str(self.user1["id"])]["pending_paisa"] = expected_reward
+
+        # Manual admin approval is strictly disabled for GPC orders
+        ok_app, msg_app = self.order_service.admin_review_order(
+            order_code=hist_oid,
             admin_telegram_id=self.admin_user["id"],
             decision="APPROVE",
             reward_amount_paisa=expected_reward,
         )
-        self.assertTrue(ok_app)
+        self.assertFalse(ok_app)
+        self.assertIn("GPC_MANUAL_REVIEW_DISABLED", msg_app)
+
+        # Reconciled via authoritative Google Play API
+        self.mock_client.orders().get.return_value.execute.return_value = {
+            "orderId": hist_oid,
+            "state": "PROCESSED",
+            "purchaseTimeMillis": self.millis,
+            "lineItems": [
+                {
+                    "productId": "gpc_tier",
+                    "listPrice": {"currency": "USD", "priceMicros": "10000000"},
+                    "totalPrice": {"currency": "USD", "priceMicros": "10000000"},
+                }
+            ],
+        }
+        recon_res = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(recon_res["eligible_for_reconciliation_count"], 1)
 
         bal2 = self.ledger_service.get_user_balance(self.user1["id"])
         self.assertEqual(bal2["pending_paisa"], 0)
-        self.assertEqual(bal2["available_paisa"], expected_reward)
+        self.assertEqual(bal2["available_paisa"], expected_reward * 2)
 
-        # --- STEP 3: SUBMIT SECOND GPC & REJECT ---
-        oid2 = "GPA.7777-8888-9999-00000"
-        self._setup_mock_order(oid2, item_type="GPC", price_micros="10000000", currency="USD")
+        # --- STEP 3: HISTORICAL PENDING ORDER ADMIN REJECT ATTEMPT BLOCKED ---
+        hist_oid2 = "GPA.HISTORICAL-GPC-002"
+        self.repo._mock_data["orders"][hist_oid2] = {
+            "order_code": hist_oid2,
+            "order_id_normalized": hist_oid2,
+            "user_id": self.user1["id"],
+            "telegram_id": self.user1["id"],
+            "item_type": "GPC",
+            "submission_status": "PENDING_VERIFICATION",
+            "financial_status": "PENDING_BALANCE",
+            "reward_amount_minor": expected_reward,
+            "currency": "USD",
+        }
+        self.repo._mock_data["balances"][str(self.user1["id"])]["pending_paisa"] = expected_reward
 
-        ok2, _, order_data2 = self.order_service.submit_order_by_id(
-            user_id=self.user1["id"],
-            raw_order_id=oid2,
-            receipt_screenshots=screenshots,
-        )
-        self.assertTrue(ok2)
-        order_code2 = order_data2["order_code"]
-
-        bal3 = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal3["pending_paisa"], expected_reward)
-        self.assertEqual(bal3["available_paisa"], expected_reward)
-
-        # Admin Rejection
-        ok_rej, _ = self.order_service.admin_review_order(
-            order_code=order_code2,
+        # Manual admin rejection is strictly disabled for GPC orders
+        ok_rej, msg_rej = self.order_service.admin_review_order(
+            order_code=hist_oid2,
             admin_telegram_id=self.admin_user["id"],
             decision="REJECT",
             review_note="Blurry screenshot",
         )
-        self.assertTrue(ok_rej)
+        self.assertFalse(ok_rej)
+        self.assertIn("GPC_MANUAL_REVIEW_DISABLED", msg_rej)
+
+        # Reconciled via Google Play API reporting canceled purchase
+        self.mock_client.orders().get.return_value.execute.return_value = {
+            "orderId": hist_oid2,
+            "state": "CANCELED",
+            "purchaseTimeMillis": self.millis,
+        }
+        recon_res2 = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertEqual(recon_res2["ineligible_count"], 1)
 
         bal4 = self.ledger_service.get_user_balance(self.user1["id"])
         self.assertEqual(bal4["pending_paisa"], 0)
-        self.assertEqual(bal4["available_paisa"], expected_reward)  # Preserves previously approved balance!
+        self.assertEqual(bal4["available_paisa"], expected_reward * 2)  # Preserves previously approved balance!
 
     def test_11_coupon_workflow_completely_unaffected(self):
         """11. Coupon orders workflow remains completely unaffected: auto-approves directly
@@ -573,12 +620,12 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertEqual(order_data["financial_status"], "CREDITED")
         self.assertEqual(order_data["order_type"], "Coupon")
 
-        # Rate for Coupon USD = 60 BDT per 1 USD => 1 USD = 60 BDT = 6000 paisa
-        self.assertEqual(order_data["reward_amount_minor"], 6000)
+        # Rate for Coupon USD = 75 BDT per 1 USD => 1 USD = 75 BDT = 7500 paisa
+        self.assertEqual(order_data["reward_amount_minor"], 7500)
 
         # Check balances: Available Balance credited directly! Pending Balance = 0!
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 6000)
+        self.assertEqual(bal["available_paisa"], 7500)
         self.assertEqual(bal["pending_paisa"], 0)
 
     def test_12_ui_keyboard_rendering_and_action_callbacks(self):

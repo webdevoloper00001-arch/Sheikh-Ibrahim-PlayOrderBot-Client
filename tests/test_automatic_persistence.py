@@ -151,7 +151,7 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(status_tag, "VERIFIED")
         self.assertEqual(order_data["item_type"], "Coupon")
-        self.assertEqual(order_data["reward_amount_minor"], 30000)
+        self.assertEqual(order_data["reward_amount_minor"], 37500)
 
         order_code = order_data["order_code"]
 
@@ -160,19 +160,19 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         self.assertIsNotNone(fs_order)
         self.assertEqual(fs_order["submission_status"], "APPROVED")
         self.assertEqual(fs_order["financial_status"], "CREDITED")
-        self.assertEqual(fs_order["reward_amount_minor"], 30000)
+        self.assertEqual(fs_order["reward_amount_minor"], 37500)
 
         # Check Balances in Firestore
         fs_bal = self.repo.get_user_balance(tid)
-        self.assertEqual(fs_bal["available_paisa"], 30000)
-        self.assertEqual(fs_bal["lifetime_credited_paisa"], 30000)
+        self.assertEqual(fs_bal["available_paisa"], 37500)
+        self.assertEqual(fs_bal["lifetime_credited_paisa"], 37500)
         self.assertEqual(fs_bal["available_coupon"], 1)
 
         # Check Ledger in Firestore
         ledger_entries = self.repo.list_user_ledger_entries(tid)
         self.assertEqual(len(ledger_entries), 1)
         self.assertEqual(ledger_entries[0]["entry_type"], "ORDER_CREDIT")
-        self.assertEqual(ledger_entries[0]["amount_minor"], 30000)
+        self.assertEqual(ledger_entries[0]["amount_minor"], 37500)
         self.assertEqual(ledger_entries[0]["related_order_id"], order_code)
 
     # -------------------------------------------------------------------------

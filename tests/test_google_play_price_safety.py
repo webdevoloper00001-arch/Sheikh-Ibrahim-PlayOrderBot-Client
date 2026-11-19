@@ -101,7 +101,7 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(lp, Decimal("1.99"))
         self.assertEqual(tp, Decimal("1.99"))
 
-        # Verify end-to-end GPC verification and pending balance
+        # Verify end-to-end GPC verification and available balance
         self.mock_client.orders().get.return_value.execute.return_value = raw_payload
         ok, tag, order = self.order_service.submit_order_by_id(
             user_id=self.user_id,
@@ -109,16 +109,16 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
             receipt_screenshots=[{"file_id": "test_scr", "file_name": "receipt.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
         )
         self.assertTrue(ok)
-        self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
-        self.assertEqual(order["submission_status"], "PENDING_VERIFICATION")
-        self.assertEqual(order["financial_status"], "PENDING_BALANCE")
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order["submission_status"], "APPROVED")
+        self.assertEqual(order["financial_status"], "CREDITED")
         self.assertEqual(order["item_type"], "GPC")
-        self.assertEqual(order["rounded_amount"], 2.00)
-        # 2.00 * 75 BDT = 150.00 BDT = 15000 paisa
-        self.assertEqual(order["reward_amount_minor"], 15000)
+        self.assertEqual(order["rounded_amount"], 1.99)
+        # 1.99 * 85 BDT = 169.15 BDT = 16915 paisa
+        self.assertEqual(order["reward_amount_minor"], 16915)
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["pending_paisa"], 15000)
-        self.assertEqual(bal["available_paisa"], 0)
+        self.assertEqual(bal["pending_paisa"], 0)
+        self.assertEqual(bal["available_paisa"], 16915)
 
     # -------------------------------------------------------------------------
     # 2. USD units and nanos Parsing Precision
@@ -143,9 +143,9 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(lp, Decimal("2.49"))
         self.assertEqual(tp, Decimal("2.49"))
 
-        # 2.49 rounds to 2.50 under round_reward_amount
+        # 2.49 remains exact 2.49 without rounding
         rounded = self.gpc_coupon_service.round_reward_amount(lp)
-        self.assertEqual(rounded, Decimal("2.50"))
+        self.assertEqual(rounded, Decimal("2.49"))
 
         self.mock_client.orders().get.return_value.execute.return_value = raw_payload
         ok, tag, order = self.order_service.submit_order_by_id(
@@ -154,10 +154,14 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
             receipt_screenshots=[{"file_id": "test_scr", "file_name": "receipt.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
         )
         self.assertTrue(ok)
-        self.assertEqual(tag, "GPC_PENDING_VERIFICATION")
-        self.assertEqual(order["submission_status"], "PENDING_VERIFICATION")
-        # 2.50 * 75 BDT = 187.50 BDT = 18750 paisa
-        self.assertEqual(order["reward_amount_minor"], 18750)
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order["submission_status"], "APPROVED")
+        self.assertEqual(order["financial_status"], "CREDITED")
+        # 2.49 * 85 BDT = 211.65 BDT = 21165 paisa
+        self.assertEqual(order["reward_amount_minor"], 21165)
+        bal = self.ledger_service.get_user_balance(self.user_id)
+        self.assertEqual(bal["pending_paisa"], 0)
+        self.assertEqual(bal["available_paisa"], 21165)
 
     # -------------------------------------------------------------------------
     # 3. Currency Mismatch Handling
@@ -360,32 +364,32 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(tag, "VERIFIED")
         self.assertEqual(order["item_type"], "Coupon")
-        # 4.00 rounded * 60 BDT = 240.00 BDT = 24000 paisa
-        self.assertEqual(order["reward_amount_minor"], 24000)
+        # 4.00 * 75 BDT = 300.00 BDT = 30000 paisa
+        self.assertEqual(order["reward_amount_minor"], 30000)
 
     # -------------------------------------------------------------------------
     # 8. ROUND_HALF_UP Rounding Boundaries
     # -------------------------------------------------------------------------
 
     def test_08_half_up_rounding_boundaries(self):
-        """8. Verifies exact Decimal ROUND_HALF_UP rounding across all official boundaries."""
+        """8. Verifies exact List Price is preserved without nearest-$0.50 rounding."""
         cases = [
-            ("0.24", Decimal("0.00")),
-            ("0.25", Decimal("0.50")),
-            ("0.74", Decimal("0.50")),
-            ("0.75", Decimal("1.00")),
-            ("0.99", Decimal("1.00")),
+            ("0.24", Decimal("0.24")),
+            ("0.25", Decimal("0.25")),
+            ("0.74", Decimal("0.74")),
+            ("0.75", Decimal("0.75")),
+            ("0.99", Decimal("0.99")),
             ("1.00", Decimal("1.00")),
-            ("1.24", Decimal("1.00")),
-            ("1.25", Decimal("1.50")),
-            ("1.49", Decimal("1.50")),
+            ("1.24", Decimal("1.24")),
+            ("1.25", Decimal("1.25")),
+            ("1.49", Decimal("1.49")),
             ("1.50", Decimal("1.50")),
-            ("1.74", Decimal("1.50")),
-            ("1.75", Decimal("2.00")),
-            ("2.49", Decimal("2.50")),
+            ("1.74", Decimal("1.74")),
+            ("1.75", Decimal("1.75")),
+            ("2.49", Decimal("2.49")),
             ("2.50", Decimal("2.50")),
-            ("2.74", Decimal("2.50")),
-            ("2.75", Decimal("3.00")),
+            ("2.74", Decimal("2.74")),
+            ("2.75", Decimal("2.75")),
         ]
         for input_val, expected in cases:
             actual = self.gpc_coupon_service.round_reward_amount(input_val)
@@ -400,7 +404,7 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
     # -------------------------------------------------------------------------
 
     def test_09_zero_credit_pending_review(self):
-        """9. Items whose list price rounds to 0.00 (e.g. $0.20) route to PENDING_REVIEW with 0 credit."""
+        """9. Items whose list price is zero route to PENDING_REVIEW with 0 credit."""
         payload = {
             "orderId": "GPA.1111-2222-3333-44449",
             "state": "PROCESSED",
@@ -408,8 +412,8 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
             "lineItems": [
                 {
                     "productId": "tiny_item",
-                    "listingPrice": {"currency": "USD", "priceMicros": "200000"},
-                    "total": {"currency": "USD", "priceMicros": "200000"},
+                    "listingPrice": {"currency": "USD", "priceMicros": "0"},
+                    "total": {"currency": "USD", "priceMicros": "0"},
                 }
             ],
         }
@@ -474,18 +478,19 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         }
         self.mock_client.orders().get.return_value.execute.return_value = payload
 
-        # First submission succeeds (GPC -> PENDING_VERIFICATION, Pending Balance)
+        # First submission succeeds (GPC -> VERIFIED, Available Balance)
         ok1, tag1, order1 = self.order_service.submit_order_by_id(
             user_id=self.user_id,
             raw_order_id="GPA.1111-2222-3333-44451",
             receipt_screenshots=[{"file_id": "test_scr", "file_name": "receipt.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
         )
         self.assertTrue(ok1)
-        self.assertEqual(tag1, "GPC_PENDING_VERIFICATION")
-        self.assertEqual(order1["submission_status"], "PENDING_VERIFICATION")
-        self.assertEqual(order1["reward_amount_minor"], 7500)
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 7500)
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 0)
+        self.assertEqual(tag1, "VERIFIED")
+        self.assertEqual(order1["submission_status"], "APPROVED")
+        self.assertEqual(order1["financial_status"], "CREDITED")
+        self.assertEqual(order1["reward_amount_minor"], 8500)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 0)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 8500)
 
         # Second submission is rejected
         ok2, tag2, order2 = self.order_service.submit_order_by_id(
@@ -496,9 +501,9 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertIn("DUPLICATE_FOUND", tag2)
         self.assertIsNone(order2)
 
-        # Balance remains exactly 7500 in pending_paisa (credited once only)
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 7500)
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 0)
+        # Balance remains exactly 8500 in available_paisa (credited once only)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 0)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 8500)
 
 
 if __name__ == "__main__":

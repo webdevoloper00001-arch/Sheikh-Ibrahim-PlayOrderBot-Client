@@ -115,7 +115,7 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertFalse(order["is_expired"])
 
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 60000)  # 10.00 USD * 60 BDT = 60000 paisa
+        self.assertEqual(bal["available_paisa"], 75000)  # 10.00 USD * 75 BDT = 75000 paisa
 
     # -------------------------------------------------------------------------
     # Scenario 2: Exact 30-Day Boundary -> Rejected, 0 Reward
@@ -229,18 +229,35 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
     # -------------------------------------------------------------------------
 
     def test_05_authoritative_date_calculation_and_month_end_clamping(self):
-        """5. Date arithmetic calculates 30-day limit accurately."""
+        """5. Date arithmetic calculates 30-day limit accurately across all boundaries."""
         jan31 = datetime(2026, 1, 31, 0, 0, 0, tzinfo=timezone.utc)
         exp_date = jan31 + timedelta(days=30)
         self.assertEqual(exp_date, datetime(2026, 3, 2, 0, 0, 0, tzinfo=timezone.utc))
 
-        # At exactly 30 days, within limit
+        # At exactly 30 days, within limit (Eligible)
         expired_at_30, _ = check_order_expiration(jan31, exp_date, days=30)
         self.assertFalse(expired_at_30)
+
+        # Default days=30 check
+        expired_default, _ = check_order_expiration(jan31, exp_date)
+        self.assertFalse(expired_default)
 
         # 1 second past 30 days is expired
         expired_past_30, _ = check_order_expiration(jan31, exp_date + timedelta(seconds=1), days=30)
         self.assertTrue(expired_past_30)
+
+        # 29 days old is eligible
+        expired_29, _ = check_order_expiration(jan31, exp_date - timedelta(days=1), days=30)
+        self.assertFalse(expired_29)
+
+        # 31 days old is expired
+        expired_31, _ = check_order_expiration(jan31, exp_date + timedelta(days=1), days=30)
+        self.assertTrue(expired_31)
+
+        # Future purchase date is rejected safely
+        future_dt = jan31 + timedelta(days=5)
+        expired_future, _ = check_order_expiration(future_dt, jan31, days=30)
+        self.assertTrue(expired_future)
 
     # -------------------------------------------------------------------------
     # Scenario 6: Resubmission of Expired / Deleted Orders Permanently Blocked
@@ -335,8 +352,8 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertIsNone(self.repo.get_order_by_code(old_order["order_code"]))
         self.assertIsNotNone(self.repo.get_order_by_code(valid_order["order_code"]))
 
-        # Fast-forward past Nov 19 -> cleanup removes valid_order too!
-        t_future = datetime(2026, 11, 21, 0, 0, 0, tzinfo=timezone.utc)
+        # Fast-forward past Dec 19 -> cleanup removes valid_order too!
+        t_future = datetime(2026, 12, 21, 0, 0, 0, tzinfo=timezone.utc)
         purged_2 = self.repo.cleanup_expired_orders(now_dt=t_future)
         self.assertEqual(purged_2, 1)
         self.assertIsNone(self.repo.get_order_by_code(valid_order["order_code"]))
@@ -379,8 +396,11 @@ class TestTwoMonthOrderExpiration(unittest.TestCase):
         self.assertTrue(ok_pending)
         self.assertEqual(tag_pending, "MANUAL_REVIEW_QUEUED")
 
-        # Time passes beyond Oct 20 -> now Nov 11 -> admin tries to approve
-        self.order_service.set_now(datetime(2026, 11, 11, 10, 0, 0, tzinfo=timezone.utc))
+        # Mark as unrelated/manual order to test expiration guardrail during manual review
+        self.repo._mock_data["orders"][pending_ord["order_code"]]["item_type"] = "OTHER"
+
+        # Time passes beyond Oct 20 (30 days) -> now Nov 25 -> admin tries to approve
+        self.order_service.set_now(datetime(2026, 11, 25, 10, 0, 0, tzinfo=timezone.utc))
         adm_ok, adm_msg = self.order_service.admin_review_order(
             order_code=pending_ord["order_code"],
             admin_telegram_id=999999,

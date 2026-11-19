@@ -212,7 +212,7 @@ class TestReferenceUIClone(unittest.TestCase):
         self.assertIn("GPA.1234-1234-1234-12345", text)
 
     def test_03_submit_order_successful_verification_and_reward(self):
-        """3. Submit valid order -> verifies via Google Play, calculates GPC reward (75 BDT rate), queues to pending balance."""
+        """3. Submit valid order -> verifies via Google Play, calculates GPC reward (75 BDT rate), auto-credits available balance."""
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.1111-2222-3333-44444",
             "state": "PROCESSED",
@@ -228,36 +228,15 @@ class TestReferenceUIClone(unittest.TestCase):
         run_async(ref_handle_order_id_input(mock_update, ctx))
 
         self.assertFalse(ctx.user_data.get("awaiting_order_id"))
-        self.assertTrue(ctx.user_data.get("awaiting_gpc_screenshot"))
         mock_msg.reply_text.assert_awaited_once()
         resp = mock_msg.reply_text.call_args[0][0]
-        self.assertIn("Google Play Purchase Receipt Email Required", resp)
+        self.assertIn("GPC", resp)
+        self.assertIn("169.15", resp)
 
-        # Upload receipt screenshot
-        upload_msg = AsyncMock()
-        upload_msg.photo = [MagicMock(file_id="scr_01", file_unique_id="u01", file_size=50000)]
-        upload_msg.document = None
-        upload_msg.reply_text = AsyncMock()
-        upload_update = MagicMock(effective_user=MagicMock(id=1001), effective_message=upload_msg)
-        run_async(ref_handle_screenshot_upload(upload_update, ctx))
-
-        # Submit for verification
-        query = MagicMock()
-        query.data = "gpc_scr:submit"
-        query.answer = AsyncMock()
-        query.edit_message_text = AsyncMock()
-        query.message.reply_text = AsyncMock()
-        cb_update = MagicMock(callback_query=query, effective_user=MagicMock(id=1001))
-        run_async(gpc_screenshot_action_callback(cb_update, ctx))
-
-        resp_submit = query.edit_message_text.call_args[0][0]
-        self.assertIn("GPC Order Queued for Verification", resp_submit)
-        self.assertIn("Receipt Screenshots Uploaded", resp_submit)
-
-        # Check balance in ledger (150.00 BDT in pending_paisa, 0 in available_paisa)
+        # Check balance in ledger (169.15 BDT in available_paisa, 0 in pending_paisa)
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["pending_paisa"], 15000)
-        self.assertEqual(bal["available_paisa"], 0)
+        self.assertEqual(bal["pending_paisa"], 0)
+        self.assertEqual(bal["available_paisa"], 16915)
 
     def test_04_submit_order_duplicate_protection_with_claimant_username(self):
         """4. Second submission of the same Order ID displays real first claimant's @username."""
@@ -548,8 +527,8 @@ class TestReferenceUIClone(unittest.TestCase):
         self.assertIn("1001", text)
         self.assertIn("GPC: `2`", text)
         self.assertIn("Coupon: `3`", text)
-        # Total: (2 * 75) + (3 * 60) = 150 + 180 = 330 BDT
-        self.assertIn("Total: `330` BDT", text)
+        # Total: (2 * 85) + (3 * 75) = 170 + 225 = 395 BDT
+        self.assertIn("Total: `395` BDT", text)
         self.assertIn("11223344", text)
         self.assertIn("129 BDT", text)
 

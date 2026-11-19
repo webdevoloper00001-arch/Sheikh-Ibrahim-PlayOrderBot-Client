@@ -107,7 +107,7 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     context.user_data.pop("bank_draft", None)
     cfg = context.bot_data.get("config") if context and context.bot_data else None
 
-    # Configure persistent Telegram Bot Menu Button immediately (Admin gets MenuButtonWebApp, normal users get MenuButtonCommands)
+    # Configure persistent Telegram Bot Menu Button immediately (Admin gets MenuButtonWebApp, normal users get MenuButtonDefault)
     # Executed prior to channel guard checks so admin menu is configured even if channel membership prompt appears.
     chat_id = update.effective_chat.id if update and update.effective_chat else (user.id if user else None)
     if chat_id and context and context.bot:
@@ -182,7 +182,7 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     user = update.effective_user
     reply_markup = get_reference_reply_keyboard(lang, cfg, user_id=user.id if user else None)
 
-    # Configure persistent Telegram Bot Menu Button (Admin gets MenuButtonWebApp, normal users get MenuButtonCommands)
+    # Configure persistent Telegram Bot Menu Button (Admin gets MenuButtonWebApp, normal users get MenuButtonDefault)
     chat_id = update.effective_chat.id if update and update.effective_chat else (user.id if user else None)
     if chat_id and context and context.bot:
         from app.handlers.keyboards import configure_chat_menu_button
@@ -209,7 +209,7 @@ async def admin_command_handler(update: Update, context: ContextTypes.DEFAULT_TY
       2. Sends message with inline WebApp button [ 📊 Admin Control Center ] for instant 1-click access
          (essential for clients like Unigram / Telegram Desktop where composer menu buttons may be cached).
     - If user is NOT an authorized administrator:
-      1. Configures chat menu button to MenuButtonCommands.
+      1. Configures chat menu button to MenuButtonDefault.
       2. Sends standard permission denied message without revealing admin routes.
     """
     user = update.effective_user

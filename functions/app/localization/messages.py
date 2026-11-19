@@ -306,7 +306,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "❌ Order Expired\n\n"
             "Purchase Date: {purchase_date}\n"
             "Expiration Date: {expiration_date}\n\n"
-            "This Google Play order is older than the allowed 2-month period and cannot be accepted."
+            "This Google Play order is older than the allowed 30-day period and cannot be accepted."
         ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
@@ -826,7 +826,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "❌ Order Expired\n\n"
             "Purchase Date: {purchase_date}\n"
             "Expiration Date: {expiration_date}\n\n"
-            "This Google Play order is older than the allowed 2-month period and cannot be accepted."
+            "This Google Play order is older than the allowed 30-day period and cannot be accepted."
         ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
@@ -1290,7 +1290,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "❌ Order Expired\n\n"
             "Purchase Date: {purchase_date}\n"
             "Expiration Date: {expiration_date}\n\n"
-            "This Google Play order is older than the allowed 2-month period and cannot be accepted."
+            "This Google Play order is older than the allowed 30-day period and cannot be accepted."
         ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"

@@ -1945,8 +1945,19 @@ def handle_admin_api_request(
                     }).encode("utf-8"),
                 )
 
-            # Enforce 30-day purchase eligibility
+            # Enforce 30-day purchase eligibility and verifiable date
             p_date_raw = order.get("purchase_date")
+            if not p_date_raw and order.get("developer_reference") == "GooglePlay":
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "date_unverifiable",
+                        "message": "Order cannot be approved without an authoritative Google Play purchase date.",
+                    }).encode("utf-8"),
+                )
+
             if p_date_raw:
                 p_dt = parse_purchase_datetime(p_date_raw)
                 if p_dt:
@@ -1969,6 +1980,28 @@ def handle_admin_api_request(
                                 "message": "Order has exceeded the 30-day eligibility limit and cannot be approved.",
                             }).encode("utf-8"),
                         )
+
+            if (order.get("item_type") or "").upper() in ("GPC", "COUPON") or (order.get("submission_status") or "").upper() == "PENDING_VERIFICATION":
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "gpc_manual_review_disabled",
+                        "message": "GPC and Coupon orders cannot be manually approved. They must be verified automatically or reconciled via authoritative Google Play API.",
+                    }).encode("utf-8"),
+                )
+
+            if (order.get("verification_status") or "").upper() == "DATE_UNVERIFIABLE":
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "date_unverifiable",
+                        "message": "Orders with unverifiable Google Play purchase dates cannot be manually approved.",
+                    }).encode("utf-8"),
+                )
 
             review_note = str(json_payload.get("review_note") or "").strip()
             reward_bdt = json_payload.get("reward_amount_bdt")
@@ -2031,6 +2064,17 @@ def handle_admin_api_request(
                         "success": False,
                         "error": "invalid_status",
                         "message": f"Order cannot be rejected: current status is {order.get('submission_status')}.",
+                    }).encode("utf-8"),
+                )
+
+            if (order.get("item_type") or "").upper() == "GPC" or (order.get("submission_status") or "").upper() == "PENDING_VERIFICATION":
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "gpc_manual_review_disabled",
+                        "message": "GPC orders cannot be manually rejected. They must be verified automatically or reconciled via authoritative Google Play API.",
                     }).encode("utf-8"),
                 )
 

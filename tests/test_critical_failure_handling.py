@@ -154,7 +154,7 @@ class TestCriticalFirestoreFailureHandling(unittest.TestCase):
             "user_id": 112233,
             "submission_status": "PENDING_REVIEW",
             "reward_amount_minor": 8500,
-            "item_type": "GPC",
+            "item_type": "OTHER",
         }
         self.repo.create_order(order_dict)
 

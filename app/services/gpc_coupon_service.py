@@ -1,12 +1,16 @@
 """
-GPC and Coupon automatic detection, rounding, and reward calculation service.
+GPC and Coupon automatic detection, exact List Price reward calculation service.
 Enforces:
 1. Strict Decimal arithmetic for all currency and financial computations.
 2. Configurable detection threshold (owner-approved default: 0.20 USD) to classify GPC vs Coupon:
    - abs(List Price - Total) <= 0.20 USD -> GPC
    - abs(List Price - Total) > 0.20 USD -> Coupon
-3. List Price rounding to nearest 0.50 increment using floor((list_price * 2) + 0.5) / 2.
-4. Category reward calculation: reward_bdt = rounded_amount * category_rate.
+3. Authoritative Google Play List Price without rounding (exact List Price preserved).
+4. Category reward calculation:
+   - GPC Earning = Exact List Price * 85 (USD default)
+   - Coupon Earning = Exact List Price * 75 (USD default)
+   - HKD: reward_bdt = (Exact List Price / Decimal("7")) * rate
+   - Multi-currency rates preserved (CHF: 85, GBP: 80, HKD: 60/7).
 5. User balance tracking (Available GPC, Available Coupon, Refunded GPC, Refunded Coupon).
 6. Safe failure handling on missing or invalid price data.
 """
@@ -22,18 +26,18 @@ logger = logging.getLogger("PlayOrderBot.Services.GpcCoupon")
 SUPPORTED_CURRENCIES = {"USD", "GBP", "HKD", "CHF"}
 
 DEFAULT_THRESHOLD_USD = Decimal("0.20")
-DEFAULT_GPC_RATE = Decimal("75.0")
-DEFAULT_COUPON_RATE = Decimal("60.0")
+DEFAULT_GPC_RATE = Decimal("85.0")
+DEFAULT_COUPON_RATE = Decimal("75.0")
 
 DEFAULT_RATES: Dict[str, Dict[str, Decimal]] = {
     "COUPON": {
-        "USD": Decimal("60.0"),
+        "USD": Decimal("75.0"),
         "GBP": Decimal("60.0"),
         "HKD": Decimal("60.0"),
         "CHF": Decimal("60.0"),
     },
     "GPC": {
-        "USD": Decimal("75.0"),
+        "USD": Decimal("85.0"),
         "GBP": Decimal("80.0"),
         "HKD": Decimal("60.0"),
         "CHF": Decimal("85.0"),
@@ -464,38 +468,46 @@ class GpcCouponService:
     @staticmethod
     def round_reward_amount(list_price: Any) -> Decimal:
         """
-        Rounds List Price to the nearest 0.50 increment using Decimal ROUND_HALF_UP on half-dollar units:
-        doubled = list_price * Decimal("2")
-        rounded_units = doubled.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        return (rounded_units / Decimal("2")).quantize(Decimal("0.01"))
+        Legacy method updated to eliminate nearest-$0.50 rounding:
+        Returns the exact authoritative List Price without rounding or modification.
+        Examples:
+        - $1.01 remains $1.01
+        - $1.40 remains $1.40
+        - $1.99 remains $1.99
+        - $2.25 remains $2.25
+        - $2.99 remains $2.99
         """
         if list_price is None:
             raise ValueError("list_price cannot be None")
 
         lp = GpcCouponService.parse_price(list_price)
-        if lp is None or lp < Decimal("0"):
+        if lp is None or lp <= Decimal("0"):
             raise ValueError(f"Invalid list_price: {list_price}")
 
-        doubled = lp * Decimal("2")
-        rounded_units = doubled.quantize(Decimal("1"), rounding=ROUND_HALF_UP)
-        rounded = (rounded_units / Decimal("2")).quantize(Decimal("0.01"))
-        return rounded
+        return lp.quantize(Decimal("0.01"))
 
     def calculate_reward_bdt(
         self,
-        rounded_amount: Any,
-        category: str,
+        list_price: Any = None,
+        category: str = "GPC",
         category_rate: Optional[Decimal] = None,
         currency: str = "USD",
+        rounded_amount: Any = None,
     ) -> Decimal:
         """
-        Calculates final BDT reward:
-        - For HKD: reward_bdt = (rounded_amount / Decimal("7")) * rate
-        - For USD, GBP, CHF: reward_bdt = rounded_amount * rate
+        Calculates final BDT reward using exact authoritative List Price:
+        - GPC Earning = Exact List Price * 85 (for USD)
+        - Coupon Earning = Exact List Price * 75 (for USD)
+        - For HKD: reward_bdt = (exact_list_price / Decimal("7")) * rate
+        - For USD, GBP, CHF: reward_bdt = exact_list_price * rate
+        Rounds only the final BDT monetary result to 2 decimal places (paisa).
         """
-        amt = self.parse_price(rounded_amount)
+        raw = list_price if list_price is not None else rounded_amount
+        if raw is None:
+            raise ValueError("list_price cannot be None")
+        amt = self.parse_price(raw)
         if amt is None:
-            raise ValueError(f"Invalid rounded_amount: {rounded_amount}")
+            raise ValueError(f"Invalid list_price: {raw}")
 
         curr = (currency or "USD").strip().upper()
         if curr not in self.SUPPORTED_CURRENCIES:
@@ -503,7 +515,7 @@ class GpcCouponService:
         rate = category_rate if category_rate is not None else self.get_rate(category, curr)
 
         if curr == "HKD":
-            return ((amt / Decimal("7")) * rate).quantize(Decimal("0.01"))
+            return ((amt / Decimal("7")) * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         else:
-            return (amt * rate).quantize(Decimal("0.01"))
+            return (amt * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 

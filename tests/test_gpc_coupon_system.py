@@ -186,50 +186,50 @@ class TestGpcCouponSystem(unittest.TestCase):
         self.settings_service.set("gpc_coupon_threshold_usd", "0.20")
 
     # =========================================================================
-    # Group 2: Category Rounding (Scenarios 6-14)
-    # Formula: floor((list_price * 2) + 0.5) / 2
+    # Group 2: Exact List Price (Scenarios 6-14)
+    # No nearest-$0.50 rounding; preserves exact List Price
     # =========================================================================
 
     def test_06_rounding_0_99_to_1_00(self):
-        """6. Rounding 0.99 -> 1.00."""
-        self.assertEqual(self.gpc_coupon_service.round_reward_amount("0.99"), Decimal("1.00"))
+        """6. Exact List Price: 0.99 remains 0.99."""
+        self.assertEqual(self.gpc_coupon_service.round_reward_amount("0.99"), Decimal("0.99"))
 
     def test_07_rounding_1_00_to_1_00(self):
-        """7. Rounding 1.00 -> 1.00."""
+        """7. Exact List Price: 1.00 remains 1.00."""
         self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.00"), Decimal("1.00"))
 
     def test_08_rounding_1_24_to_1_00(self):
-        """8. Rounding 1.24 -> 1.00."""
-        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.24"), Decimal("1.00"))
+        """8. Exact List Price: 1.24 remains 1.24."""
+        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.24"), Decimal("1.24"))
 
     def test_09_rounding_1_25_to_1_50(self):
-        """9. Rounding 1.25 -> 1.50."""
-        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.25"), Decimal("1.50"))
+        """9. Exact List Price: 1.25 remains 1.25."""
+        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.25"), Decimal("1.25"))
 
     def test_10_rounding_1_49_to_1_50(self):
-        """10. Rounding 1.49 -> 1.50."""
-        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.49"), Decimal("1.50"))
+        """10. Exact List Price: 1.49 remains 1.49."""
+        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.49"), Decimal("1.49"))
 
     def test_11_rounding_1_50_to_1_50(self):
-        """11. Rounding 1.50 -> 1.50."""
+        """11. Exact List Price: 1.50 remains 1.50."""
         self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.50"), Decimal("1.50"))
 
     def test_12_rounding_1_74_to_1_50(self):
-        """12. Rounding 1.74 -> 1.50."""
-        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.74"), Decimal("1.50"))
+        """12. Exact List Price: 1.74 remains 1.74."""
+        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.74"), Decimal("1.74"))
 
     def test_13_rounding_1_75_to_2_00(self):
-        """13. Rounding 1.75 -> 2.00."""
-        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.75"), Decimal("2.00"))
+        """13. Exact List Price: 1.75 remains 1.75."""
+        self.assertEqual(self.gpc_coupon_service.round_reward_amount("1.75"), Decimal("1.75"))
 
     def test_14_rounding_2_49_to_2_50_and_all_examples(self):
-        """14. Rounding 2.49 -> 2.50 plus all remaining documented prompt examples."""
+        """14. Exact List Price preservation across all prompt examples."""
         test_cases = [
-            ("1.99", Decimal("2.00")),
+            ("1.99", Decimal("1.99")),
             ("2.00", Decimal("2.00")),
-            ("2.49", Decimal("2.50")),
+            ("2.49", Decimal("2.49")),
             ("2.50", Decimal("2.50")),
-            ("2.99", Decimal("3.00")),
+            ("2.99", Decimal("2.99")),
             ("3.00", Decimal("3.00")),
         ]
         for inp, expected in test_cases:
@@ -241,20 +241,20 @@ class TestGpcCouponSystem(unittest.TestCase):
     # =========================================================================
 
     def test_15_gpc_reward_calculation_at_85_bdt_rate(self):
-        """15. GPC reward calculation: 1.99 USD -> rounded 2.00 * 75 BDT = 150.00 BDT."""
+        """15. GPC reward calculation: 1.99 USD exact * 85 BDT = 169.15 BDT."""
         list_price = Decimal("1.99")
         rounded = self.gpc_coupon_service.round_reward_amount(list_price)
         reward = self.gpc_coupon_service.calculate_reward_bdt(rounded, "GPC")
-        self.assertEqual(rounded, Decimal("2.00"))
-        self.assertEqual(reward, Decimal("150.00"))
+        self.assertEqual(rounded, Decimal("1.99"))
+        self.assertEqual(reward, Decimal("169.15"))
 
     def test_16_coupon_reward_calculation_at_75_bdt_rate(self):
-        """16. Coupon reward calculation: 2.49 USD -> rounded 2.50 * 60 BDT = 150.00 BDT."""
+        """16. Coupon reward calculation: 2.49 USD exact * 75 BDT = 186.75 BDT."""
         list_price = Decimal("2.49")
         rounded = self.gpc_coupon_service.round_reward_amount(list_price)
         reward = self.gpc_coupon_service.calculate_reward_bdt(rounded, "Coupon")
-        self.assertEqual(rounded, Decimal("2.50"))
-        self.assertEqual(reward, Decimal("150.00"))
+        self.assertEqual(rounded, Decimal("2.49"))
+        self.assertEqual(reward, Decimal("186.75"))
 
     def test_17_dynamic_rate_configuration_updates(self):
         """17. Dynamic rate configuration updates (GPC -> 90 BDT, Coupon -> 80 BDT)."""
@@ -277,13 +277,13 @@ class TestGpcCouponSystem(unittest.TestCase):
         self.assertEqual(cat, "Coupon")
         self.assertEqual(diff, Decimal("1.50"))
 
-        # Rounding MUST use List Price (2.49 -> 2.50), NOT Total (0.99 -> 1.00)
+        # Exact List Price (2.49), NOT Total (0.99)
         rounded_from_list = self.gpc_coupon_service.round_reward_amount(list_price)
-        self.assertEqual(rounded_from_list, Decimal("2.50"))
+        self.assertEqual(rounded_from_list, Decimal("2.49"))
 
-        # Reward = 2.50 * 60 = 150.00 BDT (NOT 1.00 * 60 = 60.00 BDT)
+        # Reward = 2.49 * 75 = 186.75 BDT
         reward = self.gpc_coupon_service.calculate_reward_bdt(rounded_from_list, cat)
-        self.assertEqual(reward, Decimal("150.00"))
+        self.assertEqual(reward, Decimal("186.75"))
 
     # =========================================================================
     # Group 4: Balances & Profile (Scenarios 19-21)
@@ -305,19 +305,12 @@ class TestGpcCouponSystem(unittest.TestCase):
         )
         self.assertTrue(ok_gpc)
         self.assertEqual(ord_gpc["item_type"], "GPC")
-        self.assertEqual(ord_gpc["rounded_amount"], 2.0)
-        self.assertEqual(ord_gpc["reward_amount_minor"], 15000) # 150.00 BDT
-        self.assertEqual(ord_gpc["submission_status"], "PENDING_VERIFICATION")
+        self.assertEqual(ord_gpc["rounded_amount"], 1.99)
+        self.assertEqual(ord_gpc["reward_amount_minor"], 16915) # 1.99 * 85 = 169.15 BDT
+        self.assertEqual(ord_gpc["submission_status"], "APPROVED")
+        self.assertEqual(ord_gpc["financial_status"], "CREDITED")
 
-        # Admin approves the GPC order so it becomes Available
-        self.order_service.admin_review_order(
-            order_code=ord_gpc["order_code"],
-            admin_telegram_id=999,
-            decision="APPROVE",
-            reward_amount_paisa=15000,
-        )
-
-        # Submit & auto-verify a Coupon order (List Price 2.49, Total 0.99 -> rounded 2.50 Coupon)
+        # Submit & auto-verify a Coupon order (List Price 2.49, Total 0.99 -> 2.49 Coupon)
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.1111-2222-3333-00002",
             "state": "PROCESSED",
@@ -330,13 +323,13 @@ class TestGpcCouponSystem(unittest.TestCase):
         )
         self.assertTrue(ok_cpn)
         self.assertEqual(ord_cpn["item_type"], "Coupon")
-        self.assertEqual(ord_cpn["rounded_amount"], 2.5)
-        self.assertEqual(ord_cpn["reward_amount_minor"], 15000) # 150.00 BDT
+        self.assertEqual(ord_cpn["rounded_amount"], 2.49)
+        self.assertEqual(ord_cpn["reward_amount_minor"], 18675) # 2.49 * 75 = 186.75 BDT
 
         # Check balances
         balances = self.user_service.get_user_product_balances(self.user_id)
-        self.assertEqual(balances["available_gpc"], 2.0)
-        self.assertEqual(balances["available_coupon"], 2.5)
+        self.assertEqual(balances["available_gpc"], 1.99)
+        self.assertEqual(balances["available_coupon"], 2.49)
         self.assertEqual(balances["refunded_gpc"], 0.0)
         self.assertEqual(balances["refunded_coupon"], 0.0)
 
@@ -387,15 +380,15 @@ class TestGpcCouponSystem(unittest.TestCase):
         card_text = args[0]
 
         # Verify GPC and Coupon amounts do NOT contain '$'
-        self.assertIn("- GPC: `2.00`", card_text)
-        self.assertIn("- Coupon: `2.50`", card_text)
-        self.assertNotIn("$2.00", card_text)
-        self.assertNotIn("$2.50", card_text)
+        self.assertIn("- GPC: `1.99`", card_text)
+        self.assertIn("- Coupon: `2.49`", card_text)
+        self.assertNotIn("$1.99", card_text)
+        self.assertNotIn("$2.49", card_text)
         self.assertNotIn("$-", card_text)
 
     def test_21_total_bdt_balance_calculation(self):
-        """21. Total BDT balance: (2.00 GPC * 75) + (2.50 Coupon * 60) = 150 + 150 = 300.00 BDT."""
-        # Submit 2.00 GPC and 2.50 Coupon orders
+        """21. Total BDT balance: (1.99 GPC * 85) + (2.49 Coupon * 75) = 169.15 + 186.75 = 355.90 BDT."""
+        # Submit 1.99 GPC and 2.49 Coupon orders
         self.mock_client.orders().get.return_value.execute.return_value = {
             "orderId": "GPA.7777-1111-2222-00001",
             "state": "PROCESSED",
@@ -406,12 +399,6 @@ class TestGpcCouponSystem(unittest.TestCase):
             user_id=self.user_id,
             raw_order_id="GPA.7777-1111-2222-00001",
             receipt_screenshots=[{"file_id": "test_scr", "file_name": "receipt.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
-        )
-        self.order_service.admin_review_order(
-            order_code=ord_gpc["order_code"],
-            admin_telegram_id=999,
-            decision="APPROVE",
-            reward_amount_paisa=15000,
         )
 
         self.mock_client.orders().get.return_value.execute.return_value = {
@@ -440,7 +427,7 @@ class TestGpcCouponSystem(unittest.TestCase):
 
         args, _ = mock_query.edit_message_text.call_args
         card_text = args[0]
-        self.assertIn("- Total: `300.00` BDT", card_text)
+        self.assertIn("- Total: `355.90` BDT", card_text)
 
     # =========================================================================
     # Group 5: Refunds (Scenarios 22-23)
@@ -468,7 +455,7 @@ class TestGpcCouponSystem(unittest.TestCase):
 
         # Prior balance check
         b_before = self.user_service.get_user_product_balances(self.user_id)
-        self.assertEqual(b_before["available_gpc"], 2.0)
+        self.assertEqual(b_before["available_gpc"], 1.99)
         self.assertEqual(b_before["refunded_gpc"], 0.0)
 
         # Process refund
@@ -481,11 +468,11 @@ class TestGpcCouponSystem(unittest.TestCase):
         # Post-refund balance check: available_gpc deducted, refunded_gpc increased
         b_after = self.user_service.get_user_product_balances(self.user_id)
         self.assertEqual(b_after["available_gpc"], 0.0)
-        self.assertEqual(b_after["refunded_gpc"], 2.0)
+        self.assertEqual(b_after["refunded_gpc"], 1.99)
         self.assertEqual(b_after["available_coupon"], 0.0)
         self.assertEqual(b_after["refunded_coupon"], 0.0)
 
-        # Ledger check: ledger available balance decreased by 15000 paisa (150 BDT)
+        # Ledger check: ledger available balance decreased
         ledger_bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(ledger_bal["available_paisa"], 0)
 
@@ -501,7 +488,7 @@ class TestGpcCouponSystem(unittest.TestCase):
 
         # Prior balance check
         b_before = self.user_service.get_user_product_balances(self.user_id)
-        self.assertEqual(b_before["available_coupon"], 2.5)
+        self.assertEqual(b_before["available_coupon"], 2.49)
         self.assertEqual(b_before["refunded_coupon"], 0.0)
 
         # Process refund
@@ -512,7 +499,7 @@ class TestGpcCouponSystem(unittest.TestCase):
         # Post-refund balance check: available_coupon deducted, refunded_coupon increased, GPC untouched
         b_after = self.user_service.get_user_product_balances(self.user_id)
         self.assertEqual(b_after["available_coupon"], 0.0)
-        self.assertEqual(b_after["refunded_coupon"], 2.5)
+        self.assertEqual(b_after["refunded_coupon"], 2.49)
         self.assertEqual(b_after["available_gpc"], 0.0)
         self.assertEqual(b_after["refunded_gpc"], 0.0)
 
@@ -551,4 +538,93 @@ class TestGpcCouponSystem(unittest.TestCase):
         self.assertEqual(order["financial_status"], "NOT_ELIGIBLE")
         self.assertEqual(order["reward_amount_minor"], 0)
         self.assertIn("missing price details", order["review_note"])
+
+    def test_25_gpc_orders_excluded_from_pending_review_queue_by_default(self):
+        """25. GPC orders are excluded from normal business manual review queue by default."""
+        with self.db.transaction() as conn:
+            # Insert a manual order (non-GPC)
+            conn.execute(
+                """
+                INSERT INTO orders (order_code, user_id, application_package, developer_reference,
+                                    order_id_normalized, product_description, purchase_date,
+                                    submission_status, verification_status, financial_status,
+                                    item_type, reward_amount_minor, created_at)
+                VALUES ('ORD-MANUAL-1', ?, 'com.test', 'ref', 'GPA.1111-2222', 'Desc', '2026-11-19',
+                        'PENDING_REVIEW', 'NOT_CHECKED', 'NOT_ELIGIBLE', 'OTHER', 0, '2026-11-19 10:00:00');
+                """,
+                (self.user_id,),
+            )
+            # Insert a historical GPC order (item_type='GPC')
+            conn.execute(
+                """
+                INSERT INTO orders (order_code, user_id, application_package, developer_reference,
+                                    order_id_normalized, product_description, purchase_date,
+                                    submission_status, verification_status, financial_status,
+                                    item_type, reward_amount_minor, created_at)
+                VALUES ('ORD-GPC-HIST', ?, 'com.test', 'ref', 'GPA.3333-4444', 'Desc', '2026-11-19',
+                        'PENDING_REVIEW', 'NOT_CHECKED', 'PENDING_APPROVAL', 'GPC', 8500, '2026-11-19 10:05:00');
+                """,
+                (self.user_id,),
+            )
+
+        # By default (include_gpc=False), only non-GPC orders are returned
+        normal_pending = self.order_service.get_pending_orders(include_gpc=False)
+        self.assertEqual(len(normal_pending), 1)
+        self.assertEqual(normal_pending[0]["order_code"], "ORD-MANUAL-1")
+
+        cnt_normal = self.order_service.count_pending_orders(include_gpc=False)
+        self.assertEqual(cnt_normal, 1)
+
+        # When include_gpc=True, both are returned
+        all_pending = self.order_service.get_pending_orders(include_gpc=True)
+        self.assertEqual(len(all_pending), 2)
+        codes = {o["order_code"] for o in all_pending}
+        self.assertEqual(codes, {"ORD-MANUAL-1", "ORD-GPC-HIST"})
+
+        cnt_all = self.order_service.count_pending_orders(include_gpc=True)
+        self.assertEqual(cnt_all, 2)
+
+    def test_26_reconcile_historical_gpc_orders_dry_run_and_execution(self):
+        """26. Safe reconciliation of historical GPC orders via Google Play API without data loss."""
+        with self.db.transaction() as conn:
+            conn.execute(
+                """
+                INSERT INTO orders (order_code, user_id, application_package, developer_reference,
+                                    order_id_normalized, product_description, purchase_date,
+                                    submission_status, verification_status, financial_status,
+                                    item_type, reward_amount_minor, created_at)
+                VALUES ('ORD-HIST-ELIGIBLE', ?, 'com.imagefiletoolkit.image_file_toolkit', 'ref',
+                        'GPA.5555-6666-7777-88888', 'Toolkit Item', '2026-11-19',
+                        'PENDING_VERIFICATION', 'NOT_CHECKED', 'PENDING_APPROVAL',
+                        'GPC', 8500, '2026-11-19 10:00:00');
+                """,
+                (self.user_id,),
+            )
+
+        # Mock Google Play API returning verified order
+        self.mock_client.orders().get.return_value.execute.return_value = {
+            "orderId": "GPA.5555-6666-7777-88888",
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "lineItems": [
+                {
+                    "productId": "toolkit_pro_lifetime",
+                    "price": {"currency": "USD", "priceMicros": "1990000"},
+                }
+            ],
+        }
+
+        # 1. Dry run
+        dry_res = self.order_service.reconcile_historical_gpc_orders(dry_run=True)
+        self.assertTrue(dry_res["dry_run"])
+        self.assertEqual(dry_res["total_pending_gpc"], 1)
+        self.assertEqual(dry_res["eligible_for_reconciliation_count"], 1)
+        self.assertEqual(dry_res["eligible_records"][0]["action"], "PROPOSED_CREDIT")
+        self.assertEqual(dry_res["eligible_records"][0]["order_code"], "ORD-HIST-ELIGIBLE")
+
+        # 2. Execution (dry_run=False)
+        exec_res = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
+        self.assertFalse(exec_res["dry_run"])
+        self.assertEqual(exec_res["eligible_for_reconciliation_count"], 1)
+        self.assertEqual(exec_res["eligible_records"][0]["action"], "CREDIT_AVAILABLE_DEDUCT_PENDING")
 

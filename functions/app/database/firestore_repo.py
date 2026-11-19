@@ -780,6 +780,7 @@ class FirestoreRepository:
                 o_payload["submission_status"] = "APPROVED"
                 o_payload["financial_status"] = "CREDITED"
                 o_payload["reward_amount_minor"] = amount_minor
+                o_payload["item_type"] = item_type_upper
                 o_payload["verified_at"] = now_str
                 o_payload["updated_at"] = now_str
                 if o_payload.get("expire_at") is not None:
@@ -873,6 +874,7 @@ class FirestoreRepository:
             o["submission_status"] = "APPROVED"
             o["financial_status"] = "CREDITED"
             o["reward_amount_minor"] = amount_minor
+            o["item_type"] = item_type_upper
             o["verified_at"] = now_str
             o["updated_at"] = now_str
 
@@ -915,11 +917,6 @@ class FirestoreRepository:
             @transactional
             def _txn(txn: Transaction) -> bool:
                 o_payload = dict(order_updates) if order_updates else {}
-                if order_updates and order_updates.get("item_type") == "GPC":
-                    scrs = o_payload.get("receipt_screenshots")
-                    if not scrs or not isinstance(scrs, list) or len(scrs) == 0:
-                        logger.warning("Rejected atomic_add_pending_balance for %s: missing mandatory receipt_screenshots", order_code)
-                        return False
 
                 o_snap = order_ref.get(transaction=txn)
                 if o_snap.exists:
@@ -963,11 +960,6 @@ class FirestoreRepository:
 
         # Mock mode
         o_payload = dict(order_updates) if order_updates else {}
-        if order_updates and order_updates.get("item_type") == "GPC":
-            scrs = o_payload.get("receipt_screenshots")
-            if not scrs or not isinstance(scrs, list) or len(scrs) == 0:
-                logger.warning("Rejected mock atomic_add_pending_balance for %s: missing mandatory receipt_screenshots", order_code)
-                return False
 
         if order_code in self._mock_data["orders"]:
             existing_o = self._mock_data["orders"][order_code]
@@ -1155,6 +1147,7 @@ class FirestoreRepository:
         admin_id: int,
         review_note: str = "",
         amount_minor: Optional[int] = None,
+        pending_amount_minor: Optional[int] = None,
     ) -> bool:
         """
         Atomically rejects a GPC order:
@@ -1165,6 +1158,9 @@ class FirestoreRepository:
         uid = int(user_id)
         doc_id = str(uid)
         now_str = _get_utc_now_str()
+
+        if pending_amount_minor is not None and amount_minor is None:
+            amount_minor = pending_amount_minor
 
         if not self.use_mock and self.client is not None:
             balance_ref = self.client.collection("balances").document(doc_id)
@@ -2396,27 +2392,47 @@ class FirestoreRepository:
             return int(results[0][0].value) if results else 0
         return sum(1 for o in self._mock_data["orders"].values() if o.get("user_id") == uid)
 
-    def get_pending_orders(self, limit: int = 20) -> List[Dict[str, Any]]:
-        """Retrieves orders waiting for review (PENDING_REVIEW or PENDING_VERIFICATION)."""
+    def get_pending_orders(self, limit: int = 20, include_gpc: bool = False) -> List[Dict[str, Any]]:
+        """Retrieves orders waiting for review. By default (include_gpc=False), excludes GPC orders from the normal manual review queue."""
         if not self.use_mock and self.client is not None:
-            query = (
-                self.client.collection("orders")
-                .where("submission_status", "in", ["PENDING_REVIEW", "PENDING_VERIFICATION"])
-                .order_by("created_at", direction=firestore.Query.ASCENDING)
-                .limit(limit)
-            )
-            return [d.to_dict() for d in query.stream()]
-        pending = [o for o in self._mock_data["orders"].values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION")]
+            if include_gpc:
+                query = (
+                    self.client.collection("orders")
+                    .where("submission_status", "in", ["PENDING_REVIEW", "PENDING_VERIFICATION"])
+                    .order_by("created_at", direction=firestore.Query.ASCENDING)
+                    .limit(limit)
+                )
+            else:
+                query = (
+                    self.client.collection("orders")
+                    .where("submission_status", "==", "PENDING_REVIEW")
+                    .order_by("created_at", direction=firestore.Query.ASCENDING)
+                    .limit(limit)
+                )
+            results = [d.to_dict() for d in query.stream()]
+            if not include_gpc:
+                results = [o for o in results if (o.get("item_type") or "").upper() not in ("GPC", "COUPON")]
+            return results
+        if include_gpc:
+            pending = [o for o in self._mock_data["orders"].values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION")]
+        else:
+            pending = [
+                o for o in self._mock_data["orders"].values()
+                if o.get("submission_status") == "PENDING_REVIEW" and (o.get("item_type") or "").upper() not in ("GPC", "COUPON")
+            ]
         pending.sort(key=lambda x: x.get("created_at", ""))
         return pending[:limit]
 
-    def count_pending_orders(self) -> int:
-        """Counts pending orders."""
+    def count_pending_orders(self, include_gpc: bool = False) -> int:
+        """Counts pending orders waiting for manual review."""
         if not self.use_mock and self.client is not None:
-            query = self.client.collection("orders").where("submission_status", "in", ["PENDING_REVIEW", "PENDING_VERIFICATION"]).count()
-            results = query.get()
-            return int(results[0][0].value) if results else 0
-        return sum(1 for o in self._mock_data["orders"].values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION"))
+            return len(self.get_pending_orders(limit=1000, include_gpc=include_gpc))
+        if include_gpc:
+            return sum(1 for o in self._mock_data["orders"].values() if o.get("submission_status") in ("PENDING_REVIEW", "PENDING_VERIFICATION"))
+        return sum(
+            1 for o in self._mock_data["orders"].values()
+            if o.get("submission_status") == "PENDING_REVIEW" and (o.get("item_type") or "").upper() not in ("GPC", "COUPON")
+        )
 
     def list_refunded_orders(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
         """Lists refunded or reversed orders for user."""

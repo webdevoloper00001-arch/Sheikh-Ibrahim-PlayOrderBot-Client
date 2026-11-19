@@ -21,6 +21,7 @@ from app.handlers.keyboards import (
     ADMIN_ADDITIONAL_COMMANDS,
     get_bot_commands,
     register_bot_commands,
+    clear_bot_commands,
     configure_global_menu_button,
     configure_chat_menu_button,
     get_reference_reply_keyboard,
@@ -162,9 +163,50 @@ class TestTelegramNativeMenuButton(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(len(cmds), 6)
             self.assertEqual(cmds[-1].command, "admin")
 
-    # 5. configure_global_menu_button sets MenuButtonCommands globally
+    # 4b. clear_bot_commands deletes commands across all scopes and languages
+    async def test_04b_clear_bot_commands_scopes_and_languages(self):
+        """
+        Verifies clear_bot_commands calls delete_my_commands with:
+        - BotCommandScopeAllPrivateChats for default (None), en, bn, zh.
+        - BotCommandScopeDefault for default (None), en, bn, zh.
+        - BotCommandScopeChat(chat_id=admin_id) for default (None), en, bn, zh.
+        Total: 12 delete_my_commands calls.
+        """
+        mock_bot = AsyncMock()
+        success = await clear_bot_commands(mock_bot, self.cfg)
+        self.assertTrue(success)
+
+        self.assertEqual(mock_bot.delete_my_commands.call_count, 12)
+
+        private_chat_calls = [
+            c for c in mock_bot.delete_my_commands.call_args_list
+            if isinstance(c.kwargs.get("scope"), BotCommandScopeAllPrivateChats)
+        ]
+        self.assertEqual(len(private_chat_calls), 4)
+        private_langs = {c.kwargs.get("language_code") for c in private_chat_calls}
+        self.assertEqual(private_langs, {None, "en", "bn", "zh"})
+
+        default_scope_calls = [
+            c for c in mock_bot.delete_my_commands.call_args_list
+            if isinstance(c.kwargs.get("scope"), BotCommandScopeDefault)
+        ]
+        self.assertEqual(len(default_scope_calls), 4)
+        default_langs = {c.kwargs.get("language_code") for c in default_scope_calls}
+        self.assertEqual(default_langs, {None, "en", "bn", "zh"})
+
+        admin_chat_calls = [
+            c for c in mock_bot.delete_my_commands.call_args_list
+            if isinstance(c.kwargs.get("scope"), BotCommandScopeChat)
+        ]
+        self.assertEqual(len(admin_chat_calls), 4)
+        for call in admin_chat_calls:
+            self.assertEqual(call.kwargs.get("scope").chat_id, self.admin_id)
+        admin_langs = {c.kwargs.get("language_code") for c in admin_chat_calls}
+        self.assertEqual(admin_langs, {None, "en", "bn", "zh"})
+
+    # 5. configure_global_menu_button sets MenuButtonDefault globally
     async def test_05_configure_global_menu_button(self):
-        """Global menu button must be set to MenuButtonCommands() with chat_id=None."""
+        """Global menu button must be set to MenuButtonDefault() with chat_id=None to restore default compact grid icon."""
         mock_bot = AsyncMock()
         success = await configure_global_menu_button(mock_bot)
         self.assertTrue(success)
@@ -173,18 +215,18 @@ class TestTelegramNativeMenuButton(unittest.IsolatedAsyncioTestCase):
         _, kwargs = mock_bot.set_chat_menu_button.call_args
         self.assertIsNone(kwargs.get("chat_id"))
         btn = kwargs.get("menu_button")
-        self.assertIsInstance(btn, MenuButtonCommands)
+        self.assertIsInstance(btn, MenuButtonDefault)
 
     # 6. configure_chat_menu_button separates normal users from admins
     async def test_06_configure_chat_menu_button_separation(self):
-        """Normal user gets MenuButtonCommands; admin gets MenuButtonWebApp."""
+        """Normal user gets MenuButtonDefault (avoids 'Menu' text pill); admin gets MenuButtonWebApp."""
         mock_bot = AsyncMock()
 
         # Normal user
         await configure_chat_menu_button(mock_bot, self.non_admin_id, self.non_admin_id, self.cfg)
         call_user = mock_bot.set_chat_menu_button.call_args_list[-1]
         self.assertEqual(call_user.kwargs.get("chat_id"), self.non_admin_id)
-        self.assertIsInstance(call_user.kwargs.get("menu_button"), MenuButtonCommands)
+        self.assertIsInstance(call_user.kwargs.get("menu_button"), MenuButtonDefault)
 
         # Admin
         await configure_chat_menu_button(mock_bot, self.admin_id, self.admin_id, self.cfg)
@@ -195,23 +237,24 @@ class TestTelegramNativeMenuButton(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(btn.text, "Admin Panel")
         self.assertEqual(btn.web_app.url, self.admin_url)
 
-    # 7. Webhook startup sequence registers both commands and menu buttons
-    async def test_07_webhook_startup_registers_commands_and_buttons(self):
-        """_configure_startup_menu_buttons in webhook mode registers both commands and buttons."""
+    # 7. Webhook startup sequence clears commands and sets default menu button
+    async def test_07_webhook_startup_clears_commands_and_sets_menu_buttons(self):
+        """_configure_startup_menu_buttons in webhook mode clears commands and sets default menu buttons."""
         app = MagicMock()
         app.bot = AsyncMock()
         app.bot_data = {"config": self.cfg}
 
         await _configure_startup_menu_buttons(app)
 
-        # Both set_my_commands and set_chat_menu_button called
-        self.assertTrue(app.bot.set_my_commands.called)
-        self.assertEqual(app.bot.set_my_commands.call_count, 12)
+        # delete_my_commands called 12 times to clear commands
+        self.assertTrue(app.bot.delete_my_commands.called)
+        self.assertEqual(app.bot.delete_my_commands.call_count, 12)
+        # set_chat_menu_button called 2 times (global MenuButtonDefault + admin MenuButtonWebApp)
         self.assertEqual(app.bot.set_chat_menu_button.call_count, 2)
 
     # 8. Polling startup sequence wiring verification
     async def test_08_polling_startup_post_init_wiring(self):
-        """Verifies _on_startup_post_init logic executes command and menu button configuration."""
+        """Verifies _on_startup_post_init logic executes command clearing and menu button configuration."""
         app = MagicMock()
         app.bot = AsyncMock()
         app.bot_data = {"config": self.cfg}
@@ -220,9 +263,9 @@ class TestTelegramNativeMenuButton(unittest.IsolatedAsyncioTestCase):
         from app.handlers.keyboards import (
             configure_global_menu_button,
             configure_chat_menu_button,
-            register_bot_commands,
+            clear_bot_commands,
         )
-        await register_bot_commands(app.bot, self.cfg)
+        await clear_bot_commands(app.bot, self.cfg)
         await configure_global_menu_button(app.bot)
         if self.cfg and getattr(self.cfg, "admin_ids", None):
             for admin_id in self.cfg.admin_ids:
@@ -233,7 +276,7 @@ class TestTelegramNativeMenuButton(unittest.IsolatedAsyncioTestCase):
                     config=self.cfg,
                 )
 
-        self.assertEqual(app.bot.set_my_commands.call_count, 12)
+        self.assertEqual(app.bot.delete_my_commands.call_count, 12)
         self.assertEqual(app.bot.set_chat_menu_button.call_count, 2)
 
     # 9. Reply Keyboard preservation (9-button layout remains intact)
@@ -269,6 +312,128 @@ class TestTelegramNativeMenuButton(unittest.IsolatedAsyncioTestCase):
         # Should return False due to partial failure, but MUST NOT raise unhandled exception
         self.assertFalse(success)
         self.assertEqual(call_count, 12)
+
+    # 10b. Error resilience: partial failure in clear_bot_commands does not crash startup
+    async def test_10b_clear_bot_commands_error_resilience(self):
+        """clear_bot_commands logs warnings but doesn't raise if one call fails."""
+        mock_bot = AsyncMock()
+        call_count = 0
+
+        async def mock_delete_my_commands(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 3:
+                raise RuntimeError("Telegram API network timeout")
+            return True
+
+        mock_bot.delete_my_commands = mock_delete_my_commands
+
+        success = await clear_bot_commands(mock_bot, self.cfg)
+        self.assertFalse(success)
+        self.assertEqual(call_count, 12)
+
+    # 11. MenuButtonDefault appearance fix (replaces MenuButtonCommands to avoid 'Menu' text pill)
+    async def test_11_menu_button_default_appearance_fix(self):
+        """
+        Verifies that MenuButtonDefault() is used rather than MenuButtonCommands() for
+        both global default and regular user chat configurations.
+        Telegram Bot API payload must be type 'default' so clients display the compact
+        four-square grid icon instead of an explicit text button/pill labeled 'Menu'.
+        """
+        mock_bot = AsyncMock()
+
+        # A. Global configuration
+        await configure_global_menu_button(mock_bot)
+        _, global_kwargs = mock_bot.set_chat_menu_button.call_args
+        global_btn = global_kwargs.get("menu_button")
+        self.assertIsInstance(global_btn, MenuButtonDefault)
+        self.assertNotIsInstance(global_btn, MenuButtonCommands)
+        self.assertEqual(global_btn.to_dict().get("type"), "default")
+
+        # B. User chat configuration
+        mock_bot.reset_mock()
+        await configure_chat_menu_button(mock_bot, self.non_admin_id, self.non_admin_id, self.cfg)
+        _, user_kwargs = mock_bot.set_chat_menu_button.call_args
+        user_btn = user_kwargs.get("menu_button")
+        self.assertIsInstance(user_btn, MenuButtonDefault)
+        self.assertNotIsInstance(user_btn, MenuButtonCommands)
+        self.assertEqual(user_btn.to_dict().get("type"), "default")
+
+        # C. Registered commands remain available
+        self.assertIn("start", [c.command for c in USER_BOT_COMMANDS["default"]])
+        self.assertIn("menu", [c.command for c in USER_BOT_COMMANDS["default"]])
+        self.assertIn("help", [c.command for c in USER_BOT_COMMANDS["default"]])
+        self.assertIn("language", [c.command for c in USER_BOT_COMMANDS["default"]])
+        self.assertIn("cancel", [c.command for c in USER_BOT_COMMANDS["default"]])
+
+    # 12. Slash command handlers preservation
+    def test_12_slash_command_handlers_preservation(self):
+        """Verifies that handlers for all standard slash commands remain implemented and registered."""
+        from app.handlers.common import (
+            start_handler,
+            menu_handler,
+            help_handler,
+            language_handler,
+            cancel_handler,
+            admin_command_handler,
+        )
+        import inspect
+        handlers = [start_handler, menu_handler, help_handler, language_handler, cancel_handler, admin_command_handler]
+        for handler in handlers:
+            self.assertTrue(inspect.iscoroutinefunction(handler), f"{handler.__name__} must be an async coroutine function")
+
+    # 13. get_my_commands returns empty lists for every applicable scope after cleanup
+    async def test_13_get_my_commands_returns_empty_for_all_scopes_after_cleanup(self):
+        """
+        Verifies that after clear_bot_commands() is executed:
+        - delete_my_commands is invoked for all required scopes (Default, AllPrivateChats, Admin Chat)
+          and language variants (None, 'en', 'bn', 'zh').
+        - Calling get_my_commands for each scope and language code returns an empty list [].
+        """
+        registered_commands_store = {
+            "default": ["start", "menu", "help", "language", "cancel"],
+            "all_private": ["start", "menu", "help", "language", "cancel"],
+            "admin": ["start", "menu", "help", "language", "cancel", "admin"],
+        }
+
+        mock_bot = AsyncMock()
+
+        async def fake_delete_my_commands(scope=None, language_code=None):
+            if isinstance(scope, BotCommandScopeChat):
+                registered_commands_store["admin"] = []
+            elif isinstance(scope, BotCommandScopeAllPrivateChats):
+                registered_commands_store["all_private"] = []
+            elif isinstance(scope, BotCommandScopeDefault) or scope is None:
+                registered_commands_store["default"] = []
+            return True
+
+        async def fake_get_my_commands(scope=None, language_code=None):
+            if isinstance(scope, BotCommandScopeChat):
+                return registered_commands_store.get("admin", [])
+            elif isinstance(scope, BotCommandScopeAllPrivateChats):
+                return registered_commands_store.get("all_private", [])
+            else:
+                return registered_commands_store.get("default", [])
+
+        mock_bot.delete_my_commands = AsyncMock(side_effect=fake_delete_my_commands)
+        mock_bot.get_my_commands = AsyncMock(side_effect=fake_get_my_commands)
+
+        # Execute cleanup
+        success = await clear_bot_commands(mock_bot, self.cfg)
+        self.assertTrue(success)
+
+        # Verify get_my_commands returns empty list [] for all scopes & language codes
+        test_scopes = [
+            BotCommandScopeDefault(),
+            BotCommandScopeAllPrivateChats(),
+            BotCommandScopeChat(chat_id=self.admin_id),
+        ]
+        test_languages = [None, "en", "bn", "zh"]
+
+        for scope in test_scopes:
+            for lang in test_languages:
+                cmds = await mock_bot.get_my_commands(scope=scope, language_code=lang)
+                self.assertEqual(cmds, [], f"Scope {scope} with lang {lang} must return empty list []")
 
 
 if __name__ == "__main__":

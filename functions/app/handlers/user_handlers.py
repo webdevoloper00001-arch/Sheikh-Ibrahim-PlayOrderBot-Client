@@ -2563,7 +2563,8 @@ async def ref_handle_search_order_input(update: Update, context: ContextTypes.DE
             admin_buttons = []
             if scrs:
                 admin_buttons.append([InlineKeyboardButton(f"👁️ View Screenshots ({len(scrs)})", callback_data=f"admin_ord_view_scr:{order_code}")])
-            if str(status).upper() in ("PENDING_REVIEW", "PENDING_VERIFICATION"):
+            is_gpc = (order.get("item_type") or "").upper() == "GPC" or str(status).upper() == "PENDING_VERIFICATION"
+            if str(status).upper() == "PENDING_REVIEW" and not is_gpc:
                 admin_buttons.append([
                     InlineKeyboardButton("✅ Approve Order", callback_data=f"admin_ord_approve:{order_code}"),
                     InlineKeyboardButton("❌ Reject Order", callback_data=f"admin_ord_reject:{order_code}"),
