@@ -6,6 +6,10 @@ Provides complete bilingual layouts for user features.
 from typing import Dict, Any, List, Optional
 import logging
 from telegram import (
+    BotCommand,
+    BotCommandScopeDefault,
+    BotCommandScopeAllPrivateChats,
+    BotCommandScopeChat,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     KeyboardButton,
@@ -299,6 +303,141 @@ async def configure_global_menu_button(bot: Any) -> bool:
     except Exception as exc:
         logger.warning("Failed to configure global default menu button: %s", exc)
         return False
+
+
+# Standard functional commands available to regular users
+USER_BOT_COMMANDS: Dict[str, List[BotCommand]] = {
+    "default": [
+        BotCommand("start", "Start bot and view main menu"),
+        BotCommand("menu", "Display main menu keyboard"),
+        BotCommand("help", "User guide, tutorials & FAQ"),
+        BotCommand("language", "Change language"),
+        BotCommand("cancel", "Cancel current operation"),
+    ],
+    "en": [
+        BotCommand("start", "Start bot and view main menu"),
+        BotCommand("menu", "Display main menu keyboard"),
+        BotCommand("help", "User guide, tutorials & FAQ"),
+        BotCommand("language", "Change language"),
+        BotCommand("cancel", "Cancel current operation"),
+    ],
+    "bn": [
+        BotCommand("start", "বট চালু করুন ও প্রধান মেনু দেখুন"),
+        BotCommand("menu", "প্রধান মেনু কিবোর্ড প্রদর্শন করুন"),
+        BotCommand("help", "ব্যবহার নির্দেশিকা ও সাহায্য"),
+        BotCommand("language", "ভাষা পরিবর্তন করুন"),
+        BotCommand("cancel", "চলমান প্রক্রিয়া বাতিল করুন"),
+    ],
+    "zh": [
+        BotCommand("start", "启动机器人并查看主菜单"),
+        BotCommand("menu", "显示主菜单键盘"),
+        BotCommand("help", "使用指南与帮助"),
+        BotCommand("language", "更改语言设置"),
+        BotCommand("cancel", "取消当前操作"),
+    ],
+}
+
+ADMIN_ADDITIONAL_COMMANDS: Dict[str, BotCommand] = {
+    "default": BotCommand("admin", "Admin Control Center"),
+    "en": BotCommand("admin", "Admin Control Center"),
+    "bn": BotCommand("admin", "অ্যাডমিন কন্ট্রোল সেন্টার"),
+    "zh": BotCommand("admin", "管理员控制中心"),
+}
+
+
+def get_bot_commands(lang: str = "default", is_admin: bool = False) -> List[BotCommand]:
+    """
+    Returns the list of BotCommand instances for the given language and admin status.
+    - Standard commands: /start, /menu, /help, /language, /cancel
+    - Admin extra: /admin
+    """
+    key = lang if lang in USER_BOT_COMMANDS else "default"
+    commands = list(USER_BOT_COMMANDS[key])
+    if is_admin:
+        admin_cmd = ADMIN_ADDITIONAL_COMMANDS.get(key, ADMIN_ADDITIONAL_COMMANDS["default"])
+        commands.append(admin_cmd)
+    return commands
+
+
+async def register_bot_commands(bot: Any, config: Optional[Any] = None) -> bool:
+    """
+    Registers official bot commands with Telegram Bot API (setMyCommands).
+    Configures:
+    1. BotCommandScopeAllPrivateChats for default (None), en, bn, zh.
+    2. BotCommandScopeDefault for default (None), en, bn, zh.
+    3. BotCommandScopeChat(chat_id=admin_id) including /admin command for configured administrators.
+    This guarantees that the native four-square Menu Button (⊞) appears on all Telegram clients
+    (Android, iOS, Telegram Desktop, Telegram Web).
+    """
+    import inspect
+
+    languages = [
+        (None, "default"),
+        ("en", "en"),
+        ("bn", "bn"),
+        ("zh", "zh"),
+    ]
+
+    all_success = True
+
+    # 1. Register for All Private Chats
+    for lang_code, lang_key in languages:
+        cmds = get_bot_commands(lang=lang_key, is_admin=False)
+        try:
+            res = bot.set_my_commands(
+                commands=cmds,
+                scope=BotCommandScopeAllPrivateChats(),
+                language_code=lang_code,
+            )
+            if inspect.isawaitable(res):
+                await res
+            logger.info("Registered bot commands for AllPrivateChats (lang=%s)", lang_code or "default")
+        except Exception as exc:
+            logger.warning("Failed to register commands for AllPrivateChats (lang=%s): %s", lang_code, exc)
+            all_success = False
+
+    # 2. Register for Default Scope (fallback for clients not distinguishing private scope)
+    for lang_code, lang_key in languages:
+        cmds = get_bot_commands(lang=lang_key, is_admin=False)
+        try:
+            res = bot.set_my_commands(
+                commands=cmds,
+                scope=BotCommandScopeDefault(),
+                language_code=lang_code,
+            )
+            if inspect.isawaitable(res):
+                await res
+            logger.info("Registered bot commands for Default scope (lang=%s)", lang_code or "default")
+        except Exception as exc:
+            logger.warning("Failed to register commands for Default scope (lang=%s): %s", lang_code, exc)
+            all_success = False
+
+    # 3. Register for Admin users (includes /admin command)
+    admin_ids = []
+    if config and getattr(config, "admin_ids", None):
+        admin_ids = list(config.admin_ids)
+    else:
+        import os
+        from config import parse_admin_ids
+        admin_ids = list(parse_admin_ids(os.getenv("TELEGRAM_ADMIN_IDS", "")))
+
+    for admin_id in admin_ids:
+        try:
+            admin_chat_id = int(admin_id)
+            for lang_code, lang_key in languages:
+                admin_cmds = get_bot_commands(lang=lang_key, is_admin=True)
+                res = bot.set_my_commands(
+                    commands=admin_cmds,
+                    scope=BotCommandScopeChat(chat_id=admin_chat_id),
+                    language_code=lang_code,
+                )
+                if inspect.isawaitable(res):
+                    await res
+            logger.info("Registered admin bot commands for admin_id=%s", admin_chat_id)
+        except Exception as exc:
+            logger.warning("Failed to register admin bot commands for admin %s: %s", admin_id, exc)
+
+    return all_success
 
 
 def get_admin_webapp_button(url: str, lang: str = "en") -> InlineKeyboardButton:

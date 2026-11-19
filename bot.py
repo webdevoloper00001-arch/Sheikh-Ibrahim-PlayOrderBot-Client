@@ -209,13 +209,19 @@ def create_application(
         builder = builder.updater(None)
 
     async def _on_startup_post_init(app: Application) -> None:
-        """Configures Telegram menu buttons upon application startup."""
+        """Configures Telegram menu buttons and official commands upon application startup."""
         try:
-            from app.handlers.keyboards import configure_global_menu_button, configure_chat_menu_button
+            from app.handlers.keyboards import (
+                configure_global_menu_button,
+                configure_chat_menu_button,
+                register_bot_commands,
+            )
             cfg = app.bot_data.get("config")
-            # 1. Global default: MenuButtonCommands
+            # 1. Register official bot commands for Telegram Menu Button across all clients
+            await register_bot_commands(app.bot, cfg)
+            # 2. Global default: MenuButtonCommands
             await configure_global_menu_button(app.bot)
-            # 2. Per-chat admin menu button for all authorized administrators
+            # 3. Per-chat admin menu button for all authorized administrators
             if cfg and getattr(cfg, "admin_ids", None):
                 for admin_id in cfg.admin_ids:
                     try:

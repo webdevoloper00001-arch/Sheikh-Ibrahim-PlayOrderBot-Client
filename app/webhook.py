@@ -449,18 +449,26 @@ async def _initialize_application_with_retry(
 async def _configure_startup_menu_buttons(app: Any) -> None:
     """
     Configures Telegram menu buttons at server startup:
-    1. Sets global default menu button to MenuButtonCommands() (protects non-admins).
-    2. Configures MenuButtonWebApp(text="Admin Panel", web_app=WebAppInfo(url=...))
+    1. Registers official bot commands (setMyCommands) for all private chats & default scope.
+    2. Sets global default menu button to MenuButtonCommands() (protects non-admins).
+    3. Configures MenuButtonWebApp(text="Admin Panel", web_app=WebAppInfo(url=...))
        per-chat for every admin in config.admin_ids.
     """
     try:
-        from app.handlers.keyboards import configure_global_menu_button, configure_chat_menu_button
+        from app.handlers.keyboards import (
+            configure_global_menu_button,
+            configure_chat_menu_button,
+            register_bot_commands,
+        )
         cfg = app.bot_data.get("config") if hasattr(app, "bot_data") else None
 
-        # 1. Global default: MenuButtonCommands
+        # 1. Register official bot commands across all private chats & default scope
+        await register_bot_commands(app.bot, cfg)
+
+        # 2. Global default: MenuButtonCommands
         await configure_global_menu_button(app.bot)
 
-        # 2. Per-chat admin menu button
+        # 3. Per-chat admin menu button
         if cfg and getattr(cfg, "admin_ids", None):
             for admin_id in cfg.admin_ids:
                 try:
