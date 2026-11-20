@@ -151,13 +151,39 @@ def get_withdraw_confirmation_keyboard(lang: str = "en") -> InlineKeyboardMarkup
 
 
 def get_payment_history_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
-    """Builds inline keyboard for Payment History (PDF or last 5)."""
+    """Builds inline keyboard for Payment History (Last 5, All History, PDF)."""
+    last5_label = "🕒 Last 5 Payments" if lang != "bn" else "🕒 শেষ ৫টি পেমেন্ট"
+    all_label = "📜 All Payment History" if lang != "bn" else "📜 সম্পূর্ণ পেমেন্ট ইতিহাস"
+    pdf_label = "📄 All Payments (PDF)" if lang != "bn" else "📄 সমস্ত পেমেন্ট (PDF)"
     buttons = [
         [
-            InlineKeyboardButton("📄 All Payments (PDF)", callback_data="pay_history:pdf"),
-            InlineKeyboardButton("🕒 Last 5 Payments", callback_data="pay_history:last5"),
+            InlineKeyboardButton(last5_label, callback_data="pay_history:last5"),
+            InlineKeyboardButton(all_label, callback_data="pay_history:all:0"),
+        ],
+        [
+            InlineKeyboardButton(pdf_label, callback_data="pay_history:pdf"),
         ],
     ]
+    return InlineKeyboardMarkup(buttons)
+
+
+def get_payment_history_pagination_keyboard(
+    page: int, total_pages: int, lang: str = "en", prefix: str = "pay_history:all"
+) -> InlineKeyboardMarkup:
+    """Builds pagination keyboard for Payment History."""
+    nav_row = []
+    if page > 0:
+        prev_label = "⬅️ Previous" if lang != "bn" else "⬅️ পূর্ববর্তী"
+        nav_row.append(InlineKeyboardButton(prev_label, callback_data=f"{prefix}:{page - 1}"))
+    if page + 1 < total_pages:
+        next_label = "Next ➡️" if lang != "bn" else "পরবর্তী ➡️"
+        nav_row.append(InlineKeyboardButton(next_label, callback_data=f"{prefix}:{page + 1}"))
+
+    back_label = "🔙 Back" if lang != "bn" else "🔙 ফিরে যান"
+    buttons = []
+    if nav_row:
+        buttons.append(nav_row)
+    buttons.append([InlineKeyboardButton(back_label, callback_data="pay_history:menu")])
     return InlineKeyboardMarkup(buttons)
 
 

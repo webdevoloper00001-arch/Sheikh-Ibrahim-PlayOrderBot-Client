@@ -425,6 +425,10 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await admin_order_action_callback(update, context)
         return
 
+    if data.startswith("menu:payment_history"):
+        await show_payment_history(update, context)
+        return
+
     # 3. User Feature Screens (All User features mapped with feature-flag gates)
     user_screen_map = {
         "menu:my_profile": show_profile,

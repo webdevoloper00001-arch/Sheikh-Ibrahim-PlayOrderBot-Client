@@ -2281,20 +2281,60 @@ class FirestoreRepository:
         return p
 
     def list_payouts_for_user(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
-        """Lists payouts for a given user."""
+        """Lists payouts for a given user ordered newest first, with robust multi-field matching."""
         uid = int(user_id)
+        limit = max(1, limit)
         if not self.use_mock and self.client is not None:
-            query = (
-                self.client.collection("withdrawals")
-                .where("user_id", "==", uid)
-                .order_by("created_at", direction=firestore.Query.DESCENDING)
-                .limit(limit)
-            )
-            return [d.to_dict() for d in query.stream()]
+            results: List[Dict[str, Any]] = []
+            try:
+                query = (
+                    self.client.collection("withdrawals")
+                    .where("user_id", "==", uid)
+                    .order_by("created_at", direction=firestore.Query.DESCENDING)
+                    .limit(limit)
+                )
+                results = [d.to_dict() for d in query.stream()]
+            except Exception as exc:
+                logger.warning("Firestore list_payouts_for_user ordered query failed, trying un-ordered query: %s", exc)
+                try:
+                    q_simple = self.client.collection("withdrawals").where("user_id", "==", uid).limit(limit * 2)
+                    results = [d.to_dict() for d in q_simple.stream()]
+                except Exception as inner_exc:
+                    logger.error("Firestore list_payouts_for_user fallback failed: %s", inner_exc)
+                    results = []
 
-        user_payouts = [p for p in self._mock_data["withdrawals"].values() if p.get("user_id") == uid]
-        user_payouts.sort(key=lambda x: x.get("created_at", ""), reverse=True)
-        return user_payouts[:limit]
+            if not results:
+                try:
+                    q_tid = self.client.collection("withdrawals").where("telegram_id", "==", uid).limit(limit * 2)
+                    results = [d.to_dict() for d in q_tid.stream()]
+                except Exception:
+                    pass
+
+            seen = set()
+            deduped = []
+            for r in results:
+                code = r.get("payout_code") or r.get("id")
+                if code and code not in seen:
+                    seen.add(code)
+                    deduped.append(r)
+            deduped.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
+            return deduped[:limit]
+
+        with self._mock_lock:
+            user_payouts = [
+                dict(p) for p in self._mock_data["withdrawals"].values()
+                if p.get("user_id") == uid or p.get("telegram_id") == uid
+                or str(p.get("user_id")) == str(uid) or str(p.get("telegram_id")) == str(uid)
+            ]
+            seen = set()
+            deduped = []
+            for p in user_payouts:
+                code = p.get("payout_code") or p.get("id")
+                if code and code not in seen:
+                    seen.add(code)
+                    deduped.append(p)
+            deduped.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
+            return deduped[:limit]
 
     # -------------------------------------------------------------------------
     # SETTINGS & AUDIT

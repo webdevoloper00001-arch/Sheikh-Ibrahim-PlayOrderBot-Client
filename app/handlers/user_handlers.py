@@ -31,6 +31,7 @@ from app.handlers.keyboards import (
     get_withdraw_methods_selection_keyboard,
     get_withdraw_confirmation_keyboard,
     get_payment_history_keyboard,
+    get_payment_history_pagination_keyboard,
     get_help_tutorial_keyboard,
     get_file_dispute_keyboard,
     get_bank_account_manage_keyboard,
@@ -579,23 +580,101 @@ async def show_payment_history(update: Update, context: ContextTypes.DEFAULT_TYP
     ps: PayoutService = context.bot_data["payout_service"]
 
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
-    all_payouts = ps.list_user_payouts(profile["id"], limit=10)
-    paid = [p for p in all_payouts if p["status"] == "PAID"]
+    all_payouts = ps.list_user_payouts(profile["id"], limit=100)
 
-    if not paid:
+    # Determine page from callback data if paginated
+    page = 0
+    if query and query.data and "page:" in query.data:
+        try:
+            page = int(query.data.split("page:")[1].split(":")[0])
+        except (IndexError, ValueError):
+            page = 0
+
+    PAGE_SIZE = 5
+    if not all_payouts:
         msg = f"💳 **{get_message('btn_payment_history', lang)}**\n\n{get_message('empty_list', lang)}"
+        reply_markup = get_history_back_keyboard(lang)
     else:
-        lines = [f"💳 **{get_message('btn_payment_history', lang)} ({len(paid)})**\n"]
-        for p in paid:
-            amt = p["amount_minor"] / 100.0
-            lines.append(
-                f"✅ `{p['payout_code']}` | **{amt:.2f} BDT** ({p['payment_method']})\n"
-                f"   TrxID: `{p['payment_reference']}`\n"
-                f"   🗓️ {str(p['updated_at'])[:10]}\n"
+        total = len(all_payouts)
+        total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        page = max(0, min(page, total_pages - 1))
+        page_payouts = all_payouts[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
+        status_icons = {
+            "REQUESTED": "⏳",
+            "PENDING": "⏳",
+            "UNDER_REVIEW": "🔎",
+            "APPROVED": "🔄",
+            "PROCESSING": "🔄",
+            "PAID": "✅",
+            "COMPLETED": "✅",
+            "REJECTED": "❌",
+            "CANCELLED": "🚫",
+        }
+        status_labels_en = {
+            "REQUESTED": "Requested",
+            "PENDING": "Pending",
+            "UNDER_REVIEW": "Under Review",
+            "APPROVED": "Approved",
+            "PROCESSING": "Processing",
+            "PAID": "Paid",
+            "COMPLETED": "Paid",
+            "REJECTED": "Rejected",
+            "CANCELLED": "Cancelled",
+        }
+        status_labels_bn = {
+            "REQUESTED": "অপেক্ষমান",
+            "PENDING": "অপেক্ষমান",
+            "UNDER_REVIEW": "পর্যালোচনাধীন",
+            "APPROVED": "অনুমোদিত",
+            "PROCESSING": "প্রক্রিয়াধীন",
+            "PAID": "পরিশোধিত",
+            "COMPLETED": "পরিশোধিত",
+            "REJECTED": "প্রত্যাখ্যাত",
+            "CANCELLED": "বাতিল",
+        }
+
+        header = f"💳 **{get_message('btn_payment_history', lang)} ({total})**"
+        if total_pages > 1:
+            header += f" — Page {page + 1}/{total_pages}"
+        lines = [header + "\n"]
+
+        for idx, p in enumerate(page_payouts, (page * PAGE_SIZE) + 1):
+            st_raw = str(p.get("status") or "REQUESTED").upper()
+            icon = status_icons.get(st_raw, "•")
+            st_label = (status_labels_bn if lang == "bn" else status_labels_en).get(st_raw, st_raw)
+            amt = p.get("amount_minor", 0) / 100.0
+            meth = p.get("payment_method") or "bKash"
+            trx = p.get("payment_reference") or "N/A"
+            date_str = str(p.get("reviewed_at") or p.get("updated_at") or p.get("created_at") or "")[:10]
+            code = p.get("payout_code") or f"PAY-{idx}"
+
+            line = (
+                f"{icon} `{code}` | **{amt:.2f} BDT** ({st_label})\n"
+                f"   • Method: {meth} | TrxID: `{trx}`\n"
+                f"   • Date: {date_str}\n"
             )
+            lines.append(line)
         msg = "\n".join(lines)
 
-    reply_markup = get_history_back_keyboard(lang)
+        nav_buttons = []
+        if page > 0:
+            prev_label = "⬅️ Previous" if lang != "bn" else "⬅️ পূর্ববর্তী"
+            nav_buttons.append(InlineKeyboardButton(prev_label, callback_data=f"menu:payment_history:page:{page - 1}"))
+        if page + 1 < total_pages:
+            next_label = "Next ➡️" if lang != "bn" else "পরবর্তী ➡️"
+            nav_buttons.append(InlineKeyboardButton(next_label, callback_data=f"menu:payment_history:page:{page + 1}"))
+
+        back_buttons = [
+            InlineKeyboardButton("⬅️ " + get_message("btn_history", lang), callback_data="menu:history"),
+            InlineKeyboardButton(get_message("btn_main_menu", lang), callback_data="menu:main"),
+        ]
+        inline_rows = []
+        if nav_buttons:
+            inline_rows.append(nav_buttons)
+        inline_rows.append(back_buttons)
+        reply_markup = InlineKeyboardMarkup(inline_rows)
+
     if query:
         await query.edit_message_text(msg, reply_markup=reply_markup, parse_mode="Markdown")
     elif update.effective_message:
@@ -3097,7 +3176,7 @@ async def ref_handle_payment_history(update: Update, context: ContextTypes.DEFAU
 
 
 async def ref_payment_history_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handles Payment History sub-actions (PDF report or Last 5 completed)."""
+    """Handles Payment History sub-actions (PDF report, Last 5, All History, or Back to Menu)."""
     query = update.callback_query
     if not query or not query.data:
         return
@@ -3113,10 +3192,54 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
 
     data = query.data
 
+    status_icons = {
+        "REQUESTED": "⏳",
+        "PENDING": "⏳",
+        "UNDER_REVIEW": "🔎",
+        "APPROVED": "🔄",
+        "PROCESSING": "🔄",
+        "PAID": "✅",
+        "COMPLETED": "✅",
+        "REJECTED": "❌",
+        "CANCELLED": "🚫",
+    }
+    status_labels_en = {
+        "REQUESTED": "Requested",
+        "PENDING": "Pending",
+        "UNDER_REVIEW": "Under Review",
+        "APPROVED": "Approved",
+        "PROCESSING": "Processing",
+        "PAID": "Paid",
+        "COMPLETED": "Paid",
+        "REJECTED": "Rejected",
+        "CANCELLED": "Cancelled",
+    }
+    status_labels_bn = {
+        "REQUESTED": "অপেক্ষমান",
+        "PENDING": "অপেক্ষমান",
+        "UNDER_REVIEW": "পর্যালোচনাধীন",
+        "APPROVED": "অনুমোদিত",
+        "PROCESSING": "প্রক্রিয়াধীন",
+        "PAID": "পরিশোধিত",
+        "COMPLETED": "পরিশোধিত",
+        "REJECTED": "প্রত্যাখ্যাত",
+        "CANCELLED": "বাতিল",
+    }
+
+    back_button = InlineKeyboardMarkup([[
+        InlineKeyboardButton("🔙 Back" if lang != "bn" else "🔙 ফিরে যান", callback_data="pay_history:menu")
+    ]])
+
+    if data == "pay_history:menu":
+        text = get_message("ref_payment_history_menu", lang)
+        reply_markup = get_payment_history_keyboard(lang)
+        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode="Markdown")
+        return
+
     if data == "pay_history:pdf":
-        payouts = ps.list_completed_payouts(uid)
+        payouts = ps.list_user_payouts(uid, limit=100)
         if not payouts:
-            await query.edit_message_text(get_message("ref_payment_history_empty", lang))
+            await query.edit_message_text(get_message("ref_payment_history_empty", lang), reply_markup=back_button)
             return
         pdf_bytes = PdfService.generate_all_payments_pdf(user_name, user.id, payouts)
         doc_io = io.BytesIO(pdf_bytes)
@@ -3127,27 +3250,76 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
                 filename=f"Payment_History_{user.id}.pdf",
                 caption=f"💸 Payment History Report ({len(payouts)} payments)",
             )
+        return
 
-    elif data == "pay_history:last5":
-        payouts = ps.get_latest_completed_payouts(uid, count=5)
+    if data == "pay_history:last5":
+        payouts = ps.list_user_payouts(uid, limit=5)
         if not payouts:
-            await query.edit_message_text(get_message("ref_payment_history_empty", lang))
+            await query.edit_message_text(get_message("ref_payment_history_empty", lang), reply_markup=back_button)
             return
 
-        lines = ["🕒 **Last Completed Payments:**\n"]
+        header = "🕒 **Last 5 Payments:**\n" if lang != "bn" else "🕒 **শেষ ৫টি পেমেন্ট:**\n"
+        lines = [header]
         for idx, p in enumerate(payouts, 1):
+            st_raw = str(p.get("status") or "REQUESTED").upper()
+            icon = status_icons.get(st_raw, "•")
+            st_label = (status_labels_bn if lang == "bn" else status_labels_en).get(st_raw, st_raw)
             pdate = get_bd_time_str(p.get("reviewed_at") or p.get("updated_at") or p.get("created_at"))
             amt = f"{p.get('amount_minor', 0) / 100:.2f}"
             meth = p.get("payment_method") or "bKash"
-            trx = p.get("payment_reference") or "N/A"
+            trx = p.get("payment_reference") or ("N/A" if st_raw in ("PAID", "COMPLETED") else "Pending")
             lines.append(
                 f"{idx}. **{amt} BDT** via {meth}\n"
                 f"   • TrxID: `{trx}`\n"
                 f"   • Date: {pdate}\n"
-                f"   • Status: ✅ Paid\n"
+                f"   • Status: {icon} {st_label}\n"
             )
 
-        await query.edit_message_text("\n".join(lines), parse_mode="Markdown")
+        await query.edit_message_text("\n".join(lines), reply_markup=back_button, parse_mode="Markdown")
+        return
+
+    if data.startswith("pay_history:all"):
+        page = 0
+        parts = data.split(":")
+        if len(parts) >= 3 and parts[2].isdigit():
+            page = int(parts[2])
+
+        all_payouts = ps.list_user_payouts(uid, limit=100)
+        if not all_payouts:
+            await query.edit_message_text(get_message("ref_payment_history_empty", lang), reply_markup=back_button)
+            return
+
+        PAGE_SIZE = 5
+        total = len(all_payouts)
+        total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        page = max(0, min(page, total_pages - 1))
+        page_payouts = all_payouts[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
+        title = "📜 **All Payment History**" if lang != "bn" else "📜 **সম্পূর্ণ পেমেন্ট ইতিহাস**"
+        header = f"{title} ({total})"
+        if total_pages > 1:
+            header += f" — Page {page + 1}/{total_pages}"
+        lines = [header + "\n"]
+
+        for idx, p in enumerate(page_payouts, (page * PAGE_SIZE) + 1):
+            st_raw = str(p.get("status") or "REQUESTED").upper()
+            icon = status_icons.get(st_raw, "•")
+            st_label = (status_labels_bn if lang == "bn" else status_labels_en).get(st_raw, st_raw)
+            pdate = get_bd_time_str(p.get("reviewed_at") or p.get("updated_at") or p.get("created_at"))
+            amt = f"{p.get('amount_minor', 0) / 100:.2f}"
+            meth = p.get("payment_method") or "bKash"
+            trx = p.get("payment_reference") or ("N/A" if st_raw in ("PAID", "COMPLETED") else "Pending")
+            code = p.get("payout_code") or f"PAY-{idx}"
+            lines.append(
+                f"{idx}. `{code}` | **{amt} BDT** via {meth}\n"
+                f"   • TrxID: `{trx}`\n"
+                f"   • Date: {pdate}\n"
+                f"   • Status: {icon} {st_label}\n"
+            )
+
+        reply_markup = get_payment_history_pagination_keyboard(page, total_pages, lang, prefix="pay_history:all")
+        await query.edit_message_text("\n".join(lines), reply_markup=reply_markup, parse_mode="Markdown")
+        return
 
 
 async def ref_handle_change_name(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

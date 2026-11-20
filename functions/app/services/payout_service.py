@@ -278,14 +278,17 @@ class PayoutService:
 
         return "\n".join(lines)
 
-    def list_user_payouts(self, user_id: int, limit: int = 10) -> List[Dict[str, Any]]:
+    def list_user_payouts(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
+        """Lists payouts for a given user ordered newest first, supporting multiple storage backends."""
+        uid = int(user_id)
+        limit = max(1, limit)
         if self.firestore_repo is not None:
             try:
-                payouts = self.firestore_repo.list_payouts_for_user(user_id, limit=limit)
-                if payouts:
+                payouts = self.firestore_repo.list_payouts_for_user(uid, limit=limit)
+                if payouts is not None and len(payouts) > 0:
                     return payouts
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.error("PayoutService list_user_payouts firestore error: %s", exc)
         if self.db is not None:
             try:
                 with self.db.get_connection() as conn:
@@ -296,13 +299,24 @@ class PayoutService:
                         ORDER BY created_at DESC
                         LIMIT ?;
                         """,
-                        (user_id, limit),
+                        (uid, limit),
                     )
-                    return [dict(r) for r in cursor.fetchall()]
-            except Exception:
-                pass
-        payouts = [p for p in self._runtime_payouts if p["user_id"] == user_id]
-        return list(reversed(payouts[-limit:]))
+                    rows = [dict(r) for r in cursor.fetchall()]
+                    if rows:
+                        return rows
+            except Exception as exc:
+                logger.error("PayoutService list_user_payouts db error: %s", exc)
+        payouts = [
+            dict(p) for p in self._runtime_payouts
+            if p.get("user_id") == uid or p.get("telegram_id") == uid
+            or str(p.get("user_id")) == str(uid) or str(p.get("telegram_id")) == str(uid)
+        ]
+        payouts.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
+        return payouts[:limit]
+
+    def get_latest_user_payouts(self, user_id: int, count: int = 5) -> List[Dict[str, Any]]:
+        """Returns the latest N payment/withdrawal records for the user regardless of status."""
+        return self.list_user_payouts(user_id=user_id, limit=count)
 
     def get_user_active_payout(self, user_id: int) -> Optional[Dict[str, Any]]:
         """Checks if the user currently has an active withdrawal request in the queue."""
@@ -378,30 +392,10 @@ class PayoutService:
         return max(1, pos)
 
     def list_completed_payouts(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
-        """Lists all completed payouts for the user (status = 'PAID')."""
-        if self.firestore_repo is not None:
-            try:
-                payouts = self.firestore_repo.list_payouts_for_user(user_id, limit=limit)
-                return [p for p in payouts if p.get("status") == "PAID"]
-            except Exception:
-                pass
-        if self.db is not None:
-            try:
-                with self.db.get_connection() as conn:
-                    cursor = conn.execute(
-                        """
-                        SELECT * FROM payout_requests
-                        WHERE user_id = ? AND status = 'PAID'
-                        ORDER BY created_at DESC
-                        LIMIT ?;
-                        """,
-                        (user_id, limit),
-                    )
-                    return [dict(r) for r in cursor.fetchall()]
-            except Exception:
-                pass
-        completed = [p for p in self._runtime_payouts if p["user_id"] == user_id and p["status"] == 'PAID']
-        return list(reversed(completed[-limit:]))
+        """Lists all completed payouts for the user (status in 'PAID', 'COMPLETED')."""
+        all_p = self.list_user_payouts(user_id=user_id, limit=limit * 2)
+        completed = [p for p in all_p if str(p.get("status", "")).upper() in ("PAID", "COMPLETED")]
+        return completed[:limit]
 
     def get_latest_completed_payouts(self, user_id: int, count: int = 5) -> List[Dict[str, Any]]:
         """Returns the latest N completed payouts for quick display."""
