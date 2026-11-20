@@ -285,7 +285,7 @@ class TestTelegramNativeMenuButton(unittest.IsolatedAsyncioTestCase):
         for lang in ["en", "bn", "zh"]:
             kb = get_reference_reply_keyboard(lang=lang, config=self.cfg)
             self.assertIsInstance(kb, ReplyKeyboardMarkup)
-            self.assertTrue(kb.is_persistent)
+            self.assertFalse(kb.is_persistent)
             self.assertTrue(kb.resize_keyboard)
 
             # Flatten rows

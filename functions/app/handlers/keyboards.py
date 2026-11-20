@@ -66,7 +66,7 @@ def get_reference_reply_keyboard(
     return ReplyKeyboardMarkup(
         keyboard,
         resize_keyboard=True,
-        is_persistent=True,
+        is_persistent=False,
         one_time_keyboard=False,
         selective=False,
     )

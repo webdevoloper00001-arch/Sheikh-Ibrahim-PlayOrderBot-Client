@@ -375,7 +375,7 @@ class TestMyProfileScreen(unittest.TestCase):
 
         self.assertIsInstance(reply_markup, ReplyKeyboardMarkup)
         self.assertTrue(reply_markup.resize_keyboard)
-        self.assertTrue(reply_markup.is_persistent)
+        self.assertFalse(reply_markup.is_persistent)
         self.assertFalse(reply_markup.one_time_keyboard)
         self.assertFalse(reply_markup.selective)
 

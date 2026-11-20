@@ -371,7 +371,7 @@ class TestGpcHistoricalReconciliationAndTelegramAudit(unittest.IsolatedAsyncioTe
         for lang in ("en", "bn", "zh"):
             kb = get_reference_reply_keyboard(lang=lang)
             self.assertIsInstance(kb, ReplyKeyboardMarkup)
-            self.assertTrue(kb.is_persistent)
+            self.assertFalse(kb.is_persistent)
             self.assertTrue(kb.resize_keyboard)
             buttons = [b.text for row in kb.keyboard for b in row]
             self.assertEqual(len(buttons), 9, f"Expected 9 buttons for language {lang}")
