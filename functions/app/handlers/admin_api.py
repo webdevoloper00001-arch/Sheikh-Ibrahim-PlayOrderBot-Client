@@ -62,8 +62,13 @@ logger = logging.getLogger("PlayOrderBot.AdminAPI")
 def _safe_json_dumps(obj: Any) -> bytes:
     """Safe JSON encoder that serializes datetime, Firestore timestamps, and Decimals cleanly."""
     def _default(o: Any) -> Any:
-        if hasattr(o, "isoformat"):
-            return o.isoformat()
+        if hasattr(o, "isoformat") and callable(o.isoformat):
+            try:
+                res = o.isoformat()
+                if isinstance(res, str):
+                    return res
+            except Exception:
+                pass
         if isinstance(o, Decimal):
             return float(o)
         return str(o)
@@ -3777,10 +3782,21 @@ def handle_admin_api_request(
             for u in users_list:
                 u_item = dict(u) if isinstance(u, dict) else {}
                 uid = u_item.get("user_id") or u_item.get("id") or u_item.get("telegram_id")
+                if uid:
+                    try:
+                        uid_int = int(uid)
+                        u_item["user_id"] = uid_int
+                        u_item["telegram_id"] = uid_int
+                    except (ValueError, TypeError):
+                        pass
+                u_status = str(u_item.get("account_status") or u_item.get("status") or "ACTIVE").upper()
+                u_item["status"] = u_status
+                u_item["account_status"] = u_status
                 if uid and "balance_minor" not in u_item:
-                    b = repo.get_balance(int(uid)) if hasattr(repo, "get_balance") else None
+                    uid_for_bal = int(uid) if str(uid).isdigit() else uid
+                    b = repo.get_balance(uid_for_bal) if hasattr(repo, "get_balance") else None
                     if not isinstance(b, dict) and hasattr(repo, "get_user_balance"):
-                        b = repo.get_user_balance(int(uid))
+                        b = repo.get_user_balance(uid_for_bal)
                     if isinstance(b, dict):
                         u_item["balance_minor"] = b.get("balance_minor") if b.get("balance_minor") is not None else b.get("available_paisa", 0)
                         u_item["pending_minor"] = b.get("pending_minor") if b.get("pending_minor") is not None else b.get("reserved_paisa", 0)
@@ -4065,7 +4081,7 @@ def handle_admin_api_request(
                             total_rewards_earned_minor += int(r_minor or 0)
                         elif st in ("REJECTED", "EXPIRED"):
                             rejected_count += 1
-                        elif st in ("PENDING", "PENDING_REVIEW", "PROCESSING", "SUBMITTED"):
+                        elif st in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "PROCESSING", "SUBMITTED"):
                             pending_count += 1
 
                         if "amount_bdt" not in o_item and o_item.get("amount_minor") is not None:
@@ -4137,7 +4153,11 @@ def handle_admin_api_request(
                 referrals_count = 0
                 if hasattr(repo, "count_referrals") and callable(repo.count_referrals):
                     try:
-                        referrals_count = repo.count_referrals(target_user_id)
+                        c_ref = repo.count_referrals(target_user_id)
+                        if isinstance(c_ref, int):
+                            referrals_count = c_ref
+                        elif isinstance(c_ref, (float, str)) and str(c_ref).isdigit():
+                            referrals_count = int(c_ref)
                     except Exception:
                         referrals_count = 0
 

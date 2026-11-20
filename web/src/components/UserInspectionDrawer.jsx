@@ -419,9 +419,9 @@ export function UserInspectionDrawer({
   const paymentMethods = profile?.payment_methods || {};
   const ordersSummary = profile?.orders_summary || {
     total_orders: ordersList.length,
-    approved_orders: ordersList.filter((o) => o.status === 'APPROVED').length,
-    pending_orders: ordersList.filter((o) => o.status === 'PENDING').length,
-    rejected_orders: ordersList.filter((o) => o.status === 'REJECTED').length,
+    approved_orders: ordersList.filter((o) => ['APPROVED', 'COMPLETED', 'PROCESSED'].includes(String(o.status || '').toUpperCase())).length,
+    pending_orders: ordersList.filter((o) => ['PENDING', 'PENDING_REVIEW', 'PENDING_VERIFICATION', 'PROCESSING', 'SUBMITTED'].includes(String(o.status || '').toUpperCase())).length,
+    rejected_orders: ordersList.filter((o) => ['REJECTED', 'EXPIRED'].includes(String(o.status || '').toUpperCase())).length,
   };
 
   const isMaskedView = profile?.privacy_mode === 'masked' || isAuditor || isSupportAgent;

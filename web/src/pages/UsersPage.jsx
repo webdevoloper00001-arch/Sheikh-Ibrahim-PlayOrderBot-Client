@@ -207,13 +207,14 @@ export function UsersPage() {
                 </tr>
               </TableHead>
               <TableBody>
-                {users.map((u) => {
+                {users.map((u, idx) => {
+                  const targetUid = u.user_id || u.telegram_id || u.id;
                   const availBdt = (u.balance_minor || 0) / 100;
                   const pendBdt = (u.pending_minor || 0) / 100;
                   return (
-                    <TableRow key={u.user_id}>
+                    <TableRow key={targetUid || `user-${idx}`}>
                       <TableCell className="font-mono text-xs text-slate-600 font-semibold">
-                        {u.user_id}
+                        {targetUid || 'N/A'}
                       </TableCell>
                       <TableCell>
                         <div className="font-medium text-slate-900">
@@ -229,7 +230,7 @@ export function UsersPage() {
                       <TableCell className="text-xs text-slate-500">
                         {pendBdt > 0 ? `৳${pendBdt.toFixed(2)} BDT` : '৳0.00'}
                       </TableCell>
-                      <TableCell>{getStatusBadge(u.status || 'ACTIVE')}</TableCell>
+                      <TableCell>{getStatusBadge(u.status || u.account_status || 'ACTIVE')}</TableCell>
                       <TableCell className="text-xs text-slate-400">
                         {u.created_at ? u.created_at.split('T')[0] : 'N/A'}
                       </TableCell>
@@ -238,6 +239,7 @@ export function UsersPage() {
                           size="sm"
                           variant="ghost"
                           onClick={() => handleOpenUser(u.user_id)}
+                          disabled={!u.user_id}
                         >
                           Inspect Profile
                         </Button>

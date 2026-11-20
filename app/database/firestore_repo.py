@@ -3256,16 +3256,25 @@ class FirestoreRepository:
             total = len(all_docs)
             paged = all_docs[offset : offset + limit]
             for u in paged:
-                uid = int(u.get("user_id") or u.get("telegram_id") or 0)
+                uid = int(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0)
+                if uid:
+                    u["user_id"] = uid
+                    u["telegram_id"] = uid
                 bal = self.get_user_balance(uid)
                 u["available_bdt"] = float(Decimal(str(bal.get("available_paisa", 0))) / Decimal("100"))
                 u["reserved_bdt"] = float(Decimal(str(bal.get("reserved_paisa", 0))) / Decimal("100"))
                 u["total_orders"] = self.count_orders_for_user(uid)
+                u_status = str(u.get("account_status") or u.get("status") or "ACTIVE").upper()
+                u["status"] = u_status
+                u["account_status"] = u_status
             return paged, total
 
         users = list(self._mock_data["users"].values())
         if status and status.upper() not in ("ALL", ""):
-            users = [u for u in users if str(u.get("account_status", "ACTIVE")).upper() == status.upper()]
+            users = [
+                u for u in users
+                if str(u.get("account_status") or u.get("status") or "ACTIVE").upper() == status.upper()
+            ]
         if search and search.strip():
             s_term = search.strip().lower()
             users = [
@@ -3280,11 +3289,17 @@ class FirestoreRepository:
         total = len(users)
         paged = users[offset : offset + limit]
         for u in paged:
-            uid = int(u.get("user_id") or u.get("telegram_id") or 0)
+            uid = int(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0)
+            if uid:
+                u["user_id"] = uid
+                u["telegram_id"] = uid
             bal = self.get_user_balance(uid)
             u["available_bdt"] = float(Decimal(str(bal.get("available_paisa", 0))) / Decimal("100"))
             u["reserved_bdt"] = float(Decimal(str(bal.get("reserved_paisa", 0))) / Decimal("100"))
             u["total_orders"] = self.count_orders_for_user(uid)
+            u_status = str(u.get("account_status") or u.get("status") or "ACTIVE").upper()
+            u["status"] = u_status
+            u["account_status"] = u_status
         return paged, total
 
     # -------------------------------------------------------------------------
