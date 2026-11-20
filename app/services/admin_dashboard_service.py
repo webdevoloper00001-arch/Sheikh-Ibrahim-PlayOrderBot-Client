@@ -298,7 +298,7 @@ class AdminDashboardService:
             status = str(o.get("submission_status") or o.get("status") or "").upper()
             amt_bdt = _extract_order_reward_bdt(o)
 
-            if status == "PENDING_REVIEW":
+            if status in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED"):
                 pending_orders += 1
                 if o_created:
                     if oldest_pending_order_dt is None or o_created < oldest_pending_order_dt:
@@ -642,37 +642,45 @@ class AdminDashboardService:
 
         for o in mock_orders:
             code = o.get("order_code") or f"ORD-{str(o.get('id', ''))}"
+            status_val = (o.get("submission_status") or "PENDING").upper()
+            ts_str = str(o.get("created_at") or "")
             events.append({
                 "id": f"evt_order_{code}",
                 "type": "order",
                 "title": f"Order #{code} submitted ({o.get('item_type') or 'Product'})",
-                "status": (o.get("submission_status") or "PENDING").lower(),
+                "status": status_val,
                 "user_id": o.get("user_id"),
-                "timestamp": o.get("created_at") or "",
+                "timestamp": ts_str,
+                "time": ts_str,
                 "details": f"Reward: ৳{float(Decimal(str(o.get('reward_amount_minor') or 0)) / Decimal('100')):.2f} BDT",
             })
 
         for w in mock_withdrawals:
             code = w.get("payout_code") or f"PAY-{str(w.get('id', ''))}"
             masked = mask_wallet_account(w.get("wallet_details") or w.get("recipient_wallet"))
+            status_val = (w.get("status") or "REQUESTED").upper()
+            ts_str = str(w.get("created_at") or "")
             events.append({
                 "id": f"evt_payout_{code}",
                 "type": "withdrawal",
                 "title": f"Withdrawal #{code} ({w.get('payment_method') or w.get('method') or 'Wallet'})",
-                "status": (w.get("status") or "REQUESTED").lower(),
+                "status": status_val,
                 "user_id": w.get("user_id"),
-                "timestamp": w.get("created_at") or "",
+                "timestamp": ts_str,
+                "time": ts_str,
                 "details": f"Amount: ৳{float(Decimal(str(w.get('amount_minor') or 0)) / Decimal('100')):.2f} BDT to {masked}",
             })
 
         for a in mock_audits:
+            ts_str = str(a.get("created_at") or "")
             events.append({
                 "id": f"evt_audit_{a.get('id') or str(a.get('created_at'))}",
                 "type": "audit",
                 "title": f"Admin Action: {a.get('action')}",
-                "status": "info",
+                "status": "INFO",
                 "user_id": a.get("actor_telegram_id"),
-                "timestamp": a.get("created_at") or "",
+                "timestamp": ts_str,
+                "time": ts_str,
                 "details": f"{a.get('entity_type', '')} {a.get('entity_id', '')} {a.get('details', '')}".strip(),
             })
 

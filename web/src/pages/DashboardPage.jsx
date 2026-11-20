@@ -271,7 +271,7 @@ export function DashboardPage({ onNavigate }) {
     {
       title: 'Pending Withdrawals (FIFO)',
       value: overview.pending_payouts_count || 0,
-      subtext: `৳${(overview.pending_payouts_bdt || 0).toLocaleString()} BDT pending`,
+      subtext: `৳${(overview.pending_payouts_bdt || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT pending`,
       icon: Wallet,
       color: 'text-rose-600',
       bg: 'bg-rose-50',
@@ -347,7 +347,7 @@ export function DashboardPage({ onNavigate }) {
           ))}
         </div>
         <div className="text-xs text-slate-500">
-          User Balances in Vault: <span className="font-semibold text-slate-800">৳{(overview.total_user_balances_bdt || 0).toLocaleString()} BDT</span>
+          User Balances in Vault: <span className="font-semibold text-slate-800">৳{(overview.total_user_balances_bdt || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT</span>
         </div>
       </div>
 
@@ -468,15 +468,17 @@ export function DashboardPage({ onNavigate }) {
                             <p className="text-xs font-medium text-slate-800 leading-snug break-words">
                               {act.title}
                             </p>
-                            <p className="text-[10px] text-slate-400 mt-0.5">{act.time}</p>
+                            <p className="text-[10px] text-slate-400 mt-0.5">{act.time || act.timestamp || 'Just now'}</p>
                           </div>
                           <Badge
                             variant={
-                              act.status === 'APPROVED' || act.status === 'PAID'
+                              (act.status || '').toUpperCase() === 'APPROVED' || (act.status || '').toUpperCase() === 'PAID'
                                 ? 'success'
-                                : act.status === 'REJECTED'
+                                : (act.status || '').toUpperCase() === 'REJECTED'
                                   ? 'danger'
-                                  : 'warning'
+                                  : (act.status || '').toUpperCase() === 'INFO'
+                                    ? 'info'
+                                    : 'warning'
                             }
                             size="sm"
                             className="capitalize text-[10px] shrink-0"
