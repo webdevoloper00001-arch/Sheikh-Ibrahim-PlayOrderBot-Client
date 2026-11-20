@@ -3083,10 +3083,17 @@ class FirestoreRepository:
         # Filter by status (case-insensitive across submission_status and status fields)
         if status and status.upper() not in ("ALL", ""):
             target_status = status.upper()
-            all_docs = [
-                o for o in all_docs
-                if str(o.get("submission_status") or o.get("status") or "").upper() == target_status
-            ]
+            if target_status in ("PENDING", "PENDING_REVIEW"):
+                pending_set = {"PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED"}
+                all_docs = [
+                    o for o in all_docs
+                    if str(o.get("submission_status") or o.get("status") or "").upper() in pending_set
+                ]
+            else:
+                all_docs = [
+                    o for o in all_docs
+                    if str(o.get("submission_status") or o.get("status") or "").upper() == target_status
+                ]
 
         # Filter by item_type (case-insensitive: GPC, COUPON)
         if item_type and item_type.upper() not in ("ALL", ""):

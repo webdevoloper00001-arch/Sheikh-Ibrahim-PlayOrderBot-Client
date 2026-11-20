@@ -3333,7 +3333,7 @@ def handle_admin_api_request(
             else:
                 doc["reward_amount_bdt"] = 0.0
 
-        # 2-calendar-month eligibility & expiration check with month-end clamping
+        # 30-day purchase eligibility & expiration check
         p_date_raw = doc.get("purchase_date")
         if p_date_raw:
             p_dt = parse_purchase_datetime(p_date_raw)
@@ -3346,7 +3346,7 @@ def handle_admin_api_request(
                             ref_now = cand
                     except Exception:
                         pass
-                is_exp, exp_dt = check_order_expiration(p_dt, ref_now, months=2)
+                is_exp, exp_dt = check_order_expiration(p_dt, ref_now, days=30)
                 doc["is_expired"] = is_exp
                 if exp_dt:
                     doc["expiration_date"] = exp_dt.strftime("%Y-%m-%d %H:%M:%S")

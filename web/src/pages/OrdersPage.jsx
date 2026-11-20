@@ -208,14 +208,19 @@ export function OrdersPage() {
         return <Badge variant="success" dot>Approved</Badge>;
       case 'PENDING_REVIEW':
         return <Badge variant="warning" dot>Pending Review</Badge>;
+      case 'PENDING_VERIFICATION':
+      case 'PENDING':
+        return <Badge variant="warning" dot>Pending Verification</Badge>;
       case 'REJECTED':
         return <Badge variant="danger" dot>Rejected</Badge>;
+      case 'REFUNDED':
+        return <Badge variant="info" dot>Refunded</Badge>;
       default:
         return <Badge variant="neutral">{status}</Badge>;
     }
   };
 
-  // 2-calendar-month eligibility check helper
+  // 30-day purchase eligibility check helper
   const isOrderExpired = (order) => {
     if (!order) return false;
     if (typeof order.is_expired === 'boolean') return order.is_expired;
@@ -225,7 +230,7 @@ export function OrdersPage() {
       if (isNaN(pDate.getTime())) return false;
       const diffMs = Date.now() - pDate.getTime();
       const diffDays = diffMs / (1000 * 60 * 60 * 24);
-      return diffDays > 60;
+      return diffDays > 30;
     } catch {
       return false;
     }
@@ -238,7 +243,7 @@ export function OrdersPage() {
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight">Order Management</h2>
           <p className="text-xs text-slate-500 mt-1">
-            Server-side search, 2-calendar-month eligibility enforcement, and double-entry ledger credits.
+            Server-side search, 30-day purchase eligibility enforcement, and double-entry ledger credits.
           </p>
         </div>
         <Button
@@ -423,8 +428,9 @@ export function OrdersPage() {
               <TableBody>
                 {orders.map((order) => {
                   const orderStatus = order.status || order.submission_status;
-                  const expired = orderStatus === 'PENDING_REVIEW' && isOrderExpired(order);
-                  const missingDate = orderStatus === 'PENDING_REVIEW' && (!order.purchase_date || order.missing_purchase_date);
+                  const isPending = orderStatus === 'PENDING_REVIEW' || orderStatus === 'PENDING_VERIFICATION' || orderStatus === 'PENDING';
+                  const expired = isPending && isOrderExpired(order);
+                  const missingDate = isPending && (!order.purchase_date || order.missing_purchase_date);
                   return (
                     <TableRow key={order.order_code}>
                       <TableCell className="font-mono font-medium text-slate-900">
@@ -454,10 +460,10 @@ export function OrdersPage() {
                           {expired && (
                             <span
                               className="text-rose-600 font-semibold ml-1 inline-flex items-center"
-                              title="Older than 2 calendar months eligibility boundary"
+                              title="Older than 30-day purchase eligibility boundary"
                             >
                               <AlertTriangle className="w-3 h-3 mr-0.5" />
-                              &gt;2m
+                              &gt;30d
                             </span>
                           )}
                           {missingDate && (
@@ -538,17 +544,26 @@ export function OrdersPage() {
               />
             )}
 
-            {/* 2-calendar-month eligibility alert */}
-            {selectedOrder.status === 'PENDING_REVIEW' && isOrderExpired(selectedOrder) && (
+            {/* 30-day purchase eligibility alert */}
+            {isOrderExpired(selectedOrder) && (
               <AlertBanner
                 variant="warning"
-                title="Two-Calendar-Month Eligibility Boundary Exceeded"
-                message="This purchase date is older than two calendar months (with month-end clamping). According to policy, expired receipts must not be approved."
+                title="30-Day Purchase Eligibility Boundary Exceeded"
+                message="This purchase date is older than the authoritative 30-day purchase eligibility boundary. According to policy, expired receipts must not be approved."
+              />
+            )}
+
+            {/* GPC / Coupon Automated Verification policy alert */}
+            {((selectedOrder.item_type || '').toUpperCase() === 'GPC' || (selectedOrder.item_type || '').toUpperCase() === 'COUPON') && (
+              <AlertBanner
+                variant="info"
+                title="Automated Google Play Verification Policy"
+                message="GPC and Coupon orders are strictly verified and credited automatically via authoritative Google Play Developer API data or historical reconciliation. Manual admin approval is disabled by business policy."
               />
             )}
 
             {/* Missing purchase date alert */}
-            {selectedOrder.status === 'PENDING_REVIEW' && (!selectedOrder.purchase_date || selectedOrder.missing_purchase_date) && (
+            {(!selectedOrder.purchase_date || selectedOrder.missing_purchase_date) && (
               <AlertBanner
                 variant="warning"
                 title="Authoritative Purchase Date Missing"
@@ -564,12 +579,12 @@ export function OrdersPage() {
               </div>
               <div>
                 <span className="text-slate-400 block">Current Status</span>
-                <div>{getStatusBadge(selectedOrder.status)}</div>
+                <div>{getStatusBadge(selectedOrder.status || selectedOrder.submission_status)}</div>
               </div>
               <div>
                 <span className="text-slate-400 block">Google Play Order ID</span>
                 <span className="font-mono text-xs text-slate-800">
-                  {selectedOrder.order_id_normalized || 'N/A'}
+                  {selectedOrder.order_id_normalized || selectedOrder.order_id || selectedOrder.google_play_order_id || 'N/A'}
                 </span>
               </div>
               <div>
@@ -699,6 +714,8 @@ export function OrdersPage() {
                     onClick={handleApprove}
                     disabled={
                       submitting ||
+                      (selectedOrder.item_type || '').toUpperCase() === 'GPC' ||
+                      (selectedOrder.item_type || '').toUpperCase() === 'COUPON' ||
                       isOrderExpired(selectedOrder) ||
                       !selectedOrder.purchase_date ||
                       selectedOrder.missing_purchase_date
