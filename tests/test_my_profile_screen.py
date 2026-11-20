@@ -107,7 +107,10 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("🆔 Telegram ID:", card_text)
         self.assertIn("Username:", card_text)
         self.assertIn("💱 **Rates:**", card_text)
-        self.assertIn("✅ **Available:**", card_text)
+        self.assertNotIn("✅ **Available:**", card_text)
+        self.assertIn("- GPC:", card_text)
+        self.assertIn("- Coupon:", card_text)
+        self.assertIn("- Total:", card_text)
         self.assertIn("Use Withdraw Balance option from menu to get payment.", card_text)
         self.assertIn("↩️ **Refunded (deducted after a refund):**", card_text)
         self.assertIn("💳 **Payment methods:**", card_text)
@@ -116,7 +119,7 @@ class TestMyProfileScreen(unittest.TestCase):
         # Verify exact sequence
         idx_user = card_text.find("👤 Alice Trader")
         idx_rates = card_text.find("💱 **Rates:**")
-        idx_avail = card_text.find("✅ **Available:**")
+        idx_avail = card_text.find("- GPC:")
         idx_refund = card_text.find("↩️ **Refunded")
         idx_payment = card_text.find("💳 **Payment methods:**")
 
@@ -247,7 +250,9 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("🆔 Telegram ID:", en_text)
         self.assertIn("Username:", en_text)
         self.assertIn("💱 **Rates:**", en_text)
-        self.assertIn("✅ **Available:**", en_text)
+        self.assertNotIn("✅ **Available:**", en_text)
+        self.assertIn("- GPC:", en_text)
+        self.assertIn("- Total:", en_text)
 
         # Bengali
         bn_text, _ = self._invoke_show_profile(mock_tg_user, lang="bn")
@@ -255,7 +260,8 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("টেলিগ্রাম আইডি", bn_text)
         self.assertIn("ইউজারনেম", bn_text)
         self.assertIn("রেট সমূহ", bn_text)
-        self.assertIn("উপলব্ধ ব্যালান্স", bn_text)
+        self.assertNotIn("Available (উপলব্ধ ব্যালান্স)", bn_text)
+        self.assertIn("সর্বমোট", bn_text)
         self.assertIn("রিফান্ডকৃত", bn_text)
         self.assertIn("পেমেন্ট মাধ্যম", bn_text)
 

@@ -110,6 +110,8 @@ class BalanceDAO:
             "lifetime_paid_paisa": 0,
             "available_gpc": 0,
             "available_coupon": 0,
+            "reserved_gpc": 0,
+            "reserved_coupon": 0,
             "refunded_gpc": 0,
             "refunded_coupon": 0,
             "gpc_balance": 0,
@@ -142,6 +144,8 @@ class BalanceDAO:
         price_fields = (
             "available_gpc",
             "available_coupon",
+            "reserved_gpc",
+            "reserved_coupon",
             "refunded_gpc",
             "refunded_coupon",
             "gpc_balance",

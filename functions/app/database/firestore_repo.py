@@ -1497,9 +1497,31 @@ class FirestoreRepository:
                 new_avail = avail - amount_minor
                 new_reserved = cur_reserved + amount_minor
 
+                cur_gpc = b_data.get("available_gpc", 0)
+                cur_coupon = b_data.get("available_coupon", 0)
+                cur_res_gpc = b_data.get("reserved_gpc", 0)
+                cur_res_coupon = b_data.get("reserved_coupon", 0)
+
+                if new_avail == 0:
+                    res_gpc = cur_gpc
+                    res_coupon = cur_coupon
+                    new_gpc = 0
+                    new_coupon = 0
+                else:
+                    res_gpc = 0
+                    res_coupon = 0
+                    new_gpc = cur_gpc
+                    new_coupon = cur_coupon
+
                 txn.update(balance_ref, {
                     "available_paisa": new_avail,
                     "reserved_paisa": new_reserved,
+                    "available_gpc": new_gpc,
+                    "available_coupon": new_coupon,
+                    "gpc_balance": new_gpc,
+                    "coupon_balance": new_coupon,
+                    "reserved_gpc": _add_price(cur_res_gpc, res_gpc),
+                    "reserved_coupon": _add_price(cur_res_coupon, res_coupon),
                     "active_payout_code": payout_code,
                     "updated_at": now_str,
                 })
@@ -1513,6 +1535,8 @@ class FirestoreRepository:
                     "payment_method": payment_method,
                     "recipient_wallet": recipient_wallet,
                     "preferred_method": preferred_method or "Not selected",
+                    "reserved_gpc": res_gpc,
+                    "reserved_coupon": res_coupon,
                     "status": "REQUESTED",
                     "idempotency_key": clean_idem,
                     "reviewed_by": None,
@@ -1586,8 +1610,31 @@ class FirestoreRepository:
             if avail < amount_minor:
                 return False, "INSUFFICIENT_FUNDS"
 
-            b["available_paisa"] = avail - amount_minor
+            cur_gpc = b.get("available_gpc", 0)
+            cur_coupon = b.get("available_coupon", 0)
+            cur_res_gpc = b.get("reserved_gpc", 0)
+            cur_res_coupon = b.get("reserved_coupon", 0)
+
+            new_avail = avail - amount_minor
+            if new_avail == 0:
+                res_gpc = cur_gpc
+                res_coupon = cur_coupon
+                new_gpc = 0
+                new_coupon = 0
+            else:
+                res_gpc = 0
+                res_coupon = 0
+                new_gpc = cur_gpc
+                new_coupon = cur_coupon
+
+            b["available_paisa"] = new_avail
             b["reserved_paisa"] = int(b.get("reserved_paisa", 0)) + amount_minor
+            b["available_gpc"] = new_gpc
+            b["available_coupon"] = new_coupon
+            b["gpc_balance"] = new_gpc
+            b["coupon_balance"] = new_coupon
+            b["reserved_gpc"] = _add_price(cur_res_gpc, res_gpc)
+            b["reserved_coupon"] = _add_price(cur_res_coupon, res_coupon)
             b["active_payout_code"] = payout_code
             b["updated_at"] = now_str
 
@@ -1600,6 +1647,8 @@ class FirestoreRepository:
                 "payment_method": payment_method,
                 "recipient_wallet": recipient_wallet,
                 "preferred_method": preferred_method or "Not selected",
+                "reserved_gpc": res_gpc,
+                "reserved_coupon": res_coupon,
                 "status": "REQUESTED",
                 "idempotency_key": clean_idem,
                 "reviewed_by": None,
@@ -1661,6 +1710,11 @@ class FirestoreRepository:
 
                 cur_reserved = int(b_data.get("reserved_paisa", 0))
                 cur_paid = int(b_data.get("lifetime_paid_paisa", 0))
+                cur_res_gpc = b_data.get("reserved_gpc", 0)
+                cur_res_coupon = b_data.get("reserved_coupon", 0)
+
+                r_gpc = p_data.get("reserved_gpc", 0)
+                r_coupon = p_data.get("reserved_coupon", 0)
 
                 new_reserved = max(0, cur_reserved - amount_minor)
                 new_paid = cur_paid + amount_minor
@@ -1668,6 +1722,8 @@ class FirestoreRepository:
                 txn.update(balance_ref, {
                     "reserved_paisa": new_reserved,
                     "lifetime_paid_paisa": new_paid,
+                    "reserved_gpc": _sub_price(cur_res_gpc, r_gpc),
+                    "reserved_coupon": _sub_price(cur_res_coupon, r_coupon),
                     "active_payout_code": None,
                     "updated_at": now_str,
                 })
@@ -1714,9 +1770,16 @@ class FirestoreRepository:
         b = self._mock_data["balances"].setdefault(str(uid), {})
         cur_reserved = int(b.get("reserved_paisa", 0))
         cur_paid = int(b.get("lifetime_paid_paisa", 0))
+        cur_res_gpc = b.get("reserved_gpc", 0)
+        cur_res_coupon = b.get("reserved_coupon", 0)
+
+        r_gpc = p.get("reserved_gpc", 0)
+        r_coupon = p.get("reserved_coupon", 0)
 
         b["reserved_paisa"] = max(0, cur_reserved - amount_minor)
         b["lifetime_paid_paisa"] = cur_paid + amount_minor
+        b["reserved_gpc"] = _sub_price(cur_res_gpc, r_gpc)
+        b["reserved_coupon"] = _sub_price(cur_res_coupon, r_coupon)
         b["active_payout_code"] = None
         b["updated_at"] = now_str
 
@@ -1777,13 +1840,26 @@ class FirestoreRepository:
 
                 cur_reserved = int(b_data.get("reserved_paisa", 0))
                 cur_avail = int(b_data.get("available_paisa", 0))
+                cur_res_gpc = b_data.get("reserved_gpc", 0)
+                cur_res_coupon = b_data.get("reserved_coupon", 0)
+
+                r_gpc = p_data.get("reserved_gpc", 0)
+                r_coupon = p_data.get("reserved_coupon", 0)
 
                 new_reserved = max(0, cur_reserved - amount_minor)
                 new_avail = cur_avail + amount_minor
+                new_avail_gpc = _add_price(b_data.get("available_gpc", 0), r_gpc)
+                new_avail_coupon = _add_price(b_data.get("available_coupon", 0), r_coupon)
 
                 txn.update(balance_ref, {
                     "reserved_paisa": new_reserved,
                     "available_paisa": new_avail,
+                    "available_gpc": new_avail_gpc,
+                    "available_coupon": new_avail_coupon,
+                    "gpc_balance": new_avail_gpc,
+                    "coupon_balance": new_avail_coupon,
+                    "reserved_gpc": _sub_price(cur_res_gpc, r_gpc),
+                    "reserved_coupon": _sub_price(cur_res_coupon, r_coupon),
                     "active_payout_code": None,
                     "updated_at": now_str,
                 })
@@ -1829,9 +1905,22 @@ class FirestoreRepository:
         b = self._mock_data["balances"].setdefault(str(uid), {})
         cur_reserved = int(b.get("reserved_paisa", 0))
         cur_avail = int(b.get("available_paisa", 0))
+        cur_res_gpc = b.get("reserved_gpc", 0)
+        cur_res_coupon = b.get("reserved_coupon", 0)
+
+        r_gpc = p.get("reserved_gpc", 0)
+        r_coupon = p.get("reserved_coupon", 0)
+        new_avail_gpc = _add_price(b.get("available_gpc", 0), r_gpc)
+        new_avail_coupon = _add_price(b.get("available_coupon", 0), r_coupon)
 
         b["reserved_paisa"] = max(0, cur_reserved - amount_minor)
         b["available_paisa"] = cur_avail + amount_minor
+        b["available_gpc"] = new_avail_gpc
+        b["available_coupon"] = new_avail_coupon
+        b["gpc_balance"] = new_avail_gpc
+        b["coupon_balance"] = new_avail_coupon
+        b["reserved_gpc"] = _sub_price(cur_res_gpc, r_gpc)
+        b["reserved_coupon"] = _sub_price(cur_res_coupon, r_coupon)
         b["active_payout_code"] = None
         b["updated_at"] = now_str
 

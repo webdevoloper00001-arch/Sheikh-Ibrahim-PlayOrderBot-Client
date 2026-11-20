@@ -304,6 +304,16 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     refunded_gpc_val = product_balances.get("refunded_gpc", 0)
     refunded_coupon_val = product_balances.get("refunded_coupon", 0)
 
+    # 4. Actual Available and Pending Balances from Ledger
+    ls = context.bot_data.get("ledger_service")
+    if ls:
+        bal = ls.get_user_balance(user_id)
+        avail_paisa = bal.get("available_paisa", 0)
+        pend_paisa = bal.get("pending_paisa", 0)
+    else:
+        avail_paisa = 0
+        pend_paisa = 0
+
     total_calc = (float(available_gpc_val) * gpc_rate) + (float(available_coupon_val) * coupon_rate)
     if float(total_calc).is_integer():
         total_available_bdt_val = int(total_calc)
@@ -325,16 +335,6 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     total_available_bdt = _fmt_amount(total_available_bdt_val)
     refunded_gpc = _fmt_amount(refunded_gpc_val)
     refunded_coupon = _fmt_amount(refunded_coupon_val)
-
-    # 4. Actual Available and Pending Balances from Ledger
-    ls = context.bot_data.get("ledger_service")
-    if ls:
-        bal = ls.get_user_balance(user_id)
-        avail_paisa = bal.get("available_paisa", 0)
-        pend_paisa = bal.get("pending_paisa", 0)
-    else:
-        avail_paisa = 0
-        pend_paisa = 0
 
     available_balance_bdt = f"{avail_paisa / 100.0:.2f}"
     pending_balance_bdt = f"{pend_paisa / 100.0:.2f}"
@@ -1265,19 +1265,60 @@ async def withdraw_wallet_received(update: Update, context: ContextTypes.DEFAULT
         if any(msg_text.startswith(icon) for icon in ("🧾", "💰", "📄", "🔎", "👤", "💳", "💸", "✏️", "ℹ️", "📞")):
             return await cancel_conversation(update, context)
     ps: PayoutService = context.bot_data["payout_service"]
+    us: UserService = context.bot_data["user_service"]
+    ls: LedgerService = context.bot_data["ledger_service"]
+    ss: Optional[SettingsService] = context.bot_data.get("settings_service")
     wallet = update.effective_message.text.strip()
 
     if not ps.validate_wallet_number(wallet):
         await update.effective_message.reply_text(get_message("withdraw_error_wallet", lang))
         return WITHDRAW_WALLET
 
+    if await _reject_if_suspended(update, context, lang):
+        return ConversationHandler.END
+
+    user = update.effective_user
+    profile = us.get_or_create_user(user.id)
+    uid = profile.get("id") or profile.get("telegram_id") or user.id
+    if UserService.is_account_suspended(profile):
+        await update.effective_message.reply_text(
+            _get_suspended_notice(lang),
+            reply_markup=get_back_to_menu_keyboard(lang),
+            parse_mode="Markdown",
+        )
+        return ConversationHandler.END
+
+    bal = ls.get_user_balance(uid)
+    available_paisa = bal.get("available_paisa", 0)
+    min_paisa = ss.get_int("min_payout_bdt_paisa", 30000) if ss else 30000
+
+    if available_paisa < min_paisa:
+        await update.effective_message.reply_text(
+            get_message("withdraw_error_amount", lang),
+            reply_markup=get_back_to_menu_keyboard(lang),
+        )
+        return ConversationHandler.END
+
     context.user_data["withdraw_wallet"] = wallet
-    prompt = get_message("withdraw_prompt_amount", lang)
+    context.user_data["withdraw_amount_paisa"] = available_paisa
+
+    amount_bdt_dec = Decimal(available_paisa) / Decimal("100")
+    method = context.user_data.get("withdraw_method", "bKash")
+    summary = (
+        f"💸 **নিশ্চিতকরণ (Confirmation)**\n\n"
+        f"• পরিমাণ: **{amount_bdt_dec:.2f} BDT**\n"
+        f"• মাধ্যম: {method}\n"
+        f"• ওয়ালেট নম্বর: `{wallet}`\n\n"
+        f"উত্তোলন নিশ্চিত করতে নিচের বোতাম চাপুন:"
+    )
     reply_markup = InlineKeyboardMarkup([
-        [InlineKeyboardButton(get_message("btn_cancel", lang), callback_data="cancel_conv")],
+        [
+            InlineKeyboardButton(get_message("btn_confirm", lang), callback_data="confirm_withdraw"),
+            InlineKeyboardButton(get_message("btn_cancel", lang), callback_data="cancel_conv"),
+        ],
     ])
-    await update.effective_message.reply_text(prompt, reply_markup=reply_markup, parse_mode="Markdown")
-    return WITHDRAW_AMOUNT
+    await update.effective_message.reply_text(summary, reply_markup=reply_markup, parse_mode="Markdown")
+    return WITHDRAW_CONFIRM
 
 
 async def withdraw_amount_received(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
@@ -2232,27 +2273,36 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         avail_paisa = bal.get("available_paisa", 0)
         avail_bdt = avail_paisa / 100.0
 
+        if avail_paisa < min_payout_paisa:
+            try:
+                await query.answer()
+            except Exception:
+                pass
+            msg = get_message("ref_withdraw_amount_below_min", lang, min_payout_bdt=f"{min_payout_bdt:.2f}")
+            await query.edit_message_text(msg)
+            return
+
         context.user_data["withdraw_method"] = method_name
         context.user_data["withdraw_wallet"] = wallet
+        context.user_data["withdraw_amount_paisa"] = avail_paisa
         context.user_data["awaiting_withdraw_amount"] = True
 
         masked = mask_payment_details(method_name, wallet)
-        prompt_text = get_message(
-            "ref_withdraw_prompt_amount",
+        confirm_text = get_message(
+            "ref_withdraw_confirm_summary",
             lang,
+            amount_bdt=f"{avail_bdt:.2f}",
             method=method_name,
-            wallet=masked,
+            masked_wallet=masked,
             available_bdt=f"{avail_bdt:.2f}",
             min_payout_bdt=f"{min_payout_bdt:.2f}",
         )
-        cancel_kb = InlineKeyboardMarkup([
-            [InlineKeyboardButton("❌ Cancel" if lang == "en" else "❌ বাতিল", callback_data="withdraw_cancel")]
-        ])
+        reply_markup = get_withdraw_confirmation_keyboard(lang=lang)
         try:
             await query.answer()
         except Exception:
             pass
-        await query.edit_message_text(prompt_text, reply_markup=cancel_kb, parse_mode="Markdown")
+        await query.edit_message_text(confirm_text, reply_markup=reply_markup, parse_mode="Markdown")
         return
 
     if data == "withdraw_confirm":
