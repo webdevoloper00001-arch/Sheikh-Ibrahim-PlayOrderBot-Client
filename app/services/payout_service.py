@@ -538,7 +538,7 @@ class PayoutService:
                     if not payout:
                         return False, "PAYOUT_NOT_FOUND"
 
-                    if payout["status"] not in ("REQUESTED", "UNDER_REVIEW"):
+                    if payout["status"] not in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING"):
                         return False, f"ALREADY_PROCESSED: Current status is {payout['status']}"
 
                     payout_id = int(payout["id"])

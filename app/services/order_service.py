@@ -87,6 +87,8 @@ def check_order_expiration(
     Returns: (is_expired: bool, expiration_dt: datetime)
     """
     if now_dt is None:
+        now_dt = kwargs.get("now")
+    if now_dt is None:
         now_dt = datetime.now(timezone.utc)
     elif now_dt.tzinfo is None:
         now_dt = now_dt.replace(tzinfo=timezone.utc)

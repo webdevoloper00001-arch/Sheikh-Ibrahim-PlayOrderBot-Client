@@ -838,7 +838,13 @@ class UserService:
                     for r in order_rows:
                         itype = (r["item_type"] or "").strip().upper() if "item_type" in r.keys() and r["item_type"] else ""
                         pid = (r["product_id"] or "").strip().lower() if "product_id" in r.keys() and r["product_id"] else ""
-                        if "rounded_amount" in r.keys() and r["rounded_amount"] is not None:
+                        if "list_price" in r.keys() and r["list_price"] is not None:
+                            qty = float(r["list_price"])
+                            has_order_floats = True
+                        elif "exact_list_price" in r.keys() and r["exact_list_price"] is not None:
+                            qty = float(r["exact_list_price"])
+                            has_order_floats = True
+                        elif "rounded_amount" in r.keys() and r["rounded_amount"] is not None:
                             qty = float(r["rounded_amount"])
                             has_order_floats = True
                         else:
@@ -855,7 +861,7 @@ class UserService:
                                 order_coupon += qty
                             elif is_gpc:
                                 order_gpc += qty
-                        elif f_status == "REVERSED" or s_status in ("REFUNDED", "REJECTED"):
+                        elif f_status == "REVERSED" or s_status == "REFUNDED":
                             if is_coupon:
                                 order_ref_coupon += qty
                             elif is_gpc:
@@ -866,10 +872,10 @@ class UserService:
                     total_ref_gpc = ref_gpc_base + order_ref_gpc
                     total_ref_coupon = ref_coupon_base + order_ref_coupon
 
-                    g_val = total_gpc if (has_order_floats and total_gpc % 1 != 0) else (int(total_gpc) if not has_order_floats else total_gpc)
-                    c_val = total_coupon if (has_order_floats and total_coupon % 1 != 0) else (int(total_coupon) if not has_order_floats else total_coupon)
-                    rg_val = total_ref_gpc if (has_order_floats and total_ref_gpc % 1 != 0) else (int(total_ref_gpc) if not has_order_floats else total_ref_gpc)
-                    rc_val = total_ref_coupon if (has_order_floats and total_ref_coupon % 1 != 0) else (int(total_ref_coupon) if not has_order_floats else total_ref_coupon)
+                    g_val = int(total_gpc) if total_gpc % 1 == 0 else round(total_gpc, 2)
+                    c_val = int(total_coupon) if total_coupon % 1 == 0 else round(total_coupon, 2)
+                    rg_val = int(total_ref_gpc) if total_ref_gpc % 1 == 0 else round(total_ref_gpc, 2)
+                    rc_val = int(total_ref_coupon) if total_ref_coupon % 1 == 0 else round(total_ref_coupon, 2)
 
                     return {
                         "gpc_balance": g_val,
@@ -900,8 +906,19 @@ class UserService:
             if o.get("user_id") == user_id:
                 itype = (o.get("item_type") or "").strip().upper()
                 pid = (o.get("product_id") or "").strip().lower()
-                qty = float(o.get("rounded_amount") or o.get("quantity") or 1.0)
-                has_order_floats = True
+                lp = o.get("list_price")
+                if lp is not None:
+                    qty = float(lp)
+                    has_order_floats = True
+                elif o.get("exact_list_price") is not None:
+                    qty = float(o.get("exact_list_price"))
+                    has_order_floats = True
+                elif o.get("rounded_amount") is not None:
+                    qty = float(o.get("rounded_amount"))
+                    has_order_floats = True
+                else:
+                    qty = float(o.get("quantity") or 1.0)
+
                 f_status = (o.get("financial_status") or "").strip().upper()
                 s_status = (o.get("submission_status") or "").strip().upper()
 
@@ -913,7 +930,7 @@ class UserService:
                         order_coupon += qty
                     elif is_gpc:
                         order_gpc += qty
-                elif f_status == "REVERSED" or s_status in ("REFUNDED", "REJECTED"):
+                elif f_status == "REVERSED" or s_status == "REFUNDED":
                     if is_coupon:
                         order_ref_coupon += qty
                     elif is_gpc:
@@ -934,10 +951,18 @@ class UserService:
                 "refunded_coupon": max(0, int(tot_ref_coupon)),
             }
 
-        g_val = max(0.0, tot_gpc if tot_gpc % 1 != 0 else int(tot_gpc))
-        c_val = max(0.0, tot_coupon if tot_coupon % 1 != 0 else int(tot_coupon))
-        rg_val = max(0.0, tot_ref_gpc if tot_ref_gpc % 1 != 0 else int(tot_ref_gpc))
-        rc_val = max(0.0, tot_ref_coupon if tot_ref_coupon % 1 != 0 else int(tot_ref_coupon))
+        g_val = max(0.0, float(int(tot_gpc)) if tot_gpc % 1 == 0 else round(tot_gpc, 2))
+        c_val = max(0.0, float(int(tot_coupon)) if tot_coupon % 1 == 0 else round(tot_coupon, 2))
+        rg_val = max(0.0, float(int(tot_ref_gpc)) if tot_ref_gpc % 1 == 0 else round(tot_ref_gpc, 2))
+        rc_val = max(0.0, float(int(tot_ref_coupon)) if tot_ref_coupon % 1 == 0 else round(tot_ref_coupon, 2))
+        if tot_gpc % 1 == 0:
+            g_val = int(g_val)
+        if tot_coupon % 1 == 0:
+            c_val = int(c_val)
+        if tot_ref_gpc % 1 == 0:
+            rg_val = int(rg_val)
+        if tot_ref_coupon % 1 == 0:
+            rc_val = int(rc_val)
 
         return {
             "gpc_balance": g_val,

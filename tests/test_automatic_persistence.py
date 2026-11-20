@@ -162,11 +162,11 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         self.assertEqual(fs_order["financial_status"], "CREDITED")
         self.assertEqual(fs_order["reward_amount_minor"], 30000)
 
-        # Check Balances in Firestore
+        # Check Balances in Firestore (Available Coupon records exact Listed Price of $5.00)
         fs_bal = self.repo.get_user_balance(tid)
         self.assertEqual(fs_bal["available_paisa"], 30000)
         self.assertEqual(fs_bal["lifetime_credited_paisa"], 30000)
-        self.assertEqual(fs_bal["available_coupon"], 1)
+        self.assertEqual(fs_bal["available_coupon"], 5)
 
         # Check Ledger in Firestore
         ledger_entries = self.repo.list_user_ledger_entries(tid)
@@ -218,11 +218,11 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         self.assertTrue(ref_ok)
         self.assertEqual(ref_msg, "ORDER_REFUNDED")
 
-        # Verify Firestore balance is 0 and refunded count is 1
+        # Verify Firestore balance is 0 and refunded Listed Price is 5
         fs_bal = self.repo.get_user_balance(tid)
         self.assertEqual(fs_bal["available_paisa"], 0)
         self.assertEqual(fs_bal["available_coupon"], 0)
-        self.assertEqual(fs_bal["refunded_coupon"], 1)
+        self.assertEqual(fs_bal["refunded_coupon"], 5)
 
         # Verify Ledger has 2 entries (ORDER_CREDIT and REVERSAL)
         txs = self.repo.list_user_ledger_entries(tid)

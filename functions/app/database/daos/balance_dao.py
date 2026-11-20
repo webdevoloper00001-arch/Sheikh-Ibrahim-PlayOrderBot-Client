@@ -130,6 +130,16 @@ class BalanceDAO:
             "pending_paisa",
             "lifetime_credited_paisa",
             "lifetime_paid_paisa",
+        )
+        for k in int_fields:
+            if k in d and d[k] is not None:
+                try:
+                    d[k] = int(d[k])
+                except (ValueError, TypeError):
+                    d[k] = 0
+
+        # Preserve exact Listed Price for product balances
+        price_fields = (
             "available_gpc",
             "available_coupon",
             "refunded_gpc",
@@ -137,10 +147,14 @@ class BalanceDAO:
             "gpc_balance",
             "coupon_balance",
         )
-        for k in int_fields:
+        for k in price_fields:
             if k in d and d[k] is not None:
                 try:
-                    d[k] = int(d[k])
+                    f = float(d[k])
+                    if f.is_integer():
+                        d[k] = int(f)
+                    else:
+                        d[k] = round(f, 2)
                 except (ValueError, TypeError):
                     d[k] = 0
 

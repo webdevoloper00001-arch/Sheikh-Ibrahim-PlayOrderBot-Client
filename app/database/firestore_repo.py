@@ -83,6 +83,30 @@ def _to_utc_datetime(val: Any) -> Optional[datetime]:
     return None
 
 
+def _add_price(cur_val: Any, add_val: Any) -> Any:
+    try:
+        d_cur = Decimal(str(cur_val if cur_val is not None else 0))
+        d_add = Decimal(str(add_val if add_val is not None else 0))
+        res = d_cur + d_add
+        if res == res.to_integral():
+            return int(res)
+        return float(res)
+    except Exception:
+        return cur_val
+
+
+def _sub_price(cur_val: Any, sub_val: Any) -> Any:
+    try:
+        d_cur = Decimal(str(cur_val if cur_val is not None else 0))
+        d_sub = Decimal(str(sub_val if sub_val is not None else 0))
+        res = max(Decimal(0), d_cur - d_sub)
+        if res == res.to_integral():
+            return int(res)
+        return float(res)
+    except Exception:
+        return cur_val
+
+
 def _parse_service_account_json_env(raw_val: str) -> Tuple[Optional[Dict[str, Any]], str]:
     """Parses inline JSON or base64-encoded service account JSON safely."""
     cleaned = raw_val.strip()
@@ -877,17 +901,27 @@ class FirestoreRepository:
 
                 b_data = b_snap.to_dict() if b_snap.exists else {}
 
+                order_list_price = None
+                if order_updates:
+                    order_list_price = order_updates.get("list_price")
+                    if order_list_price is None:
+                        order_list_price = order_updates.get("exact_list_price")
+                    if order_list_price is None:
+                        order_list_price = order_updates.get("rounded_amount")
+                if order_list_price is None:
+                    order_list_price = o_existing.get("list_price") or o_existing.get("exact_list_price") or o_existing.get("rounded_amount") or 1
+
                 cur_avail = int(b_data.get("available_paisa", 0))
                 cur_lifetime = int(b_data.get("lifetime_credited_paisa", 0))
-                cur_gpc = int(b_data.get("available_gpc", 0))
-                cur_coupon = int(b_data.get("available_coupon", 0))
+                cur_gpc = b_data.get("available_gpc", 0)
+                cur_coupon = b_data.get("available_coupon", 0)
 
                 new_avail = cur_avail + amount_minor
                 new_lifetime = cur_lifetime + amount_minor
                 if item_type_upper == "GPC":
-                    cur_gpc += 1
+                    cur_gpc = _add_price(cur_gpc, order_list_price)
                 else:
-                    cur_coupon += 1
+                    cur_coupon = _add_price(cur_coupon, order_list_price)
 
                 # Update Balance
                 txn.set(
@@ -986,12 +1020,24 @@ class FirestoreRepository:
                 "refunded_coupon": 0,
                 "updated_at": now_str,
             })
+            order_list_price = None
+            if order_updates:
+                order_list_price = order_updates.get("list_price")
+                if order_list_price is None:
+                    order_list_price = order_updates.get("exact_list_price")
+                if order_list_price is None:
+                    order_list_price = order_updates.get("rounded_amount")
+            if order_list_price is None and existing_order:
+                order_list_price = existing_order.get("list_price") or existing_order.get("exact_list_price") or existing_order.get("rounded_amount")
+            if order_list_price is None:
+                order_list_price = 1
+
             b["available_paisa"] = int(b.get("available_paisa", 0)) + amount_minor
             b["lifetime_credited_paisa"] = int(b.get("lifetime_credited_paisa", 0)) + amount_minor
             if item_type_upper == "GPC":
-                b["available_gpc"] = int(b.get("available_gpc", 0)) + 1
+                b["available_gpc"] = _add_price(b.get("available_gpc", 0), order_list_price)
             else:
-                b["available_coupon"] = int(b.get("available_coupon", 0)) + 1
+                b["available_coupon"] = _add_price(b.get("available_coupon", 0), order_list_price)
             b["updated_at"] = now_str
 
             # Update/Create order in mock (matches Firestore merge=True behavior)
@@ -1175,12 +1221,13 @@ class FirestoreRepository:
                 cur_pending = int(b_data.get("pending_paisa", 0))
                 cur_avail = int(b_data.get("available_paisa", 0))
                 cur_lifetime = int(b_data.get("lifetime_credited_paisa", 0))
-                cur_gpc = int(b_data.get("available_gpc", 0))
+                cur_gpc = b_data.get("available_gpc", 0)
 
+                order_lp = o_data.get("list_price") or o_data.get("exact_list_price") or o_data.get("rounded_amount") or 1
                 new_pending = max(0, cur_pending - deduct_amt)
                 new_avail = cur_avail + credit_amt
                 new_lifetime = cur_lifetime + credit_amt
-                new_gpc = cur_gpc + 1
+                new_gpc = _add_price(cur_gpc, order_lp)
 
                 txn.set(
                     balance_ref,
@@ -1257,10 +1304,11 @@ class FirestoreRepository:
             "refunded_gpc": 0,
             "refunded_coupon": 0,
         })
+        order_lp = o.get("list_price") or o.get("exact_list_price") or o.get("rounded_amount") or 1
         b["pending_paisa"] = max(0, int(b.get("pending_paisa", 0)) - deduct_amt)
         b["available_paisa"] = int(b.get("available_paisa", 0)) + credit_amt
         b["lifetime_credited_paisa"] = int(b.get("lifetime_credited_paisa", 0)) + credit_amt
-        b["available_gpc"] = int(b.get("available_gpc", 0)) + 1
+        b["available_gpc"] = _add_price(b.get("available_gpc", 0), order_lp)
         b["updated_at"] = now_str
 
         o["submission_status"] = "APPROVED"
@@ -1718,7 +1766,7 @@ class FirestoreRepository:
                 if not p_snap.exists:
                     return False, "PAYOUT_NOT_FOUND"
                 p_data = p_snap.to_dict() or {}
-                if p_data.get("status") not in ("REQUESTED", "UNDER_REVIEW", "PROCESSING"):
+                if p_data.get("status") not in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING"):
                     return False, "INVALID_STATUS"
 
                 uid = int(p_data["user_id"])
@@ -1773,7 +1821,7 @@ class FirestoreRepository:
         p = self._mock_data["withdrawals"].get(payout_code)
         if not p:
             return False, "PAYOUT_NOT_FOUND"
-        if p.get("status") not in ("REQUESTED", "UNDER_REVIEW", "PROCESSING"):
+        if p.get("status") not in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING"):
             return False, "INVALID_STATUS"
 
         uid = int(p["user_id"])
@@ -1849,16 +1897,17 @@ class FirestoreRepository:
                 cur_avail = int(b_data.get("available_paisa", 0))
                 new_avail = max(0, cur_avail - reward_minor)
 
+                order_lp = o_data.get("list_price") or o_data.get("exact_list_price") or o_data.get("rounded_amount") or 1
                 updates: Dict[str, Any] = {
                     "available_paisa": new_avail,
                     "updated_at": now_str,
                 }
                 if item_type == "GPC":
-                    updates["available_gpc"] = max(0, int(b_data.get("available_gpc", 0)) - 1)
-                    updates["refunded_gpc"] = int(b_data.get("refunded_gpc", 0)) + 1
+                    updates["available_gpc"] = _sub_price(b_data.get("available_gpc", 0), order_lp)
+                    updates["refunded_gpc"] = _add_price(b_data.get("refunded_gpc", 0), order_lp)
                 else:
-                    updates["available_coupon"] = max(0, int(b_data.get("available_coupon", 0)) - 1)
-                    updates["refunded_coupon"] = int(b_data.get("refunded_coupon", 0)) + 1
+                    updates["available_coupon"] = _sub_price(b_data.get("available_coupon", 0), order_lp)
+                    updates["refunded_coupon"] = _add_price(b_data.get("refunded_coupon", 0), order_lp)
 
                 txn.update(balance_ref, updates)
 
@@ -1903,15 +1952,16 @@ class FirestoreRepository:
         reward_minor = int(o.get("reward_amount_minor", 0))
         item_type = (o.get("item_type") or "GPC").strip().upper()
 
+        order_lp = o.get("list_price") or o.get("exact_list_price") or o.get("rounded_amount") or 1
         b = self._mock_data["balances"].setdefault(str(uid), {})
         cur_avail = int(b.get("available_paisa", 0))
         b["available_paisa"] = max(0, cur_avail - reward_minor)
         if item_type == "GPC":
-            b["available_gpc"] = max(0, int(b.get("available_gpc", 0)) - 1)
-            b["refunded_gpc"] = int(b.get("refunded_gpc", 0)) + 1
+            b["available_gpc"] = _sub_price(b.get("available_gpc", 0), order_lp)
+            b["refunded_gpc"] = _add_price(b.get("refunded_gpc", 0), order_lp)
         else:
-            b["available_coupon"] = max(0, int(b.get("available_coupon", 0)) - 1)
-            b["refunded_coupon"] = int(b.get("refunded_coupon", 0)) + 1
+            b["available_coupon"] = _sub_price(b.get("available_coupon", 0), order_lp)
+            b["refunded_coupon"] = _add_price(b.get("refunded_coupon", 0), order_lp)
         b["updated_at"] = now_str
 
         o["submission_status"] = "REJECTED"

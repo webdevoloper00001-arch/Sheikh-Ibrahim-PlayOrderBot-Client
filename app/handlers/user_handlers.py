@@ -305,16 +305,19 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     refunded_coupon_val = product_balances.get("refunded_coupon", 0)
 
     total_calc = (float(available_gpc_val) * gpc_rate) + (float(available_coupon_val) * coupon_rate)
-    if isinstance(available_gpc_val, int) and isinstance(available_coupon_val, int) and float(total_calc).is_integer():
+    if float(total_calc).is_integer():
         total_available_bdt_val = int(total_calc)
     else:
-        total_available_bdt_val = total_calc
+        total_available_bdt_val = round(total_calc, 2)
 
     def _fmt_amount(val):
         if isinstance(val, int):
             return f"{val}"
         elif isinstance(val, (float, Decimal)):
-            return f"{float(val):.2f}"
+            f = float(val)
+            if f.is_integer():
+                return f"{int(f)}"
+            return f"{f:.2f}"
         return str(val)
 
     available_gpc = _fmt_amount(available_gpc_val)

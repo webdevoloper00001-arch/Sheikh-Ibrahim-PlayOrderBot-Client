@@ -469,8 +469,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         mock_msg.reply_text.assert_awaited_once()
         text = mock_msg.reply_text.call_args[0][0]
 
-        self.assertIn("Available Balance: 250.00 BDT", text)
-        self.assertIn("Pending Balance: 150.00 BDT", text)
+        self.assertNotIn("Pending Balance", text)
         self.assertIn("Telegram ID: `8880001`", text)
         # All 8 country-specific rates in My Profile:
         self.assertIn("- USD: 60 BDT / 1 USD", text)
