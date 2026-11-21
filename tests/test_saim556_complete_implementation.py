@@ -471,15 +471,16 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
 
         self.assertNotIn("Pending Balance", text)
         self.assertIn("Telegram ID: `8880001`", text)
-        # All 8 country-specific rates in My Profile:
-        self.assertIn("- USD: 60 BDT / 1 USD", text)
-        self.assertIn("- GBP: 60 BDT / 1 GBP", text)
-        self.assertIn("- HKD: 60 BDT / 8 HKD", text)
-        self.assertIn("- CHF: 60 BDT / 1 CHF", text)
-        self.assertIn("- USA USD: 80 BDT / 1 USD", text)
-        self.assertIn("- UK GBP: 80 BDT / 1 GBP", text)
-        self.assertIn("- Hong Kong HKD: 80 BDT / 8 HKD", text)
-        self.assertIn("- CHF: 80 BDT / 1 CHF", text)
+        # Compact Rates and Currency Conversion in My Profile:
+        self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", text)
+        self.assertIn("💱 **Currency Conversion:**", text)
+        self.assertIn("• USD: 1 = 1 gpc/coupon", text)
+        self.assertIn("• HKD: 8 = 1 gpc/coupon", text)
+        self.assertIn("• CHF: 1 = 1 gpc/coupon", text)
+        self.assertIn("• SAR: 4 = 1 gpc/coupon", text)
+        self.assertIn("• EUR: 1.09 = 1 gpc/coupon", text)
+        self.assertIn("• JPY: 100 = 1 gpc/coupon", text)
+        self.assertIn("• AUD: 1.4 = 1 gpc/coupon", text)
 
     def test_11_rewards_rates_ui_displays_all_eight_rates(self):
         """Verifies Rewards & Rates screen displays all 8 rates."""

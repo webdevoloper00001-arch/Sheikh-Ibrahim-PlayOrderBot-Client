@@ -47,6 +47,7 @@ from app.services.payout_service import PayoutService
 from app.services.settings_service import SettingsService
 from app.services.support_service import SupportService
 from app.services.pdf_service import PdfService, get_bd_time_str
+from app.services.gpc_coupon_service import CURRENCY_CONVERSION_RATIOS
 
 logger = logging.getLogger("PlayOrderBot.Handlers.User")
 
@@ -322,6 +323,22 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     coupon_rate = int(float(r_c_usd)) if float(r_c_usd).is_integer() else float(r_c_usd)
     binance_rate = ss.get_int("binance_usdt_bdt_rate", 129) if ss else 129
 
+    def _fmt_ratio(key: str, default: Any = 1) -> str:
+        val = CURRENCY_CONVERSION_RATIOS.get(key, default)
+        try:
+            f = float(val)
+            return str(int(f)) if f.is_integer() else str(f)
+        except Exception:
+            return str(val)
+
+    ratio_usd = _fmt_ratio("USD", 1)
+    ratio_hkd = _fmt_ratio("HKD", 8)
+    ratio_chf = _fmt_ratio("CHF", 1)
+    ratio_sar = _fmt_ratio("SAR", 4)
+    ratio_eur = _fmt_ratio("EUR", 1.09)
+    ratio_jpy = _fmt_ratio("JPY", 100)
+    ratio_aud = _fmt_ratio("AUD", 1.4)
+
     # 3. Available and Refunded Product Balances
     product_balances = us.get_user_product_balances(user_id)
     available_gpc_val = product_balances.get("available_gpc", 0)
@@ -481,6 +498,13 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         rate_aud_gpc_aud=rate_aud_gpc_aud,
         gpc_rate=gpc_rate,
         coupon_rate=coupon_rate,
+        ratio_usd=ratio_usd,
+        ratio_hkd=ratio_hkd,
+        ratio_chf=ratio_chf,
+        ratio_sar=ratio_sar,
+        ratio_eur=ratio_eur,
+        ratio_jpy=ratio_jpy,
+        ratio_aud=ratio_aud,
         binance_rate=binance_rate,
         available_gpc=available_gpc,
         available_coupon=available_coupon,

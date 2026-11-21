@@ -107,7 +107,8 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("👤 Alice Trader", card_text)
         self.assertIn("🆔 Telegram ID:", card_text)
         self.assertIn("Username:", card_text)
-        self.assertIn("💱 **Rates:**", card_text)
+        self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", card_text)
+        self.assertIn("💱 **Currency Conversion:**", card_text)
         self.assertNotIn("✅ **Available:**", card_text)
         self.assertIn("- GPC:", card_text)
         self.assertIn("- Coupon:", card_text)
@@ -119,7 +120,7 @@ class TestMyProfileScreen(unittest.TestCase):
 
         # Verify exact sequence
         idx_user = card_text.find("👤 Alice Trader")
-        idx_rates = card_text.find("💱 **Rates:**")
+        idx_rates = card_text.find("💱 Rates:")
         idx_avail = card_text.find("- GPC:")
         idx_refund = card_text.find("↩️ **Refunded")
         idx_payment = card_text.find("💳 **Payment methods:**")
@@ -136,27 +137,29 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("`@crypto_trader`", card_text)
 
     def test_03_gpc_and_coupon_rates(self):
-        """3. Verify all 8 country-specific GPC and Coupon rates are displayed and configurable."""
+        """3. Verify compact Rates and Currency Conversion order and configurable values."""
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
 
         # Default rates check
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
-        self.assertIn("- USD: 60 BDT / 1 USD", card_text)
-        self.assertIn("- GBP: 60 BDT / 1 GBP", card_text)
-        self.assertIn("- HKD: 60 BDT / 8 HKD", card_text)
-        self.assertIn("- CHF: 60 BDT / 1 CHF", card_text)
-        self.assertIn("- USA USD: 80 BDT / 1 USD", card_text)
-        self.assertIn("- UK GBP: 80 BDT / 1 GBP", card_text)
-        self.assertIn("- Hong Kong HKD: 80 BDT / 8 HKD", card_text)
-        self.assertIn("- CHF: 80 BDT / 1 CHF", card_text)
+        self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", card_text)
+        self.assertIn("💱 **Currency Conversion:**", card_text)
+        self.assertIn("• USD: 1 = 1 gpc/coupon", card_text)
+        self.assertIn("• HKD: 8 = 1 gpc/coupon", card_text)
+        self.assertIn("• CHF: 1 = 1 gpc/coupon", card_text)
+        self.assertIn("• SAR: 4 = 1 gpc/coupon", card_text)
+        self.assertIn("• EUR: 1.09 = 1 gpc/coupon", card_text)
+        self.assertIn("• JPY: 100 = 1 gpc/coupon", card_text)
+        self.assertIn("• AUD: 1.4 = 1 gpc/coupon", card_text)
+        self.assertNotIn("USA USD", card_text)
+        self.assertNotIn("Hong Kong", card_text)
 
         # Dynamic configuration change
         self.settings_service.set("rate_usa_gpc_usd", "90")
         self.settings_service.set("rate_coupon_usd", "80")
 
         card_text_updated, _ = self._invoke_show_profile(mock_tg_user, lang="en")
-        self.assertIn("- USA USD: 90 BDT / 1 USD", card_text_updated)
-        self.assertIn("- USD: 80 BDT / 1 USD", card_text_updated)
+        self.assertIn("💱 Rates: GPC 90 BDT / Coupon 80 BDT (per 1)", card_text_updated)
 
         # Restore
         self.settings_service.set("rate_usa_gpc_usd", "80")
@@ -254,7 +257,8 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("👤 Alice Trader", en_text)
         self.assertIn("🆔 Telegram ID:", en_text)
         self.assertIn("Username:", en_text)
-        self.assertIn("💱 **Rates:**", en_text)
+        self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", en_text)
+        self.assertIn("💱 **Currency Conversion:**", en_text)
         self.assertNotIn("✅ **Available:**", en_text)
         self.assertIn("- GPC:", en_text)
         self.assertIn("- Total:", en_text)
@@ -264,7 +268,8 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("👤 Alice Trader", bn_text)
         self.assertIn("টেলিগ্রাম আইডি", bn_text)
         self.assertIn("ইউজারনেম", bn_text)
-        self.assertIn("রেট সমূহ", bn_text)
+        self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", bn_text)
+        self.assertIn("💱 **Currency Conversion:**", bn_text)
         self.assertNotIn("Available (উপলব্ধ ব্যালান্স)", bn_text)
         self.assertIn("সর্বমোট", bn_text)
         self.assertIn("রিফান্ডকৃত", bn_text)
