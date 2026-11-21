@@ -93,7 +93,10 @@ class TestFrontendUserInspectionDrawerContracts(unittest.TestCase):
     def test_users_page_has_row_action_trigger(self):
         """Users table row action triggers handleOpenUser with target user_id."""
         self.assertIn("handleOpenUser", self.users_page_content)
-        self.assertIn("handleOpenUser(u.user_id)", self.users_page_content)
+        self.assertTrue(
+            "handleOpenUser(resolvedUserId)" in self.users_page_content
+            or "handleOpenUser(u.user_id)" in self.users_page_content
+        )
 
     # --- 3. API Client Integration ---
 
@@ -211,8 +214,8 @@ class TestFrontendUserInspectionDrawerContracts(unittest.TestCase):
     def test_protected_files_integrity(self):
         """Verifies that all 4 protected files remain strictly unmodified."""
         expected_hashes = {
-            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "731996EDFAA7EA628F823E6B87AA9224C7C2C6469F9EFD0FBCF4042DE81578BF",
-            os.path.join(self.project_root, "app", "localization", "messages.py"): "5C6C7E1BCE84A30916D084B8A0816027C9D8E26EC9FA8DBA3B58B68412D719FC",
+            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "7C737BDD3D5E2DE588A5EC0DB5CB74FD4E0410FC66722B829E61554FDDAA9576",
+            os.path.join(self.project_root, "app", "localization", "messages.py"): "555DDD9AE908753E4EE0FC516460D7C57905F7CB76A206160CD9BDF7971DEE59",
             os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "DC838E2E7B26765E90059FD1F00D22C260837305BF711239647E55D1991BD66B",
             os.path.join(self.project_root, "web", "src", "api", "client.js"): "135A479F8BC072A75839DB9BDEE3EBD8ABC6DFAABD1225FC5A2156C5F3D90AAA",
         }

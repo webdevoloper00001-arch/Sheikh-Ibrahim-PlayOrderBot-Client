@@ -644,6 +644,8 @@ class FirestoreRepository:
             "bkash": None,
             "nagad": None,
             "cellfin": None,
+            "cellfin_account_name": None,
+            "cellfin_mobile_number": None,
             "bank": None,
             "bank_account_holder": None,
             "bank_name": None,
@@ -670,6 +672,8 @@ class FirestoreRepository:
             "bkash": "bkash",
             "nagad": "nagad",
             "cellfin": "cellfin",
+            "cellfin_account_name": "cellfin_account_name",
+            "cellfin_mobile_number": "cellfin_mobile_number",
             "bank": "bank",
             "binance": "binance_uid",
             "binance_uid": "binance_uid",
@@ -719,6 +723,46 @@ class FirestoreRepository:
         if doc_id not in self._mock_data["payment_methods"]:
             self._mock_data["payment_methods"][doc_id] = {}
         self._mock_data["payment_methods"][doc_id].update(payload)
+
+    def set_user_cellfin_account(
+        self,
+        telegram_id: int,
+        account_name: str,
+        mobile_number: str,
+    ) -> None:
+        """Persists CellFin (IBBL) account credentials."""
+        doc_id = str(int(telegram_id))
+        name = account_name.strip()
+        mob = mobile_number.strip()
+        payload = {
+            "cellfin": mob,
+            "cellfin_account_name": name,
+            "cellfin_mobile_number": mob,
+            "updated_at": _get_utc_now_str(),
+        }
+        if not self.use_mock and self.client is not None:
+            self.client.collection("payment_methods").document(doc_id).set(payload, merge=True)
+            return
+
+        if doc_id not in self._mock_data["payment_methods"]:
+            self._mock_data["payment_methods"][doc_id] = {}
+        self._mock_data["payment_methods"][doc_id].update(payload)
+
+    def delete_user_cellfin_account(self, telegram_id: int) -> None:
+        """Deletes CellFin (IBBL) account credentials."""
+        doc_id = str(int(telegram_id))
+        payload = {
+            "cellfin": None,
+            "cellfin_account_name": None,
+            "cellfin_mobile_number": None,
+            "updated_at": _get_utc_now_str(),
+        }
+        if not self.use_mock and self.client is not None:
+            self.client.collection("payment_methods").document(doc_id).set(payload, merge=True)
+            return
+
+        if doc_id in self._mock_data["payment_methods"]:
+            self._mock_data["payment_methods"][doc_id].update(payload)
 
     def set_user_preferred_method(self, telegram_id: int, method: Optional[str]) -> None:
         """Persists the user's preferred withdrawal payment method."""

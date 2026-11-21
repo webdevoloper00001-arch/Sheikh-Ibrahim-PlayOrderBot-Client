@@ -475,6 +475,14 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
 
         "no_saved_payment_methods": "⚠️ আপনার কোনো পেমেন্ট মাধ্যম যুক্ত করা নেই। অনুগ্রহ করে প্রথমে একটি পেমেন্ট মাধ্যম যুক্ত করুন।",
+        "cellfin_prompt_name": "Send your CellFin account name (English letters only, maximum 30 characters).",
+        "cellfin_prompt_mobile": "Send your CellFin mobile number (11 digits, e.g. 01712345678).",
+        "cellfin_saved_success": "✅ CellFin (IBBL) saved successfully!",
+        "cellfin_invalid_name": "❌ ভুল CellFin অ্যাকাউন্ট নাম। শুধুমাত্র ইংরেজি অক্ষর এবং সর্বোচ্চ ৩০ অক্ষর গ্রহণযোগ্য। অনুগ্রহ করে আবার চেষ্টা করুন:\n(English letters only, max 30 characters)",
+        "cellfin_invalid_mobile": "❌ ভুল CellFin মোবাইল নম্বর। নম্বরটি অবশ্যই 01 দিয়ে শুরু হওয়া ১১ ডিজিটের বাংলাদেশি মোবাইল নম্বর হতে হবে (যেমন: 01712345678)। অনুগ্রহ করে আবার চেষ্টা করুন:",
+        "cellfin_cancelled": "❌ CellFin সেটআপ বাতিল করা হয়েছে।",
+        "cellfin_delete_confirm_prompt": "⚠️ আপনি কি নিশ্চিত যে আপনি আপনার সংরক্ষিত CellFin (IBBL) তথ্য মুছে ফেলতে চান?",
+        "cellfin_deleted_success": "✅ CellFin (IBBL) সফলভাবে মুছে ফেলা হয়েছে।",
         "ref_withdraw_select_method": (
             "💰 **ব্যালেন্স উত্তোলন (উত্তোলনের মাধ্যম নির্বাচন করুন)**\n\n"
             "• আপনার উপলব্ধ ব্যালেন্স: `{available_bdt}` BDT\n"
@@ -1027,6 +1035,14 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
 
         "no_saved_payment_methods": "⚠️ You have not saved any payment methods yet. Please add a payment method first.",
+        "cellfin_prompt_name": "Send your CellFin account name (English letters only, maximum 30 characters).",
+        "cellfin_prompt_mobile": "Send your CellFin mobile number (11 digits, e.g. 01712345678).",
+        "cellfin_saved_success": "✅ CellFin (IBBL) saved successfully!",
+        "cellfin_invalid_name": "❌ Invalid CellFin account name. English letters only, maximum 30 characters. Please try again:",
+        "cellfin_invalid_mobile": "❌ Invalid CellFin mobile number. Must be an 11-digit Bangladeshi mobile number starting with 01 (e.g. 01712345678). Please try again:",
+        "cellfin_cancelled": "❌ CellFin setup cancelled.",
+        "cellfin_delete_confirm_prompt": "⚠️ Are you sure you want to delete your saved CellFin (IBBL) details?",
+        "cellfin_deleted_success": "✅ CellFin (IBBL) deleted successfully.",
         "ref_withdraw_select_method": (
             "💰 **Withdraw Balance (Select Payment Method)**\n\n"
             "• Your Available Balance: `{available_bdt}` BDT\n"
@@ -1503,6 +1519,15 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "收款渠道: **{method}** ({wallet})\n\n"
             "请耐心等待，管理员将按顺序进行打款。"
         ),
+
+        "cellfin_prompt_name": "Send your CellFin account name (English letters only, maximum 30 characters).",
+        "cellfin_prompt_mobile": "Send your CellFin mobile number (11 digits, e.g. 01712345678).",
+        "cellfin_saved_success": "✅ CellFin (IBBL) saved successfully!",
+        "cellfin_invalid_name": "❌ 无效的 CellFin 账户名称。仅限英文字母，最多 30 个字符。请重试：",
+        "cellfin_invalid_mobile": "❌ 无效的 CellFin 手机号码。必须是以 01 开头的 11 位孟加拉国手机号码（例如 01712345678）。请重试：",
+        "cellfin_cancelled": "❌ CellFin 设置已取消。",
+        "cellfin_delete_confirm_prompt": "⚠️ 您确定要删除已保存的 CellFin (IBBL) 信息吗？",
+        "cellfin_deleted_success": "✅ CellFin (IBBL) 已成功删除。",
 
         "maintenance_notice": "🚧 **系统维护中**\n\n系统正在维护升级，新订单提交与提现功能暂时关闭，请稍后再试。",
 

@@ -38,8 +38,8 @@ class TestPaymentMethodScreenKeyboard(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
-    def test_01_cellfin_button_removed_when_user_has_cellfin(self):
-        """Even when has_cellfin=True, no CellFin button is present on the keyboard."""
+    def test_01_cellfin_button_present_when_user_has_cellfin(self):
+        """When has_cellfin=True, Edit CellFin (IBBL) button is present on the keyboard."""
         kb = get_payment_method_keyboard(
             has_bkash=True,
             has_nagad=False,
@@ -51,11 +51,9 @@ class TestPaymentMethodScreenKeyboard(unittest.TestCase):
         button_texts = [btn.text for btn in all_buttons]
         callback_datas = [btn.callback_data for btn in all_buttons]
 
-        # Confirm CellFin is removed
-        for text in button_texts:
-            self.assertNotIn("CellFin", text)
-            self.assertNotIn("cellfin", text.lower())
-        self.assertNotIn("pay_method:cellfin", callback_datas)
+        # Confirm CellFin (IBBL) is present
+        self.assertIn("✏️ Edit CellFin (IBBL)", button_texts)
+        self.assertIn("pay_method:cellfin", callback_datas)
 
         # Confirm the other 4 expected buttons are present
         self.assertIn("✏️ Edit bKash", button_texts)
@@ -64,10 +62,10 @@ class TestPaymentMethodScreenKeyboard(unittest.TestCase):
         self.assertIn("➕ Add Binance", button_texts)
         self.assertNotIn("⭐ Choose preferred method", button_texts)
         self.assertNotIn("pay_pref:choose", callback_datas)
-        self.assertEqual(len(all_buttons), 4)
+        self.assertEqual(len(all_buttons), 5)
 
-    def test_02_cellfin_button_removed_when_user_has_no_cellfin(self):
-        """When has_cellfin=False, no CellFin button is present, and has_binance=True renders Edit Binance."""
+    def test_02_cellfin_button_present_when_user_has_no_cellfin(self):
+        """When has_cellfin=False, Add CellFin (IBBL) button is present, and has_binance=True renders Edit Binance."""
         kb = get_payment_method_keyboard(
             has_bkash=False,
             has_nagad=True,
@@ -79,10 +77,9 @@ class TestPaymentMethodScreenKeyboard(unittest.TestCase):
         button_texts = [btn.text for btn in all_buttons]
         callback_datas = [btn.callback_data for btn in all_buttons]
 
-        # Confirm CellFin is removed
-        for text in button_texts:
-            self.assertNotIn("CellFin", text)
-        self.assertNotIn("pay_method:cellfin", callback_datas)
+        # Confirm CellFin (IBBL) is present
+        self.assertIn("➕ Add CellFin (IBBL)", button_texts)
+        self.assertIn("pay_method:cellfin", callback_datas)
 
         # Confirm the other 4 expected buttons in their alternate state
         self.assertIn("➕ Add bKash", button_texts)
@@ -91,7 +88,7 @@ class TestPaymentMethodScreenKeyboard(unittest.TestCase):
         self.assertIn("✏️ Edit Binance", button_texts)
         self.assertNotIn("⭐ Choose preferred method", button_texts)
         self.assertNotIn("pay_pref:choose", callback_datas)
-        self.assertEqual(len(all_buttons), 4)
+        self.assertEqual(len(all_buttons), 5)
 
     def test_03_ref_handle_payment_method_screen_render(self):
         """Verify the full screen render uses the updated keyboard without CellFin, and reflects unconfigured Binance."""
@@ -140,18 +137,18 @@ class TestPaymentMethodScreenKeyboard(unittest.TestCase):
         button_texts = [btn.text for btn in all_rendered_buttons]
         callback_datas = [btn.callback_data for btn in all_rendered_buttons]
 
-        # Verify CellFin button is NOT in the keyboard markup
-        for text in button_texts:
-            self.assertNotIn("CellFin", text)
-        self.assertNotIn("pay_method:cellfin", callback_datas)
+        # Verify CellFin (IBBL) button is in the keyboard markup
+        self.assertIn("➕ Add CellFin (IBBL)", button_texts)
+        self.assertIn("pay_method:cellfin", callback_datas)
 
-        # Verify the 4 active buttons: Binance is unconfigured so it must show '➕ Add Binance'
+        # Verify the 5 active buttons: Binance is unconfigured so it must show '➕ Add Binance'
         self.assertIn("✏️ Edit bKash", button_texts)
         self.assertIn("➕ Add Nagad", button_texts)
+        self.assertIn("➕ Add CellFin (IBBL)", button_texts)
         self.assertIn("➕ Add Bank", button_texts)
         self.assertIn("➕ Add Binance", button_texts)
         self.assertNotIn("✏️ Edit Binance", button_texts)
-        self.assertEqual(len(all_rendered_buttons), 4)
+        self.assertEqual(len(all_rendered_buttons), 5)
 
     def test_04_cellfin_backend_data_retrieval_preserved(self):
         """Verify that CellFin backend user data storage and retrieval is untouched for historical data."""

@@ -38,6 +38,9 @@ from app.handlers.keyboards import (
     get_bank_delete_confirm_keyboard,
     get_bank_confirm_keyboard,
     get_bank_cancel_keyboard,
+    get_cellfin_account_manage_keyboard,
+    get_cellfin_delete_confirm_keyboard,
+    get_cellfin_cancel_keyboard,
     get_gpc_screenshot_keyboard,
 )
 from app.services.user_service import UserService
@@ -172,6 +175,16 @@ def mask_payment_details(method: str, wallet: str) -> str:
         else:
             acc_masked = f"****{w[-4:]}" if len(w) >= 4 else "****"
             return f"Bank - {acc_masked}"
+    elif m in ("cellfin", "cellfin (ibbl)"):
+        match = re.match(r"^(\S+)\s*\((.*?)\)$", w)
+        if match:
+            mob = match.group(1).strip()
+            name = match.group(2).strip()
+            mob_masked = f"{mob[:3]}****{mob[-4:]}" if len(mob) >= 8 else "****"
+            return f"{mob_masked} ({name})"
+        else:
+            mob_masked = f"{w[:3]}****{w[-4:]}" if len(w) >= 8 else "****"
+            return mob_masked
     return w
 
 
@@ -469,6 +482,22 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             if routing:
                 bank_lines.append(f"Routing Number: `{routing}`")
             payment_sections.append("\n".join(bank_lines))
+
+    # E. CellFin (IBBL) Block (displayed if saved)
+    cellfin_name = (methods.get("cellfin_account_name") or "").strip()
+    cellfin_mobile = (methods.get("cellfin_mobile_number") or methods.get("cellfin") or "").strip()
+    if cellfin_name in ("Not set", "Not Added"):
+        cellfin_name = ""
+    if cellfin_mobile in ("Not set", "Not Added"):
+        cellfin_mobile = ""
+
+    if cellfin_name or cellfin_mobile:
+        cellfin_lines = ["**CellFin (IBBL)**"]
+        if cellfin_name:
+            cellfin_lines.append(f"Account Name: {cellfin_name}")
+        if cellfin_mobile:
+            cellfin_lines.append(f"Mobile Number: `{cellfin_mobile}`")
+        payment_sections.append("\n".join(cellfin_lines))
 
     if payment_sections:
         payment_methods_display = "\n\n".join(payment_sections)
@@ -2352,12 +2381,13 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
             return
 
-        # Screen 2: Check saved active payment methods (strictly excluding CellFin)
+        # Screen 2: Check saved active payment methods
         methods = us.get_user_payment_methods(user.id)
         bank_acct = us.get_user_bank_account(user.id)
         saved_methods = {
             "bkash": bool(methods.get("bkash")),
             "nagad": bool(methods.get("nagad")),
+            "cellfin": bool(methods.get("cellfin_mobile_number") or methods.get("cellfin")),
             "bank": bool(bank_acct or methods.get("bank") or methods.get("bank_account_number")),
             "binance": bool(methods.get("binance_uid")),
         }
@@ -2448,6 +2478,11 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         elif selected_key == "nagad" and methods.get("nagad"):
             method_name = "Nagad"
             wallet = methods["nagad"]
+        elif selected_key == "cellfin" and (methods.get("cellfin_mobile_number") or methods.get("cellfin")):
+            method_name = "CellFin (IBBL)"
+            mob = methods.get("cellfin_mobile_number") or methods.get("cellfin")
+            c_name = methods.get("cellfin_account_name")
+            wallet = f"{mob} ({c_name})" if c_name else mob
         elif selected_key == "bank" and (bank_acct or methods.get("bank") or methods.get("bank_account_number")):
             method_name = "Bank"
             if bank_acct and (bank_acct.get("bank_account_number") or bank_acct.get("account_number")):
@@ -2461,7 +2496,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
             method_name = "Binance"
             wallet = f"UID: {methods['binance_uid']}"
 
-        if not method_name or not wallet or selected_key.lower() == "cellfin":
+        if not method_name or not wallet:
             try:
                 await query.answer("This payment method is not configured.", show_alert=True)
             except Exception:
@@ -2907,6 +2942,9 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
 
     has_bkash = bool(methods.get("bkash"))
     has_nagad = bool(methods.get("nagad"))
+    cellfin_mob = (methods.get("cellfin_mobile_number") or methods.get("cellfin") or "").strip()
+    cellfin_name = (methods.get("cellfin_account_name") or "").strip()
+    has_cellfin = bool(cellfin_mob and cellfin_mob not in ("Not set", "Not Added"))
     bank_val = methods.get("bank") or methods.get("bank_account_number")
     has_bank = bool(bank_val)
 
@@ -2923,6 +2961,11 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
         saved_sections.append(f"bKash: `{methods['bkash']}`")
     if has_nagad:
         saved_sections.append(f"Nagad: `{methods['nagad']}`")
+    if has_cellfin:
+        if cellfin_name:
+            saved_sections.append(f"CellFin (IBBL): `{cellfin_mob}` ({cellfin_name})")
+        else:
+            saved_sections.append(f"CellFin (IBBL): `{cellfin_mob}`")
     if has_bank:
         saved_sections.append(f"Bank: `{bank_val}`")
 
@@ -2945,6 +2988,7 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
     reply_markup = get_payment_method_keyboard(
         has_bkash=has_bkash,
         has_nagad=has_nagad,
+        has_cellfin=has_cellfin,
         has_bank=has_bank,
         has_binance=has_binance,
         lang=lang,
@@ -2991,8 +3035,98 @@ async def ref_payment_method_callback(update: Update, context: ContextTypes.DEFA
 
     if data == "pay_method:menu":
         context.user_data.pop("bank_draft", None)
+        context.user_data.pop("cellfin_draft", None)
         context.user_data["awaiting_payment_method"] = None
         await _render_payment_methods_screen(update, context, edit_query=query)
+        return
+
+    if data in ("pay_method:cellfin", "cellfin:view"):
+        cellfin_acc = us.get_user_cellfin_account(user.id)
+        if cellfin_acc and cellfin_acc.get("mobile_number"):
+            name = cellfin_acc.get("account_name") or "N/A"
+            mob = cellfin_acc.get("mobile_number")
+            text = (
+                "📱 *Saved CellFin (IBBL) Details*\n\n"
+                f"👤 *Account Name:* {name}\n"
+                f"🔢 *Mobile Number:* `{mob}`"
+            )
+            await query.edit_message_text(
+                text,
+                reply_markup=get_cellfin_account_manage_keyboard(lang),
+                parse_mode="Markdown",
+            )
+            return
+        else:
+            context.user_data["cellfin_draft"] = {}
+            context.user_data["awaiting_payment_method"] = "cellfin_name"
+            context.user_data["awaiting_order_id"] = False
+            context.user_data["awaiting_search_order_id"] = False
+            context.user_data["awaiting_name_change"] = False
+            context.user_data["awaiting_withdraw_amount"] = False
+            context.user_data["awaiting_dispute_reason"] = False
+            prompt = get_message("cellfin_prompt_name", lang)
+            await query.edit_message_text(
+                prompt,
+                reply_markup=get_cellfin_cancel_keyboard(lang),
+                parse_mode="Markdown",
+            )
+            return
+
+    if data == "cellfin:start_add":
+        context.user_data["cellfin_draft"] = {}
+        context.user_data["awaiting_payment_method"] = "cellfin_name"
+        context.user_data["awaiting_order_id"] = False
+        context.user_data["awaiting_search_order_id"] = False
+        context.user_data["awaiting_name_change"] = False
+        context.user_data["awaiting_withdraw_amount"] = False
+        context.user_data["awaiting_dispute_reason"] = False
+        prompt = get_message("cellfin_prompt_name", lang)
+        await query.edit_message_text(
+            prompt,
+            reply_markup=get_cellfin_cancel_keyboard(lang),
+            parse_mode="Markdown",
+        )
+        return
+
+    if data == "cellfin:delete_prompt":
+        prompt = get_message("cellfin_delete_confirm_prompt", lang)
+        await query.edit_message_text(
+            prompt,
+            reply_markup=get_cellfin_delete_confirm_keyboard(lang),
+            parse_mode="Markdown",
+        )
+        return
+
+    if data == "cellfin:confirm_delete":
+        us.delete_user_cellfin_account(user.id)
+        context.user_data.pop("cellfin_draft", None)
+        context.user_data["awaiting_payment_method"] = None
+        add_lbl = "➕ Add CellFin (IBBL)" if lang == "en" else ("➕ CellFin (IBBL) যোগ করুন" if lang == "bn" else "➕ 添加 CellFin (IBBL)")
+        back_lbl = "⬅️ Back to Payment Methods" if lang == "en" else ("⬅️ পেমেন্ট মাধ্যমে ফিরে যান" if lang == "bn" else "⬅️ 返回支付方式")
+        keyboard = InlineKeyboardMarkup([
+            [InlineKeyboardButton(add_lbl, callback_data="cellfin:start_add")],
+            [InlineKeyboardButton(back_lbl, callback_data="pay_method:menu")],
+        ])
+        success_msg = get_message("cellfin_deleted_success", lang)
+        await query.edit_message_text(
+            success_msg,
+            reply_markup=keyboard,
+            parse_mode="Markdown",
+        )
+        return
+
+    if data == "cellfin:cancel":
+        context.user_data.pop("cellfin_draft", None)
+        context.user_data["awaiting_payment_method"] = None
+        cancel_msg = get_message("cellfin_cancelled", lang)
+        back_lbl = "⬅️ Back to Payment Methods" if lang == "en" else ("⬅️ পেমেন্ট মাধ্যমে ফিরে যান" if lang == "bn" else "⬅️ 返回支付方式")
+        await query.edit_message_text(
+            cancel_msg,
+            reply_markup=InlineKeyboardMarkup([
+                [InlineKeyboardButton(back_lbl, callback_data="pay_method:menu")]
+            ]),
+            parse_mode="Markdown",
+        )
         return
 
     if data in ("pay_method:bank", "bank:view"):
@@ -3149,11 +3283,66 @@ async def ref_handle_payment_method_input(update: Update, context: ContextTypes.
     us: UserService = context.bot_data["user_service"]
 
     if raw_text.lower() in ("/cancel", "cancel", "বাতিল"):
+        is_cellfin = "cellfin" in str(target)
         context.user_data.pop("bank_draft", None)
+        context.user_data.pop("cellfin_draft", None)
         context.user_data["awaiting_payment_method"] = None
+        cancel_text = get_message("cellfin_cancelled", lang) if is_cellfin else "❌ Action cancelled."
         await update.effective_message.reply_text(
-            "❌ Action cancelled.",
+            cancel_text,
             reply_markup=get_reference_reply_keyboard(lang),
+        )
+        await _render_payment_methods_screen(update, context)
+        return
+
+    if target == "cellfin_name":
+        if not raw_text or not re.match(r"^[A-Za-z\s]+$", raw_text) or not raw_text.replace(" ", "") or len(raw_text.strip()) > 30:
+            msg = get_message("cellfin_invalid_name", lang)
+            await update.effective_message.reply_text(
+                msg,
+                reply_markup=get_cellfin_cancel_keyboard(lang),
+            )
+            return
+
+        draft = context.user_data.setdefault("cellfin_draft", {})
+        draft["account_name"] = raw_text.strip()
+        context.user_data["awaiting_payment_method"] = "cellfin_mobile"
+        prompt = get_message("cellfin_prompt_mobile", lang)
+        await update.effective_message.reply_text(
+            prompt,
+            reply_markup=get_cellfin_cancel_keyboard(lang),
+            parse_mode="Markdown",
+        )
+        return
+
+    if target == "cellfin_mobile":
+        clean_num = re.sub(r"[\s\-]", "", raw_text)
+        if not re.match(r"^01[3-9]\d{8}$", clean_num):
+            msg = get_message("cellfin_invalid_mobile", lang)
+            await update.effective_message.reply_text(
+                msg,
+                reply_markup=get_cellfin_cancel_keyboard(lang),
+            )
+            return
+
+        draft = context.user_data.setdefault("cellfin_draft", {})
+        acct_name = draft.get("account_name", "").strip()
+        ok, err_str = us.save_user_cellfin_account(user.id, acct_name, clean_num)
+        context.user_data.pop("cellfin_draft", None)
+        context.user_data["awaiting_payment_method"] = None
+
+        if not ok:
+            await update.effective_message.reply_text(
+                f"❌ Failed to save CellFin (IBBL): {err_str}",
+                reply_markup=get_reference_reply_keyboard(lang),
+            )
+            return
+
+        success_msg = get_message("cellfin_saved_success", lang)
+        await update.effective_message.reply_text(
+            success_msg,
+            reply_markup=get_reference_reply_keyboard(lang),
+            parse_mode="Markdown",
         )
         await _render_payment_methods_screen(update, context)
         return
@@ -3307,11 +3496,35 @@ async def ref_handle_payment_method_input(update: Update, context: ContextTypes.
         ok, err_str = us.set_user_payment_method(user.id, "binance", f"UID: {uid}")
 
     elif target == "cellfin":
+        if "," in raw_text:
+            parts = [p.strip() for p in raw_text.split(",")]
+            if len(parts) >= 2:
+                c_name, c_num = parts[0], parts[1]
+                clean_num = re.sub(r"[\s\-]", "", c_num)
+                if re.match(r"^[A-Za-z\s]+$", c_name) and 1 <= len(c_name) <= 30 and re.match(r"^01[3-9]\d{8}$", clean_num):
+                    ok, err_str = us.save_user_cellfin_account(user.id, c_name, clean_num)
+                    context.user_data["awaiting_payment_method"] = None
+                    if ok:
+                        await update.effective_message.reply_text(
+                            get_message("cellfin_saved_success", lang),
+                            reply_markup=get_reference_reply_keyboard(lang),
+                            parse_mode="Markdown",
+                        )
+                        await _render_payment_methods_screen(update, context)
+                        return
+                    else:
+                        await update.effective_message.reply_text(
+                            f"❌ Failed to save CellFin (IBBL): {err_str}",
+                            reply_markup=get_reference_reply_keyboard(lang),
+                        )
+                        return
+        context.user_data["cellfin_draft"] = {}
+        context.user_data["awaiting_payment_method"] = "cellfin_name"
         await update.effective_message.reply_text(
-            "❌ CellFin is no longer supported as an active payment method.",
-            reply_markup=get_reference_reply_keyboard(lang),
+            get_message("cellfin_prompt_name", lang),
+            reply_markup=get_cellfin_cancel_keyboard(lang),
+            parse_mode="Markdown",
         )
-        context.user_data["awaiting_payment_method"] = None
         return
 
     if not ok:

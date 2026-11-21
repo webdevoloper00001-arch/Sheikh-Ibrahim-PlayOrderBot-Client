@@ -5,6 +5,7 @@ Handles user registration, profile lookups, preferences, and account statuses.
 
 from datetime import datetime
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 from app.database.connection import Database
 
@@ -297,6 +298,8 @@ class UserService:
             "bkash": "",
             "nagad": "",
             "cellfin": "",
+            "cellfin_account_name": "",
+            "cellfin_mobile_number": "",
             "bank": "",
             "bank_account_holder": "",
             "bank_name": "",
@@ -394,10 +397,6 @@ class UserService:
     def set_user_payment_method(self, telegram_id: int, method_type: str, account_value: str) -> Tuple[bool, str]:
         """Saves or updates a specific payment method with persistence confirmation."""
         import json
-        mtype = method_type.strip().lower()
-        if mtype == "cellfin":
-            return False, "INVALID_METHOD: CellFin is no longer supported as an active payment method."
-
         current = self.get_user_payment_methods(telegram_id)
         mtype = method_type.strip().lower()
         clean_val = account_value.strip()
@@ -405,6 +404,9 @@ class UserService:
         if mtype in ("binance", "binance_uid"):
             raw_uid = clean_val.replace("UID:", "").strip()
             current["binance_uid"] = raw_uid
+        elif mtype in ("cellfin", "cellfin_mobile_number"):
+            current["cellfin"] = clean_val
+            current["cellfin_mobile_number"] = clean_val
 
         if self.firestore_repo is not None:
             try:
@@ -630,6 +632,142 @@ class UserService:
                     "holder_name": m.group(3).strip(),
                     "bank_account_holder": m.group(3).strip(),
                 }
+        return None
+
+    def save_user_cellfin_account(
+        self,
+        telegram_id: int,
+        account_name: str,
+        mobile_number: str,
+    ) -> Tuple[bool, str]:
+        """Saves CellFin (IBBL) credentials with cross-layer persistence."""
+        import json
+        tid = int(telegram_id)
+        name = account_name.strip()
+        mob = mobile_number.strip()
+
+        if not name or len(name) > 30 or not re.match(r"^[A-Za-z\s]+$", name) or not name.replace(" ", ""):
+            return False, "INVALID_CELLFIN_ACCOUNT_NAME: English letters only, max 30 characters."
+
+        clean_mob = re.sub(r"[\s\-]", "", mob)
+        if not re.match(r"^01[3-9]\d{8}$", clean_mob):
+            return False, "INVALID_CELLFIN_MOBILE_NUMBER: Must be an 11-digit Bangladeshi mobile number starting with 01."
+        mob = clean_mob
+        cellfin_summary = f"{mob} ({name})"
+
+        # 1. Update in-memory runtime store
+        current = self.get_user_payment_methods(tid)
+        current["cellfin"] = mob
+        current["cellfin_account_name"] = name
+        current["cellfin_mobile_number"] = mob
+        self._runtime_payment_methods[tid] = dict(current)
+
+        # 2. Firestore persistence
+        if self.firestore_repo is not None:
+            try:
+                if hasattr(self.firestore_repo, "set_user_cellfin_account"):
+                    self.firestore_repo.set_user_cellfin_account(tid, name, mob)
+                else:
+                    self.firestore_repo.set_user_payment_method(tid, "cellfin", mob)
+                    self.firestore_repo.set_user_payment_method(tid, "cellfin_account_name", name)
+                    self.firestore_repo.set_user_payment_method(tid, "cellfin_mobile_number", mob)
+            except Exception as exc:
+                masked_mob = f"***{mob[-4:]}" if len(mob) >= 4 else "***"
+                logger.error("Firestore save_user_cellfin_account failed for user %s (%s): %s", tid, masked_mob, exc)
+                return False, f"PERSISTENCE_ERROR: {exc}"
+
+        # 3. SQLite persistence (if db is configured)
+        if self.db:
+            try:
+                with self.db.transaction() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO settings (key, value, updated_by, updated_at)
+                        VALUES (?, ?, 'USER', CURRENT_TIMESTAMP)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP;
+                        """,
+                        (f"user_methods_{tid}", json.dumps(current)),
+                    )
+                    conn.execute(
+                        """
+                        UPDATE users
+                        SET default_payment_method = 'CellFin (IBBL)', default_wallet_number = ?, updated_at = CURRENT_TIMESTAMP
+                        WHERE telegram_id = ?;
+                        """,
+                        (cellfin_summary, tid),
+                    )
+            except Exception as exc:
+                logger.error("DB save_user_cellfin_account failed: %s", exc)
+                return False, f"PERSISTENCE_ERROR: {exc}"
+
+        masked_mob = f"***{mob[-4:]}" if len(mob) >= 4 else "***"
+        logger.info("CellFin (IBBL) account successfully saved for user %s: Name=%s, Mob=%s", tid, name, masked_mob)
+        return True, "SUCCESS"
+
+    def delete_user_cellfin_account(self, telegram_id: int) -> Tuple[bool, str]:
+        """Deletes user's saved CellFin account credentials across all persistence layers."""
+        import json
+        tid = int(telegram_id)
+        current = self.get_user_payment_methods(tid)
+        current["cellfin"] = ""
+        current["cellfin_account_name"] = ""
+        current["cellfin_mobile_number"] = ""
+        self._runtime_payment_methods[tid] = dict(current)
+
+        if self.firestore_repo is not None:
+            try:
+                if hasattr(self.firestore_repo, "delete_user_cellfin_account"):
+                    self.firestore_repo.delete_user_cellfin_account(tid)
+                else:
+                    self.firestore_repo.set_user_payment_method(tid, "cellfin", "")
+                    self.firestore_repo.set_user_payment_method(tid, "cellfin_account_name", "")
+                    self.firestore_repo.set_user_payment_method(tid, "cellfin_mobile_number", "")
+            except Exception as exc:
+                logger.error("Firestore delete_user_cellfin_account failed: %s", exc)
+                return False, f"PERSISTENCE_ERROR: {exc}"
+
+        if self.db:
+            try:
+                with self.db.transaction() as conn:
+                    conn.execute(
+                        """
+                        INSERT INTO settings (key, value, updated_by, updated_at)
+                        VALUES (?, ?, 'USER', CURRENT_TIMESTAMP)
+                        ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP;
+                        """,
+                        (f"user_methods_{tid}", json.dumps(current)),
+                    )
+                    conn.execute(
+                        """
+                        UPDATE users
+                        SET default_payment_method = NULL, default_wallet_number = NULL, updated_at = CURRENT_TIMESTAMP
+                        WHERE telegram_id = ? AND (default_payment_method LIKE '%CellFin%' OR default_payment_method = 'CellFin (IBBL)');
+                        """,
+                        (tid,),
+                    )
+            except Exception as exc:
+                logger.error("DB delete_user_cellfin_account failed: %s", exc)
+                return False, f"PERSISTENCE_ERROR: {exc}"
+
+        logger.info("CellFin account deleted for user %s", tid)
+        return True, "SUCCESS"
+
+    def get_user_cellfin_account(self, telegram_id: int) -> Optional[Dict[str, str]]:
+        """Returns structured CellFin account details if configured, else None."""
+        methods = self.get_user_payment_methods(telegram_id)
+        mob = (methods.get("cellfin_mobile_number") or methods.get("cellfin") or "").strip()
+        name = (methods.get("cellfin_account_name") or "").strip()
+        if mob in ("Not set", "Not Added"):
+            mob = ""
+        if name in ("Not set", "Not Added"):
+            name = ""
+        if mob:
+            return {
+                "account_name": name,
+                "cellfin_account_name": name,
+                "mobile_number": mob,
+                "cellfin_mobile_number": mob,
+            }
         return None
 
     def update_binance_details(

@@ -284,30 +284,34 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
         update.callback_query.answer.assert_called_with("This payment method is not configured.", show_alert=True)
         self.assertFalse(context.user_data.get("awaiting_withdraw_amount", False))
 
-    def test_08_cellfin_cannot_be_used_for_new_withdrawals(self):
+    def test_08_cellfin_can_be_used_for_new_withdrawals(self):
         user_id = 1008
-        self._create_user_with_balance(user_id, 50000)
+        self._create_user_with_balance(user_id, 100000)
 
-        # 1. Setting payment method with cellfin is rejected
-        ok_set, msg_set = self.user_service.set_user_payment_method(user_id, "cellfin", "01511223344")
-        self.assertFalse(ok_set)
-        self.assertIn("INVALID_METHOD", msg_set)
+        # 1. Setting payment method with cellfin succeeds
+        ok_set, msg_set = self.user_service.save_user_cellfin_account(user_id, "Rahim Ahmed", "01711223344")
+        self.assertTrue(ok_set)
 
-        # 2. Requesting payout with CellFin is rejected
-        ok_req, msg_req, _ = self.payout_service.request_payout(
+        # 2. Requesting payout with CellFin (IBBL) succeeds
+        ok_req, msg_req, payout = self.payout_service.request_payout(
             user_id=user_id,
             amount_paisa=35000,
-            payment_method="CellFin",
-            recipient_wallet="01511223344",
+            payment_method="CellFin (IBBL)",
+            recipient_wallet="01711223344 (Rahim Ahmed)",
         )
-        self.assertFalse(ok_req)
-        self.assertIn("CellFin is no longer supported", msg_req)
+        self.assertTrue(ok_req)
+        self.assertIsNotNone(payout)
+        self.assertEqual(payout.get("currency"), "BDT")
 
-        # 3. Callback tampering with cellfin is rejected
-        update = self._setup_update_callback(user_id, "withdraw_select:cellfin")
-        context = self._setup_context(user_id)
+        # 3. Callback with cellfin transitions to confirmation screen in BDT for another user with sufficient balance
+        user_id_2 = 10082
+        self._create_user_with_balance(user_id_2, 50000)
+        self.user_service.save_user_cellfin_account(user_id_2, "Rahim Ahmed", "01711223344")
+        update = self._setup_update_callback(user_id_2, "withdraw_select:cellfin")
+        context = self._setup_context(user_id_2)
         asyncio.run(ref_withdraw_callback(update, context))
-        self.assertFalse(context.user_data.get("awaiting_withdraw_amount", False))
+        self.assertTrue(context.user_data.get("awaiting_withdraw_amount", False))
+        self.assertEqual(context.user_data.get("withdraw_method"), "CellFin (IBBL)")
 
     def test_09_historical_cellfin_records_remain_readable(self):
         user_id = 1009
@@ -360,7 +364,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
         self.assertNotIn("⭐ Choose preferred method", button_texts)
         self.assertNotIn("pay_pref:choose", callback_datas)
-        self.assertEqual(len(all_buttons), 4)
+        self.assertEqual(len(all_buttons), 5)
 
         self.assertIsNone(self.user_service.get_user_preferred_method(12345))
         ok_pref, msg_pref = self.user_service.set_user_preferred_method(12345, "bkash")

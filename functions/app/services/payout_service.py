@@ -70,13 +70,6 @@ class PayoutService:
                 None,
             )
 
-        if str(payment_method).strip().lower() == "cellfin":
-            return (
-                False,
-                "INVALID_PAYMENT_METHOD: CellFin is no longer supported as an active payment method.",
-                None,
-            )
-
         if amount_paisa < min_payout_paisa:
             return (
                 False,
@@ -84,8 +77,9 @@ class PayoutService:
                 None,
             )
 
-        if payment_method in ("bKash", "Nagad"):
-            if not self.validate_wallet_number(recipient_wallet):
+        if payment_method in ("bKash", "Nagad") or str(payment_method).strip().lower() in ("cellfin", "cellfin (ibbl)"):
+            mob = recipient_wallet.split("(")[0].strip() if "(" in recipient_wallet else recipient_wallet.strip()
+            if not self.validate_wallet_number(mob):
                 return (
                     False,
                     "INVALID_WALLET: Please provide a valid 11-digit Bangladeshi mobile number.",
