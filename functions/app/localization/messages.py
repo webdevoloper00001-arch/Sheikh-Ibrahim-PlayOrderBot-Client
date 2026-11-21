@@ -124,28 +124,31 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "menu_header": "📋 **প্রধান মেনু (Main Menu)**\n\nদয়া করে একটি অপশন নির্বাচন করুন:",
 
+        "profile_no_payment_methods": "💳 এখনও কোনো পেমেন্ট মাধ্যম যুক্ত করা হয়নি।\n\n➕ প্রোফাইল সেটিংস থেকে পেমেন্ট মাধ্যম যুক্ত করুন।",
         "profile_card": (
-            "👤 {user_full_name}\n\n"
-            "🆔 টেলিগ্রাম আইডি (Telegram ID): `{telegram_id}`\n\n"
-            "ইউজারনেম (Username): {username_display}\n\n"
+            "👤 **ইউজার প্রোফাইল (USER PROFILE)**\n"
+            "👨‍💻 নাম (Name): {user_full_name}\n"
+            "🆔 টেলিগ্রাম আইডি (Telegram ID): `{telegram_id}`\n"
+            "🔗 ইউজারনেম (Username): {username_display}\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💰 **রেট পলিসি (REWARD RATES)**\n"
             "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n\n"
-            "💱 **Currency Conversion:**\n"
-            "• USD: {ratio_usd} = 1 gpc/coupon\n"
-            "• HKD: {ratio_hkd} = 1 gpc/coupon\n"
-            "• CHF: {ratio_chf} = 1 gpc/coupon\n"
-            "• SAR: {ratio_sar} = 1 gpc/coupon\n"
-            "• EUR: {ratio_eur} = 1 gpc/coupon\n"
-            "• JPY: {ratio_jpy} = 1 gpc/coupon\n"
-            "• AUD: {ratio_aud} = 1 gpc/coupon\n\n"
-            "- GPC: `{available_gpc}`\n"
-            "- Coupon: `{available_coupon}`\n"
-            "- Total (সর্বমোট): `{total_available_bdt}` BDT\n\n"
-            "Use Withdraw Balance option from menu to get payment.\n\n"
-            "↩️ **Refunded (deducted after a refund) / রিফান্ডকৃত:**\n\n"
-            "- GPC: `{refunded_gpc}`\n"
-            "- Coupon: `{refunded_coupon}`\n\n"
-            "💳 **Payment methods (পেমেন্ট মাধ্যম):**\n\n"
-            "{payment_methods_display}"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💼 **উপলব্ধ ব্যালান্স (AVAILABLE BALANCE)**\n"
+            "💎 GPC: `{available_gpc}`\n"
+            "🎟️ Coupon: `{available_coupon}`\n"
+            "💵 Total (সর্বমোট): `{total_available_bdt}` BDT\n\n"
+            "💸 টাকা তুলতে মেনু থেকে Withdraw Balance অপশনটি ব্যবহার করুন।\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "↩️ **রিফান্ড ব্যালান্স (REFUNDED BALANCE)**\n"
+            "💎 GPC: `{refunded_gpc}`\n"
+            "🎟️ Coupon: `{refunded_coupon}`\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💳 **পেমেন্ট মাধ্যম (PAYMENT METHODS)**\n"
+            "{payment_methods_display}\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "📩 **পেন্ডিং পেমেন্ট (PENDING PAYMENT)**\n"
+            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT."
         ),
         "balance_card": (
             "💰 **আমার অ্যাকাউন্টের ব্যালান্স**\n\n"
@@ -422,6 +425,17 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "ref_withdraw_in_queue": "⏳ আপনি ইতিমধ্যে পেমেন্ট কিউতে রয়েছেন।\n\nআপনার সিরিয়াল অবস্থান: #{position}\n\nদয়া করে অপেক্ষা করুন, অ্যাডমিন এই ক্রমানুসারেই পরিশোধ করছেন।",
         "ref_withdraw_success": "✅ **উত্তোলনের আবেদন জমা হয়েছে!**\n\n⏳ আপনি পেমেন্ট কিউতে যুক্ত হয়েছেন।\nআপনার অবস্থান: **#{position}**\nপরিমাণ: `{amount}` BDT\nপদ্ধতি: **{method}** ({wallet})\n\nদয়া করে অপেক্ষা করুন, অ্যাডমিন এই ক্রমানুসারেই পরিশোধ করছেন।",
+        "ref_withdraw_success_binance": (
+            "✅ **উত্তোলনের আবেদন জমা হয়েছে!**\n\n"
+            "⏳ আপনি পেমেন্ট কিউতে যুক্ত হয়েছেন।\n"
+            "আপনার অবস্থান: **#{position}**\n"
+            "মূল পরিমাণ: `{amount}` BDT\n"
+            "কনভার্সন রেট: `129 BDT = 1 USDT`\n"
+            "প্রদেয় পরিমাণ: **{amount_usdt} USDT**\n"
+            "পেমেন্ট কারেন্সি: **USDT**\n"
+            "পদ্ধতি: **{method}** ({wallet})\n\n"
+            "দয়া করে অপেক্ষা করুন, অ্যাডমিন এই ক্রমানুসারেই পরিশোধ করছেন।"
+        ),
         "ref_withdraw_need_method": "⚠️ দয়া করে প্রথমে প্রধান মেনুর 💳 **পেমেন্ট মাধ্যম** অপশন থেকে আপনার অ্যাকাউন্ট সেট করুন।",
 
         "ref_my_all_orders_menu": "📄 **আমার সমস্ত অর্ডার**\n\nএকটি রিপোর্ট নির্বাচন করুন (PDF আকারে পাঠানো হবে):",
@@ -482,6 +496,18 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_withdraw_confirm_summary": (
             "📋 **উত্তোলন নিশ্চিতকরণ (Withdrawal Confirmation)**\n\n"
             "• উত্তোলনের পরিমাণ: **{amount_bdt} BDT**\n"
+            "• নির্বাচিত মাধ্যম: **{method}**\n"
+            "• অ্যাকাউন্ট / ওয়ালেট: `{masked_wallet}`\n"
+            "• বর্তমান ব্যালেন্স: `{available_bdt}` BDT\n"
+            "• ন্যূনতম সীমা: `{min_payout_bdt}` BDT\n\n"
+            "আপনি কি এই উত্তোলনের আবেদনটি নিশ্চিত করতে চান?"
+        ),
+        "ref_withdraw_confirm_summary_binance": (
+            "📋 **উত্তোলন নিশ্চিতকরণ (Withdrawal Confirmation)**\n\n"
+            "• উত্তোলনের পরিমাণ: **{amount_bdt} BDT**\n"
+            "• কনভার্সন রেট: **129 BDT = 1 USDT**\n"
+            "• প্রদেয় পরিমাণ: **{amount_usdt} USDT**\n"
+            "• পেমেন্ট কারেন্সি: **USDT**\n"
             "• নির্বাচিত মাধ্যম: **{method}**\n"
             "• অ্যাকাউন্ট / ওয়ালেট: `{masked_wallet}`\n"
             "• বর্তমান ব্যালেন্স: `{available_bdt}` BDT\n"
@@ -650,28 +676,31 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "menu_header": "📋 **Main Menu**\n\nPlease select an option:",
 
+        "profile_no_payment_methods": "💳 No payment method added yet.\n\n➕ Add a payment method from your profile settings.",
         "profile_card": (
-            "👤 {user_full_name}\n\n"
-            "🆔 Telegram ID: `{telegram_id}`\n\n"
-            "Username: {username_display}\n\n"
+            "👤 **USER PROFILE**\n"
+            "👨‍💻 Name: {user_full_name}\n"
+            "🆔 Telegram ID: `{telegram_id}`\n"
+            "🔗 Username: {username_display}\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💰 **REWARD RATES**\n"
             "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n\n"
-            "💱 **Currency Conversion:**\n"
-            "• USD: {ratio_usd} = 1 gpc/coupon\n"
-            "• HKD: {ratio_hkd} = 1 gpc/coupon\n"
-            "• CHF: {ratio_chf} = 1 gpc/coupon\n"
-            "• SAR: {ratio_sar} = 1 gpc/coupon\n"
-            "• EUR: {ratio_eur} = 1 gpc/coupon\n"
-            "• JPY: {ratio_jpy} = 1 gpc/coupon\n"
-            "• AUD: {ratio_aud} = 1 gpc/coupon\n\n"
-            "- GPC: `{available_gpc}`\n"
-            "- Coupon: `{available_coupon}`\n"
-            "- Total: `{total_available_bdt}` BDT\n\n"
-            "Use Withdraw Balance option from menu to get payment.\n\n"
-            "↩️ **Refunded (deducted after a refund):**\n\n"
-            "- GPC: `{refunded_gpc}`\n"
-            "- Coupon: `{refunded_coupon}`\n\n"
-            "💳 **Payment methods:**\n\n"
-            "{payment_methods_display}"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💼 **AVAILABLE BALANCE**\n"
+            "💎 GPC: `{available_gpc}`\n"
+            "🎟️ Coupon: `{available_coupon}`\n"
+            "💵 Total: `{total_available_bdt}` BDT\n\n"
+            "💸 Use Withdraw Balance from the menu to receive your payment.\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "↩️ **REFUNDED BALANCE**\n"
+            "💎 GPC: `{refunded_gpc}`\n"
+            "🎟️ Coupon: `{refunded_coupon}`\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💳 **PAYMENT METHODS**\n"
+            "{payment_methods_display}\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "📩 **PENDING PAYMENT**\n"
+            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT."
         ),
         "balance_card": (
             "💰 **Account Financial Balance**\n\n"
@@ -948,6 +977,17 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "ref_withdraw_in_queue": "⏳ You're already in the payment queue.\n\nYour position: #{position}\n\nPlease wait, the admin pays in this order.",
         "ref_withdraw_success": "✅ **Withdrawal Request Placed!**\n\n⏳ You have joined the payment queue.\nYour position: **#{position}**\nAmount: `{amount}` BDT\nPayment Method: **{method}** ({wallet})\n\nPlease wait, the admin pays in this order.",
+        "ref_withdraw_success_binance": (
+            "✅ **Withdrawal Request Placed!**\n\n"
+            "⏳ You have joined the payment queue.\n"
+            "Your position: **#{position}**\n"
+            "Original Amount: `{amount}` BDT\n"
+            "Conversion Rate: `129 BDT = 1 USDT`\n"
+            "Calculated Payout: **{amount_usdt} USDT**\n"
+            "Payout Currency: **USDT**\n"
+            "Payment Method: **{method}** ({wallet})\n\n"
+            "Please wait, the admin pays in this order."
+        ),
         "ref_withdraw_need_method": "⚠️ Please set up a payment method first using the 💳 **Payment Method** option in the main menu.",
 
         "ref_my_all_orders_menu": "📄 **My All Orders**\n\nChoose a report (sent as a PDF):",
@@ -1008,6 +1048,18 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_withdraw_confirm_summary": (
             "📋 **Withdrawal Confirmation**\n\n"
             "• Withdrawal Amount: **{amount_bdt} BDT**\n"
+            "• Selected Method: **{method}**\n"
+            "• Account / Details: `{masked_wallet}`\n"
+            "• Available Balance: `{available_bdt}` BDT\n"
+            "• Minimum Requirement: `{min_payout_bdt}` BDT\n\n"
+            "Are you sure you want to confirm this withdrawal request?"
+        ),
+        "ref_withdraw_confirm_summary_binance": (
+            "📋 **Withdrawal Confirmation**\n\n"
+            "• Withdrawal Amount: **{amount_bdt} BDT**\n"
+            "• Conversion Rate: **129 BDT = 1 USDT**\n"
+            "• Calculated Payout Amount: **{amount_usdt} USDT**\n"
+            "• Payout Currency: **USDT**\n"
             "• Selected Method: **{method}**\n"
             "• Account / Details: `{masked_wallet}`\n"
             "• Available Balance: `{available_bdt}` BDT\n"
@@ -1161,28 +1213,31 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "menu_header": "📋 **主菜单 (Main Menu)**\n\n请选择一个选项：",
 
+        "profile_no_payment_methods": "💳 尚未添加任何支付方式。\n\n➕ 请在个人设置中添加支付方式。",
         "profile_card": (
-            "👤 {user_full_name}\n\n"
-            "🆔 Telegram ID: `{telegram_id}`\n\n"
-            "Username: {username_display}\n\n"
+            "👤 **用户信息 (USER PROFILE)**\n"
+            "👨‍💻 姓名 (Name): {user_full_name}\n"
+            "🆔 Telegram ID: `{telegram_id}`\n"
+            "🔗 用户名 (Username): {username_display}\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💰 **奖励汇率 (REWARD RATES)**\n"
             "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n\n"
-            "💱 **Currency Conversion:**\n"
-            "• USD: {ratio_usd} = 1 gpc/coupon\n"
-            "• HKD: {ratio_hkd} = 1 gpc/coupon\n"
-            "• CHF: {ratio_chf} = 1 gpc/coupon\n"
-            "• SAR: {ratio_sar} = 1 gpc/coupon\n"
-            "• EUR: {ratio_eur} = 1 gpc/coupon\n"
-            "• JPY: {ratio_jpy} = 1 gpc/coupon\n"
-            "• AUD: {ratio_aud} = 1 gpc/coupon\n\n"
-            "- GPC: `{available_gpc}`\n"
-            "- Coupon: `{available_coupon}`\n"
-            "- Total: `{total_available_bdt}` BDT\n\n"
-            "Use Withdraw Balance option from menu to get payment.\n\n"
-            "↩️ **Refunded (deducted after a refund):**\n\n"
-            "- GPC: `{refunded_gpc}`\n"
-            "- Coupon: `{refunded_coupon}`\n\n"
-            "💳 **Payment methods (支付方式):**\n\n"
-            "{payment_methods_display}"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💼 **可用余额 (AVAILABLE BALANCE)**\n"
+            "💎 GPC: `{available_gpc}`\n"
+            "🎟️ Coupon: `{available_coupon}`\n"
+            "💵 Total: `{total_available_bdt}` BDT\n\n"
+            "💸 请在主菜单中选择“Withdraw Balance”提取资金。\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "↩️ **已退款余额 (REFUNDED BALANCE)**\n"
+            "💎 GPC: `{refunded_gpc}`\n"
+            "🎟️ Coupon: `{refunded_coupon}`\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "💳 **支付方式 (PAYMENT METHODS)**\n"
+            "{payment_methods_display}\n\n"
+            "━━━━━━━━━━━━━━━━\n\n"
+            "📩 **待处理款项 (PENDING PAYMENT)**\n"
+            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT."
         ),
         "balance_card": (
             "💰 **账户资金余额**\n\n"
@@ -1407,6 +1462,47 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_error_amount": "❌ 提现金额低于最低限制或超过可用余额。",
         "withdraw_error_wallet": "❌ 请输入有效的 11 位孟加拉手机号码。",
+
+        "ref_withdraw_confirm_summary": (
+            "📋 **提现确认 (Withdrawal Confirmation)**\n\n"
+            "• 提现金额: **{amount_bdt} BDT**\n"
+            "• 收款渠道: **{method}**\n"
+            "• 账号 / 详情: `{masked_wallet}`\n"
+            "• 可用余额: `{available_bdt}` BDT\n"
+            "• 最低限额: `{min_payout_bdt}` BDT\n\n"
+            "您确定要提交这笔提现申请吗？"
+        ),
+        "ref_withdraw_confirm_summary_binance": (
+            "📋 **提现确认 (Withdrawal Confirmation)**\n\n"
+            "• 提现金额: **{amount_bdt} BDT**\n"
+            "• 汇率: **129 BDT = 1 USDT**\n"
+            "• 实际到账金额: **{amount_usdt} USDT**\n"
+            "• 结算币种: **USDT**\n"
+            "• 收款渠道: **{method}**\n"
+            "• 账号 / 详情: `{masked_wallet}`\n"
+            "• 可用余额: `{available_bdt}` BDT\n"
+            "• 最低限额: `{min_payout_bdt}` BDT\n\n"
+            "您确定要提交这笔提现申请吗？"
+        ),
+        "ref_withdraw_success": (
+            "✅ **提现申请已提交！**\n\n"
+            "⏳ 您已加入打款队列。\n"
+            "当前排队位次: **#{position}**\n"
+            "金额: `{amount}` BDT\n"
+            "渠道: **{method}** ({wallet})\n\n"
+            "请耐心等待，管理员将按顺序进行打款。"
+        ),
+        "ref_withdraw_success_binance": (
+            "✅ **提现申请已提交！**\n\n"
+            "⏳ 您已加入打款队列。\n"
+            "当前排队位次: **#{position}**\n"
+            "原扣减金额: `{amount}` BDT\n"
+            "兑换汇率: `129 BDT = 1 USDT`\n"
+            "到账金额: **{amount_usdt} USDT**\n"
+            "结算币种: **USDT**\n"
+            "收款渠道: **{method}** ({wallet})\n\n"
+            "请耐心等待，管理员将按顺序进行打款。"
+        ),
 
         "maintenance_notice": "🚧 **系统维护中**\n\n系统正在维护升级，新订单提交与提现功能暂时关闭，请稍后再试。",
 
@@ -1745,6 +1841,7 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
     if key in ("profile_card", "ref_profile_card"):
         kwargs.setdefault("gpc_rate", 80)
         kwargs.setdefault("coupon_rate", 60)
+        kwargs.setdefault("binance_rate", 129)
         kwargs.setdefault("ratio_usd", "1")
         kwargs.setdefault("ratio_hkd", "8")
         kwargs.setdefault("ratio_chf", "1")
@@ -1752,6 +1849,7 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
         kwargs.setdefault("ratio_eur", "1.09")
         kwargs.setdefault("ratio_jpy", "100")
         kwargs.setdefault("ratio_aud", "1.4")
+        kwargs.setdefault("payment_methods_display", get_message("profile_no_payment_methods", lang))
 
     if kwargs:
         try:

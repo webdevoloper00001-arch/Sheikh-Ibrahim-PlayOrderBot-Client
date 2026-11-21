@@ -104,26 +104,26 @@ class TestMyProfileScreen(unittest.TestCase):
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
         # Verify key headers exist
-        self.assertIn("👤 Alice Trader", card_text)
+        self.assertIn("👤 **USER PROFILE**", card_text)
+        self.assertIn("👨‍💻 Name: Alice Trader", card_text)
         self.assertIn("🆔 Telegram ID:", card_text)
-        self.assertIn("Username:", card_text)
+        self.assertIn("🔗 Username:", card_text)
         self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", card_text)
-        self.assertIn("💱 **Currency Conversion:**", card_text)
-        self.assertNotIn("✅ **Available:**", card_text)
-        self.assertIn("- GPC:", card_text)
-        self.assertIn("- Coupon:", card_text)
-        self.assertIn("- Total:", card_text)
-        self.assertIn("Use Withdraw Balance option from menu to get payment.", card_text)
-        self.assertIn("↩️ **Refunded (deducted after a refund):**", card_text)
-        self.assertIn("💳 **Payment methods:**", card_text)
-        self.assertIn("**Binance**", card_text)
+        self.assertNotIn("CURRENCY CONVERSION", card_text)
+        self.assertIn("💼 **AVAILABLE BALANCE**", card_text)
+        self.assertIn("💎 GPC:", card_text)
+        self.assertIn("🎟️ Coupon:", card_text)
+        self.assertIn("💵 Total:", card_text)
+        self.assertIn("💸 Use Withdraw Balance from the menu to receive your payment.", card_text)
+        self.assertIn("↩️ **REFUNDED BALANCE**", card_text)
+        self.assertIn("💳 **PAYMENT METHODS**", card_text)
 
         # Verify exact sequence
-        idx_user = card_text.find("👤 Alice Trader")
+        idx_user = card_text.find("👤 **USER PROFILE**")
         idx_rates = card_text.find("💱 Rates:")
-        idx_avail = card_text.find("- GPC:")
-        idx_refund = card_text.find("↩️ **Refunded")
-        idx_payment = card_text.find("💳 **Payment methods:**")
+        idx_avail = card_text.find("💼 **AVAILABLE BALANCE**")
+        idx_refund = card_text.find("↩️ **REFUNDED BALANCE**")
+        idx_payment = card_text.find("💳 **PAYMENT METHODS**")
 
         self.assertTrue(idx_user < idx_rates < idx_avail < idx_refund < idx_payment,
                         f"Section ordering violated: {idx_user}, {idx_rates}, {idx_avail}, {idx_refund}, {idx_payment}")
@@ -137,20 +137,14 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("`@crypto_trader`", card_text)
 
     def test_03_gpc_and_coupon_rates(self):
-        """3. Verify compact Rates and Currency Conversion order and configurable values."""
+        """3. Verify compact Rates order, configurable values, and absence of Currency Conversion."""
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
 
         # Default rates check
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
         self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", card_text)
-        self.assertIn("💱 **Currency Conversion:**", card_text)
-        self.assertIn("• USD: 1 = 1 gpc/coupon", card_text)
-        self.assertIn("• HKD: 8 = 1 gpc/coupon", card_text)
-        self.assertIn("• CHF: 1 = 1 gpc/coupon", card_text)
-        self.assertIn("• SAR: 4 = 1 gpc/coupon", card_text)
-        self.assertIn("• EUR: 1.09 = 1 gpc/coupon", card_text)
-        self.assertIn("• JPY: 100 = 1 gpc/coupon", card_text)
-        self.assertIn("• AUD: 1.4 = 1 gpc/coupon", card_text)
+        self.assertNotIn("CURRENCY CONVERSION", card_text)
+        self.assertNotIn("• USD: 1 = 1 gpc/coupon", card_text)
         self.assertNotIn("USA USD", card_text)
         self.assertNotIn("Hong Kong", card_text)
 
@@ -175,8 +169,8 @@ class TestMyProfileScreen(unittest.TestCase):
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
-        self.assertIn("- GPC: `5`", card_text)
-        self.assertIn("- Coupon: `3`", card_text)
+        self.assertIn("💎 GPC: `5`", card_text)
+        self.assertIn("🎟️ Coupon: `3`", card_text)
 
     def test_05_correct_total_bdt_calculation(self):
         """5. Verify Total BDT calculation = (available_gpc * gpc_rate) + (available_coupon * coupon_rate)."""
@@ -189,7 +183,7 @@ class TestMyProfileScreen(unittest.TestCase):
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
-        self.assertIn("- Total: `440` BDT", card_text)
+        self.assertIn("💵 Total: `440` BDT", card_text)
 
     def test_06_refunded_balances(self):
         """6. Verify user-specific refunded balances are accurately displayed."""
@@ -202,17 +196,23 @@ class TestMyProfileScreen(unittest.TestCase):
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
         # Under Refunded section
-        refunded_part = card_text[card_text.find("↩️ **Refunded"):]
-        self.assertIn("- GPC: `2`", refunded_part)
-        self.assertIn("- Coupon: `1`", refunded_part)
+        refunded_part = card_text[card_text.find("↩️ **REFUNDED BALANCE**"):]
+        self.assertIn("💎 GPC: `2`", refunded_part)
+        self.assertIn("🎟️ Coupon: `1`", refunded_part)
 
     def test_07_binance_preferred_payment_method(self):
         """7. Verify Binance preferred payment method and 129 BDT display rule."""
+        self.user_service.update_binance_details(
+            telegram_id=987654321,
+            binance_uid="99887766",
+        )
         self.user_service.set_user_payment_method(987654321, "preferred_method", "binance")
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
-        self.assertIn("**Binance ⭐ Preferred**", card_text)
+        self.assertIn("**Binance**", card_text)
+        self.assertNotIn("⭐", card_text)
+        self.assertNotIn("Preferred", card_text)
         self.assertIn("💱 User will get 129 BDT from His Pending Payment for 1 USDT.", card_text)
 
     def test_08_binance_uid_and_username(self):
@@ -229,12 +229,14 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("Username: `alice_crypto`", card_text)
 
     def test_09_missing_binance_details(self):
-        """9. Verify when Binance details are missing, it clearly shows Not Added without fake data."""
+        """9. Verify when Binance details are missing, it clearly shows no payment method added message."""
         new_tg_user = MagicMock(id=11223344, username="newbie", full_name="Newbie User")
         card_text, _ = self._invoke_show_profile(new_tg_user, lang="en")
 
-        self.assertIn("UID: Not Added", card_text)
-        self.assertIn("Username: Not Added", card_text)
+        self.assertNotIn("UID: Not Added", card_text)
+        self.assertNotIn("Username: Not Added", card_text)
+        self.assertIn("💳 No payment method added yet.", card_text)
+        self.assertIn("➕ Add a payment method from your profile settings.", card_text)
         # Ensure no placeholder or fake account info is shown
         self.assertNotIn("example", card_text.lower())
         self.assertNotIn("12345678", card_text)
@@ -244,9 +246,9 @@ class TestMyProfileScreen(unittest.TestCase):
         new_tg_user = MagicMock(id=55667788, username="fresh_user", full_name="Fresh User")
         card_text, _ = self._invoke_show_profile(new_tg_user, lang="en")
 
-        self.assertIn("- GPC: `0`", card_text)
-        self.assertIn("- Coupon: `0`", card_text)
-        self.assertIn("- Total: `0` BDT", card_text)
+        self.assertIn("💎 GPC: `0`", card_text)
+        self.assertIn("🎟️ Coupon: `0`", card_text)
+        self.assertIn("💵 Total: `0` BDT", card_text)
 
     def test_11_bengali_and_english_localization(self):
         """11. Verify both Bengali and English localizations render appropriately."""
@@ -254,25 +256,23 @@ class TestMyProfileScreen(unittest.TestCase):
 
         # English
         en_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
-        self.assertIn("👤 Alice Trader", en_text)
+        self.assertIn("👨‍💻 Name: Alice Trader", en_text)
         self.assertIn("🆔 Telegram ID:", en_text)
-        self.assertIn("Username:", en_text)
+        self.assertIn("🔗 Username:", en_text)
         self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", en_text)
-        self.assertIn("💱 **Currency Conversion:**", en_text)
-        self.assertNotIn("✅ **Available:**", en_text)
-        self.assertIn("- GPC:", en_text)
-        self.assertIn("- Total:", en_text)
+        self.assertNotIn("CURRENCY CONVERSION", en_text)
+        self.assertIn("💎 GPC:", en_text)
+        self.assertIn("💵 Total:", en_text)
 
         # Bengali
         bn_text, _ = self._invoke_show_profile(mock_tg_user, lang="bn")
-        self.assertIn("👤 Alice Trader", bn_text)
-        self.assertIn("টেলিগ্রাম আইডি", bn_text)
-        self.assertIn("ইউজারনেম", bn_text)
+        self.assertIn("👨‍💻 নাম (Name): Alice Trader", bn_text)
+        self.assertIn("টেলিগ্রাম আইডি (Telegram ID):", bn_text)
+        self.assertIn("ইউজারনেম (Username):", bn_text)
         self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", bn_text)
-        self.assertIn("💱 **Currency Conversion:**", bn_text)
-        self.assertNotIn("Available (উপলব্ধ ব্যালান্স)", bn_text)
+        self.assertNotIn("CURRENCY CONVERSION", bn_text)
         self.assertIn("সর্বমোট", bn_text)
-        self.assertIn("রিফান্ডকৃত", bn_text)
+        self.assertIn("রিফান্ড ব্যালান্স", bn_text)
         self.assertIn("পেমেন্ট মাধ্যম", bn_text)
 
     def test_12_copy_on_tap_behavior_formatting(self):
@@ -295,10 +295,10 @@ class TestMyProfileScreen(unittest.TestCase):
         # Check all 9 copy-on-tap elements
         self.assertIn("`987654321`", card_text, "Telegram ID must be formatted with backticks for copy-on-tap")
         self.assertIn("`@crypto_trader`", card_text, "Username must be formatted with backticks for copy-on-tap")
-        self.assertIn("- GPC: `7`", card_text, "Available GPC must be formatted with backticks for copy-on-tap")
-        self.assertIn("- Coupon: `2`", card_text, "Available Coupon must be formatted with backticks for copy-on-tap")
+        self.assertIn("💎 GPC: `7`", card_text, "Available GPC must be formatted with backticks for copy-on-tap")
+        self.assertIn("🎟️ Coupon: `2`", card_text, "Available Coupon must be formatted with backticks for copy-on-tap")
         # 7*80 + 2*60 = 560 + 120 = 680
-        self.assertIn("- Total: `680` BDT", card_text, "Total BDT must be formatted with backticks for copy-on-tap")
+        self.assertIn("💵 Total: `680` BDT", card_text, "Total BDT must be formatted with backticks for copy-on-tap")
         self.assertIn("`1`", card_text, "Refunded GPC must be formatted with backticks for copy-on-tap")
         self.assertIn("`0`", card_text, "Refunded Coupon must be formatted with backticks for copy-on-tap")
         self.assertIn("`77889900`", card_text, "Binance UID must be formatted with backticks for copy-on-tap")
@@ -435,22 +435,25 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("Branch: Dhanmondi Branch", card_text)
         self.assertIn("Routing Number: `125271234`", card_text)
 
-    def test_18_preferred_badge_only_for_marked_method(self):
-        """18. Verify ⭐ Preferred appears only on the explicitly preferred method, or none if not set."""
+    def test_18_no_preferred_badge_displayed_on_any_method(self):
+        """18. Verify no ⭐ Preferred badge appears on any payment method regardless of preferred_method setting."""
         self.user_service.set_user_payment_method(987654321, "bkash", "01711223344")
         self.user_service.set_user_payment_method(987654321, "preferred_method", "bkash")
 
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
-        self.assertIn("**bKash ⭐ Preferred**", card_text)
+        self.assertIn("**bKash**", card_text)
         self.assertIn("**Binance**", card_text)
-        self.assertNotIn("**Binance ⭐ Preferred**", card_text)
+        self.assertNotIn("⭐ Preferred", card_text)
+        self.assertNotIn("⭐", card_text)
+        self.assertNotIn("Preferred", card_text)
 
         # Clear preferred
         self.user_service.set_user_payment_method(987654321, "preferred_method", "")
         card_text2, _ = self._invoke_show_profile(mock_tg_user, lang="en")
-        self.assertNotIn("⭐ Preferred", card_text2)
+        self.assertNotIn("⭐", card_text2)
+        self.assertNotIn("Preferred", card_text2)
 
     def test_19_bank_deletion_removes_from_profile(self):
         """19. Verify deleting bank account removes Bank section from My Profile immediately."""
@@ -488,11 +491,11 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("99999999", card_a)
         self.assertNotIn("01822222222", card_a)
 
-        # User B has Nagad, but NO bKash and fresh Binance
+        # User B has Nagad, but NO bKash and NO Binance
         self.assertIn("01822222222", card_b)
         self.assertNotIn("01711111111", card_b)
         self.assertNotIn("99999999", card_b)
-        self.assertIn("UID: Not Added", card_b)
+        self.assertNotIn("Binance", card_b)
 
     def test_21_saved_binance_pay_id_display(self):
         """21. Verify Binance Pay ID is displayed when saved."""

@@ -4,6 +4,7 @@ Enforces transactional balance reservation, double-spend prevention, and auditab
 """
 
 from datetime import datetime
+from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import logging
 import re
@@ -14,6 +15,18 @@ from app.services.ledger_service import LedgerService
 from app.services.user_service import is_user_suspended
 
 logger = logging.getLogger("PlayOrderBot.Services.Payout")
+
+BINANCE_USDT_CONVERSION_RATE = Decimal("129")
+
+
+def calculate_binance_usdt(amount_bdt: Any) -> Decimal:
+    """
+    Calculates USDT payout amount from BDT using the fixed rate: 129 BDT = 1 USDT.
+    Formula: USDT Amount = Eligible BDT Amount / 129
+    Rounds to 2 decimal places using ROUND_HALF_UP.
+    """
+    dec_bdt = Decimal(str(amount_bdt))
+    return (dec_bdt / BINANCE_USDT_CONVERSION_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 class PayoutService:
@@ -92,6 +105,12 @@ class PayoutService:
         else:
             payout_code = f"PAY-{uuid.uuid4().hex[:8].upper()}"
 
+        is_binance = str(payment_method).strip().lower() == "binance"
+        payout_currency = "USDT" if is_binance else "BDT"
+        amount_bdt = Decimal(amount_paisa) / Decimal("100")
+        conversion_rate = 129.0 if is_binance else None
+        payout_amount_usdt = float(calculate_binance_usdt(amount_bdt)) if is_binance else None
+
         if self.firestore_repo is not None:
             try:
                 ok, reason = self.firestore_repo.atomic_reserve_payout(
@@ -102,6 +121,9 @@ class PayoutService:
                     recipient_wallet=recipient_wallet.strip(),
                     idempotency_key=clean_idem,
                     preferred_method=preferred_method,
+                    payout_currency=payout_currency,
+                    payout_amount_usdt=payout_amount_usdt,
+                    conversion_rate=conversion_rate,
                 )
                 if ok:
                     target_code = (
@@ -166,10 +188,21 @@ class PayoutService:
                         """
                         INSERT INTO payout_requests (
                             payout_code, user_id, amount_minor, payment_method,
-                            recipient_wallet, status, preferred_method
-                        ) VALUES (?, ?, ?, ?, ?, 'REQUESTED', ?);
+                            recipient_wallet, status, preferred_method,
+                            payout_currency, payout_amount_usdt, conversion_rate
+                        ) VALUES (?, ?, ?, ?, ?, 'REQUESTED', ?, ?, ?, ?);
                         """,
-                        (payout_code, user_id, amount_paisa, payment_method, recipient_wallet.strip(), pref_val),
+                        (
+                            payout_code,
+                            user_id,
+                            amount_paisa,
+                            payment_method,
+                            recipient_wallet.strip(),
+                            pref_val,
+                            payout_currency,
+                            payout_amount_usdt,
+                            conversion_rate,
+                        ),
                     )
                     payout_id = cursor.lastrowid
 
@@ -224,6 +257,10 @@ class PayoutService:
             "payout_code": payout_code,
             "user_id": user_id,
             "amount_minor": amount_paisa,
+            "currency": "BDT",
+            "payout_currency": payout_currency,
+            "payout_amount_usdt": payout_amount_usdt,
+            "conversion_rate": conversion_rate,
             "payment_method": payment_method,
             "recipient_wallet": recipient_wallet.strip(),
             "status": "REQUESTED",
@@ -259,16 +296,26 @@ class PayoutService:
         tg_id = payout.get("telegram_id") or payout.get("user_id") or ""
         created_at = payout.get("created_at") or "N/A"
 
+        is_binance = str(payout.get("payment_method") or "").strip().lower() == "binance"
         lines = [
             f"📋 **Withdrawal Request {payout_code}**",
             f"• **User Name:** {user_name}",
             f"• **Telegram ID:** `{tg_id}`",
             f"• **Amount:** {amt} BDT",
+        ]
+        if is_binance:
+            usdt_val = payout.get("payout_amount_usdt")
+            if usdt_val is None:
+                amt_dec = Decimal(payout.get("amount_minor", 0)) / Decimal("100")
+                usdt_val = float(calculate_binance_usdt(amt_dec))
+            lines.append("• **Payout Currency:** USDT")
+            lines.append(f"• **Calculated Payout:** {usdt_val:.2f} USDT (Rate: 129 BDT = 1 USDT)")
+        lines.extend([
             f"• **Payment Method:** {payout.get('payment_method', '')}",
             f"• **Wallet/Account:** `{payout.get('recipient_wallet', '')}`",
             f"• **Request Date:** {created_at}",
             f"• **Status:** {status}",
-        ]
+        ])
         if status in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"):
             try:
                 pos = self.get_queue_position(payout_code)

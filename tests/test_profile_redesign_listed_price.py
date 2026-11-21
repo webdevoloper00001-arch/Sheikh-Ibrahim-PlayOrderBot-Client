@@ -104,8 +104,8 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         self.assertEqual(balances["available_coupon"], 0)
 
         card = self._render_profile()
-        self.assertIn("- GPC: `4.99`", card)
-        self.assertIn("- Coupon: `0`", card)
+        self.assertIn("💎 GPC: `4.99`", card)
+        self.assertIn("🎟️ Coupon: `0`", card)
 
     # 2. Coupon order: Listed Price correctly reflected in Coupon balance
     def test_02_coupon_order_listed_price_in_coupon_balance(self):
@@ -124,8 +124,8 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         self.assertEqual(balances["available_gpc"], 0)
 
         card = self._render_profile()
-        self.assertIn("- Coupon: `10`", card)
-        self.assertIn("- GPC: `0`", card)
+        self.assertIn("🎟️ Coupon: `10`", card)
+        self.assertIn("💎 GPC: `0`", card)
 
     # 3. Multiple orders: accumulated Listed Price correctly calculated
     def test_03_multiple_orders_accumulate_listed_price(self):
@@ -160,8 +160,8 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         self.assertEqual(balances["available_coupon"], 2.5)
 
         card = self._render_profile()
-        self.assertIn("- GPC: `15`", card)
-        self.assertIn("- Coupon: `2.50`", card)
+        self.assertIn("💎 GPC: `15`", card)
+        self.assertIn("🎟️ Coupon: `2.50`", card)
 
     # 4. Different order statuses: only eligible orders counted
     def test_04_different_order_statuses_only_eligible_counted(self):
@@ -218,10 +218,10 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         self.assertEqual(bal_after["refunded_gpc"], 5)
 
         card = self._render_profile()
-        self.assertIn("- GPC: `0`", card)
+        self.assertIn("💎 GPC: `0`", card)
         # Under Refunded section:
-        refunded_section = card[card.find("↩️ **Refunded"):]
-        self.assertIn("- GPC: `5`", refunded_section)
+        refunded_section = card[card.find("↩️ **REFUNDED BALANCE**"):]
+        self.assertIn("💎 GPC: `5`", refunded_section)
 
     # 6. Duplicate order: no double counting
     def test_06_duplicate_order_prevention(self):
@@ -253,12 +253,12 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         fresh_user = MagicMock(id=555666, username="brand_new", first_name="Brand", full_name="Brand New")
         card = self._render_profile(fresh_user)
 
-        self.assertIn("- GPC: `0`", card)
-        self.assertIn("- Coupon: `0`", card)
-        self.assertIn("- Total: `0` BDT", card)
-        refunded_section = card[card.find("↩️ **Refunded"):]
-        self.assertIn("- GPC: `0`", refunded_section)
-        self.assertIn("- Coupon: `0`", refunded_section)
+        self.assertIn("💎 GPC: `0`", card)
+        self.assertIn("🎟️ Coupon: `0`", card)
+        self.assertIn("💵 Total: `0` BDT", card)
+        refunded_section = card[card.find("↩️ **REFUNDED BALANCE**"):]
+        self.assertIn("💎 GPC: `0`", refunded_section)
+        self.assertIn("🎟️ Coupon: `0`", refunded_section)
 
     # 8. Total BDT: correctly calculated using existing configured rates
     def test_08_total_bdt_calculation_with_rates(self):
@@ -281,7 +281,7 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         )
 
         card = self._render_profile()
-        self.assertIn("- Total: `440` BDT", card)
+        self.assertIn("💵 Total: `440` BDT", card)
 
     # 9. Pending Balance: completely absent from Profile
     def test_09_pending_balance_completely_absent(self):
@@ -302,11 +302,11 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         anon_user = MagicMock(id=123123, username=None, first_name="NoUsername", full_name="NoUsername User")
         card = self._render_profile(anon_user)
 
-        self.assertIn("👤 NoUsername User", card)
+        self.assertIn("👨‍💻 Name: NoUsername User", card)
         self.assertIn("🆔 Telegram ID: `123123`", card)
-        self.assertIn("Username: None", card)
-        self.assertIn("UID: Not Added", card)
-        self.assertIn("Username: Not Added", card)
+        self.assertIn("🔗 Username: None", card)
+        self.assertNotIn("Not Added", card)
+        self.assertIn("💳 No payment method added yet.", card)
 
     # 11. Telegram message formatting and copy functionality
     def test_11_copy_formatting_backticks(self):

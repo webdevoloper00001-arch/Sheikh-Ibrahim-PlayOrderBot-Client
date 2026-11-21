@@ -82,6 +82,9 @@ class Database:
                 "ALTER TABLE orders ADD COLUMN receipt_screenshots TEXT;",
                 "ALTER TABLE users ADD COLUMN preferred_withdrawal_method TEXT;",
                 "ALTER TABLE payout_requests ADD COLUMN preferred_method TEXT;",
+                "ALTER TABLE payout_requests ADD COLUMN payout_currency TEXT DEFAULT 'BDT';",
+                "ALTER TABLE payout_requests ADD COLUMN payout_amount_usdt REAL;",
+                "ALTER TABLE payout_requests ADD COLUMN conversion_rate REAL;",
             ]
             for mig in migrations:
                 try:

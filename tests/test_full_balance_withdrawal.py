@@ -88,9 +88,9 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         self.assertNotIn("Available (উপলব্ধ ব্যালান্স)", text)
 
         # Verify GPC, Coupon, and Total display directly
-        self.assertIn("- GPC: `10`", text)
-        self.assertIn("- Coupon: `5`", text)
-        self.assertIn("- Total: `1100` BDT", text)
+        self.assertIn("💎 GPC: `10`", text)
+        self.assertIn("🎟️ Coupon: `5`", text)
+        self.assertIn("💵 Total: `1100` BDT", text)
 
     def test_02_withdrawal_below_minimum_rejected(self):
         """Requirement 1: User with balance below 300 BDT cannot proceed with withdrawal."""
@@ -149,8 +149,8 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         ctx = self._setup_context()
         run_async(show_profile(update, ctx))
         text_before = mock_query.edit_message_text.call_args[0][0]
-        self.assertIn("- GPC: `8`", text_before)
-        self.assertIn("- Total: `640` BDT", text_before)
+        self.assertIn("💎 GPC: `8`", text_before)
+        self.assertIn("💵 Total: `640` BDT", text_before)
 
         # Select method -> sets full balance
         mock_select = MagicMock()
@@ -183,9 +183,9 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         text_after = mock_query_after.edit_message_text.call_args[0][0]
 
         # Withdrawable GPC, Coupon, and Total MUST BE 0
-        self.assertIn("- GPC: `0`", text_after)
-        self.assertIn("- Coupon: `0`", text_after)
-        self.assertIn("- Total: `0` BDT", text_after)
+        self.assertIn("💎 GPC: `0`", text_after)
+        self.assertIn("🎟️ Coupon: `0`", text_after)
+        self.assertIn("💵 Total: `0` BDT", text_after)
 
         # Orders still intact in repo
         orders = self.order_service.get_all_submitted_orders(self.uid)
@@ -208,8 +208,8 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         ctx = self._setup_context()
         run_async(show_profile(update, ctx))
         text_during = mock_query.edit_message_text.call_args[0][0]
-        self.assertIn("- GPC: `0`", text_during)
-        self.assertIn("- Total: `0` BDT", text_during)
+        self.assertIn("💎 GPC: `0`", text_during)
+        self.assertIn("💵 Total: `0` BDT", text_during)
 
         # Admin rejects payout
         ok_rej, _ = self.repo.atomic_reject_payout(payout_code, 999999, "Testing balance restoration")
@@ -223,8 +223,8 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         text_restored = mock_query_restored.edit_message_text.call_args[0][0]
 
         # Withdrawable GPC and Total restored!
-        self.assertIn("- GPC: `6`", text_restored)
-        self.assertIn("- Total: `480` BDT", text_restored)
+        self.assertIn("💎 GPC: `6`", text_restored)
+        self.assertIn("💵 Total: `480` BDT", text_restored)
 
     def test_06_conversation_flow_full_balance_withdrawal(self):
         """Requirement 1: ConversationHandler withdrawal flow transitions directly to confirm with full balance."""

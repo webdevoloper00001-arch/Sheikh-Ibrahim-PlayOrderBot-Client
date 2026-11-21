@@ -1439,6 +1439,9 @@ class FirestoreRepository:
         recipient_wallet: str,
         idempotency_key: Optional[str] = None,
         preferred_method: Optional[str] = None,
+        payout_currency: Optional[str] = None,
+        payout_amount_usdt: Optional[float] = None,
+        conversion_rate: Optional[float] = None,
     ) -> Tuple[bool, str]:
         """
         Atomically validates balance, enforces idempotency per payout/confirmation key,
@@ -1448,6 +1451,17 @@ class FirestoreRepository:
         doc_id = str(uid)
         now_str = _get_utc_now_str()
         clean_idem = str(idempotency_key).strip() if idempotency_key else None
+
+        is_binance = str(payment_method).strip().lower() == "binance"
+        final_payout_curr = payout_currency or ("USDT" if is_binance else "BDT")
+        final_conv_rate = conversion_rate if conversion_rate is not None else (129.0 if is_binance else None)
+        if payout_amount_usdt is not None:
+            final_payout_usdt = float(payout_amount_usdt)
+        elif is_binance:
+            bdt_dec = Decimal(amount_minor) / Decimal("100")
+            final_payout_usdt = float((bdt_dec / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        else:
+            final_payout_usdt = None
         if clean_idem:
             idem_hash = hashlib.sha256(f"{uid}:{clean_idem}".encode("utf-8")).hexdigest()[:12].upper()
             entry_code = f"TX-RSV-{idem_hash}"
@@ -1532,6 +1546,9 @@ class FirestoreRepository:
                     "telegram_id": uid,
                     "amount_minor": amount_minor,
                     "currency": "BDT",
+                    "payout_currency": final_payout_curr,
+                    "payout_amount_usdt": final_payout_usdt,
+                    "conversion_rate": final_conv_rate,
                     "payment_method": payment_method,
                     "recipient_wallet": recipient_wallet,
                     "preferred_method": preferred_method or "Not selected",
@@ -1644,6 +1661,9 @@ class FirestoreRepository:
                 "telegram_id": uid,
                 "amount_minor": amount_minor,
                 "currency": "BDT",
+                "payout_currency": final_payout_curr,
+                "payout_amount_usdt": final_payout_usdt,
+                "conversion_rate": final_conv_rate,
                 "payment_method": payment_method,
                 "recipient_wallet": recipient_wallet,
                 "preferred_method": preferred_method or "Not selected",

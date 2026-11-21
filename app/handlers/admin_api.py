@@ -56,6 +56,7 @@ import zoneinfo
 from app.services.admin_dashboard_service import get_dashboard_service, mask_wallet_account
 from app.common.pii_sanitizer import mask_payment_account, sanitize_audit_data
 from app.services.order_service import parse_purchase_datetime, check_order_expiration
+from app.services.order_summary_service import generate_order_summary
 
 logger = logging.getLogger("PlayOrderBot.AdminAPI")
 
@@ -3646,10 +3647,17 @@ def handle_admin_api_request(
             if updated:
                 updated = _normalize_order_record(updated)
             if order.get("user_id"):
-                _safe_send_telegram_notification(
-                    int(order["user_id"]),
-                    f"✅ **Order Approved!**\n\nYour order `{order_code}` has been verified and credited with ৳{reward_paisa / 100:.2f} BDT.",
+                user_id_int = int(order["user_id"])
+                user_rec = repo.get_user(user_id_int) if repo else None
+                user_lang = user_rec.get("language_code") or user_rec.get("language") or "en" if user_rec else "en"
+                summary_text = generate_order_summary(
+                    updated or order,
+                    order_id=order.get("order_id_normalized") or order_code,
+                    status="APPROVED",
+                    lang=user_lang,
+                    is_credit_successful=True,
                 )
+                _safe_send_telegram_notification(user_id_int, summary_text)
 
             return (
                 200,
@@ -3742,10 +3750,17 @@ def handle_admin_api_request(
             if updated:
                 updated = _normalize_order_record(updated)
             if order.get("user_id"):
-                _safe_send_telegram_notification(
-                    int(order["user_id"]),
-                    f"❌ **Order Rejected**\n\nYour order `{order_code}` was rejected. Reason: {review_note or 'Verification criteria not met.'}",
+                user_id_int = int(order["user_id"])
+                user_rec = repo.get_user(user_id_int) if repo else None
+                user_lang = user_rec.get("language_code") or user_rec.get("language") or "en" if user_rec else "en"
+                summary_text = generate_order_summary(
+                    updated or order,
+                    order_id=order.get("order_id_normalized") or order_code,
+                    status="REJECTED",
+                    lang=user_lang,
+                    rejection_reason=review_note,
                 )
+                _safe_send_telegram_notification(user_id_int, summary_text)
 
             return (
                 200,

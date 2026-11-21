@@ -660,8 +660,16 @@ class PdfService:
         for idx, p in enumerate(payouts, 1):
             pdate = get_bd_time_str(p.get("reviewed_at") or p.get("updated_at") or p.get("created_at"))
             amt = f"{p.get('amount_minor', 0) / 100:.2f}"
-            curr = p.get("currency") or "BDT"
             meth = p.get("payment_method") or "bKash"
+            is_binance = str(meth).strip().lower() == "binance"
+            if is_binance:
+                curr = p.get("payout_currency") or "USDT"
+                usdt_val = p.get("payout_amount_usdt")
+                if usdt_val is None:
+                    usdt_val = float(round((p.get("amount_minor", 0) / 100.0) / 129.0, 2))
+                amt = f"{usdt_val:.2f}"
+            else:
+                curr = p.get("currency") or "BDT"
             trx = p.get("payment_reference") or "N/A"
             status = p.get("status") or "PAID"
             rows.append([str(idx), str(pdate), amt, curr, str(meth), str(trx), str(status)])

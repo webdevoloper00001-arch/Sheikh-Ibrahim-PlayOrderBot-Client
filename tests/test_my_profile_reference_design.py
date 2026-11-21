@@ -96,61 +96,43 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
         expected_rate_line = "💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)"
         self.assertIn(expected_rate_line, card_text)
 
-    # 3: USD appears first
-    def test_03_usd_appears_first_in_conversion(self):
-        """3: Verify USD appears first in the Currency Conversion section."""
+    # 3: Currency Conversion completely removed from My Profile
+    def test_03_currency_conversion_removed_from_profile(self):
+        """3: Verify Currency Conversion section is completely removed from My Profile."""
         tg_user = MagicMock(id=1110002, username="test_trader", full_name="Test Trader")
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
 
-        conv_idx = card_text.find("💱 **Currency Conversion:**")
-        self.assertNotEqual(conv_idx, -1)
+        self.assertNotIn("CURRENCY CONVERSION", card_text)
+        self.assertNotIn("• USD:", card_text)
+        self.assertNotIn("• HKD:", card_text)
+        self.assertNotIn("• CHF:", card_text)
+        self.assertNotIn("• SAR:", card_text)
+        self.assertNotIn("• EUR:", card_text)
+        self.assertNotIn("• JPY:", card_text)
+        self.assertNotIn("• AUD:", card_text)
 
-        usd_idx = card_text.find("• USD: 1 = 1 gpc/coupon", conv_idx)
-        self.assertNotEqual(usd_idx, -1)
+    # 4: Backend currency conversion ratios preserved
+    def test_04_backend_currency_ratios_preserved(self):
+        """4: Verify backend currency conversion logic and ratios remain intact."""
+        from app.services.gpc_coupon_service import CURRENCY_CONVERSION_RATIOS
+        expected_ratios = {
+            "USD": Decimal("1"),
+            "HKD": Decimal("8"),
+            "CHF": Decimal("1"),
+            "SAR": Decimal("4"),
+            "EUR": Decimal("1.09"),
+            "JPY": Decimal("100"),
+            "AUD": Decimal("1.4"),
+        }
+        for curr, ratio in expected_ratios.items():
+            self.assertEqual(CURRENCY_CONVERSION_RATIOS.get(curr), ratio)
 
-        # Ensure no other bullet precedes USD after the header
-        section_after_header = card_text[conv_idx:usd_idx]
-        self.assertNotIn("• HKD:", section_after_header)
-        self.assertNotIn("• CHF:", section_after_header)
-        self.assertNotIn("• EUR:", section_after_header)
-
-    # 4: All seven currencies appear in the exact specified order
-    def test_04_exact_currency_order(self):
-        """4: Verify all seven currencies appear in the exact specified order: USD, HKD, CHF, SAR, EUR, JPY, AUD."""
-        tg_user = MagicMock(id=1110003, username="test_trader", full_name="Test Trader")
-        card_text, _ = self._invoke_show_profile(tg_user, lang="en")
-
-        idx_usd = card_text.find("• USD:")
-        idx_hkd = card_text.find("• HKD:")
-        idx_chf = card_text.find("• CHF:")
-        idx_sar = card_text.find("• SAR:")
-        idx_eur = card_text.find("• EUR:")
-        idx_jpy = card_text.find("• JPY:")
-        idx_aud = card_text.find("• AUD:")
-
-        self.assertTrue(
-            idx_usd < idx_hkd < idx_chf < idx_sar < idx_eur < idx_jpy < idx_aud,
-            f"Currencies not in exact required order: USD={idx_usd}, HKD={idx_hkd}, CHF={idx_chf}, "
-            f"SAR={idx_sar}, EUR={idx_eur}, JPY={idx_jpy}, AUD={idx_aud}",
-        )
-
-    # 5: Every conversion ratio is correct
-    def test_05_all_conversion_ratios_correct(self):
-        """5: Verify every conversion ratio matches the specification."""
+    # 5: Single-line rates exact format preserved
+    def test_05_rates_line_exact_format(self):
+        """5: Verify exact rates line is preserved in My Profile."""
         tg_user = MagicMock(id=1110004, username="test_trader", full_name="Test Trader")
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
-
-        expected_bullets = [
-            "• USD: 1 = 1 gpc/coupon",
-            "• HKD: 8 = 1 gpc/coupon",
-            "• CHF: 1 = 1 gpc/coupon",
-            "• SAR: 4 = 1 gpc/coupon",
-            "• EUR: 1.09 = 1 gpc/coupon",
-            "• JPY: 100 = 1 gpc/coupon",
-            "• AUD: 1.4 = 1 gpc/coupon",
-        ]
-        for bullet in expected_bullets:
-            self.assertIn(bullet, card_text, f"Missing or incorrect bullet: {bullet}")
+        self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", card_text)
 
     # 6: Country names and flags are not displayed
     def test_06_no_country_names_or_flags(self):
@@ -183,9 +165,9 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
         )
 
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
-        self.assertIn("- GPC: `4`", card_text)
-        self.assertIn("- Coupon: `2`", card_text)
-        self.assertIn("- Total: `440` BDT", card_text)
+        self.assertIn("💎 GPC: `4`", card_text)
+        self.assertIn("🎟️ Coupon: `2`", card_text)
+        self.assertIn("💵 Total: `440` BDT", card_text)
 
     # 8: Refunded and Pending Payment sections remain functional
     def test_08_refunded_and_pending_payment_sections(self):
@@ -203,18 +185,27 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
         )
 
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
-        self.assertIn("↩️ **Refunded (deducted after a refund):**", card_text)
-        self.assertIn("- GPC: `2`", card_text)
-        self.assertIn("- Coupon: `1`", card_text)
+        self.assertIn("↩️ **REFUNDED BALANCE**", card_text)
+        self.assertIn("💎 GPC: `2`", card_text)
+        self.assertIn("🎟️ Coupon: `1`", card_text)
+        self.assertIn("📩 **PENDING PAYMENT**", card_text)
         self.assertIn("💱 User will get 129 BDT from His Pending Payment for 1 USDT.", card_text)
 
     # 9: Payment Methods section remains unchanged
     def test_09_payment_methods_preserved(self):
-        """9: Verify Payment Methods section remains unchanged with all methods, badges, and fields intact."""
+        """9: Verify Payment Methods section displays only configured methods and handles empty methods gracefully."""
         user_id = 1110009
         tg_user = MagicMock(id=user_id, username="pm_tester", full_name="PM Tester")
         self.user_service.get_or_create_user(user_id, "pm_tester", "PM Tester")
 
+        # First verify empty state
+        card_empty, _ = self._invoke_show_profile(tg_user, lang="en")
+        self.assertIn("💳 **PAYMENT METHODS**", card_empty)
+        self.assertIn("💳 No payment method added yet.", card_empty)
+        self.assertIn("➕ Add a payment method from your profile settings.", card_empty)
+        self.assertNotIn("**Binance**", card_empty)
+
+        # Now configure all methods
         self.user_service.set_user_payment_method(user_id, "binance", "99887766")
         self.user_service.update_binance_details(user_id, binance_uid="99887766", binance_username="pm_trader", binance_pay_id="55443322")
         self.user_service.set_user_payment_method(user_id, "bkash", "01700000001")
@@ -231,12 +222,14 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
 
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
 
-        self.assertIn("💳 **Payment methods:**", card_text)
+        self.assertIn("💳 **PAYMENT METHODS**", card_text)
         self.assertIn("**Binance**", card_text)
         self.assertIn("UID: `99887766`", card_text)
         self.assertIn("Username: `pm_trader`", card_text)
         self.assertIn("Pay ID: `55443322`", card_text)
-        self.assertIn("**bKash ⭐ Preferred**", card_text)
+        self.assertIn("**bKash**", card_text)
+        self.assertNotIn("⭐", card_text)
+        self.assertNotIn("Preferred", card_text)
         self.assertIn("Account Number: `01700000001`", card_text)
         self.assertIn("**Nagad**", card_text)
         self.assertIn("Account Number: `01800000002`", card_text)
@@ -264,15 +257,15 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
         self.assertIn(f"`{user_id}`", card_text)
         self.assertIn("`@copy_tester`", card_text)
-        self.assertIn("`8`", card_text)
-        self.assertIn("`3`", card_text)
-        self.assertIn("`820`", card_text)  # 8*80 + 3*60 = 640 + 180 = 820
-        self.assertIn("`1`", card_text)
-        self.assertIn("`0`", card_text)
+        self.assertIn("💎 GPC: `8`", card_text)
+        self.assertIn("🎟️ Coupon: `3`", card_text)
+        self.assertIn("💵 Total: `820` BDT", card_text)  # 8*80 + 3*60 = 640 + 180 = 820
+        self.assertIn("💎 GPC: `1`", card_text)
+        self.assertIn("🎟️ Coupon: `0`", card_text)
 
     # 11: Bengali, English, and Chinese localization work correctly
     def test_11_localization_consistency(self):
-        """11: Verify Bengali, English, and Chinese localization have identical currency codes and ratios."""
+        """11: Verify Bengali, English, and Chinese localization all have rates and NO Currency Conversion section."""
         user_id = 1110011
         tg_user = MagicMock(id=user_id, username="loc_tester", full_name="Loc Tester")
 
@@ -280,14 +273,9 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
             card_text, _ = self._invoke_show_profile(tg_user, lang=lang)
 
             self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", card_text)
-            self.assertIn("💱 **Currency Conversion:**", card_text)
-            self.assertIn("• USD: 1 = 1 gpc/coupon", card_text)
-            self.assertIn("• HKD: 8 = 1 gpc/coupon", card_text)
-            self.assertIn("• CHF: 1 = 1 gpc/coupon", card_text)
-            self.assertIn("• SAR: 4 = 1 gpc/coupon", card_text)
-            self.assertIn("• EUR: 1.09 = 1 gpc/coupon", card_text)
-            self.assertIn("• JPY: 100 = 1 gpc/coupon", card_text)
-            self.assertIn("• AUD: 1.4 = 1 gpc/coupon", card_text)
+            self.assertNotIn("CURRENCY CONVERSION", card_text)
+            self.assertNotIn("• USD:", card_text)
+            self.assertNotIn("• HKD:", card_text)
 
     # 12: Historical orders, PDFs, balances, transactions and ledger records remain untouched
     def test_12_historical_data_integrity(self):
