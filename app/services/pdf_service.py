@@ -13,6 +13,7 @@ from decimal import Decimal
 import io
 import re
 from typing import Any, Dict, List, Optional, Tuple
+import unicodedata
 from zoneinfo import ZoneInfo
 
 try:
@@ -47,20 +48,66 @@ def get_bd_time_str(dt: Optional[Any] = None) -> str:
     return str(dt)
 
 
+def format_bd_datetime(dt: Optional[Any] = None) -> str:
+    """Returns formatted Bangladesh Time in reference format (e.g. '21 Nov 2026, 03:56 PM')."""
+    if dt is None:
+        now_bd = datetime.now(BD_TZ)
+        return now_bd.strftime("%d %b %Y, %I:%M %p")
+
+    if isinstance(dt, str):
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+            try:
+                parsed = datetime.strptime(dt.split(".")[0].split("+")[0].strip(), fmt)
+                parsed = parsed.replace(tzinfo=ZoneInfo("UTC")).astimezone(BD_TZ)
+                return parsed.strftime("%d %b %Y, %I:%M %p")
+            except Exception:
+                pass
+        return dt
+
+    if isinstance(dt, datetime):
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=ZoneInfo("UTC"))
+        return dt.astimezone(BD_TZ).strftime("%d %b %Y, %I:%M %p")
+
+    return str(dt)
+
+
+def format_units(val: Decimal) -> str:
+    """Formats decimal quantity to compact integer or up to 2 decimal places."""
+    if val == val.to_integral():
+        return f"{int(val)}"
+    s = f"{val:.2f}"
+    return s.rstrip("0").rstrip(".") if s.endswith("0") else s
+
+
 def escape_pdf_text(text: Any) -> str:
-    """Sanitizes and escapes text for PDF Type 1 literal strings."""
+    """Sanitizes and escapes text for PDF Type 1 literal strings with WinAnsiEncoding."""
     if text is None:
         return ""
     s = str(text)
     # Remove non-ASCII characters or translate common symbols
-    s = s.replace("৳", " BDT").replace("•", "-").replace("—", "-").replace("–", "-")
+    s = s.replace("৳", " BDT").replace("—", "-").replace("–", "-")
     # Clean control chars
     s = re.sub(r"[\r\n\t]", " ", s)
     # PDF string escaping
     s = s.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-    # Keep printable ASCII only
-    s = "".join(c if 32 <= ord(c) < 127 else "?" for c in s)
-    return s
+    out: List[str] = []
+    for c in s:
+        code = ord(c)
+        if c == "·" or code == 183:
+            out.append("\xb7")
+        elif c == "•" or code == 8226:
+            out.append("\x95")
+        elif 32 <= code < 127 or 128 <= code <= 255:
+            out.append(c)
+        else:
+            try:
+                norm = unicodedata.normalize("NFKD", c)
+                ascii_norm = norm.encode("ascii", "ignore").decode("ascii")
+                out.append(ascii_norm if ascii_norm else "?")
+            except Exception:
+                out.append("?")
+    return "".join(out)
 
 
 HELVETICA_GLYPH_WIDTHS: Dict[str, int] = {
@@ -75,7 +122,8 @@ HELVETICA_GLYPH_WIDTHS: Dict[str, int] = {
     '`': 222, 'a': 556, 'b': 556, 'c': 500, 'd': 556, 'e': 556, 'f': 278, 'g': 556,
     'h': 556, 'i': 222, 'j': 222, 'k': 500, 'l': 222, 'm': 833, 'n': 556, 'o': 556,
     'p': 556, 'q': 556, 'r': 333, 's': 500, 't': 278, 'u': 556, 'v': 500, 'w': 722,
-    'x': 500, 'y': 500, 'z': 500, '{': 334, '|': 260, '}': 334, '~': 584
+    'x': 500, 'y': 500, 'z': 500, '{': 334, '|': 260, '}': 334, '~': 584, '\xb7': 278,
+    '\x95': 278
 }
 
 
@@ -133,15 +181,25 @@ def wrap_text_lines(text: str, max_width: float, font_size: float = 8.5) -> List
 class SimplePDFBuilder:
     """Pure Python PDF 1.4 document generator."""
 
-    def __init__(self, page_width: float = 595.28, page_height: float = 841.89) -> None:
+    def __init__(
+        self,
+        page_width: float = 595.28,
+        page_height: float = 841.89,
+        include_default_footer: bool = True,
+        margin_left: float = 40.0,
+        margin_right: float = 40.0,
+        margin_top: float = 40.0,
+        margin_bottom: float = 40.0,
+    ) -> None:
         self.page_width = page_width  # A4 standard
         self.page_height = page_height
-        self.margin_left = 40.0
-        self.margin_right = 40.0
-        self.margin_top = 40.0
-        self.margin_bottom = 40.0
+        self.margin_left = margin_left
+        self.margin_right = margin_right
+        self.margin_top = margin_top
+        self.margin_bottom = margin_bottom
         self.usable_width = page_width - self.margin_left - self.margin_right
         self.pages_ops: List[List[str]] = []
+        self.include_default_footer = include_default_footer
 
     def build(self) -> bytes:
         """Assembles PDF objects, xref table, and trailer into raw PDF bytes."""
@@ -167,9 +225,9 @@ class SimplePDFBuilder:
         kids_refs = " ".join(f"{3 + i} 0 R" for i in range(total_pages))
         objects[2] = f"<< /Type /Pages /Kids [{kids_refs}] /Count {total_pages} >>".encode("ascii")
 
-        # Fonts
-        objects[font_normal_id] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"
-        objects[font_bold_id] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>"
+        # Fonts with WinAnsiEncoding for Type 1 Helvetica
+        objects[font_normal_id] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>"
+        objects[font_bold_id] = b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>"
 
         # 3. Pages & Streams
         for idx in range(total_pages):
@@ -184,11 +242,12 @@ class SimplePDFBuilder:
             ).encode("ascii")
 
             ops = self.pages_ops[idx] if idx < len(self.pages_ops) else []
-            # Append footer to each page
-            footer_text = escape_pdf_text(f"Page {idx + 1} of {total_pages} | Saim556 Official System")
-            ops.append(
-                f"BT /F1 9 Tf 0.5 0.5 0.5 rg {self.page_width / 2 - 80:.2f} {self.margin_bottom - 15:.2f} Td ({footer_text}) Tj ET"
-            )
+            # Append footer to each page if enabled
+            if self.include_default_footer:
+                footer_text = escape_pdf_text(f"Page {idx + 1} of {total_pages} | Saim556 Official System")
+                ops.append(
+                    f"BT /F1 9 Tf 0.5 0.5 0.5 rg {self.page_width / 2 - 80:.2f} {self.margin_bottom - 15:.2f} Td ({footer_text}) Tj ET"
+                )
 
             stream_content = "\n".join(ops).encode("latin-1")
             objects[stream_obj_id] = (
@@ -388,6 +447,25 @@ class PdfService:
             ss = (o.get("submission_status") or "").strip().upper()
             return vs == "ORDER_EXPIRED" or ss == "EXPIRED" or bool(o.get("is_expired"))
 
+        def _is_category_verified(o: Dict[str, Any]) -> bool:
+            if "category_verified" in o:
+                return bool(o["category_verified"])
+            if "is_category_verified" in o:
+                return bool(o["is_category_verified"])
+            vs = (o.get("verification_status") or "").strip().upper()
+            if vs in ("GOOGLE_API_CONFIRMED", "VERIFIED"):
+                return True
+            list_p = o.get("list_price")
+            tot_p = o.get("total_price")
+            cat_rate = o.get("category_rate")
+            if list_p is not None and tot_p is not None and cat_rate is not None:
+                try:
+                    if Decimal(str(list_p)) > Decimal("0") and Decimal(str(tot_p)) >= Decimal("0"):
+                        return True
+                except Exception:
+                    pass
+            return False
+
         def _is_rejected(o: Dict[str, Any]) -> bool:
             if _is_expired(o):
                 return False
@@ -404,23 +482,45 @@ class PdfService:
         telegram_id: int,
         orders: List[Dict[str, Any]],
         lifetime_stats: Optional[Dict[str, int]] = None,
+        username: Optional[str] = None,
+        **kwargs,
     ) -> bytes:
         """
-        Generates All Submitted Orders PDF Report:
-        - User name & Telegram ID
-        - Report generation date/time (Bangladesh Time)
-        - Columns: #, Order ID, Submitted Date (BD), Amount, Category, Reward (BDT), Status
-        - Financial safety:
-          - REJECTED orders: completely excluded from PDF and summaries
-          - ORDER_EXPIRED orders: displayed in table, status 'EXPIRED', stored category shown only if verified, reward strictly 0.00 BDT, excluded from reward totals and eligible category counts
-          - Zero/missing amount approved orders: marked '(Unverified)', strictly 0.00 BDT reward, excluded from reward totals
-        - Permanent bottom section: "LIFETIME ORDER STATISTICS"
-          - Total Lifetime GPC Orders
-          - Total Lifetime Coupon Orders
-          - Total Lifetime Eligible Orders (GPC + Coupon)
+        Generates All Submitted Orders PDF Report matching the reference visual design:
+        - Title: "Play Earnings - All Submitted Orders" (centered bold)
+        - Sub-header:
+          - Username / Telegram identifier (e.g. "heartless556 (8560553334)")
+          - Generated date/time (BD timezone) and total count (e.g. "Generated 21 Nov 2026, 03:56 PM (BD time) · 92 order(s)")
+        - 5-Column Table:
+          1. #
+          2. Order ID
+          3. Submitted (BD)
+          4. Amount (e.g. "1 GPC", "0.5 Coupon")
+          5. Status (actual status: "Paid", "Available", "Approved", "Expired", etc.)
+        - Styling:
+          - Green header bar (0.14 0.48 0.26 rg) with white bold text
+          - Clean white data rows
+          - Thin grey complete grid borders (0.80 0.80 0.80 RG, 0.5 w)
+          - Dynamic font scaling to guarantee long Order IDs never overlap or clip
+        - Multi-page Pagination:
+          - Page 1: exactly 37 rows
+          - Subsequent pages: up to 41 rows
+          - Table header repeated on every page
+          - No split rows
+        - Total Credited Summary at the end of the final page:
+          "Total credited (refunded orders not counted): X Coupon + Y GPC"
+          - Excludes refunded, rejected, expired, and uncredited orders
+          - Deduplicated order counting
         """
-        title = "ALL SUBMITTED ORDERS REPORT"
-        now_bd = get_bd_time_str()
+        builder = SimplePDFBuilder(
+            page_width=595.28,
+            page_height=841.89,
+            include_default_footer=False,
+            margin_left=30.0,
+            margin_right=30.0,
+            margin_top=30.0,
+            margin_bottom=30.0,
+        )
 
         def _is_expired(o: Dict[str, Any]) -> bool:
             vs = (o.get("verification_status") or "").strip().upper()
@@ -446,128 +546,199 @@ class PdfService:
                     pass
             return False
 
-        # Exclude REJECTED orders only; keep ORDER_EXPIRED orders in detail table
+        # Filter out pure rejected orders; keep expired and approved/pending
         displayed_orders = cls.filter_submitted_orders(orders)
 
-        total_displayed = len(displayed_orders)
-        total_eligible_gpc = 0
-        total_eligible_coupon = 0
-        total_expired = 0
-        total_gpc_reward = Decimal("0.00")
-        total_coupon_reward = Decimal("0.00")
+        # Compute credited totals
+        total_coupon = Decimal("0.00")
+        total_gpc = Decimal("0.00")
+        seen_ids = set()
 
-        rows = []
-        headers = ["#", "Order ID", "Submitted Date (BD)", "Amount", "Category", "Reward (BDT)", "Status"]
-        col_widths = [18.0, 130.0, 115.0, 42.0, 48.0, 64.0, 98.0]
+        for o in displayed_orders:
+            oid_k = (o.get("order_id_normalized") or o.get("order_code") or "").strip()
+            if not oid_k or oid_k in seen_ids:
+                continue
+            seen_ids.add(oid_k)
 
-        for idx, o in enumerate(displayed_orders, 1):
-            oid = o.get("order_id_normalized") or o.get("order_code") or "N/A"
-            sub_date = get_bd_time_str(o.get("created_at") or o.get("purchase_date"))
+            st = (o.get("submission_status") or "").strip().upper()
+            vs = (o.get("verification_status") or "").strip().upper()
+            fs = (o.get("financial_status") or "").strip().upper()
 
-            # Extract amount (USD)
+            if (
+                st in ("REFUNDED", "REJECTED")
+                or vs in ("REFUNDED", "REJECTED", "ORDER_EXPIRED")
+                or fs in ("REFUNDED", "REVERSED", "NOT_ELIGIBLE")
+                or o.get("is_refunded")
+                or o.get("is_expired")
+                or _is_expired(o)
+            ):
+                continue
+
             amt_val = o.get("rounded_amount") if o.get("rounded_amount") is not None else o.get("list_price")
             try:
                 amt = Decimal(str(amt_val)) if amt_val is not None else Decimal("0")
             except Exception:
                 amt = Decimal("0")
-            amt_str = f"{amt:.2f}"
 
-            # Category classification
+            if amt <= Decimal("0"):
+                continue
+
+            cat = (o.get("item_type") or o.get("category") or "GPC").strip().upper()
+            if cat == "COUPON":
+                total_coupon += amt
+            else:
+                total_gpc += amt
+
+        total_credited_str = f"Total credited (refunded orders not counted): {format_units(total_coupon)} Coupon + {format_units(total_gpc)} GPC"
+
+        col_widths = [28.0, 165.0, 135.0, 105.0, 102.28]
+        headers = ["#", "Order ID", "Submitted (BD)", "Amount", "Status"]
+
+        start_x = builder.margin_left
+        usable_w = builder.usable_width
+        col_x_offsets = []
+        accum = start_x
+        for w in col_widths:
+            col_x_offsets.append(accum)
+            accum += w
+
+        def draw_table_header(ops: List[str], y_top: float) -> float:
+            h_height = 18.0
+            y_bottom = y_top - h_height
+            # Green header background
+            ops.append(f"0.14 0.48 0.26 rg {start_x:.2f} {y_bottom:.2f} {usable_w:.2f} {h_height:.2f} re f")
+            # Header outer border
+            ops.append(f"0.80 0.80 0.80 RG 0.5 w {start_x:.2f} {y_bottom:.2f} {usable_w:.2f} {h_height:.2f} re S")
+            # Column vertical dividers
+            for cx in col_x_offsets[1:]:
+                ops.append(f"{cx:.2f} {y_top:.2f} m {cx:.2f} {y_bottom:.2f} l S")
+            # Header text
+            for h_text, cx in zip(headers, col_x_offsets):
+                th = escape_pdf_text(h_text)
+                ops.append(f"BT /F2 8.5 Tf 1 1 1 rg {cx + 4.0:.2f} {y_bottom + 5.5:.2f} Td ({th}) Tj ET")
+            return y_bottom
+
+        # Page 1 Setup
+        page_ops: List[str] = []
+        builder.pages_ops.append(page_ops)
+
+        # Centered title
+        title_text = "Play Earnings - All Submitted Orders"
+        title_w = get_string_width(title_text, 15.0)
+        title_x = (builder.page_width - title_w) / 2.0
+        page_ops.append(f"BT /F2 15 Tf 0 0 0 rg {title_x:.2f} 794.00 Td ({escape_pdf_text(title_text)}) Tj ET")
+
+        # Sub-header
+        user_identifier = username if username else user_name
+        line1 = f"{user_identifier} ({telegram_id})"
+        page_ops.append(f"BT /F1 8.5 Tf 0.2 0.2 0.2 rg {start_x:.2f} 769.00 Td ({escape_pdf_text(line1)}) Tj ET")
+
+        now_bd_str = format_bd_datetime()
+        line2 = f"Generated {now_bd_str} (BD time) · {len(displayed_orders)} order(s)"
+        page_ops.append(f"BT /F1 8.5 Tf 0.2 0.2 0.2 rg {start_x:.2f} 756.00 Td ({escape_pdf_text(line2)}) Tj ET")
+
+        curr_y = draw_table_header(page_ops, 738.0)
+
+        current_page_idx = 0
+        current_page_row_count = 0
+        row_height = 18.0
+
+        for idx, o in enumerate(displayed_orders, 1):
+            limit = 37 if current_page_idx == 0 else 41
+            if current_page_row_count >= limit:
+                page_ops = []
+                builder.pages_ops.append(page_ops)
+                current_page_idx += 1
+                current_page_row_count = 0
+                curr_y = draw_table_header(page_ops, 811.89)
+
+            row_top = curr_y
+            row_bottom = row_top - row_height
+
+            oid = o.get("order_id_normalized") or o.get("order_code") or "N/A"
+            sub_date = format_bd_datetime(o.get("created_at") or o.get("purchase_date"))
+
+            amt_val = o.get("rounded_amount") if o.get("rounded_amount") is not None else o.get("list_price")
+            try:
+                amt = Decimal(str(amt_val)) if amt_val is not None else Decimal("0")
+            except Exception:
+                amt = Decimal("0")
+            amt_clean = format_units(amt)
+
             cat_raw = (o.get("item_type") or o.get("category") or "GPC").strip()
             cat_clean = "Coupon" if cat_raw.lower() == "coupon" else "GPC"
+            if _is_expired(o) and not _is_category_verified(o):
+                cat_clean = "N/A"
+            amt_str = f"{amt_clean} {cat_clean}"
 
-            if _is_expired(o):
-                total_expired += 1
-                # Expired orders strictly yield 0.00 BDT reward and do NOT inflate eligible counts or reward totals
-                order_reward = Decimal("0.00")
+            # Actual status display
+            if o.get("status"):
+                status_display = str(o["status"])
+            elif o.get("payout_status"):
+                ps = str(o["payout_status"]).strip().upper()
+                status_display = "Paid" if ps == "PAID" else ("Available" if ps == "AVAILABLE" else ps.capitalize())
+            elif _is_expired(o):
                 status_display = "EXPIRED"
-                # Display stored category only if verified
-                cat_display = cat_clean if _is_category_verified(o) else "N/A"
             else:
-                # Active / approved orders
-                status_raw = (o.get("submission_status") or "APPROVED").strip()
-                is_financially_unverified = (
-                    amt <= Decimal("0")
-                    or o.get("financial_status") == "NOT_ELIGIBLE"
-                )
-
-                if is_financially_unverified:
-                    order_reward = Decimal("0.00")
-                    status_display = f"{status_raw} (Unverified)" if status_raw else "UNVERIFIED"
+                st = str(o.get("submission_status") or "").strip()
+                fs = str(o.get("financial_status") or "").strip()
+                if amt <= Decimal("0") or fs == "NOT_ELIGIBLE":
+                    status_display = f"{st} (Unverified)" if st else "Unverified"
+                elif st.upper() == "APPROVED":
+                    status_display = "Paid" if (o.get("is_paid") or o.get("paid_at") or fs == "PAID") else "Available"
+                elif st.upper() in ("PAID", "COMPLETED"):
+                    status_display = "Paid"
+                elif st.upper() == "AVAILABLE":
+                    status_display = "Available"
+                elif st.upper() in ("PENDING", "PENDING_REVIEW"):
+                    status_display = "Pending"
+                elif st.upper() == "REFUNDED":
+                    status_display = "Refunded"
                 else:
-                    if o.get("reward_amount_minor") is not None and int(o.get("reward_amount_minor", 0)) > 0:
-                        order_reward = Decimal(str(o["reward_amount_minor"])) / Decimal("100")
-                    else:
-                        rate = Decimal("60") if cat_clean == "Coupon" else Decimal("75")
-                        order_reward = amt * rate
+                    status_display = st.capitalize() if st else "Approved"
 
-                    if cat_clean == "GPC":
-                        total_gpc_reward += order_reward
-                    else:
-                        total_coupon_reward += order_reward
-                    status_display = status_raw
+            # White background
+            page_ops.append(f"1 1 1 rg {start_x:.2f} {row_bottom:.2f} {usable_w:.2f} {row_height:.2f} re f")
 
-                # Only non-expired eligible orders count towards eligible GPC/Coupon totals
-                if cat_clean == "GPC":
-                    total_eligible_gpc += 1
-                else:
-                    total_eligible_coupon += 1
+            # Grid border
+            page_ops.append(f"0.80 0.80 0.80 RG 0.5 w")
+            page_ops.append(f"{start_x:.2f} {row_bottom:.2f} m {start_x + usable_w:.2f} {row_bottom:.2f} l S")
+            page_ops.append(f"{start_x:.2f} {row_top:.2f} m {start_x:.2f} {row_bottom:.2f} l S")
+            page_ops.append(f"{start_x + usable_w:.2f} {row_top:.2f} m {start_x + usable_w:.2f} {row_bottom:.2f} l S")
+            for cx in col_x_offsets[1:]:
+                page_ops.append(f"{cx:.2f} {row_top:.2f} m {cx:.2f} {row_bottom:.2f} l S")
 
-                cat_display = cat_clean
+            # Cell contents
+            row_values = [str(idx), str(oid), str(sub_date), str(amt_str), str(status_display)]
+            for cell_val, cx, cw in zip(row_values, col_x_offsets, col_widths):
+                escaped_val = escape_pdf_text(cell_val)
+                val_w = get_string_width(escaped_val, 8.5)
+                max_w = cw - 8.0
+                font_size = 8.5
+                if val_w > max_w and max_w > 10.0:
+                    font_size = max(6.0, 8.5 * (max_w / val_w))
+                page_ops.append(f"BT /F1 {font_size:.1f} Tf 0.15 0.15 0.15 rg {cx + 4.0:.2f} {row_bottom + 5.5:.2f} Td ({escaped_val}) Tj ET")
 
-            reward_str = f"{order_reward:.2f}"
-            rows.append([str(idx), str(oid), str(sub_date), amt_str, cat_display, reward_str, status_display])
+            curr_y = row_bottom
+            current_page_row_count += 1
 
-        combined_reward = total_gpc_reward + total_coupon_reward
-        total_eligible = total_eligible_gpc + total_eligible_coupon
+        # Summary footer row
+        footer_height = 18.0
+        if curr_y - footer_height < builder.margin_bottom:
+            page_ops = []
+            builder.pages_ops.append(page_ops)
+            curr_y = draw_table_header(page_ops, 811.89)
 
-        meta = [
-            f"User Name: {user_name}  |  Telegram ID: {telegram_id}",
-            f"Report Generated: {now_bd}",
-        ]
+        f_top = curr_y
+        f_bottom = f_top - footer_height
 
-        # Lifetime Order Statistics
-        if lifetime_stats is not None:
-            lt_gpc = int(lifetime_stats.get("gpc", 0))
-            lt_coupon = int(lifetime_stats.get("coupon", 0))
-            lt_eligible = int(lifetime_stats.get("eligible", lt_gpc + lt_coupon))
-        else:
-            seen_ids = set()
-            lt_gpc = 0
-            lt_coupon = 0
-            for o in orders:
-                oid_k = (o.get("order_id_normalized") or o.get("order_code") or "").strip()
-                if not oid_k or oid_k in seen_ids:
-                    continue
-                seen_ids.add(oid_k)
-                st = (o.get("submission_status") or "").strip().upper()
-                vs = (o.get("verification_status") or "").strip().upper()
-                fs = (o.get("financial_status") or "").strip().upper()
-                if (
-                    st in ("REJECTED", "REFUNDED")
-                    or vs in ("REJECTED", "ORDER_EXPIRED")
-                    or fs in ("REVERSED", "NOT_ELIGIBLE")
-                    or o.get("is_rejected")
-                    or o.get("is_expired")
-                ):
-                    continue
-                ct = (o.get("item_type") or o.get("category") or "").strip().upper()
-                if ct == "GPC":
-                    lt_gpc += 1
-                elif ct == "COUPON":
-                    lt_coupon += 1
-            lt_eligible = lt_gpc + lt_coupon
+        page_ops.append(f"1 1 1 rg {start_x:.2f} {f_bottom:.2f} {usable_w:.2f} {footer_height:.2f} re f")
+        page_ops.append(f"0.80 0.80 0.80 RG 0.5 w {start_x:.2f} {f_bottom:.2f} {usable_w:.2f} {footer_height:.2f} re S")
 
-        footer_section = {
-            "title": "LIFETIME ORDER STATISTICS",
-            "lines": [
-                f"Total Lifetime GPC Orders: {lt_gpc}",
-                f"Total Lifetime Coupon Orders: {lt_coupon}",
-                f"Total Lifetime Eligible Orders (GPC + Coupon): {lt_eligible}",
-            ],
-        }
+        escaped_footer = escape_pdf_text(total_credited_str)
+        page_ops.append(f"BT /F2 8.5 Tf 0.1 0.1 0.1 rg {start_x + 6.0:.2f} {f_bottom + 5.5:.2f} Td ({escaped_footer}) Tj ET")
 
-        return cls._create_report(title, meta, headers, col_widths, rows, footer_section=footer_section)
+        return builder.build()
 
     @classmethod
     def generate_refunded_orders_pdf(

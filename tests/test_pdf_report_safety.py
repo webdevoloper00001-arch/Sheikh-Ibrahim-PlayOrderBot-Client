@@ -87,13 +87,13 @@ class TestPdfReportSafety(unittest.TestCase):
         )
         pdf_text = pdf_bytes.decode("latin-1")
 
-        # Title and User metadata must remain present
-        self.assertIn("ALL SUBMITTED ORDERS REPORT", pdf_text)
-        self.assertIn("User Name: Noman", pdf_text)
-        self.assertIn("Telegram ID: 12345678", pdf_text)
-        self.assertIn("Report Generated:", pdf_text)
+        # Title and User metadata must remain present matching reference design
+        self.assertIn("Play Earnings - All Submitted Orders", pdf_text)
+        self.assertIn(r"Noman \(12345678\)", pdf_text)
+        self.assertIn("Generated", pdf_text)
+        self.assertIn(r"\(BD time\)", pdf_text)
 
-        # The 8 summary statistics must be absent
+        # The 8 legacy summary statistics must be absent
         self.assertNotIn("Total Displayed Orders", pdf_text)
         self.assertNotIn("Total Eligible Orders", pdf_text)
         self.assertNotIn("Approved/Eligible GPC Orders", pdf_text)
@@ -122,7 +122,7 @@ class TestPdfReportSafety(unittest.TestCase):
         self.assertIn("0.00", pdf_text)
 
     def test_consistency_between_summary_and_rows(self):
-        """D. Detail rows render order details and rewards accurately."""
+        """D. Detail rows render order details and amounts accurately."""
         pdf_bytes = PdfService.generate_all_orders_pdf(
             user_name="Noman",
             telegram_id=12345678,
@@ -130,12 +130,12 @@ class TestPdfReportSafety(unittest.TestCase):
         )
         pdf_text = pdf_bytes.decode("latin-1")
 
-        # Approved GPC (1.00 USD -> 85.00 BDT)
+        # Approved GPC (1.00 USD -> 1 GPC)
         self.assertIn("GPA.1111-2222-3333-44444", pdf_text)
-        self.assertIn("85.00", pdf_text)
-        # Approved Coupon (1.00 USD -> 75.00 BDT)
+        self.assertIn("1 GPC", pdf_text)
+        # Approved Coupon (1.00 USD -> 1 Coupon)
         self.assertIn("GPA.5555-6666-7777-88888", pdf_text)
-        self.assertIn("75.00", pdf_text)
+        self.assertIn("1 Coupon", pdf_text)
 
     def test_expired_orders_kept_visible_with_zero_reward_and_no_inflation(self):
         """
@@ -261,7 +261,7 @@ class TestPdfReportSafety(unittest.TestCase):
         self.assertIn("GPA.9999-8888-7777-66666", pdf_text)
 
     def test_lifetime_statistics_bottom_section_rendered(self):
-        """Permanent LIFETIME ORDER STATISTICS section appears at the bottom."""
+        """Total credited summary section appears at the bottom."""
         lifetime_stats = {"gpc": 12, "coupon": 8, "eligible": 20}
         pdf_bytes = PdfService.generate_all_orders_pdf(
             user_name="Noman",
@@ -271,15 +271,13 @@ class TestPdfReportSafety(unittest.TestCase):
         )
         pdf_text = pdf_bytes.decode("latin-1")
 
-        self.assertIn("LIFETIME ORDER STATISTICS", pdf_text)
-        self.assertIn("Total Lifetime GPC Orders: 12", pdf_text)
-        self.assertIn("Total Lifetime Coupon Orders: 8", pdf_text)
-        self.assertIn(r"Total Lifetime Eligible Orders \(GPC + Coupon\): 20", pdf_text)
+        self.assertIn(r"Total credited \(refunded orders not counted\):", pdf_text)
+        self.assertIn("1 Coupon + 1 GPC", pdf_text)
 
         # Check section appears AFTER table rows in the PDF stream
         pos_table_row = pdf_text.find("GPA.5555-6666-7777-88888")
-        pos_lifetime_sec = pdf_text.find("LIFETIME ORDER STATISTICS")
-        self.assertGreater(pos_lifetime_sec, pos_table_row)
+        pos_summary_sec = pdf_text.find(r"Total credited \(refunded orders not counted\)")
+        self.assertGreater(pos_summary_sec, pos_table_row)
 
     def test_lifetime_stats_calculation_and_ownership_isolation(self):
         """OrderService.get_lifetime_order_stats calculates stats with ownership, deduplication, and exclusion."""
@@ -409,10 +407,78 @@ class TestPdfReportSafety(unittest.TestCase):
         )
         pdf_text = pdf_bytes.decode("latin-1")
 
-        self.assertIn("LIFETIME ORDER STATISTICS", pdf_text)
-        self.assertIn("Total Lifetime GPC Orders: 0", pdf_text)
-        self.assertIn("Total Lifetime Coupon Orders: 0", pdf_text)
-        self.assertIn(r"Total Lifetime Eligible Orders \(GPC + Coupon\): 0", pdf_text)
+        self.assertIn(r"Total credited \(refunded orders not counted\): 0 Coupon + 0 GPC", pdf_text)
+
+    def test_pagination_matrix_and_reference_design(self):
+        """
+        Validates pagination and row distribution for reference test counts:
+        1, 37, 38, 78, 79, 92, and 150+ orders:
+        - Page 1: exactly 37 rows
+        - Page 2+: up to 41 rows
+        - Table header repeated on every page
+        - Footer summary attached at the end of the final page
+        - No blank or superfluous pages
+        """
+        import re
+
+        expected_matrix = {
+            1: (1, [1]),
+            37: (1, [37]),
+            38: (2, [37, 1]),
+            78: (2, [37, 41]),
+            79: (3, [37, 41, 1]),
+            92: (3, [37, 41, 14]),
+            150: (4, [37, 41, 41, 31]),
+        }
+
+        for n, (exp_pages, exp_rows_per_page) in expected_matrix.items():
+            test_orders = []
+            for i in range(1, n + 1):
+                cat = "Coupon" if i in (70, 71, 72, 92) else "GPC"
+                amt = 0.5 if i == 72 else (0.02 if i == 92 else (0.09 if i >= 73 else 1.0))
+                test_orders.append({
+                    "order_id_normalized": f"GPA.33{i:02d}-1234-5678-{i:05d}",
+                    "created_at": "2026-10-25 14:52:00",
+                    "item_type": cat,
+                    "rounded_amount": amt,
+                    "list_price": amt,
+                    "submission_status": "APPROVED",
+                    "status": "Available" if i == 92 else "Paid",
+                    "financial_status": "CREDITED",
+                    "reward_amount_minor": int(amt * 80 * 100),
+                })
+
+            pdf_bytes = PdfService.generate_all_orders_pdf(
+                user_name="heartless556",
+                telegram_id=8560553334,
+                orders=test_orders,
+                username="heartless556",
+            )
+            content = pdf_bytes.decode("latin-1")
+            streams = re.findall(r"stream\r?\n(.*?)\r?\nendstream", content, re.DOTALL)
+
+            self.assertEqual(
+                len(streams),
+                exp_pages,
+                f"Count {n} expected {exp_pages} pages, got {len(streams)}",
+            )
+
+            for p_idx, (stream, exp_rows) in enumerate(zip(streams, exp_rows_per_page), 1):
+                oids = re.findall(r"\(GPA\.[^)]+\)", stream)
+                self.assertEqual(
+                    len(oids),
+                    exp_rows,
+                    f"Count {n} Page {p_idx} expected {exp_rows} orders, got {len(oids)}",
+                )
+                # Table header present on every page
+                self.assertIn("Order ID", stream)
+                self.assertIn("Submitted", stream)
+
+                # Summary footer present on final page only
+                if p_idx == exp_pages:
+                    self.assertIn(r"Total credited \(refunded orders not counted\):", stream)
+                else:
+                    self.assertNotIn(r"Total credited \(refunded orders not counted\):", stream)
 
 
 if __name__ == "__main__":

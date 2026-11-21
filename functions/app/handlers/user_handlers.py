@@ -2729,7 +2729,7 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
         return
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
     uid = profile["id"]
-    user_name = profile.get("first_name") or user.first_name or "User"
+    user_name = profile.get("username") or user.username or profile.get("first_name") or user.first_name or "User"
 
     data = query.data
 
@@ -2745,6 +2745,7 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
             user.id,
             displayed_orders,
             lifetime_stats=lifetime_stats,
+            username=user.username or profile.get("username"),
         )
         doc_io = io.BytesIO(pdf_bytes)
         doc_io.name = f"All_Orders_{user.id}.pdf"

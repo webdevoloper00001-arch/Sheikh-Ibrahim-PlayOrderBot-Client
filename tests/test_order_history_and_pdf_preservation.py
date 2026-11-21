@@ -335,18 +335,16 @@ class TestOrderHistoryAndPdfPreservation(unittest.TestCase):
 
         pdf_text = pdf_bytes.decode("latin-1")
 
-        # Verify Header and Metadata
-        self.assertIn("ALL SUBMITTED ORDERS REPORT", pdf_text)
-        self.assertIn("User Name: Imran Khan", pdf_text)
-        self.assertIn(f"Telegram ID: {self.uid}", pdf_text)
+        # Verify Header and Metadata matching reference design
+        self.assertIn("Play Earnings - All Submitted Orders", pdf_text)
+        self.assertIn(f"\\({self.uid}\\)", pdf_text)
 
-        # Verify All Historical Eligible Orders and Listed Prices appear in PDF
+        # Verify All Historical Eligible Orders and Amounts appear in PDF
         self.assertIn("GPA.1111-2222-3333-11111", pdf_text)
         self.assertIn("GPA.2222-3333-4444-22222", pdf_text)
         self.assertIn("GPA.3333-4444-5555-33333", pdf_text)
-        self.assertIn("5.00", pdf_text)
-        self.assertIn("10.00", pdf_text)
-        self.assertIn("3.00", pdf_text)
+        self.assertIn("GPC", pdf_text)
+        self.assertIn("Coupon", pdf_text)
 
         # Rejected order must NOT appear in All Orders PDF
         self.assertNotIn("GPA.5555-6666-7777-55555", pdf_text)
