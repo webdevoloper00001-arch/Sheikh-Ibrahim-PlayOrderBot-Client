@@ -65,6 +65,7 @@ class TestMyProfileScreen(unittest.TestCase):
         self.user_id = self.user_profile["id"]
 
     def tearDown(self):
+        SettingsService._runtime_settings.clear()
         self.temp_dir.cleanup()
 
     def _invoke_show_profile(self, telegram_user, lang="en"):
@@ -142,12 +143,12 @@ class TestMyProfileScreen(unittest.TestCase):
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
         self.assertIn("- USD: 60 BDT / 1 USD", card_text)
         self.assertIn("- GBP: 60 BDT / 1 GBP", card_text)
-        self.assertIn("- HKD: 60 BDT / 7 HKD", card_text)
+        self.assertIn("- HKD: 60 BDT / 8 HKD", card_text)
         self.assertIn("- CHF: 60 BDT / 1 CHF", card_text)
-        self.assertIn("- USA USD: 75 BDT / 1 USD", card_text)
+        self.assertIn("- USA USD: 80 BDT / 1 USD", card_text)
         self.assertIn("- UK GBP: 80 BDT / 1 GBP", card_text)
-        self.assertIn("- Hong Kong HKD: 60 BDT / 7 HKD", card_text)
-        self.assertIn("- CHF: 85 BDT / 1 CHF", card_text)
+        self.assertIn("- Hong Kong HKD: 80 BDT / 8 HKD", card_text)
+        self.assertIn("- CHF: 80 BDT / 1 CHF", card_text)
 
         # Dynamic configuration change
         self.settings_service.set("rate_usa_gpc_usd", "90")
@@ -156,6 +157,10 @@ class TestMyProfileScreen(unittest.TestCase):
         card_text_updated, _ = self._invoke_show_profile(mock_tg_user, lang="en")
         self.assertIn("- USA USD: 90 BDT / 1 USD", card_text_updated)
         self.assertIn("- USD: 80 BDT / 1 USD", card_text_updated)
+
+        # Restore
+        self.settings_service.set("rate_usa_gpc_usd", "80")
+        self.settings_service.set("rate_coupon_usd", "60")
 
     def test_04_available_gpc_and_coupon_balances(self):
         """4. Verify actual user available GPC and Coupon balances are displayed."""
@@ -172,7 +177,7 @@ class TestMyProfileScreen(unittest.TestCase):
 
     def test_05_correct_total_bdt_calculation(self):
         """5. Verify Total BDT calculation = (available_gpc * gpc_rate) + (available_coupon * coupon_rate)."""
-        # gpc_rate=75, coupon_rate=60. 4 GPC (300) + 2 Coupon (120) = 420 BDT
+        # gpc_rate=80, coupon_rate=60. 4 GPC (320) + 2 Coupon (120) = 440 BDT
         self.user_service.update_product_balances(
             telegram_id=987654321,
             gpc_balance=4,
@@ -181,7 +186,7 @@ class TestMyProfileScreen(unittest.TestCase):
         mock_tg_user = MagicMock(id=987654321, username="crypto_trader", full_name="Alice Trader")
         card_text, _ = self._invoke_show_profile(mock_tg_user, lang="en")
 
-        self.assertIn("- Total: `420` BDT", card_text)
+        self.assertIn("- Total: `440` BDT", card_text)
 
     def test_06_refunded_balances(self):
         """6. Verify user-specific refunded balances are accurately displayed."""
@@ -287,8 +292,8 @@ class TestMyProfileScreen(unittest.TestCase):
         self.assertIn("`@crypto_trader`", card_text, "Username must be formatted with backticks for copy-on-tap")
         self.assertIn("- GPC: `7`", card_text, "Available GPC must be formatted with backticks for copy-on-tap")
         self.assertIn("- Coupon: `2`", card_text, "Available Coupon must be formatted with backticks for copy-on-tap")
-        # 7*75 + 2*60 = 525 + 120 = 645
-        self.assertIn("- Total: `645` BDT", card_text, "Total BDT must be formatted with backticks for copy-on-tap")
+        # 7*80 + 2*60 = 560 + 120 = 680
+        self.assertIn("- Total: `680` BDT", card_text, "Total BDT must be formatted with backticks for copy-on-tap")
         self.assertIn("`1`", card_text, "Refunded GPC must be formatted with backticks for copy-on-tap")
         self.assertIn("`0`", card_text, "Refunded Coupon must be formatted with backticks for copy-on-tap")
         self.assertIn("`77889900`", card_text, "Binance UID must be formatted with backticks for copy-on-tap")

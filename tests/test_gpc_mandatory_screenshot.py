@@ -127,12 +127,12 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         self.assertEqual(order_data["item_type"], "GPC")
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
-        self.assertEqual(order_data["reward_amount_minor"], 14925)
+        self.assertEqual(order_data["reward_amount_minor"], 15920)
 
         # Confirm Available Balance was credited directly and Pending Balance is 0
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal.get("pending_paisa", 0), 0)
-        self.assertEqual(bal.get("available_paisa", 0), 14925)
+        self.assertEqual(bal.get("available_paisa", 0), 15920)
 
     def test_02_gpc_submission_with_empty_screenshot_list_auto_verifies(self):
         """2. Backend: GPC order with empty list receipt_screenshots=[] auto-verifies successfully."""
@@ -164,7 +164,7 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         # Confirm Available Balance credited directly
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal.get("pending_paisa", 0), 0)
-        self.assertEqual(bal.get("available_paisa", 0), 14925)
+        self.assertEqual(bal.get("available_paisa", 0), 15920)
 
     def test_03_gpc_backend_auto_verifies_regardless_of_screenshot_payload(self):
         """3. Backend: GPC auto-verification succeeds and ignores screenshot payload."""
@@ -230,10 +230,10 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Available balance credited with 7500 (1.00 USD * 75 = 75 BDT)
+        # Available balance credited with 8000 (1.00 USD * 80 = 80 BDT)
         bal = self.firestore_repo.get_user_balance(self.user_id)
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 7500)
+        self.assertEqual(bal["available_paisa"], 8000)
 
     # =========================================================================
     # 2. Coupon Invariance Verification
@@ -387,7 +387,7 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         prompt_text = args[0]
         self.assertIn("GPC", prompt_text)
         self.assertIn("CHF", prompt_text)
-        self.assertIn("85.00", prompt_text)
+        self.assertIn("80.00", prompt_text)
 
 
 if __name__ == "__main__":

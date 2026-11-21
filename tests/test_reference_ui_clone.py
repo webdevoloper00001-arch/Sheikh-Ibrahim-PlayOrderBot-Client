@@ -231,12 +231,12 @@ class TestReferenceUIClone(unittest.TestCase):
         mock_msg.reply_text.assert_awaited_once()
         resp = mock_msg.reply_text.call_args[0][0]
         self.assertIn("GPC", resp)
-        self.assertIn("149.25", resp)
+        self.assertIn("159.20", resp)
 
-        # Check balance in ledger (149.25 BDT in available_paisa, 0 in pending_paisa)
+        # Check balance in ledger (159.20 BDT in available_paisa, 0 in pending_paisa)
         bal = self.ledger_service.get_user_balance(self.user1["id"])
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 14925)
+        self.assertEqual(bal["available_paisa"], 15920)
 
     def test_04_submit_order_duplicate_protection_with_claimant_username(self):
         """4. Second submission of the same Order ID displays real first claimant's @username."""
@@ -527,8 +527,8 @@ class TestReferenceUIClone(unittest.TestCase):
         self.assertIn("1001", text)
         self.assertIn("GPC: `2`", text)
         self.assertIn("Coupon: `3`", text)
-        # Total: (2 * 75) + (3 * 60) = 150 + 180 = 330 BDT
-        self.assertIn("Total: `330` BDT", text)
+        # Total: (2 * 80) + (3 * 60) = 160 + 180 = 340 BDT
+        self.assertIn("Total: `340` BDT", text)
         self.assertIn("11223344", text)
         self.assertIn("129 BDT", text)
 

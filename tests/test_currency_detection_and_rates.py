@@ -139,7 +139,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         self.assertEqual(svc.extract_currency("Total: 75.00 USD"), "USD")
         self.assertEqual(svc.extract_currency("Price in GBP: 80.00"), "GBP")
         self.assertEqual(svc.extract_currency("HKD 7.00"), "HKD")
-        self.assertIsNone(svc.extract_currency("100.00 EUR"))
+        self.assertEqual(svc.extract_currency("100.00 EUR"), "EUR")
+        self.assertIsNone(svc.extract_currency("100.00 CAD"))
 
     def test_03_extract_order_prices_preserves_currency_and_rejects_missing(self):
         """3. extract_order_prices extracts currency authoritatively and never defaults to USD."""
@@ -173,16 +174,16 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         self.assertEqual(tp_m, Decimal("1.00"))
         self.assertIsNone(curr_m)  # CRITICAL: Must be None, never silently defaulted to "USD"!
 
-        # Payload with unsupported currency (EUR)
-        eur_payload = {
-            "orderId": "GPA.TEST-EUR-01",
+        # Payload with unsupported currency (CAD)
+        cad_payload = {
+            "orderId": "GPA.TEST-CAD-01",
             "lineItems": [{
-                "productId": "eur_sku",
-                "listPrice": {"priceMicros": "1000000", "currency": "EUR"},
-                "totalPrice": {"priceMicros": "1000000", "currency": "EUR"},
+                "productId": "cad_sku",
+                "listPrice": {"priceMicros": "1000000", "currency": "CAD"},
+                "totalPrice": {"priceMicros": "1000000", "currency": "CAD"},
             }],
         }
-        lp_e, tp_e, curr_e = svc.extract_order_prices(eur_payload, return_currency=True)
+        lp_e, tp_e, curr_e = svc.extract_order_prices(cad_payload, return_currency=True)
         self.assertIsNone(lp_e)
         self.assertIsNone(tp_e)
         self.assertIsNone(curr_e)
@@ -206,16 +207,16 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         svc = self.gpc_coupon_service
 
         # GPC Rates:
-        # CHF: 85 BDT / 1 CHF
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="CHF"), Decimal("85.00"))
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("2.50"), "GPC", currency="CHF"), Decimal("212.50"))
-        # USA USD: 75 BDT / 1 USD
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="USD"), Decimal("75.00"))
+        # CHF: 80 BDT / 1 CHF
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="CHF"), Decimal("80.00"))
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("2.50"), "GPC", currency="CHF"), Decimal("200.00"))
+        # USA USD: 80 BDT / 1 USD
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="USD"), Decimal("80.00"))
         # UK GBP: 80 BDT / 1 GBP
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="GBP"), Decimal("80.00"))
-        # HK HKD: 60 BDT / 7 HKD
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("7.00"), "GPC", currency="HKD"), Decimal("60.00"))
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("14.00"), "GPC", currency="HKD"), Decimal("120.00"))
+        # HK HKD: 80 BDT / 8 HKD
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("8.00"), "GPC", currency="HKD"), Decimal("80.00"))
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("16.00"), "GPC", currency="HKD"), Decimal("160.00"))
 
         # Coupon Rates:
         # CHF: 60 BDT / 1 CHF
@@ -225,12 +226,12 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="USD"), Decimal("60.00"))
         # GBP: 60 BDT / 1 GBP
         self.assertEqual(svc.calculate_reward_bdt(Decimal("1.00"), "Coupon", currency="GBP"), Decimal("60.00"))
-        # HKD: 60 BDT / 7 HKD
-        self.assertEqual(svc.calculate_reward_bdt(Decimal("7.00"), "Coupon", currency="HKD"), Decimal("60.00"))
+        # HKD: 60 BDT / 8 HKD
+        self.assertEqual(svc.calculate_reward_bdt(Decimal("8.00"), "Coupon", currency="HKD"), Decimal("60.00"))
 
         # Unsupported currency raises ValueError
         with self.assertRaises(ValueError):
-            svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="EUR")
+            svc.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="CAD")
 
     # =========================================================================
     # 2. Specific Regression Test: Order GPA.3396-7177-9165-05354 (CHF GPC)
@@ -240,8 +241,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         """
         5. Specific bug regression: Order GPA.3396-7177-9165-05354 purchased in CHF.
         MUST detect currency as 'CHF', NOT 'USD'.
-        MUST apply CHF GPC rate of 85 BDT / 1 CHF, NOT USA GPC rate of 75 BDT.
-        Expected earning MUST be 85.00 BDT (8500 paisa), NOT 75.00 BDT (7500 paisa).
+        MUST apply CHF GPC rate of 80 BDT / 1 CHF.
+        Expected earning MUST be 80.00 BDT (8000 paisa).
         """
         oid = "GPA.3396-7177-9165-05354"
         purchase_dt = datetime(2026, 11, 17, 14, 0, 0, tzinfo=timezone.utc)  # after common start 07:00 UTC
@@ -259,7 +260,7 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             }],
         }
 
-        # Submission -> auto-approved and verified with exact CHF amount (85 BDT rate)
+        # Submission -> auto-approved and verified with exact CHF amount (80 BDT rate)
         ok, tag, order = self.order_service.submit_order_by_id(
             user_id=self.user_id,
             raw_order_id=oid,
@@ -272,22 +273,22 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         self.assertEqual(order["currency"], "CHF")
         self.assertEqual(order["list_price"], 1.0)
         self.assertEqual(order["rounded_amount"], 1.0)
-        self.assertEqual(order["category_rate"], 85.0)  # 85 BDT rate!
-        self.assertEqual(order["reward_amount_minor"], 8500)  # 85.00 BDT = 8500 paisa!
+        self.assertEqual(order["category_rate"], 80.0)  # 80 BDT rate!
+        self.assertEqual(order["reward_amount_minor"], 8000)  # 80.00 BDT = 8000 paisa!
         self.assertEqual(order["financial_status"], "CREDITED")
         self.assertEqual(order["submission_status"], "APPROVED")
 
         # Verify Available Balance in Ledger
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 8500)  # 85.00 BDT credited directly!
+        self.assertEqual(bal["available_paisa"], 8000)  # 80.00 BDT credited directly!
 
     # =========================================================================
     # 3. All 4 Supported Currencies End-to-End Tests
     # =========================================================================
 
     def test_06_usa_gpc_usd_order_rate_75_bdt(self):
-        """6. USA GPC order purchased in USD: rate 75 BDT / USD, reward 75.00 BDT."""
+        """6. USA GPC order purchased in USD: rate 80 BDT / USD, reward 80.00 BDT."""
         oid = "GPA.1111-2222-3333-00001"
         purchase_dt = datetime(2026, 11, 17, 15, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -309,8 +310,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(order["currency"], "USD")
-        self.assertEqual(order["category_rate"], 75.0)
-        self.assertEqual(order["reward_amount_minor"], 7500)
+        self.assertEqual(order["category_rate"], 80.0)
+        self.assertEqual(order["reward_amount_minor"], 8000)
 
     def test_07_uk_gpc_gbp_order_rate_80_bdt(self):
         """7. UK GPC order purchased in GBP: rate 80 BDT / GBP, reward 80.00 BDT."""
@@ -339,7 +340,7 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         self.assertEqual(order["reward_amount_minor"], 8000)
 
     def test_08_hk_gpc_hkd_order_rate_60_bdt_per_7_hkd(self):
-        """8. Hong Kong GPC order purchased in HKD: rate 60 BDT / 7 HKD, reward 60.00 BDT."""
+        """8. Hong Kong GPC order purchased in HKD: rate 80 BDT / 8 HKD, reward 80.00 BDT."""
         oid = "GPA.1111-2222-3333-00003"
         purchase_dt = datetime(2026, 11, 17, 15, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -350,8 +351,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             "purchaseTimeMillis": millis,
             "lineItems": [{
                 "productId": "hkd_pack",
-                "listPrice": {"priceMicros": "7000000", "currency": "HKD"},
-                "totalPrice": {"priceMicros": "7000000", "currency": "HKD"},
+                "listPrice": {"priceMicros": "8000000", "currency": "HKD"},
+                "totalPrice": {"priceMicros": "8000000", "currency": "HKD"},
             }],
         }
         ok, tag, order = self.order_service.submit_order_by_id(
@@ -361,9 +362,9 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         )
         self.assertTrue(ok)
         self.assertEqual(order["currency"], "HKD")
-        self.assertEqual(order["rounded_amount"], 7.0)
-        self.assertEqual(order["category_rate"], 60.0)
-        self.assertEqual(order["reward_amount_minor"], 6000)  # (7.0 / 7) * 60 = 60 BDT = 6000 paisa
+        self.assertEqual(order["rounded_amount"], 8.0)
+        self.assertEqual(order["category_rate"], 80.0)
+        self.assertEqual(order["reward_amount_minor"], 8000)  # (8.0 / 8) * 80 = 80 BDT = 8000 paisa
 
     def test_09_all_four_coupon_currencies(self):
         """9. All four coupon currencies auto-approved with their respective rates."""
@@ -371,7 +372,7 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             ("USD", "10000000", "0", 10.0, 60.0, 60000),      # 10 USD * 60 = 600 BDT
             ("GBP", "5000000", "0", 5.0, 60.0, 30000),        # 5 GBP * 60 = 300 BDT
             ("CHF", "2000000", "0", 2.0, 60.0, 12000),        # 2 CHF * 60 = 120 BDT
-            ("HKD", "14000000", "0", 14.0, 60.0, 12000),      # (14 / 7) * 60 = 120 BDT
+            ("HKD", "16000000", "0", 16.0, 60.0, 12000),      # (16 / 8) * 60 = 120 BDT
         ]
 
         purchase_dt = datetime(2026, 11, 17, 16, 0, 0, tzinfo=timezone.utc)
@@ -435,8 +436,8 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         self.assertEqual(bal["pending_paisa"], 0)
 
     def test_11_unsupported_currency_routes_to_manual_review_zero_credit(self):
-        """11. When Google Play API returns unsupported currency (e.g. EUR, JPY), route to PENDING_REVIEW with 0 credit."""
-        oid = "GPA.UNSUPPORTED-EUR-0001"
+        """11. When Google Play API returns unsupported currency (e.g. CAD, INR), route to PENDING_REVIEW with 0 credit."""
+        oid = "GPA.UNSUPPORTED-CAD-0001"
         purchase_dt = datetime(2026, 11, 17, 17, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
 
@@ -445,9 +446,9 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             "state": "PROCESSED",
             "purchaseTimeMillis": millis,
             "lineItems": [{
-                "productId": "eur_sku",
-                "listPrice": {"priceMicros": "5000000", "currency": "EUR"},
-                "totalPrice": {"priceMicros": "5000000", "currency": "EUR"},
+                "productId": "cad_sku",
+                "listPrice": {"priceMicros": "5000000", "currency": "CAD"},
+                "totalPrice": {"priceMicros": "5000000", "currency": "CAD"},
             }],
         }
 
@@ -456,7 +457,7 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         self.assertEqual(tag, "MANUAL_REVIEW_QUEUED")
         self.assertEqual(order["submission_status"], "PENDING_REVIEW")
         self.assertEqual(order["reward_amount_minor"], 0)
-        self.assertIn("EUR", order["review_note"])
+        self.assertIn("CAD", order["review_note"])
 
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["available_paisa"], 0)
@@ -595,19 +596,19 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
         self.assertEqual(recon_res["eligible_for_reconciliation_count"], 1)
 
         # Balance verification:
-        # - Available balance MUST increase by exactly 8500 (৳85.00): 1000 + 8500 = 9500
+        # - Available balance MUST increase by exactly 8000 (৳80.00): 1000 + 8000 = 9000
         # - Pending balance MUST decrease by exactly 7500 (৳75.00): 12500 - 7500 = 5000 (preserving the other order)
-        # - Lifetime credited increases by 8500: 1000 + 8500 = 9500
+        # - Lifetime credited increases by 8000: 1000 + 8000 = 9000
         bal = mock_repo._mock_data["balances"][str(uid)]
-        self.assertEqual(bal["available_paisa"], 9500, "Available balance must be credited with ৳85.00 (8500 paisa)")
+        self.assertEqual(bal["available_paisa"], 9000, "Available balance must be credited with ৳80.00 (8000 paisa)")
         self.assertEqual(bal["pending_paisa"], 5000, "Pending balance must deduct exactly ৳75.00 (7500 paisa)")
-        self.assertEqual(bal["lifetime_credited_paisa"], 9500)
+        self.assertEqual(bal["lifetime_credited_paisa"], 9000)
         self.assertEqual(bal["available_gpc"], 1)
 
         # Order document verification:
         o = mock_repo._mock_data["orders"][oid]
         self.assertEqual(o["submission_status"], "APPROVED")
-        self.assertEqual(o["reward_amount_minor"], 8500, "Order reward amount must update to 8500 paisa (৳85.00)")
+        self.assertEqual(o["reward_amount_minor"], 8000, "Order reward amount must update to 8000 paisa (৳80.00)")
         self.assertEqual(o["currency"], "CHF", "Order currency must be updated to CHF")
 
     def test_15_repeated_approval_safely_blocked(self):
@@ -673,7 +674,7 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
 
         # Balances must NOT be double credited
         bal = mock_repo._mock_data["balances"][str(uid)]
-        self.assertEqual(bal["available_paisa"], 8500)
+        self.assertEqual(bal["available_paisa"], 8000)
         self.assertEqual(bal["pending_paisa"], 0)
         self.assertEqual(bal["available_gpc"], 1)
 
@@ -859,13 +860,13 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
 
         scenarios = [
             # currency, list_price, total_price, expected_type, expected_paisa, expected_rate
-            ("USD", "1000000", "1000000", "GPC", 7500, Decimal("75.0")),
+            ("USD", "1000000", "1000000", "GPC", 8000, Decimal("80.0")),
             ("USD", "1000000", "0", "Coupon", 6000, Decimal("60.0")),
             ("GBP", "1000000", "1000000", "GPC", 8000, Decimal("80.0")),
             ("GBP", "1000000", "0", "Coupon", 6000, Decimal("60.0")),
-            ("HKD", "7000000", "7000000", "GPC", 6000, Decimal("60.0")),
-            ("HKD", "7000000", "0", "Coupon", 6000, Decimal("60.0")),
-            ("CHF", "1000000", "1000000", "GPC", 8500, Decimal("85.0")),
+            ("HKD", "8000000", "8000000", "GPC", 8000, Decimal("80.0")),
+            ("HKD", "8000000", "0", "Coupon", 6000, Decimal("60.0")),
+            ("CHF", "1000000", "1000000", "GPC", 8000, Decimal("80.0")),
             ("CHF", "1000000", "0", "Coupon", 6000, Decimal("60.0")),
         ]
 

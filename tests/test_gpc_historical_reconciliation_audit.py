@@ -203,13 +203,13 @@ class TestGpcHistoricalReconciliationAndTelegramAudit(unittest.IsolatedAsyncioTe
         res1 = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
         self.assertEqual(res1["eligible_for_reconciliation_count"], 1)
         bal1 = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal1["available_paisa"], 7500)
+        self.assertEqual(bal1["available_paisa"], 8000)
 
         # 2. Second reconciliation run must find 0 eligible orders and NOT double credit
         res2 = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
         self.assertEqual(res2["eligible_for_reconciliation_count"], 0)
         bal2 = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal2["available_paisa"], 7500, "Balance must not be double credited")
+        self.assertEqual(bal2["available_paisa"], 8000, "Balance must not be double credited")
 
     # -------------------------------------------------------------------------
     # 4. API outages cause safe retry
@@ -262,7 +262,7 @@ class TestGpcHistoricalReconciliationAndTelegramAudit(unittest.IsolatedAsyncioTe
         res_recovered = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
         self.assertEqual(res_recovered["eligible_for_reconciliation_count"], 1)
         bal_rec = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal_rec["available_paisa"], 7500)
+        self.assertEqual(bal_rec["available_paisa"], 8000)
 
     # -------------------------------------------------------------------------
     # 5. Unrelated manual review remains functional

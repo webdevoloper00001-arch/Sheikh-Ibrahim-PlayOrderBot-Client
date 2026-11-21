@@ -88,12 +88,12 @@ class TestExactListPriceEarnings(unittest.TestCase):
         """Verifies exact calculations on all 6 user-specified examples with Decimal precision."""
         cases = [
             # (list_price, category, expected_bdt, expected_paisa)
-            ("1.01", "GPC", Decimal("75.75"), 7575),
+            ("1.01", "GPC", Decimal("80.80"), 8080),
             ("1.01", "Coupon", Decimal("60.60"), 6060),
-            ("1.40", "GPC", Decimal("105.00"), 10500),
-            ("1.99", "GPC", Decimal("149.25"), 14925),
+            ("1.40", "GPC", Decimal("112.00"), 11200),
+            ("1.99", "GPC", Decimal("159.20"), 15920),
             ("2.25", "Coupon", Decimal("135.00"), 13500),
-            ("2.99", "GPC", Decimal("224.25"), 22425),
+            ("2.99", "GPC", Decimal("239.20"), 23920),
             ("2.99", "Coupon", Decimal("179.40"), 17940),
         ]
         for lp_str, cat, exp_bdt, exp_paisa in cases:
@@ -153,16 +153,16 @@ class TestExactListPriceEarnings(unittest.TestCase):
         self.assertEqual(diff3, Decimal("0.21"))
 
     def test_05_multi_currency_rates_preserved(self):
-        """Verifies multi-currency rates: USD GPC 75, Coupon 60, CHF GPC 85, GBP GPC 80, HKD GPC 60/7."""
+        """Verifies multi-currency rates: USD GPC 80, Coupon 60, CHF GPC 80, GBP GPC 80, HKD GPC 80/8."""
         # USD
-        self.assertEqual(self.gpc_coupon_service.get_rate("GPC", "USD"), Decimal("75.0"))
+        self.assertEqual(self.gpc_coupon_service.get_rate("GPC", "USD"), Decimal("80.0"))
         self.assertEqual(self.gpc_coupon_service.get_rate("COUPON", "USD"), Decimal("60.0"))
 
         # CHF
-        self.assertEqual(self.gpc_coupon_service.get_rate("GPC", "CHF"), Decimal("85.0"))
+        self.assertEqual(self.gpc_coupon_service.get_rate("GPC", "CHF"), Decimal("80.0"))
         self.assertEqual(
             self.gpc_coupon_service.calculate_reward_bdt(Decimal("1.00"), "GPC", currency="CHF"),
-            Decimal("85.00"),
+            Decimal("80.00"),
         )
 
         # GBP
@@ -173,10 +173,10 @@ class TestExactListPriceEarnings(unittest.TestCase):
         )
 
         # HKD
-        self.assertEqual(self.gpc_coupon_service.get_rate("GPC", "HKD"), Decimal("60.0"))
+        self.assertEqual(self.gpc_coupon_service.get_rate("GPC", "HKD"), Decimal("80.0"))
         self.assertEqual(
-            self.gpc_coupon_service.calculate_reward_bdt(Decimal("7.00"), "GPC", currency="HKD"),
-            Decimal("60.00"),
+            self.gpc_coupon_service.calculate_reward_bdt(Decimal("8.00"), "GPC", currency="HKD"),
+            Decimal("80.00"),
         )
 
     # =========================================================================
@@ -184,7 +184,7 @@ class TestExactListPriceEarnings(unittest.TestCase):
     # =========================================================================
 
     def test_06_submit_order_1_01_gpc_credits_8585_paisa(self):
-        """Submits $1.01 GPC order: List Price 1.01 -> credited with exactly 7575 paisa (৳75.75)."""
+        """Submits $1.01 GPC order: List Price 1.01 -> credited with exactly 8080 paisa (৳80.80)."""
         oid = "GPA.1010-0000-0000-00001"
         purchase_dt = datetime(2026, 11, 17, 15, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -206,14 +206,14 @@ class TestExactListPriceEarnings(unittest.TestCase):
         self.assertTrue(ok, f"Expected order success, got tag: {tag}")
         self.assertEqual(order["list_price"], 1.01)
         self.assertEqual(order["rounded_amount"], 1.01)
-        self.assertEqual(order["reward_amount_minor"], 7575)
+        self.assertEqual(order["reward_amount_minor"], 8080)
         self.assertEqual(order["financial_status"], "CREDITED")
 
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 7575)
+        self.assertEqual(bal["available_paisa"], 8080)
 
     def test_07_submit_order_1_99_gpc_credits_16915_paisa(self):
-        """Submits $1.99 GPC order: List Price 1.99 -> credited with exactly 14925 paisa (৳149.25)."""
+        """Submits $1.99 GPC order: List Price 1.99 -> credited with exactly 15920 paisa (৳159.20)."""
         oid = "GPA.1990-0000-0000-00002"
         purchase_dt = datetime(2026, 11, 17, 15, 0, 0, tzinfo=timezone.utc)
         millis = str(int(purchase_dt.timestamp() * 1000))
@@ -235,7 +235,7 @@ class TestExactListPriceEarnings(unittest.TestCase):
         self.assertTrue(ok, f"Expected order success, got tag: {tag}")
         self.assertEqual(order["list_price"], 1.99)
         self.assertEqual(order["rounded_amount"], 1.99)
-        self.assertEqual(order["reward_amount_minor"], 14925)
+        self.assertEqual(order["reward_amount_minor"], 15920)
 
     def test_08_submit_order_2_25_coupon_credits_16875_paisa(self):
         """Submits $2.25 Coupon order (Total $1.00): credited with exactly 13500 paisa (৳135.00)."""
@@ -300,11 +300,11 @@ class TestExactListPriceEarnings(unittest.TestCase):
         res = self.order_service.reconcile_historical_gpc_orders(dry_run=False)
         self.assertEqual(res["eligible_for_reconciliation_count"], 1)
         rec = res["eligible_records"][0]
-        self.assertEqual(rec["authoritative_earning_paisa"], 14925)
+        self.assertEqual(rec["authoritative_earning_paisa"], 15920)
 
-        # Check balance: available increases by 14925
+        # Check balance: available increases by 15920
         bal = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal["available_paisa"], 14925)
+        self.assertEqual(bal["available_paisa"], 15920)
 
         # Re-run reconciliation: must find 0 pending GPC orders (exactly-once credit)
         res2 = self.order_service.reconcile_historical_gpc_orders(dry_run=False)

@@ -271,6 +271,20 @@ async def verify_channel_join_callback(update: Update, context: ContextTypes.DEF
 
     chat = update.effective_chat
     if chat:
+        # 1. Send Bot Tutorial Video immediately after successful verification
+        from app.services.tutorial_service import send_tutorial_video
+        try:
+            await send_tutorial_video(
+                bot=context.bot,
+                chat_id=chat.id,
+                lang=lang,
+                is_welcome=True,
+                context=context,
+            )
+        except Exception as exc:
+            logger.warning("Tutorial video delivery failed in verify_channel_join_callback: %s", exc)
+
+        # 2. Show the existing main menu
         success_text = get_message("channel_joined_success", lang)
         reply_markup = get_reference_reply_keyboard(lang)
         try:

@@ -331,10 +331,10 @@ class TestAutoVerification(unittest.TestCase):
         self.assertIn("DUPLICATE_FOUND", msg2)
         self.assertIsNone(order2)
 
-        # Balance remains 7500 in available_paisa (1.00 USD GPC * 75 BDT = 75.00 BDT = 7500 paisa) with no duplicate credit
+        # Balance remains 8000 in available_paisa (1.00 USD GPC * 80 BDT = 80.00 BDT = 8000 paisa) with no duplicate credit
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 7500)
+        self.assertEqual(bal["available_paisa"], 8000)
 
     def test_submit_order_by_id_token_replay_protection(self):
         """If orders.get returns a purchase token that was already redeemed, reject submission."""

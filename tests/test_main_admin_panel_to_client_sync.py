@@ -330,23 +330,23 @@ class TestMainAdminPanelToClientSync(unittest.TestCase):
         self.assertEqual(svc.get_rate("COUPON", "HKD"), Decimal("60.0"))
         self.assertEqual(svc.get_rate("COUPON", "CHF"), Decimal("60.0"))
 
-        self.assertEqual(svc.get_rate("GPC", "USD"), Decimal("75.0"))
+        self.assertEqual(svc.get_rate("GPC", "USD"), Decimal("80.0"))
         self.assertEqual(svc.get_rate("GPC", "GBP"), Decimal("80.0"))
-        self.assertEqual(svc.get_rate("GPC", "HKD"), Decimal("60.0"))
-        self.assertEqual(svc.get_rate("GPC", "CHF"), Decimal("85.0"))
+        self.assertEqual(svc.get_rate("GPC", "HKD"), Decimal("80.0"))
+        self.assertEqual(svc.get_rate("GPC", "CHF"), Decimal("80.0"))
 
         # Exact unrounded reward calculation
-        # $1.01 USD GPC @ 75 = 75.75 BDT
+        # $1.01 USD GPC @ 80 = 80.80 BDT
         reward_gpc = svc.calculate_reward_bdt(list_price=Decimal("1.01"), category="GPC", currency="USD")
-        self.assertEqual(reward_gpc, Decimal("75.75"))
+        self.assertEqual(reward_gpc, Decimal("80.80"))
 
         # $1.01 USD Coupon @ 60 = 60.60 BDT
         reward_coupon = svc.calculate_reward_bdt(list_price=Decimal("1.01"), category="COUPON", currency="USD")
         self.assertEqual(reward_coupon, Decimal("60.60"))
 
-        # $1.99 USD GPC @ 75 = 149.25 BDT
+        # $1.99 USD GPC @ 80 = 159.20 BDT
         reward_gpc_199 = svc.calculate_reward_bdt(list_price=Decimal("1.99"), category="GPC", currency="USD")
-        self.assertEqual(reward_gpc_199, Decimal("149.25"))
+        self.assertEqual(reward_gpc_199, Decimal("159.20"))
 
     # ==========================================
     # 10. Code Parity Audit

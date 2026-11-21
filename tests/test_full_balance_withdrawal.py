@@ -90,7 +90,7 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         # Verify GPC, Coupon, and Total display directly
         self.assertIn("- GPC: `10`", text)
         self.assertIn("- Coupon: `5`", text)
-        self.assertIn("- Total: `1050` BDT", text)
+        self.assertIn("- Total: `1100` BDT", text)
 
     def test_02_withdrawal_below_minimum_rejected(self):
         """Requirement 1: User with balance below 300 BDT cannot proceed with withdrawal."""
@@ -150,7 +150,7 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         run_async(show_profile(update, ctx))
         text_before = mock_query.edit_message_text.call_args[0][0]
         self.assertIn("- GPC: `8`", text_before)
-        self.assertIn("- Total: `600` BDT", text_before)
+        self.assertIn("- Total: `640` BDT", text_before)
 
         # Select method -> sets full balance
         mock_select = MagicMock()
@@ -224,7 +224,7 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
 
         # Withdrawable GPC and Total restored!
         self.assertIn("- GPC: `6`", text_restored)
-        self.assertIn("- Total: `450` BDT", text_restored)
+        self.assertIn("- Total: `480` BDT", text_restored)
 
     def test_06_conversation_flow_full_balance_withdrawal(self):
         """Requirement 1: ConversationHandler withdrawal flow transitions directly to confirm with full balance."""

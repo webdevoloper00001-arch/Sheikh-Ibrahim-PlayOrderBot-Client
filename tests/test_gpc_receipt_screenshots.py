@@ -174,9 +174,9 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertEqual(order_data.get("submission_status"), "APPROVED")
         self.assertEqual(order_data.get("financial_status"), "CREDITED")
 
-        # Verify Available Balance is credited with 75000 paisa (10 USD * 75)
+        # Verify Available Balance is credited with 80000 paisa (10 USD * 80)
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 75000)
+        self.assertEqual(bal["available_paisa"], 80000)
         self.assertEqual(bal["pending_paisa"], 0)
 
         # Attempt with empty list []
@@ -191,7 +191,7 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertTrue(ok2)
         self.assertEqual(tag2, "VERIFIED")
         bal2 = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal2["available_paisa"], 150000)
+        self.assertEqual(bal2["available_paisa"], 160000)
         self.assertEqual(bal2["pending_paisa"], 0)
 
     def test_02_gpc_submission_with_single_screenshot_succeeds(self):
@@ -219,12 +219,12 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Rate for USA GPC USD = 75 BDT per 1 USD => 10 USD = 750 BDT = 75000 paisa
-        self.assertEqual(order_data["reward_amount_minor"], 75000)
+        # Rate for USA GPC USD = 80 BDT per 1 USD => 10 USD = 800 BDT = 80000 paisa
+        self.assertEqual(order_data["reward_amount_minor"], 80000)
 
-        # Check balances: Available Balance = 75000, Pending Balance = 0
+        # Check balances: Available Balance = 80000, Pending Balance = 0
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 75000)
+        self.assertEqual(bal["available_paisa"], 80000)
         self.assertEqual(bal["pending_paisa"], 0)
 
     def test_03_gpc_submission_with_multiple_screenshots_succeeds(self):
@@ -486,9 +486,9 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         self.assertEqual(order_data["submission_status"], "APPROVED")
         self.assertEqual(order_data["financial_status"], "CREDITED")
 
-        # Verify Available Balance is credited directly (10 USD @ 75 BDT = 75000 paisa)
+        # Verify Available Balance is credited directly (10 USD @ 80 BDT = 80000 paisa)
         bal = self.ledger_service.get_user_balance(self.user1["id"])
-        self.assertEqual(bal["available_paisa"], 75000)
+        self.assertEqual(bal["available_paisa"], 80000)
         self.assertEqual(bal["pending_paisa"], 0)
 
         # Verify it does NOT show up in pending orders queue
@@ -512,7 +512,7 @@ class TestGpcReceiptScreenshots(unittest.TestCase):
         )
         self.assertTrue(ok)
         order_code = order_data["order_code"]
-        expected_reward = 75000  # 10 USD @ 75 BDT = 75000 paisa
+        expected_reward = 80000  # 10 USD @ 80 BDT = 80000 paisa
 
         bal1 = self.ledger_service.get_user_balance(self.user1["id"])
         self.assertEqual(bal1["pending_paisa"], 0)

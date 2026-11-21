@@ -33,10 +33,18 @@ DEFAULT_RATES: Dict[str, Decimal] = {
     "rate_coupon_gbp": Decimal("60.00"),
     "rate_coupon_hkd": Decimal("60.00"),
     "rate_coupon_chf": Decimal("60.00"),
-    "rate_usa_gpc_usd": Decimal("75.00"),
+    "rate_coupon_sar": Decimal("60.00"),
+    "rate_coupon_eur": Decimal("60.00"),
+    "rate_coupon_jpy": Decimal("60.00"),
+    "rate_coupon_aud": Decimal("60.00"),
+    "rate_usa_gpc_usd": Decimal("80.00"),
     "rate_uk_gpc_gbp": Decimal("80.00"),
-    "rate_hk_gpc_hkd": Decimal("60.00"),
-    "rate_chf_gpc_chf": Decimal("85.00"),
+    "rate_hk_gpc_hkd": Decimal("80.00"),
+    "rate_chf_gpc_chf": Decimal("80.00"),
+    "rate_sar_gpc_sar": Decimal("80.00"),
+    "rate_eur_gpc_eur": Decimal("80.00"),
+    "rate_jpy_gpc_jpy": Decimal("80.00"),
+    "rate_aud_gpc_aud": Decimal("80.00"),
 }
 
 RATE_ALIAS_MAP: Dict[str, str] = {
@@ -44,22 +52,42 @@ RATE_ALIAS_MAP: Dict[str, str] = {
     "rate_coupon_gbp": "rate_coupon_gbp",
     "rate_coupon_hkd": "rate_coupon_hkd",
     "rate_coupon_chf": "rate_coupon_chf",
+    "rate_coupon_sar": "rate_coupon_sar",
+    "rate_coupon_eur": "rate_coupon_eur",
+    "rate_coupon_jpy": "rate_coupon_jpy",
+    "rate_coupon_aud": "rate_coupon_aud",
     "rate_usa_gpc_usd": "rate_usa_gpc_usd",
     "rate_uk_gpc_gbp": "rate_uk_gpc_gbp",
     "rate_hk_gpc_hkd": "rate_hk_gpc_hkd",
     "rate_chf_gpc_chf": "rate_chf_gpc_chf",
+    "rate_sar_gpc_sar": "rate_sar_gpc_sar",
+    "rate_eur_gpc_eur": "rate_eur_gpc_eur",
+    "rate_jpy_gpc_jpy": "rate_jpy_gpc_jpy",
+    "rate_aud_gpc_aud": "rate_aud_gpc_aud",
     "rate_coupon_usd_bdt": "rate_coupon_usd",
     "rate_coupon_gbp_bdt": "rate_coupon_gbp",
     "rate_coupon_hkd_bdt": "rate_coupon_hkd",
     "rate_coupon_chf_bdt": "rate_coupon_chf",
+    "rate_coupon_sar_bdt": "rate_coupon_sar",
+    "rate_coupon_eur_bdt": "rate_coupon_eur",
+    "rate_coupon_jpy_bdt": "rate_coupon_jpy",
+    "rate_coupon_aud_bdt": "rate_coupon_aud",
     "rate_gpc_usd_bdt": "rate_usa_gpc_usd",
     "rate_gpc_gbp_bdt": "rate_uk_gpc_gbp",
     "rate_gpc_hkd_bdt": "rate_hk_gpc_hkd",
     "rate_gpc_chf_bdt": "rate_chf_gpc_chf",
+    "rate_gpc_sar_bdt": "rate_sar_gpc_sar",
+    "rate_gpc_eur_bdt": "rate_eur_gpc_eur",
+    "rate_gpc_jpy_bdt": "rate_jpy_gpc_jpy",
+    "rate_gpc_aud_bdt": "rate_aud_gpc_aud",
     "rate_gpc_usd": "rate_usa_gpc_usd",
     "rate_gpc_gbp": "rate_uk_gpc_gbp",
     "rate_gpc_hkd": "rate_hk_gpc_hkd",
     "rate_gpc_chf": "rate_chf_gpc_chf",
+    "rate_gpc_sar": "rate_sar_gpc_sar",
+    "rate_gpc_eur": "rate_eur_gpc_eur",
+    "rate_gpc_jpy": "rate_jpy_gpc_jpy",
+    "rate_gpc_aud": "rate_aud_gpc_aud",
     "rate_gpc_bdt": "rate_usa_gpc_usd",
     "rate_gpc": "rate_usa_gpc_usd",
     "gpc": "rate_usa_gpc_usd",
@@ -149,7 +177,7 @@ SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "category": "rates",
         "data_type": "integer",
         "runtime_behavior": "runtime_dynamic",
-        "default": "75",
+        "default": "80",
         "min_value": 1,
         "max_value": 1000,
         "is_read_only": False,
@@ -173,7 +201,7 @@ SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "category": "rates",
         "data_type": "integer",
         "runtime_behavior": "runtime_dynamic",
-        "default": "75",
+        "default": "80",
         "min_value": 1,
         "max_value": 1000,
         "is_read_only": False,
@@ -713,6 +741,14 @@ class SettingsService:
                     return "rate_hk_gpc_hkd"
                 elif curr == "CHF":
                     return "rate_chf_gpc_chf"
+                elif curr == "SAR":
+                    return "rate_sar_gpc_sar"
+                elif curr == "EUR":
+                    return "rate_eur_gpc_eur"
+                elif curr == "JPY":
+                    return "rate_jpy_gpc_jpy"
+                elif curr == "AUD":
+                    return "rate_aud_gpc_aud"
             return f"rate_{cat.lower()}_{curr.lower()}"
         norm = str(item_type_or_key).strip().lower()
         return RATE_ALIAS_MAP.get(norm, norm)
@@ -756,16 +792,24 @@ class SettingsService:
         for k in DEFAULT_RATES:
             res[k] = self.get_rate(k)
         res["COUPON"] = {
-            "USD": float(res["rate_coupon_usd"]),
-            "GBP": float(res["rate_coupon_gbp"]),
-            "HKD": float(res["rate_coupon_hkd"]),
-            "CHF": float(res["rate_coupon_chf"]),
+            "USD": float(res.get("rate_coupon_usd", 60.0)),
+            "GBP": float(res.get("rate_coupon_gbp", 60.0)),
+            "HKD": float(res.get("rate_coupon_hkd", 60.0)),
+            "CHF": float(res.get("rate_coupon_chf", 60.0)),
+            "SAR": float(res.get("rate_coupon_sar", 60.0)),
+            "EUR": float(res.get("rate_coupon_eur", 60.0)),
+            "JPY": float(res.get("rate_coupon_jpy", 60.0)),
+            "AUD": float(res.get("rate_coupon_aud", 60.0)),
         }
         res["GPC"] = {
-            "USD": float(res["rate_usa_gpc_usd"]),
-            "GBP": float(res["rate_uk_gpc_gbp"]),
-            "HKD": float(res["rate_hk_gpc_hkd"]),
-            "CHF": float(res["rate_chf_gpc_chf"]),
+            "USD": float(res.get("rate_usa_gpc_usd", 80.0)),
+            "GBP": float(res.get("rate_uk_gpc_gbp", 80.0)),
+            "HKD": float(res.get("rate_hk_gpc_hkd", 80.0)),
+            "CHF": float(res.get("rate_chf_gpc_chf", 80.0)),
+            "SAR": float(res.get("rate_sar_gpc_sar", 80.0)),
+            "EUR": float(res.get("rate_eur_gpc_eur", 80.0)),
+            "JPY": float(res.get("rate_jpy_gpc_jpy", 80.0)),
+            "AUD": float(res.get("rate_aud_gpc_aud", 80.0)),
         }
         return res
 

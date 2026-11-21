@@ -188,11 +188,19 @@ def get_payment_history_pagination_keyboard(
 
 
 def get_help_tutorial_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
-    """Builds inline keyboard for Help tutorials."""
+    """Builds inline keyboard for Help tutorials including Video Tutorial."""
+    video_label = get_message("btn_video_tutorial", lang)
+    if not video_label or video_label == "btn_video_tutorial":
+        video_label = "🎥 Video Tutorial"
+    tut1_label = "🎬 Tutorial #1"
+    tut11_label = "🎬 Tutorial #11"
     buttons = [
         [
-            InlineKeyboardButton("🎬 Tutorial #1", callback_data="help:tut1"),
-            InlineKeyboardButton("🎬 Tutorial #11", callback_data="help:tut11"),
+            InlineKeyboardButton(video_label, callback_data="help:video"),
+        ],
+        [
+            InlineKeyboardButton(tut1_label, callback_data="help:tut1"),
+            InlineKeyboardButton(tut11_label, callback_data="help:tut11"),
         ],
     ]
     return InlineKeyboardMarkup(buttons)

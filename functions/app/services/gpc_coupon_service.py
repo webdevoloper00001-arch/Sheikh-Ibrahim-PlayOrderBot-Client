@@ -23,10 +23,21 @@ from app.services.settings_service import SettingsService
 
 logger = logging.getLogger("PlayOrderBot.Services.GpcCoupon")
 
-SUPPORTED_CURRENCIES = {"USD", "GBP", "HKD", "CHF"}
+SUPPORTED_CURRENCIES = {"USD", "HKD", "CHF", "SAR", "EUR", "JPY", "AUD", "GBP"}
+
+CURRENCY_CONVERSION_RATIOS: Dict[str, Decimal] = {
+    "USD": Decimal("1"),
+    "HKD": Decimal("8"),
+    "CHF": Decimal("1"),
+    "SAR": Decimal("4"),
+    "EUR": Decimal("1.09"),
+    "JPY": Decimal("100"),
+    "AUD": Decimal("1.4"),
+    "GBP": Decimal("1"),
+}
 
 DEFAULT_THRESHOLD_USD = Decimal("0.20")
-DEFAULT_GPC_RATE = Decimal("75.0")
+DEFAULT_GPC_RATE = Decimal("80.0")
 DEFAULT_COUPON_RATE = Decimal("60.0")
 
 DEFAULT_RATES: Dict[str, Dict[str, Decimal]] = {
@@ -35,12 +46,20 @@ DEFAULT_RATES: Dict[str, Dict[str, Decimal]] = {
         "GBP": Decimal("60.0"),
         "HKD": Decimal("60.0"),
         "CHF": Decimal("60.0"),
+        "SAR": Decimal("60.0"),
+        "EUR": Decimal("60.0"),
+        "JPY": Decimal("60.0"),
+        "AUD": Decimal("60.0"),
     },
     "GPC": {
-        "USD": Decimal("75.0"),
+        "USD": Decimal("80.0"),
         "GBP": Decimal("80.0"),
-        "HKD": Decimal("60.0"),
-        "CHF": Decimal("85.0"),
+        "HKD": Decimal("80.0"),
+        "CHF": Decimal("80.0"),
+        "SAR": Decimal("80.0"),
+        "EUR": Decimal("80.0"),
+        "JPY": Decimal("80.0"),
+        "AUD": Decimal("80.0"),
     },
 }
 
@@ -88,7 +107,7 @@ class GpcCouponService:
                 return self.settings_service.get_rate(cat, curr)
             except Exception:
                 pass
-        return DEFAULT_RATES.get(cat, {}).get(curr, Decimal("75.0" if cat == "GPC" else "60.0"))
+        return DEFAULT_RATES.get(cat, {}).get(curr, Decimal("80.0" if cat == "GPC" else "60.0"))
 
     def get_category_rate(self, category: str, currency: str = "USD") -> Decimal:
         """Backward-compatible alias for get_rate."""
@@ -116,18 +135,26 @@ class GpcCouponService:
 
             cleaned = stripped.upper()
             # Explicit ISO 4217 code matching
-            for c in SUPPORTED_CURRENCIES:
+            for c in ("USD", "HKD", "CHF", "SAR", "EUR", "JPY", "AUD", "GBP"):
                 if re.search(rf"\b{c}\b", cleaned):
                     return c
 
             # Common regional symbol mappings in formatted price strings
-            if "£" in stripped or "GB£" in cleaned:
-                return "GBP"
+            if "€" in stripped:
+                return "EUR"
+            if "¥" in stripped or "円" in stripped or "JP¥" in cleaned:
+                return "JPY"
+            if "A$" in stripped or "AU$" in stripped or "AUD$" in stripped:
+                return "AUD"
             if "HK$" in stripped or "HK＄" in stripped:
                 return "HKD"
+            if "£" in stripped or "GB£" in cleaned:
+                return "GBP"
             if "CHF" in cleaned or "SFR" in cleaned or re.search(r"\bFR\.\b", cleaned):
                 return "CHF"
-            if "$" in stripped and "HK$" not in stripped:
+            if "ر.س" in stripped or "﷼" in stripped or re.search(r"\bSR\b", cleaned):
+                return "SAR"
+            if "$" in stripped:
                 return "USD"
 
             return None
@@ -148,12 +175,20 @@ class GpcCouponService:
                     raw = str(curr_val).strip().upper()
                     if raw in SUPPORTED_CURRENCIES:
                         return raw
-                    if "£" in raw or "GB£" in raw:
-                        return "GBP"
+                    if "€" in raw:
+                        return "EUR"
+                    if "¥" in raw:
+                        return "JPY"
+                    if "A$" in raw or "AU$" in raw:
+                        return "AUD"
                     if "HK$" in raw or "HK＄" in raw:
                         return "HKD"
+                    if "£" in raw or "GB£" in raw:
+                        return "GBP"
                     if "CHF" in raw or "SFR" in raw:
                         return "CHF"
+                    if "ر.س" in raw or "﷼" in raw:
+                        return "SAR"
                     if "$" in raw:
                         return "USD"
                     if re.match(r"^[A-Z]{3}$", raw):
@@ -214,6 +249,14 @@ class GpcCouponService:
                     return "CHF"
                 elif rc in ("US", "USA"):
                     return "USD"
+                elif rc in ("SA", "SAU"):
+                    return "SAR"
+                elif rc in ("EU", "DE", "FR", "IT", "ES", "NL", "BE", "AT", "IE", "FI", "PT", "GR"):
+                    return "EUR"
+                elif rc in ("JP", "JPN"):
+                    return "JPY"
+                elif rc in ("AU", "AUS"):
+                    return "AUD"
 
         return None
 
@@ -496,10 +539,9 @@ class GpcCouponService:
     ) -> Decimal:
         """
         Calculates final BDT reward using exact authoritative List Price:
-        - GPC Earning = Exact List Price * 75 (for USD)
-        - Coupon Earning = Exact List Price * 60 (for USD)
-        - For HKD: reward_bdt = (exact_list_price / Decimal("7")) * rate
-        - For USD, GBP, CHF: reward_bdt = exact_list_price * rate
+        - Ratio: HKD: 8, CHF: 1, SAR: 4, EUR: 1.09, JPY: 100, AUD: 1.4, USD: 1, GBP: 1
+        - Formula: (list_price / conversion_ratio) * rate
+        - Default rates: GPC = 80 BDT, Coupon = 60 BDT
         Rounds only the final BDT monetary result to 2 decimal places (paisa).
         """
         raw = list_price if list_price is not None else rounded_amount
@@ -514,8 +556,6 @@ class GpcCouponService:
             raise ValueError(f"Currency '{curr}' is not supported. Supported: {self.SUPPORTED_CURRENCIES}")
         rate = category_rate if category_rate is not None else self.get_rate(category, curr)
 
-        if curr == "HKD":
-            return ((amt / Decimal("7")) * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-        else:
-            return (amt * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
+        return ((amt / ratio) * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 

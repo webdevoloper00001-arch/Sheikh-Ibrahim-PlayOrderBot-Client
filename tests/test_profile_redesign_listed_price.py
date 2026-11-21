@@ -263,12 +263,12 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
     # 8. Total BDT: correctly calculated using existing configured rates
     def test_08_total_bdt_calculation_with_rates(self):
         """8. Total BDT is calculated as (available_gpc * gpc_rate) + (available_coupon * coupon_rate)."""
-        # Default rates: rate_usa_gpc_usd = 75, rate_coupon_usd = 60
-        # 4 GPC * 75 = 300, 2 Coupon * 60 = 120 -> 420 BDT
+        # Default rates: rate_usa_gpc_usd = 80, rate_coupon_usd = 60
+        # 4 GPC * 80 = 320, 2 Coupon * 60 = 120 -> 440 BDT
         self.repo.atomic_credit_order(
             user_id=self.user_id,
             order_code="ORD-TOT-1",
-            amount_minor=30000,
+            amount_minor=32000,
             item_type="GPC",
             order_updates={"list_price": 4.0},
         )
@@ -281,7 +281,7 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         )
 
         card = self._render_profile()
-        self.assertIn("- Total: `420` BDT", card)
+        self.assertIn("- Total: `440` BDT", card)
 
     # 9. Pending Balance: completely absent from Profile
     def test_09_pending_balance_completely_absent(self):
@@ -319,7 +319,7 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         self.repo.atomic_credit_order(
             user_id=self.user_id,
             order_code="ORD-COPY-1",
-            amount_minor=7500,
+            amount_minor=8000,
             item_type="GPC",
             order_updates={"list_price": 1.0},
         )
@@ -330,7 +330,7 @@ class TestProfileRedesignListedPrice(unittest.TestCase):
         self.assertIn("`@trader_john`", card, "Username must be copyable")
         self.assertIn("`1`", card, "Available GPC must be copyable")
         self.assertIn("`0`", card, "Available Coupon must be copyable")
-        self.assertIn("`75`", card, "Total BDT must be copyable")
+        self.assertIn("`80`", card, "Total BDT must be copyable")
         self.assertIn("`99887766`", card, "Binance UID must be copyable")
         self.assertIn("`john_crypto`", card, "Binance Username must be copyable")
 

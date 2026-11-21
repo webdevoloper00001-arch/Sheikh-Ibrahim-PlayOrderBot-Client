@@ -228,9 +228,9 @@ class TestFinalDeploymentChecks(unittest.TestCase):
         self.assertEqual(msg2, "VERIFIED")
         self.assertIsNotNone(order_row2)
 
-        # Credited 750.00 BDT (75000 paisa)
+        # Credited 800.00 BDT (80000 paisa)
         bal_after = self.ledger_service.get_user_balance(self.user_id)
-        self.assertEqual(bal_after["available_paisa"], 75000)
+        self.assertEqual(bal_after["available_paisa"], 80000)
 
     # -------------------------------------------------------------------------
     # CHECK 4: Confirm exact 30-day eligibility in actual source code
@@ -288,26 +288,26 @@ class TestFinalDeploymentChecks(unittest.TestCase):
     # CHECK 5: Confirm exact List Price earning rules remain unchanged
     # -------------------------------------------------------------------------
     def test_07_exact_list_price_earnings_unrounded(self):
-        """Exact unrounded List Price is multiplied by 75 (GPC) and 60 (Coupon)."""
-        # Test $1.01 GPC = ৳75.75
+        """Exact unrounded List Price is multiplied by 80 (GPC) and 60 (Coupon)."""
+        # Test $1.01 GPC = ৳80.80
         bdt_gpc_101 = self.gpc_coupon_service.calculate_reward_bdt(Decimal("1.01"), category="GPC")
-        self.assertEqual(bdt_gpc_101, Decimal("75.75"))
+        self.assertEqual(bdt_gpc_101, Decimal("80.80"))
 
         # Test $1.01 Coupon = ৳60.60
         bdt_cpn_101 = self.gpc_coupon_service.calculate_reward_bdt(Decimal("1.01"), category="Coupon")
         self.assertEqual(bdt_cpn_101, Decimal("60.60"))
 
-        # Test $1.99 GPC = ৳149.25
+        # Test $1.99 GPC = ৳159.20
         bdt_gpc_199 = self.gpc_coupon_service.calculate_reward_bdt(Decimal("1.99"), category="GPC")
-        self.assertEqual(bdt_gpc_199, Decimal("149.25"))
+        self.assertEqual(bdt_gpc_199, Decimal("159.20"))
 
         # Test $1.99 Coupon = ৳119.40
         bdt_cpn_199 = self.gpc_coupon_service.calculate_reward_bdt(Decimal("1.99"), category="Coupon")
         self.assertEqual(bdt_cpn_199, Decimal("119.40"))
 
-        # Test $2.99 GPC = ৳224.25
+        # Test $2.99 GPC = ৳239.20
         bdt_gpc_299 = self.gpc_coupon_service.calculate_reward_bdt(Decimal("2.99"), category="GPC")
-        self.assertEqual(bdt_gpc_299, Decimal("224.25"))
+        self.assertEqual(bdt_gpc_299, Decimal("239.20"))
 
         # Test $2.99 Coupon = ৳179.40
         bdt_cpn_299 = self.gpc_coupon_service.calculate_reward_bdt(Decimal("2.99"), category="Coupon")

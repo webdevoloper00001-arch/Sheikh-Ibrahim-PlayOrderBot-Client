@@ -114,11 +114,11 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(order["financial_status"], "CREDITED")
         self.assertEqual(order["item_type"], "GPC")
         self.assertEqual(order["rounded_amount"], 1.99)
-        # 1.99 * 75 BDT = 149.25 BDT = 14925 paisa
-        self.assertEqual(order["reward_amount_minor"], 14925)
+        # 1.99 * 80 BDT = 159.20 BDT = 15920 paisa
+        self.assertEqual(order["reward_amount_minor"], 15920)
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 14925)
+        self.assertEqual(bal["available_paisa"], 15920)
 
     # -------------------------------------------------------------------------
     # 2. USD units and nanos Parsing Precision
@@ -157,11 +157,11 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(tag, "VERIFIED")
         self.assertEqual(order["submission_status"], "APPROVED")
         self.assertEqual(order["financial_status"], "CREDITED")
-        # 2.49 * 75 BDT = 186.75 BDT = 18675 paisa
-        self.assertEqual(order["reward_amount_minor"], 18675)
+        # 2.49 * 80 BDT = 199.20 BDT = 19920 paisa
+        self.assertEqual(order["reward_amount_minor"], 19920)
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["pending_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 18675)
+        self.assertEqual(bal["available_paisa"], 19920)
 
     # -------------------------------------------------------------------------
     # 3. Currency Mismatch Handling
@@ -198,20 +198,20 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(order_a["reward_amount_minor"], 0)
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 0)
 
-        # Case B: Non-USD currency (EUR only)
-        eur_payload = {
+        # Case B: Unsupported currency (INR only)
+        inr_payload = {
             "orderId": "GPA.1111-2222-3333-44444",
             "state": "PROCESSED",
             "purchaseTimeMillis": str(int(time.time() * 1000)),
             "lineItems": [
                 {
-                    "productId": "eur_sku",
-                    "listingPrice": {"currency": "EUR", "priceMicros": "1000000"},
-                    "total": {"currency": "EUR", "priceMicros": "1000000"},
+                    "productId": "inr_sku",
+                    "listingPrice": {"currency": "INR", "priceMicros": "1000000"},
+                    "total": {"currency": "INR", "priceMicros": "1000000"},
                 }
             ],
         }
-        lp_b, tp_b = self.gpc_coupon_service.extract_order_prices(eur_payload)
+        lp_b, tp_b = self.gpc_coupon_service.extract_order_prices(inr_payload)
         self.assertIsNone(lp_b)
         self.assertIsNone(tp_b)
 
@@ -488,9 +488,9 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(tag1, "VERIFIED")
         self.assertEqual(order1["submission_status"], "APPROVED")
         self.assertEqual(order1["financial_status"], "CREDITED")
-        self.assertEqual(order1["reward_amount_minor"], 7500)
+        self.assertEqual(order1["reward_amount_minor"], 8000)
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 0)
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 7500)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 8000)
 
         # Second submission is rejected
         ok2, tag2, order2 = self.order_service.submit_order_by_id(
@@ -501,9 +501,9 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertIn("DUPLICATE_FOUND", tag2)
         self.assertIsNone(order2)
 
-        # Balance remains exactly 7500 in available_paisa (credited once only)
+        # Balance remains exactly 8000 in available_paisa (credited once only)
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 0)
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 7500)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 8000)
 
 
 if __name__ == "__main__":

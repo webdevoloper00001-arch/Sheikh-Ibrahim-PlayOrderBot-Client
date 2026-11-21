@@ -156,12 +156,12 @@ class TestFirebaseMigration(unittest.TestCase):
         self.assertEqual(self.gpc_coupon_service.round_reward_amount(Decimal("1.25")), Decimal("1.25"))
 
         # Rates
-        self.assertEqual(self.gpc_coupon_service.get_category_rate("GPC"), Decimal("75.00"))
+        self.assertEqual(self.gpc_coupon_service.get_category_rate("GPC"), Decimal("80.00"))
         self.assertEqual(self.gpc_coupon_service.get_category_rate("COUPON"), Decimal("60.00"))
 
         # Reward BDT
-        reward_gpc = self.gpc_coupon_service.calculate_reward_bdt(Decimal("2.00"), "GPC", Decimal("75.00"))
-        self.assertEqual(reward_gpc, Decimal("150.00"))  # 2.00 * 75 = 150 BDT
+        reward_gpc = self.gpc_coupon_service.calculate_reward_bdt(Decimal("2.00"), "GPC", Decimal("80.00"))
+        self.assertEqual(reward_gpc, Decimal("160.00"))  # 2.00 * 80 = 160 BDT
 
         reward_cpn = self.gpc_coupon_service.calculate_reward_bdt(Decimal("5.00"), "COUPON", Decimal("60.00"))
         self.assertEqual(reward_cpn, Decimal("300.00"))  # 5.00 * 60 = 300 BDT

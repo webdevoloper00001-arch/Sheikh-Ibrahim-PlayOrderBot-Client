@@ -103,6 +103,7 @@ class TestGpcCouponSystem(unittest.TestCase):
         self.user_id = self.user_profile["id"]
 
     def tearDown(self):
+        SettingsService._runtime_settings.clear()
         self.temp_dir.cleanup()
 
     # =========================================================================
@@ -241,12 +242,12 @@ class TestGpcCouponSystem(unittest.TestCase):
     # =========================================================================
 
     def test_15_gpc_reward_calculation_at_85_bdt_rate(self):
-        """15. GPC reward calculation: 1.99 USD exact * 75 BDT = 149.25 BDT."""
+        """15. GPC reward calculation: 1.99 USD exact * 80 BDT = 159.20 BDT."""
         list_price = Decimal("1.99")
         rounded = self.gpc_coupon_service.round_reward_amount(list_price)
         reward = self.gpc_coupon_service.calculate_reward_bdt(rounded, "GPC")
         self.assertEqual(rounded, Decimal("1.99"))
-        self.assertEqual(reward, Decimal("149.25"))
+        self.assertEqual(reward, Decimal("159.20"))
 
     def test_16_coupon_reward_calculation_at_75_bdt_rate(self):
         """16. Coupon reward calculation: 2.49 USD exact * 60 BDT = 149.40 BDT."""
@@ -266,6 +267,10 @@ class TestGpcCouponSystem(unittest.TestCase):
 
         self.assertEqual(reward_gpc, Decimal("180.00"))   # 2.00 * 90
         self.assertEqual(reward_coupon, Decimal("200.00")) # 2.50 * 80
+
+        # Restore
+        self.settings_service.set("rate_gpc_bdt", "80")
+        self.settings_service.set("rate_coupon_bdt", "60")
 
     def test_18_reward_calculated_on_list_price_not_total(self):
         """18. Reward must strictly be calculated on List Price, NEVER Total."""
@@ -306,7 +311,7 @@ class TestGpcCouponSystem(unittest.TestCase):
         self.assertTrue(ok_gpc)
         self.assertEqual(ord_gpc["item_type"], "GPC")
         self.assertEqual(ord_gpc["rounded_amount"], 1.99)
-        self.assertEqual(ord_gpc["reward_amount_minor"], 14925) # 1.99 * 75 = 149.25 BDT
+        self.assertEqual(ord_gpc["reward_amount_minor"], 15920) # 1.99 * 80 = 159.20 BDT
         self.assertEqual(ord_gpc["submission_status"], "APPROVED")
         self.assertEqual(ord_gpc["financial_status"], "CREDITED")
 
@@ -427,7 +432,7 @@ class TestGpcCouponSystem(unittest.TestCase):
 
         args, _ = mock_query.edit_message_text.call_args
         card_text = args[0]
-        self.assertIn("- Total: `298.65` BDT", card_text)
+        self.assertIn("- Total: `308.60` BDT", card_text)
 
     # =========================================================================
     # Group 5: Refunds (Scenarios 22-23)

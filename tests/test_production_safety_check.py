@@ -199,7 +199,7 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertEqual(gpc_service.get_threshold(), Decimal("0.20"))
 
         # Check rates
-        self.assertEqual(gpc_service.get_category_rate("GPC"), Decimal("75.00"))
+        self.assertEqual(gpc_service.get_category_rate("GPC"), Decimal("80.00"))
         self.assertEqual(gpc_service.get_category_rate("COUPON"), Decimal("60.00"))
 
         # Verify classification boundary at threshold:

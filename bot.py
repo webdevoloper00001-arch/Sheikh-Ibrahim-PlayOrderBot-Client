@@ -254,6 +254,12 @@ def create_application(
     application.bot_data["audit_service"] = audit_service
     application.bot_data["support_service"] = support_service
     application.bot_data["channel_service"] = channel_service
+    from app.services.tutorial_service import TutorialService
+    application.bot_data["tutorial_service"] = TutorialService(
+        settings_service=settings_service,
+        firestore_repo=firestore_repo,
+        config=app_config,
+    )
 
     # 0. Global Channel Subscription Guard (Group -1 Middleware)
     # Intercepts every update before any group 0 handler runs.

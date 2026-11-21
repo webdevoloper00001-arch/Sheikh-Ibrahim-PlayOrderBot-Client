@@ -271,28 +271,52 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         r_c_gbp = ss.get_rate("COUPON", "GBP")
         r_c_hkd = ss.get_rate("COUPON", "HKD")
         r_c_chf = ss.get_rate("COUPON", "CHF")
+        r_c_sar = ss.get_rate("COUPON", "SAR")
+        r_c_eur = ss.get_rate("COUPON", "EUR")
+        r_c_jpy = ss.get_rate("COUPON", "JPY")
+        r_c_aud = ss.get_rate("COUPON", "AUD")
         r_g_usd = ss.get_rate("GPC", "USD")
         r_g_gbp = ss.get_rate("GPC", "GBP")
         r_g_hkd = ss.get_rate("GPC", "HKD")
         r_g_chf = ss.get_rate("GPC", "CHF")
+        r_g_sar = ss.get_rate("GPC", "SAR")
+        r_g_eur = ss.get_rate("GPC", "EUR")
+        r_g_jpy = ss.get_rate("GPC", "JPY")
+        r_g_aud = ss.get_rate("GPC", "AUD")
     else:
         r_c_usd = DEFAULT_RATES["rate_coupon_usd"]
         r_c_gbp = DEFAULT_RATES["rate_coupon_gbp"]
         r_c_hkd = DEFAULT_RATES["rate_coupon_hkd"]
         r_c_chf = DEFAULT_RATES["rate_coupon_chf"]
+        r_c_sar = DEFAULT_RATES["rate_coupon_sar"]
+        r_c_eur = DEFAULT_RATES["rate_coupon_eur"]
+        r_c_jpy = DEFAULT_RATES["rate_coupon_jpy"]
+        r_c_aud = DEFAULT_RATES["rate_coupon_aud"]
         r_g_usd = DEFAULT_RATES["rate_usa_gpc_usd"]
         r_g_gbp = DEFAULT_RATES["rate_uk_gpc_gbp"]
         r_g_hkd = DEFAULT_RATES["rate_hk_gpc_hkd"]
         r_g_chf = DEFAULT_RATES["rate_chf_gpc_chf"]
+        r_g_sar = DEFAULT_RATES["rate_sar_gpc_sar"]
+        r_g_eur = DEFAULT_RATES["rate_eur_gpc_eur"]
+        r_g_jpy = DEFAULT_RATES["rate_jpy_gpc_jpy"]
+        r_g_aud = DEFAULT_RATES["rate_aud_gpc_aud"]
 
     rate_coupon_usd = _fmt_rate_val(r_c_usd)
     rate_coupon_gbp = _fmt_rate_val(r_c_gbp)
     rate_coupon_hkd = _fmt_rate_val(r_c_hkd)
     rate_coupon_chf = _fmt_rate_val(r_c_chf)
+    rate_coupon_sar = _fmt_rate_val(r_c_sar)
+    rate_coupon_eur = _fmt_rate_val(r_c_eur)
+    rate_coupon_jpy = _fmt_rate_val(r_c_jpy)
+    rate_coupon_aud = _fmt_rate_val(r_c_aud)
     rate_usa_gpc_usd = _fmt_rate_val(r_g_usd)
     rate_uk_gpc_gbp = _fmt_rate_val(r_g_gbp)
     rate_hk_gpc_hkd = _fmt_rate_val(r_g_hkd)
     rate_chf_gpc_chf = _fmt_rate_val(r_g_chf)
+    rate_sar_gpc_sar = _fmt_rate_val(r_g_sar)
+    rate_eur_gpc_eur = _fmt_rate_val(r_g_eur)
+    rate_jpy_gpc_jpy = _fmt_rate_val(r_g_jpy)
+    rate_aud_gpc_aud = _fmt_rate_val(r_g_aud)
 
     gpc_rate = int(float(r_g_usd)) if float(r_g_usd).is_integer() else float(r_g_usd)
     coupon_rate = int(float(r_c_usd)) if float(r_c_usd).is_integer() else float(r_c_usd)
@@ -443,10 +467,18 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         rate_coupon_gbp=rate_coupon_gbp,
         rate_coupon_hkd=rate_coupon_hkd,
         rate_coupon_chf=rate_coupon_chf,
+        rate_coupon_sar=rate_coupon_sar,
+        rate_coupon_eur=rate_coupon_eur,
+        rate_coupon_jpy=rate_coupon_jpy,
+        rate_coupon_aud=rate_coupon_aud,
         rate_usa_gpc_usd=rate_usa_gpc_usd,
         rate_uk_gpc_gbp=rate_uk_gpc_gbp,
         rate_hk_gpc_hkd=rate_hk_gpc_hkd,
         rate_chf_gpc_chf=rate_chf_gpc_chf,
+        rate_sar_gpc_sar=rate_sar_gpc_sar,
+        rate_eur_gpc_eur=rate_eur_gpc_eur,
+        rate_jpy_gpc_jpy=rate_jpy_gpc_jpy,
+        rate_aud_gpc_aud=rate_aud_gpc_aud,
         gpc_rate=gpc_rate,
         coupon_rate=coupon_rate,
         binance_rate=binance_rate,
@@ -736,10 +768,18 @@ async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE)
     rate_coupon_gbp = rates.get("rate_coupon_gbp", DEFAULT_RATES["rate_coupon_gbp"])
     rate_coupon_hkd = rates.get("rate_coupon_hkd", DEFAULT_RATES["rate_coupon_hkd"])
     rate_coupon_chf = rates.get("rate_coupon_chf", DEFAULT_RATES["rate_coupon_chf"])
+    rate_coupon_sar = rates.get("rate_coupon_sar", DEFAULT_RATES["rate_coupon_sar"])
+    rate_coupon_eur = rates.get("rate_coupon_eur", DEFAULT_RATES["rate_coupon_eur"])
+    rate_coupon_jpy = rates.get("rate_coupon_jpy", DEFAULT_RATES["rate_coupon_jpy"])
+    rate_coupon_aud = rates.get("rate_coupon_aud", DEFAULT_RATES["rate_coupon_aud"])
     rate_usa_gpc_usd = rates.get("rate_usa_gpc_usd", DEFAULT_RATES["rate_usa_gpc_usd"])
     rate_uk_gpc_gbp = rates.get("rate_uk_gpc_gbp", DEFAULT_RATES["rate_uk_gpc_gbp"])
     rate_hk_gpc_hkd = rates.get("rate_hk_gpc_hkd", DEFAULT_RATES["rate_hk_gpc_hkd"])
     rate_chf_gpc_chf = rates.get("rate_chf_gpc_chf", DEFAULT_RATES["rate_chf_gpc_chf"])
+    rate_sar_gpc_sar = rates.get("rate_sar_gpc_sar", DEFAULT_RATES["rate_sar_gpc_sar"])
+    rate_eur_gpc_eur = rates.get("rate_eur_gpc_eur", DEFAULT_RATES["rate_eur_gpc_eur"])
+    rate_jpy_gpc_jpy = rates.get("rate_jpy_gpc_jpy", DEFAULT_RATES["rate_jpy_gpc_jpy"])
+    rate_aud_gpc_aud = rates.get("rate_aud_gpc_aud", DEFAULT_RATES["rate_aud_gpc_aud"])
 
     text = get_message(
         "rewards_rates_card",
@@ -752,10 +792,18 @@ async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE)
         rate_coupon_gbp=f"{float(rate_coupon_gbp):.2f}",
         rate_coupon_hkd=f"{float(rate_coupon_hkd):.2f}",
         rate_coupon_chf=f"{float(rate_coupon_chf):.2f}",
+        rate_coupon_sar=f"{float(rate_coupon_sar):.2f}",
+        rate_coupon_eur=f"{float(rate_coupon_eur):.2f}",
+        rate_coupon_jpy=f"{float(rate_coupon_jpy):.2f}",
+        rate_coupon_aud=f"{float(rate_coupon_aud):.2f}",
         rate_usa_gpc_usd=f"{float(rate_usa_gpc_usd):.2f}",
         rate_uk_gpc_gbp=f"{float(rate_uk_gpc_gbp):.2f}",
         rate_hk_gpc_hkd=f"{float(rate_hk_gpc_hkd):.2f}",
         rate_chf_gpc_chf=f"{float(rate_chf_gpc_chf):.2f}",
+        rate_sar_gpc_sar=f"{float(rate_sar_gpc_sar):.2f}",
+        rate_eur_gpc_eur=f"{float(rate_eur_gpc_eur):.2f}",
+        rate_jpy_gpc_jpy=f"{float(rate_jpy_gpc_jpy):.2f}",
+        rate_aud_gpc_aud=f"{float(rate_aud_gpc_aud):.2f}",
     )
     reply_markup = get_back_to_menu_keyboard(lang)
     if query:
@@ -3409,10 +3457,31 @@ async def ref_help_tutorial_callback(update: Update, context: ContextTypes.DEFAU
     data = query.data
 
     back_markup = InlineKeyboardMarkup([[
-        InlineKeyboardButton("⬅️ Back to Help", callback_data="help:main"),
+        InlineKeyboardButton(get_message("btn_back_to_help", lang), callback_data="help:main"),
     ]])
 
-    if data == "help:tut1":
+    if data == "help:video":
+        from app.services.tutorial_service import send_tutorial_video
+        chat_id = query.message.chat_id if query.message else user.id
+        ok, _ = await send_tutorial_video(
+            bot=context.bot,
+            chat_id=chat_id,
+            lang=lang,
+            is_welcome=False,
+            reply_markup=back_markup,
+            context=context,
+        )
+        if not ok:
+            missing_msg = (
+                "🎥 **How to Use PlayOrderBot — Video Tutorial**\n\n"
+                "The video tutorial will be available shortly. In the meantime, please review Tutorial #1 and Tutorial #11 below for complete step-by-step instructions."
+                if lang != "bn" else
+                "🎥 **How to Use Bot — ভিডিও টিউটোরিয়াল**\n\n"
+                "ভিডিও টিউটোরিয়ালটি শীঘ্রই যুক্ত করা হবে। অনুগ্রহ করে নিচে দেওয়া টিউটোরিয়াল #১ এবং টিউটোরিয়াল #১১ থেকে বিস্তারিত নিয়মাবলী দেখে নিন।"
+            )
+            await query.edit_message_text(missing_msg, reply_markup=back_markup, parse_mode="Markdown")
+        return
+    elif data == "help:tut1":
         await query.edit_message_text(
             get_message("ref_tutorial_1_text", lang),
             reply_markup=back_markup,
