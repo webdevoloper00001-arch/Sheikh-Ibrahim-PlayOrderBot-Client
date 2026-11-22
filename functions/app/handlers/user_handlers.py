@@ -265,9 +265,10 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     username = raw_uname if (isinstance(raw_uname, str) and raw_uname.strip()) else profile.get("username")
     if username and isinstance(username, str) and username.strip():
         clean_uname = username.strip().lstrip("@")
-        username_display = f"`@{clean_uname}`"
+        username_display = f"@{clean_uname}"
     else:
-        username_display = "None" if lang == "en" else "সেট নেই (None)"
+        clean_uname = ""
+        username_display = "None"
 
     # 2. Configurable Display Rates (All 8 Country-Specific Rates)
     from app.services.settings_service import DEFAULT_RATES
@@ -501,14 +502,18 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     if payment_sections:
         payment_methods_display = "\n\n".join(payment_sections)
+        payment_methods_section = f"\n\n💳 Payment Methods:\n{payment_methods_display}"
     else:
-        payment_methods_display = get_message("profile_no_payment_methods", lang)
+        payment_methods_display = ""
+        payment_methods_section = ""
 
     text = get_message(
         "profile_card",
         lang,
+        user_name=user_full_name,
         user_full_name=user_full_name,
-        telegram_id=telegram_id,
+        telegram_id=str(telegram_id),
+        username=clean_uname if clean_uname else "None",
         username_display=username_display,
         available_balance_bdt=available_balance_bdt,
         pending_balance_bdt=pending_balance_bdt,
@@ -539,11 +544,15 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         ratio_aud=ratio_aud,
         binance_rate=binance_rate,
         available_gpc=available_gpc,
+        gpc_balance=available_gpc,
         available_coupon=available_coupon,
+        coupon_balance=available_coupon,
         total_available_bdt=total_available_bdt,
+        total_balance=total_available_bdt,
         refunded_gpc=refunded_gpc,
         refunded_coupon=refunded_coupon,
         payment_methods_display=payment_methods_display,
+        payment_methods_section=payment_methods_section,
         binance_uid_display=binance_uid_display,
         binance_username_display=binance_username_display,
     )

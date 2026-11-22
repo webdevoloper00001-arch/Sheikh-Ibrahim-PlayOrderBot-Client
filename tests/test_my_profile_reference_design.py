@@ -165,13 +165,13 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
         )
 
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
-        self.assertIn("💎 GPC: `4`", card_text)
-        self.assertIn("🎟️ Coupon: `2`", card_text)
-        self.assertIn("💵 Total: `440` BDT", card_text)
+        self.assertIn("• GPC: 4", card_text)
+        self.assertIn("• Coupon: 2", card_text)
+        self.assertIn("• Total: 440 BDT", card_text)
 
-    # 8: Refunded and Pending Payment sections remain functional
+    # 8: Refunded section functional and Pending Payment completely removed
     def test_08_refunded_and_pending_payment_sections(self):
-        """8: Verify Refunded and Pending Payment sections remain fully functional."""
+        """8: Verify Refunded section remains fully functional and Pending Payment is completely removed."""
         user_id = 1110008
         tg_user = MagicMock(id=user_id, username="refund_tester", full_name="Refund Tester")
         self.user_service.get_or_create_user(user_id, "refund_tester", "Refund Tester")
@@ -185,24 +185,22 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
         )
 
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
-        self.assertIn("↩️ **REFUNDED BALANCE**", card_text)
-        self.assertIn("💎 GPC: `2`", card_text)
-        self.assertIn("🎟️ Coupon: `1`", card_text)
-        self.assertIn("📩 **PENDING PAYMENT**", card_text)
-        self.assertIn("💱 User will get 129 BDT from His Pending Payment for 1 USDT.", card_text)
+        self.assertIn("↩️ Refunded (deducted after a refund):", card_text)
+        self.assertIn("• GPC: 2", card_text)
+        self.assertIn("• Coupon: 1", card_text)
+        self.assertNotIn("PENDING PAYMENT", card_text)
+        self.assertNotIn("User will get 129 BDT from His Pending Payment", card_text)
 
-    # 9: Payment Methods section remains unchanged
+    # 9: Payment Methods section displays only when saved
     def test_09_payment_methods_preserved(self):
-        """9: Verify Payment Methods section displays only configured methods and handles empty methods gracefully."""
+        """9: Verify Payment Methods section is hidden when empty and displays saved methods properly."""
         user_id = 1110009
         tg_user = MagicMock(id=user_id, username="pm_tester", full_name="PM Tester")
         self.user_service.get_or_create_user(user_id, "pm_tester", "PM Tester")
 
-        # First verify empty state
+        # First verify empty state - must be hidden
         card_empty, _ = self._invoke_show_profile(tg_user, lang="en")
-        self.assertIn("💳 **PAYMENT METHODS**", card_empty)
-        self.assertIn("💳 No payment method added yet.", card_empty)
-        self.assertIn("➕ Add a payment method from your profile settings.", card_empty)
+        self.assertNotIn("Payment Methods:", card_empty)
         self.assertNotIn("**Binance**", card_empty)
 
         # Now configure all methods
@@ -222,7 +220,7 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
 
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
 
-        self.assertIn("💳 **PAYMENT METHODS**", card_text)
+        self.assertIn("💳 Payment Methods:", card_text)
         self.assertIn("**Binance**", card_text)
         self.assertIn("UID: `99887766`", card_text)
         self.assertIn("Username: `pm_trader`", card_text)
@@ -240,9 +238,9 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
         self.assertIn("Branch: Dhaka Main", card_text)
         self.assertIn("Routing Number: `987654321`", card_text)
 
-    # 10: Copy-on-tap behavior still works
+    # 10: Copy-on-tap behavior still works on saved payment details
     def test_10_copy_on_tap_backticks(self):
-        """10: Verify values intended for copy-on-tap have backticks."""
+        """10: Verify values intended for copy-on-tap in payment details have backticks."""
         user_id = 1110010
         tg_user = MagicMock(id=user_id, username="copy_tester", full_name="Copy Tester")
         self.user_service.get_or_create_user(user_id, "copy_tester", "Copy Tester")
@@ -253,15 +251,23 @@ class TestMyProfileReferenceDesign(unittest.TestCase):
             refunded_gpc=1,
             refunded_coupon=0,
         )
+        self.user_service.update_binance_details(
+            telegram_id=user_id,
+            binance_uid="99887766",
+            binance_username="copy_trader",
+        )
 
         card_text, _ = self._invoke_show_profile(tg_user, lang="en")
-        self.assertIn(f"`{user_id}`", card_text)
-        self.assertIn("`@copy_tester`", card_text)
-        self.assertIn("💎 GPC: `8`", card_text)
-        self.assertIn("🎟️ Coupon: `3`", card_text)
-        self.assertIn("💵 Total: `820` BDT", card_text)  # 8*80 + 3*60 = 640 + 180 = 820
-        self.assertIn("💎 GPC: `1`", card_text)
-        self.assertIn("🎟️ Coupon: `0`", card_text)
+        self.assertIn("Name: Copy Tester", card_text)
+        self.assertIn(f"Telegram ID: {user_id}", card_text)
+        self.assertIn("@copy_tester", card_text)
+        self.assertIn("• GPC: 8", card_text)
+        self.assertIn("• Coupon: 3", card_text)
+        self.assertIn("• Total: 820 BDT", card_text)
+        self.assertIn("• GPC: 1", card_text)
+        self.assertIn("• Coupon: 0", card_text)
+        self.assertIn("`99887766`", card_text)
+        self.assertIn("`copy_trader`", card_text)
 
     # 11: Bengali, English, and Chinese localization work correctly
     def test_11_localization_consistency(self):

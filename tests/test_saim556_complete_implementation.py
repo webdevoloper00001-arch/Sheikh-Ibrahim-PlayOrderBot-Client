@@ -470,7 +470,7 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
         text = mock_msg.reply_text.call_args[0][0]
 
         self.assertNotIn("Pending Balance", text)
-        self.assertIn("Telegram ID: `8880001`", text)
+        self.assertIn("Telegram ID: 8880001", text)
         # Compact Rates in My Profile (Currency Conversion removed):
         self.assertIn("💱 Rates: GPC 80 BDT / Coupon 60 BDT (per 1)", text)
         self.assertNotIn("CURRENCY CONVERSION", text)

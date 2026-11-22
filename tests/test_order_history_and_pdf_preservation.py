@@ -184,9 +184,9 @@ class TestOrderHistoryAndPdfPreservation(unittest.TestCase):
         text = mock_query.edit_message_text.call_args[0][0]
 
         # GPC: 5 + 3 = 8 (8 * 75 = 600 BDT), Coupon: 10 (10 * 60 = 600 BDT), Total = 1200 BDT
-        self.assertIn("💎 GPC: `8`", text)
-        self.assertIn("🎟️ Coupon: `10`", text)
-        self.assertIn("💵 Total: `1200` BDT", text)
+        self.assertIn("• GPC: 8", text)
+        self.assertIn("• Coupon: 10", text)
+        self.assertIn("• Total: 1200 BDT", text)
 
         # Check order queries
         all_orders = self.order_service.get_all_submitted_orders(self.uid)
@@ -238,9 +238,9 @@ class TestOrderHistoryAndPdfPreservation(unittest.TestCase):
         update_prof = MagicMock(callback_query=mock_prof, effective_user=MagicMock(id=self.uid, full_name="Imran Khan"))
         run_async(show_profile(update_prof, self._setup_context()))
         text_prof = mock_prof.edit_message_text.call_args[0][0]
-        self.assertIn("💎 GPC: `0`", text_prof)
-        self.assertIn("🎟️ Coupon: `0`", text_prof)
-        self.assertIn("💵 Total: `0` BDT", text_prof)
+        self.assertIn("• GPC: 0", text_prof)
+        self.assertIn("• Coupon: 0", text_prof)
+        self.assertIn("• Total: 0 BDT", text_prof)
 
         # -------------------------------------------------------------
         # ABSOLUTE ORDER PRESERVATION VERIFICATION
@@ -444,9 +444,9 @@ class TestOrderHistoryAndPdfPreservation(unittest.TestCase):
         update_prof = MagicMock(callback_query=mock_prof, effective_user=MagicMock(id=self.uid, full_name="Imran Khan"))
         run_async(show_profile(update_prof, self._setup_context()))
         text_prof = mock_prof.edit_message_text.call_args[0][0]
-        self.assertIn("💎 GPC: `8`", text_prof)
-        self.assertIn("🎟️ Coupon: `10`", text_prof)
-        self.assertIn("💵 Total: `1200` BDT", text_prof)
+        self.assertIn("• GPC: 8", text_prof)
+        self.assertIn("• Coupon: 10", text_prof)
+        self.assertIn("• Total: 1200 BDT", text_prof)
 
         # All orders intact
         orders = self.order_service.get_all_submitted_orders(self.uid)
@@ -469,9 +469,9 @@ class TestOrderHistoryAndPdfPreservation(unittest.TestCase):
         update_prof = MagicMock(callback_query=mock_prof, effective_user=MagicMock(id=self.uid, full_name="Imran Khan"))
         run_async(show_profile(update_prof, self._setup_context()))
         text_prof = mock_prof.edit_message_text.call_args[0][0]
-        self.assertIn("💎 GPC: `0`", text_prof)
-        self.assertIn("🎟️ Coupon: `0`", text_prof)
-        self.assertIn("💵 Total: `0` BDT", text_prof)
+        self.assertIn("• GPC: 0", text_prof)
+        self.assertIn("• Coupon: 0", text_prof)
+        self.assertIn("• Total: 0 BDT", text_prof)
 
         # All orders intact
         orders = self.order_service.get_all_submitted_orders(self.uid)

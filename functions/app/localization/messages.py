@@ -126,29 +126,19 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "profile_no_payment_methods": "💳 এখনও কোনো পেমেন্ট মাধ্যম যুক্ত করা হয়নি।\n\n➕ প্রোফাইল সেটিংস থেকে পেমেন্ট মাধ্যম যুক্ত করুন।",
         "profile_card": (
-            "👤 **ইউজার প্রোফাইল (USER PROFILE)**\n"
-            "👨‍💻 নাম (Name): {user_full_name}\n"
-            "🆔 টেলিগ্রাম আইডি (Telegram ID): `{telegram_id}`\n"
-            "🔗 ইউজারনেম (Username): {username_display}\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💰 **রেট পলিসি (REWARD RATES)**\n"
-            "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💼 **উপলব্ধ ব্যালান্স (AVAILABLE BALANCE)**\n"
-            "💎 GPC: `{available_gpc}`\n"
-            "🎟️ Coupon: `{available_coupon}`\n"
-            "💵 Total (সর্বমোট): `{total_available_bdt}` BDT\n\n"
-            "💸 টাকা তুলতে মেনু থেকে Withdraw Balance অপশনটি ব্যবহার করুন।\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "↩️ **রিফান্ড ব্যালান্স (REFUNDED BALANCE)**\n"
-            "💎 GPC: `{refunded_gpc}`\n"
-            "🎟️ Coupon: `{refunded_coupon}`\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💳 **পেমেন্ট মাধ্যম (PAYMENT METHODS)**\n"
-            "{payment_methods_display}\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "📩 **পেন্ডিং পেমেন্ট (PENDING PAYMENT)**\n"
-            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT."
+            "👤 Name: {user_name}\n"
+            "🆔 Telegram ID: {telegram_id}\n"
+            "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n"
+            "Username: {username_display}\n\n"
+            "✅ Available:\n"
+            "• GPC: {gpc_balance}\n"
+            "• Coupon: {coupon_balance}\n"
+            "• Total: {total_balance} BDT\n\n"
+            "Use Withdraw Balance option from menu to get payment.\n\n"
+            "↩️ Refunded (deducted after a refund):\n"
+            "• GPC: {refunded_gpc}\n"
+            "• Coupon: {refunded_coupon}"
+            "{payment_methods_section}"
         ),
         "balance_card": (
             "💰 **আমার অ্যাকাউন্টের ব্যালান্স**\n\n"
@@ -448,25 +438,19 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_search_order_not_found": "❌ কোনো অর্ডার পাওয়া যায়নি।\nআপনি কেবল আপনার নিজের জমা দেওয়া অর্ডার অনুসন্ধান করতে পারবেন।",
 
         "ref_profile_card": (
-            "👤 {display_name}\n"
-            "🆔 Telegram ID: `{telegram_id}`\n"
-            "Available Balance: {available_balance_bdt} BDT\n"
-            "Pending Balance: {pending_balance_bdt} BDT\n"
+            "👤 Name: {user_name}\n"
+            "🆔 Telegram ID: {telegram_id}\n"
             "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n"
-            "Username: @{username}\n\n"
-            "   • GPC: `{available_gpc}`\n"
-            "   • Coupon: `{available_coupon}`\n"
-            "   • Total: `{total_available_bdt}` BDT\n\n"
+            "Username: {username_display}\n\n"
+            "✅ Available:\n"
+            "• GPC: {gpc_balance}\n"
+            "• Coupon: {coupon_balance}\n"
+            "• Total: {total_balance} BDT\n\n"
             "Use Withdraw Balance option from menu to get payment.\n\n"
-            "↩️ Refunded:\n"
-            "   • GPC: `{refunded_gpc}`\n"
-            "   • Coupon: `{refunded_coupon}`\n\n"
-            "💳 Payment methods:\n"
-            "Binance\n"
-            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT.\n"
-            "UID: `{binance_uid}`\n"
-            "Username: `{binance_username}`\n\n"
-            "Tap any highlighted value to copy it."
+            "↩️ Refunded (deducted after a refund):\n"
+            "• GPC: {refunded_gpc}\n"
+            "• Coupon: {refunded_coupon}"
+            "{payment_methods_section}"
         ),
 
         "ref_payment_method_menu": (
@@ -686,29 +670,19 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "profile_no_payment_methods": "💳 No payment method added yet.\n\n➕ Add a payment method from your profile settings.",
         "profile_card": (
-            "👤 **USER PROFILE**\n"
-            "👨‍💻 Name: {user_full_name}\n"
-            "🆔 Telegram ID: `{telegram_id}`\n"
-            "🔗 Username: {username_display}\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💰 **REWARD RATES**\n"
-            "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💼 **AVAILABLE BALANCE**\n"
-            "💎 GPC: `{available_gpc}`\n"
-            "🎟️ Coupon: `{available_coupon}`\n"
-            "💵 Total: `{total_available_bdt}` BDT\n\n"
-            "💸 Use Withdraw Balance from the menu to receive your payment.\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "↩️ **REFUNDED BALANCE**\n"
-            "💎 GPC: `{refunded_gpc}`\n"
-            "🎟️ Coupon: `{refunded_coupon}`\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💳 **PAYMENT METHODS**\n"
-            "{payment_methods_display}\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "📩 **PENDING PAYMENT**\n"
-            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT."
+            "👤 Name: {user_name}\n"
+            "🆔 Telegram ID: {telegram_id}\n"
+            "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n"
+            "Username: {username_display}\n\n"
+            "✅ Available:\n"
+            "• GPC: {gpc_balance}\n"
+            "• Coupon: {coupon_balance}\n"
+            "• Total: {total_balance} BDT\n\n"
+            "Use Withdraw Balance option from menu to get payment.\n\n"
+            "↩️ Refunded (deducted after a refund):\n"
+            "• GPC: {refunded_gpc}\n"
+            "• Coupon: {refunded_coupon}"
+            "{payment_methods_section}"
         ),
         "balance_card": (
             "💰 **Account Financial Balance**\n\n"
@@ -1008,25 +982,19 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_search_order_not_found": "❌ Order not found.\nYou can only search your own submitted orders.",
 
         "ref_profile_card": (
-            "👤 {display_name}\n"
-            "🆔 Telegram ID: `{telegram_id}`\n"
-            "Available Balance: {available_balance_bdt} BDT\n"
-            "Pending Balance: {pending_balance_bdt} BDT\n"
+            "👤 Name: {user_name}\n"
+            "🆔 Telegram ID: {telegram_id}\n"
             "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n"
-            "Username: @{username}\n\n"
-            "   • GPC: `{available_gpc}`\n"
-            "   • Coupon: `{available_coupon}`\n"
-            "   • Total: `{total_available_bdt}` BDT\n\n"
+            "Username: {username_display}\n\n"
+            "✅ Available:\n"
+            "• GPC: {gpc_balance}\n"
+            "• Coupon: {coupon_balance}\n"
+            "• Total: {total_balance} BDT\n\n"
             "Use Withdraw Balance option from menu to get payment.\n\n"
-            "↩️ Refunded:\n"
-            "   • GPC: `{refunded_gpc}`\n"
-            "   • Coupon: `{refunded_coupon}`\n\n"
-            "💳 Payment methods:\n"
-            "Binance\n"
-            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT.\n"
-            "UID: `{binance_uid}`\n"
-            "Username: `{binance_username}`\n\n"
-            "Tap any highlighted value to copy it."
+            "↩️ Refunded (deducted after a refund):\n"
+            "• GPC: {refunded_gpc}\n"
+            "• Coupon: {refunded_coupon}"
+            "{payment_methods_section}"
         ),
 
         "ref_payment_method_menu": (
@@ -1231,29 +1199,19 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "profile_no_payment_methods": "💳 尚未添加任何支付方式。\n\n➕ 请在个人设置中添加支付方式。",
         "profile_card": (
-            "👤 **用户信息 (USER PROFILE)**\n"
-            "👨‍💻 姓名 (Name): {user_full_name}\n"
-            "🆔 Telegram ID: `{telegram_id}`\n"
-            "🔗 用户名 (Username): {username_display}\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💰 **奖励汇率 (REWARD RATES)**\n"
-            "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💼 **可用余额 (AVAILABLE BALANCE)**\n"
-            "💎 GPC: `{available_gpc}`\n"
-            "🎟️ Coupon: `{available_coupon}`\n"
-            "💵 Total: `{total_available_bdt}` BDT\n\n"
-            "💸 请在主菜单中选择“Withdraw Balance”提取资金。\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "↩️ **已退款余额 (REFUNDED BALANCE)**\n"
-            "💎 GPC: `{refunded_gpc}`\n"
-            "🎟️ Coupon: `{refunded_coupon}`\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "💳 **支付方式 (PAYMENT METHODS)**\n"
-            "{payment_methods_display}\n\n"
-            "━━━━━━━━━━━━━━━━\n\n"
-            "📩 **待处理款项 (PENDING PAYMENT)**\n"
-            "💱 User will get {binance_rate} BDT from His Pending Payment for 1 USDT."
+            "👤 Name: {user_name}\n"
+            "🆔 Telegram ID: {telegram_id}\n"
+            "💱 Rates: GPC {gpc_rate} BDT / Coupon {coupon_rate} BDT (per 1)\n"
+            "Username: {username_display}\n\n"
+            "✅ Available:\n"
+            "• GPC: {gpc_balance}\n"
+            "• Coupon: {coupon_balance}\n"
+            "• Total: {total_balance} BDT\n\n"
+            "Use Withdraw Balance option from menu to get payment.\n\n"
+            "↩️ Refunded (deducted after a refund):\n"
+            "• GPC: {refunded_gpc}\n"
+            "• Coupon: {refunded_coupon}"
+            "{payment_methods_section}"
         ),
         "balance_card": (
             "💰 **账户资金余额**\n\n"
@@ -1874,7 +1832,56 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
         kwargs.setdefault("ratio_eur", "1.09")
         kwargs.setdefault("ratio_jpy", "100")
         kwargs.setdefault("ratio_aud", "1.4")
-        kwargs.setdefault("payment_methods_display", get_message("profile_no_payment_methods", lang))
+
+        u_name = kwargs.get("user_name") or kwargs.get("user_full_name") or kwargs.get("display_name") or "User"
+        kwargs.setdefault("user_name", u_name)
+        kwargs.setdefault("user_full_name", u_name)
+        kwargs.setdefault("display_name", u_name)
+        if "telegram_id" in kwargs:
+            kwargs["telegram_id"] = str(kwargs["telegram_id"]).replace("`", "").strip()
+        else:
+            kwargs.setdefault("telegram_id", "0")
+
+        # username handling
+        uname = kwargs.get("username")
+        uname_disp = kwargs.get("username_display")
+        if uname_disp:
+            clean_disp = str(uname_disp).replace("`", "").strip()
+            kwargs["username_display"] = clean_disp
+        elif uname and str(uname).strip() and str(uname).strip().lower() != "none":
+            clean_u = str(uname).strip().lstrip("@")
+            kwargs["username_display"] = f"@{clean_u}"
+        else:
+            kwargs["username_display"] = "None"
+
+        # balances
+        gpc_bal = kwargs.get("gpc_balance") or kwargs.get("available_gpc") or "0"
+        kwargs.setdefault("gpc_balance", gpc_bal)
+        kwargs.setdefault("available_gpc", gpc_bal)
+
+        cpn_bal = kwargs.get("coupon_balance") or kwargs.get("available_coupon") or "0"
+        kwargs.setdefault("coupon_balance", cpn_bal)
+        kwargs.setdefault("available_coupon", cpn_bal)
+
+        tot_bal = kwargs.get("total_balance") or kwargs.get("total_available_bdt") or "0"
+        kwargs.setdefault("total_balance", tot_bal)
+        kwargs.setdefault("total_available_bdt", tot_bal)
+
+        ref_gpc = kwargs.get("refunded_gpc") or "0"
+        kwargs.setdefault("refunded_gpc", ref_gpc)
+
+        ref_cpn = kwargs.get("refunded_coupon") or "0"
+        kwargs.setdefault("refunded_coupon", ref_cpn)
+
+        # payment methods section handling
+        if "payment_methods_section" not in kwargs:
+            pm_disp = kwargs.get("payment_methods_display")
+            no_pm = get_message("profile_no_payment_methods", lang)
+            if pm_disp and pm_disp.strip() and pm_disp.strip() != no_pm.strip() and "No payment method" not in pm_disp and "কোনো পেমেন্ট মাধ্যম" not in pm_disp and "尚未添加任何支付方式" not in pm_disp:
+                kwargs["payment_methods_section"] = f"\n\n💳 Payment Methods:\n{pm_disp.strip()}"
+            else:
+                kwargs["payment_methods_section"] = ""
+        kwargs.setdefault("payment_methods_display", "")
 
     if kwargs:
         try:

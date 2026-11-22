@@ -385,8 +385,8 @@ class TestGpcCouponSystem(unittest.TestCase):
         card_text = args[0]
 
         # Verify GPC and Coupon amounts do NOT contain '$'
-        self.assertIn("💎 GPC: `1.99`", card_text)
-        self.assertIn("🎟️ Coupon: `2.49`", card_text)
+        self.assertIn("• GPC: 1.99", card_text)
+        self.assertIn("• Coupon: 2.49", card_text)
         self.assertNotIn("$1.99", card_text)
         self.assertNotIn("$2.49", card_text)
         self.assertNotIn("$-", card_text)
@@ -432,7 +432,7 @@ class TestGpcCouponSystem(unittest.TestCase):
 
         args, _ = mock_query.edit_message_text.call_args
         card_text = args[0]
-        self.assertIn("💵 Total: `308.60` BDT", card_text)
+        self.assertIn("• Total: 308.60 BDT", card_text)
 
     # =========================================================================
     # Group 5: Refunds (Scenarios 22-23)
