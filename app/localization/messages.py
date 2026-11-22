@@ -369,7 +369,16 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_prompt": "🧾 অনুগ্রহ করে আপনার গুগল প্লে অর্ডার আইডি লিখুন।\n\nউদাহরণ:\nGPA.1234-1234-1234-12345",
         "ref_submit_order_duplicate": "❌ এই অর্ডার আইডিটি ইতিমধ্যে {claimant} দ্বারা জমা দেওয়া হয়েছে। প্রতিটি অর্ডার কেবল একবারই দাবি করা যাবে।",
         "ref_submit_order_invalid": "❌ ভুল গুগল প্লে অর্ডার আইডি ফরম্যাট।\n\nদয়া করে সঠিক অর্ডার আইডি লিখুন (যেমন: GPA.1234-1234-1234-12345):",
-        "ref_submit_order_success": "✅ **অর্ডার সফলভাবে যাচাই ও ক্রেডিট করা হয়েছে!**\n\n🧾 অর্ডার আইডি: `{order_id}`\n📦 ক্যাটাগরি: **{category}**\n💲 রাউন্ডেড পরিমাণ: `{rounded_amount}` {currency}\n💰 রিওয়ার্ড: `{reward_bdt}` BDT\n\nআপনার উপলব্ধ ব্যালেন্স আপডেট করা হয়েছে।",
+        "ref_submit_order_success": (
+            "✅ Order verified!\n"
+            "Order: {google_play_order_id}\n"
+            "Amount: {reward_quantity} {reward_type}\n"
+            "Credited to: Available balance\n\n"
+            "💰 Your total balance now:\n"
+            "• GPC: {current_gpc_balance}\n"
+            "• Coupon: {current_coupon_balance}\n"
+            "• Total: {current_total_bdt} BDT"
+        ),
         "ref_submit_order_rejected": "❌ **অর্ডার যাচাইকরণ ব্যর্থ হয়েছে**\n\n{reason}\n\nএই অর্ডারটিতে রিওয়ার্ড প্রদান করা সম্ভব নয়।",
         "ref_submit_order_pending": "⏳ **অর্ডার পর্যালোচনার জন্য জমা রয়েছে**\n\nঅর্ডার আইডি: `{order_id}`\nস্ট্যাটাস: `PENDING_REVIEW`\n\n{reason}",
         "ref_submit_order_gpc_pending": (
@@ -913,7 +922,16 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_prompt": "🧾 Please enter your Google Play Order ID.\n\nExample:\nGPA.1234-1234-1234-12345",
         "ref_submit_order_duplicate": "❌ This order ID was already submitted by {claimant}. Each order can only be claimed once.",
         "ref_submit_order_invalid": "❌ Invalid Google Play Order ID format.\n\nPlease enter a valid Order ID (e.g. GPA.1234-1234-1234-12345):",
-        "ref_submit_order_success": "✅ **Order Verified & Credited Successfully!**\n\n🧾 Order ID: `{order_id}`\n📦 Category: **{category}**\n💲 Rounded Amount: `{rounded_amount}` {currency}\n💰 Reward: `{reward_bdt}` BDT\n\nYour available balance has been updated.",
+        "ref_submit_order_success": (
+            "✅ Order verified!\n"
+            "Order: {google_play_order_id}\n"
+            "Amount: {reward_quantity} {reward_type}\n"
+            "Credited to: Available balance\n\n"
+            "💰 Your total balance now:\n"
+            "• GPC: {current_gpc_balance}\n"
+            "• Coupon: {current_coupon_balance}\n"
+            "• Total: {current_total_bdt} BDT"
+        ),
         "ref_submit_order_rejected": "❌ **Order Verification Failed**\n\n{reason}\n\nThis order cannot be credited.",
         "ref_submit_order_pending": "⏳ **Order Queued for Review**\n\nOrder ID: `{order_id}`\nStatus: `PENDING_REVIEW`\n\n{reason}",
         "ref_submit_order_gpc_pending": (
@@ -1398,7 +1416,16 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_submit_order_prompt": "🧾 请输入您的 Google Play 订单编号。\n\n例如：\nGPA.1234-1234-1234-12345",
         "ref_submit_order_duplicate": "❌ 该订单编号已被 {claimant} 提交。每个订单只能认领一次。",
         "ref_submit_order_invalid": "❌ 错误的 Google Play 订单编号格式。\n\n请输入有效的订单编号（例如：GPA.1234-1234-1234-12345）：",
-        "ref_submit_order_success": "✅ **订单验证并入账成功！**\n\n🧾 订单编号：`{order_id}`\n📦 类别：**{category}**\n💲 舍入金额：`{rounded_amount}` {currency}\n💰 奖励：`{reward_bdt}` BDT\n\n您的可用余额已更新。",
+        "ref_submit_order_success": (
+            "✅ Order verified!\n"
+            "Order: {google_play_order_id}\n"
+            "Amount: {reward_quantity} {reward_type}\n"
+            "Credited to: Available balance\n\n"
+            "💰 Your total balance now:\n"
+            "• GPC: {current_gpc_balance}\n"
+            "• Coupon: {current_coupon_balance}\n"
+            "• Total: {current_total_bdt} BDT"
+        ),
         "ref_submit_order_rejected": "❌ **订单验证失败**\n\n{reason}\n\n该订单无法发放奖励。",
         "ref_submit_order_pending": "⏳ **订单已加入审核队列**\n\n订单编号：`{order_id}`\n状态：`PENDING_REVIEW`\n\n{reason}",
         "ref_submit_order_gpc_pending": (
@@ -1882,6 +1909,31 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
             else:
                 kwargs["payment_methods_section"] = ""
         kwargs.setdefault("payment_methods_display", "")
+
+    if key in ("ref_submit_order_success", "order_verified_success"):
+        oid = kwargs.get("google_play_order_id") or kwargs.get("order_id") or kwargs.get("raw_order_id") or "N/A"
+        kwargs.setdefault("google_play_order_id", oid)
+        kwargs.setdefault("order_id", oid)
+
+        qty = kwargs.get("reward_quantity") or kwargs.get("amount") or kwargs.get("rounded_amount") or "0"
+        kwargs.setdefault("reward_quantity", qty)
+        kwargs.setdefault("amount", qty)
+
+        rtype = kwargs.get("reward_type") or kwargs.get("category") or "GPC"
+        kwargs.setdefault("reward_type", rtype)
+        kwargs.setdefault("category", rtype)
+
+        gpc_b = kwargs.get("current_gpc_balance") or kwargs.get("gpc_balance") or kwargs.get("available_gpc") or "0"
+        kwargs.setdefault("current_gpc_balance", gpc_b)
+        kwargs.setdefault("gpc_balance", gpc_b)
+
+        cpn_b = kwargs.get("current_coupon_balance") or kwargs.get("coupon_balance") or kwargs.get("available_coupon") or "0"
+        kwargs.setdefault("current_coupon_balance", cpn_b)
+        kwargs.setdefault("coupon_balance", cpn_b)
+
+        tot_b = kwargs.get("current_total_bdt") or kwargs.get("total_balance") or kwargs.get("total_available_bdt") or kwargs.get("reward_bdt") or "0"
+        kwargs.setdefault("current_total_bdt", tot_b)
+        kwargs.setdefault("total_balance", tot_b)
 
     if kwargs:
         try:

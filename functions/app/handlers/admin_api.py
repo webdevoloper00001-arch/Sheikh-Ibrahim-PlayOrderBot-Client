@@ -3664,12 +3664,15 @@ def handle_admin_api_request(
                 user_id_int = int(order["user_id"])
                 user_rec = repo.get_user(user_id_int) if repo else None
                 user_lang = user_rec.get("language_code") or user_rec.get("language") or "en" if user_rec else "en"
+                bal = repo.get_user_balance(user_id_int) if repo else {}
                 summary_text = generate_order_summary(
                     updated or order,
                     order_id=order.get("order_id_normalized") or order_code,
                     status="APPROVED",
                     lang=user_lang,
                     is_credit_successful=True,
+                    user_balance=bal,
+                    repo=repo,
                 )
                 _safe_send_telegram_notification(user_id_int, summary_text)
 

@@ -1282,6 +1282,8 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             rounded_amt = order_row.get("rounded_amount") or 0.0 if (order_row and isinstance(order_row, dict)) else 0.0
             final_paisa = order_row.get("reward_amount_minor", reward_paisa) if (order_row and isinstance(order_row, dict)) else reward_paisa
             reward_bdt = f"{final_paisa / 100.0:.2f}"
+            repo = getattr(os_, "firestore_repo", None) or context.bot_data.get("firestore_repo")
+            bal = repo.get_user_balance(uid) if repo else {}
             ack_text = generate_order_summary(
                 order_row if (order_row and isinstance(order_row, dict)) else None,
                 order_id=order_code,
@@ -1292,7 +1294,11 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 status="APPROVED",
                 lang=lang,
                 is_credit_successful=True,
+                user_balance=bal,
+                repo=repo,
             )
+            await _safe_edit_message_text(query, ack_text, reply_markup=get_back_to_menu_keyboard(lang), parse_mode=None)
+            return ConversationHandler.END
         elif msg == "GPC_PENDING_VERIFICATION":
             final_paisa = order_row.get("reward_amount_minor", reward_paisa) if (order_row and isinstance(order_row, dict)) else reward_paisa
             reward_bdt = f"{final_paisa / 100.0:.2f}"
@@ -1786,18 +1792,22 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
         # Handle successful verification outcomes
         if status_tag == "VERIFIED" and order_data:
             oid = order_data.get("order_id_normalized") or raw_text
+            repo = getattr(os, "firestore_repo", None) or context.bot_data.get("firestore_repo")
+            bal = repo.get_user_balance(uid) if repo else (us.get_user_balance(uid) if hasattr(us, "get_user_balance") else {})
             success_msg = generate_order_summary(
                 order_data,
                 order_id=oid,
                 status="APPROVED",
                 lang=lang,
                 is_credit_successful=True,
+                user_balance=bal,
+                repo=repo,
             )
             await _safe_reply_text(
                 update.effective_message,
                 success_msg,
                 reply_markup=get_reference_reply_keyboard(lang),
-                parse_mode="Markdown",
+                parse_mode=None,
             )
         elif status_tag == "GPC_PENDING_VERIFICATION" and order_data:
             oid = order_data.get("order_id_normalized") or raw_text

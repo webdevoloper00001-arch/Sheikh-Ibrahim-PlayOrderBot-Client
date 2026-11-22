@@ -525,12 +525,11 @@ class TestReferenceUIClone(unittest.TestCase):
 
         self.assertIn("Noman", text)
         self.assertIn("1001", text)
-        self.assertIn("GPC: `2`", text)
-        self.assertIn("Coupon: `3`", text)
+        self.assertIn("• GPC: 2", text)
+        self.assertIn("• Coupon: 3", text)
         # Total: (2 * 80) + (3 * 60) = 160 + 180 = 340 BDT
-        self.assertIn("Total: `340` BDT", text)
+        self.assertIn("• Total: 340 BDT", text)
         self.assertIn("11223344", text)
-        self.assertIn("129 BDT", text)
 
     # =========================================================================
     # Phase 7: Payment Method Configuration & Validation

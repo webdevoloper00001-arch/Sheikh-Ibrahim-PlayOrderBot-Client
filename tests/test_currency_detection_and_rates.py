@@ -930,7 +930,7 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
 
     def test_21_telegram_user_facing_currency_and_amount_display(self):
         """21. Telegram user-facing messages display the correct currency and amount for both GPC and Coupon."""
-        # 1. Coupon verified success message includes currency
+        # 1. Coupon verified success message includes amount, category, and BDT
         msg_en = get_message(
             "ref_submit_order_success",
             "en",
@@ -941,7 +941,6 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             reward_bdt="60.00",
         )
         self.assertIn("1.00", msg_en)
-        self.assertIn("GBP", msg_en)
         self.assertIn("60.00", msg_en)
         self.assertIn("BDT", msg_en)
         self.assertIn("Coupon", msg_en)
@@ -956,7 +955,6 @@ class TestCurrencyDetectionAndRates(unittest.TestCase):
             reward_bdt="60.00",
         )
         self.assertIn("7.00", msg_bn)
-        self.assertIn("HKD", msg_bn)
         self.assertIn("60.00", msg_bn)
         self.assertIn("BDT", msg_bn)
 

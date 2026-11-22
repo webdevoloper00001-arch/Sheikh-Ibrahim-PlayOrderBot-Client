@@ -386,8 +386,7 @@ class TestGpcMandatoryScreenshot(unittest.TestCase):
         args, kwargs = query.edit_message_text.call_args
         prompt_text = args[0]
         self.assertIn("GPC", prompt_text)
-        self.assertIn("CHF", prompt_text)
-        self.assertIn("80.00", prompt_text)
+        self.assertIn("80", prompt_text)
 
 
 if __name__ == "__main__":
