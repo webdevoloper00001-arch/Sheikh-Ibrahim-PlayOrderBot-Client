@@ -5,6 +5,7 @@ import {
   Filter,
   Search,
   Eye,
+  Download,
   RefreshCw,
   Calendar,
   ChevronLeft,
@@ -63,8 +64,10 @@ export function AuditTrailPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [actionSearch, setActionSearch] = useState('');
   const [actorSearch, setActorSearch] = useState('');
+  const [targetIdSearch, setTargetIdSearch] = useState('');
   const [appliedAction, setAppliedAction] = useState('');
   const [appliedActor, setAppliedActor] = useState('');
+  const [appliedTargetId, setAppliedTargetId] = useState('');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
 
@@ -72,6 +75,7 @@ export function AuditTrailPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   // Detail Modal state (strictly read-only)
   const [selectedLog, setSelectedLog] = useState(null);
@@ -107,6 +111,9 @@ export function AuditTrailPage() {
       } else {
         queryParams.actor_id = appliedActor;
       }
+    }
+    if (appliedTargetId) {
+      queryParams.entity_id = appliedTargetId;
     }
     if (startDate) {
       queryParams.start_date = startDate;
@@ -151,7 +158,7 @@ export function AuditTrailPage() {
       setLoading(false);
       setIsRefreshing(false);
     }
-  }, [page, pageSize, categoryFilter, statusFilter, appliedAction, appliedActor, startDate, endDate]);
+  }, [page, pageSize, categoryFilter, statusFilter, appliedAction, appliedActor, appliedTargetId, startDate, endDate]);
 
   useEffect(() => {
     fetchLogs();
@@ -162,6 +169,7 @@ export function AuditTrailPage() {
     setPage(1);
     setAppliedAction(actionSearch.trim());
     setAppliedActor(actorSearch.trim());
+    setAppliedTargetId(targetIdSearch.trim());
   };
 
   const handleClearFilters = () => {
@@ -169,8 +177,10 @@ export function AuditTrailPage() {
     setStatusFilter('ALL');
     setActionSearch('');
     setActorSearch('');
+    setTargetIdSearch('');
     setAppliedAction('');
     setAppliedActor('');
+    setAppliedTargetId('');
     setStartDate('');
     setEndDate('');
     setPage(1);
@@ -228,6 +238,68 @@ export function AuditTrailPage() {
     return <Badge variant="neutral">{s || 'RECORDED'}</Badge>;
   };
 
+  const formatDhakaTime = (timeStr) => {
+    if (!timeStr) return '—';
+    try {
+      const d = new Date(timeStr.includes('T') ? timeStr : timeStr.replace(' ', 'T') + 'Z');
+      if (isNaN(d.getTime())) return timeStr;
+      return d.toLocaleString('en-US', {
+        timeZone: 'Asia/Dhaka',
+        year: 'numeric',
+        month: 'short',
+        day: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+        hour12: true,
+      });
+    } catch {
+      return timeStr;
+    }
+  };
+
+  const handleExportCSV = async () => {
+    setIsExporting(true);
+    try {
+      const token = localStorage.getItem('admin_session_token') || sessionStorage.getItem('admin_session_token');
+      const params = new URLSearchParams();
+      if (categoryFilter !== 'ALL') params.set('category', categoryFilter);
+      if (statusFilter !== 'ALL') params.set('status', statusFilter);
+      if (appliedAction) params.set('action', appliedAction);
+      if (appliedActor) {
+        if (/^\d+$/.test(appliedActor)) params.set('actor_telegram_id', appliedActor);
+        else params.set('actor_id', appliedActor);
+      }
+      if (appliedTargetId) params.set('entity_id', appliedTargetId);
+      if (startDate) params.set('start_date', startDate);
+      if (endDate) params.set('end_date', endDate);
+      params.set('format', 'csv');
+
+      const resp = await fetch(`/api/admin/audit-logs/export?${params.toString()}`, {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      if (!resp.ok) {
+        throw new Error(`Export failed with HTTP ${resp.status}`);
+      }
+      const blob = await resp.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const dateStr = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+      a.download = `audit_trail_${dateStr}.csv`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      document.body.removeChild(a);
+    } catch (err) {
+      setError(`Export failed: ${err.message}`);
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
   const renderDetailsFormatted = (details, rawDetails) => {
     const dataObj = rawDetails || details;
     if (!dataObj) return <span className="text-slate-400">None</span>;
@@ -269,6 +341,16 @@ export function AuditTrailPage() {
           <Button
             size="sm"
             variant="outline"
+            onClick={handleExportCSV}
+            disabled={loading || isExporting}
+            className="flex items-center gap-1.5"
+          >
+            <Download className={`w-3.5 h-3.5 ${isExporting ? 'animate-spin' : ''}`} />
+            Export CSV
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
             onClick={() => fetchLogs(true)}
             disabled={loading || isRefreshing}
             className="flex items-center gap-1.5"
@@ -286,7 +368,7 @@ export function AuditTrailPage() {
       {/* Filter & Search Bar */}
       <Card className="p-4 bg-white shadow-sm border border-slate-200">
         <form onSubmit={handleSearchSubmit} className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
             {/* Search Actor */}
             <div>
               <label className="block text-[11px] font-semibold text-slate-600 mb-1">
@@ -310,9 +392,22 @@ export function AuditTrailPage() {
               </label>
               <Input
                 className="text-xs"
-                placeholder="e.g. ORDER_REWARD_CREDITED"
+                placeholder="e.g. ORDER_APPROVE"
                 value={actionSearch}
                 onChange={(e) => setActionSearch(e.target.value)}
+              />
+            </div>
+
+            {/* Search Target ID */}
+            <div>
+              <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                Target / Entity ID
+              </label>
+              <Input
+                className="text-xs"
+                placeholder="e.g. ORD-xxx or WTH-xxx"
+                value={targetIdSearch}
+                onChange={(e) => setTargetIdSearch(e.target.value)}
               />
             </div>
 
@@ -479,8 +574,9 @@ export function AuditTrailPage() {
                       <TableCell className="font-mono text-xs font-semibold text-slate-800">
                         {logId}
                       </TableCell>
-                      <TableCell className="text-xs text-slate-500 whitespace-nowrap">
-                        {log.created_at || '—'}
+                      <TableCell className="text-xs text-slate-600 whitespace-nowrap" title={`UTC: ${log.created_at || '—'}`}>
+                        <div>{formatDhakaTime(log.created_at)}</div>
+                        <div className="text-[10px] text-slate-400 font-mono">BST (UTC+6)</div>
                       </TableCell>
                       <TableCell className="font-medium text-slate-900">
                         <div className="font-mono text-xs">{actorDisplay}</div>
@@ -597,7 +693,8 @@ export function AuditTrailPage() {
                 </div>
                 <div>
                   <span className="text-slate-400 block">Timestamp</span>
-                  <span className="text-slate-700">{selectedLog.created_at || '—'}</span>
+                  <span className="text-slate-700 font-medium">{formatDhakaTime(selectedLog.created_at)}</span>
+                  <span className="text-[10px] text-slate-400 block font-mono">UTC: {selectedLog.created_at || '—'}</span>
                 </div>
                 <div>
                   <span className="text-slate-400 block">Canonical Actor ID</span>

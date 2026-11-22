@@ -16,6 +16,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Send,
+  Upload,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { Card } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -221,6 +223,49 @@ export function WithdrawalsPage() {
   const [paymentRef, setPaymentRef] = useState('');
   const [actionError, setActionError] = useState(null);
 
+  // Optional Payment Screenshot state
+  const [screenshotFile, setScreenshotFile] = useState(null);
+  const [screenshotPreview, setScreenshotPreview] = useState(null);
+  const [screenshotBase64, setScreenshotBase64] = useState(null);
+  const [screenshotError, setScreenshotError] = useState(null);
+
+  const handleRemoveScreenshot = () => {
+    setScreenshotFile(null);
+    setScreenshotPreview(null);
+    setScreenshotBase64(null);
+    setScreenshotError(null);
+  };
+
+  const handleScreenshotChange = (e) => {
+    const file = e.target.files?.[0];
+    setScreenshotError(null);
+    if (!file) return;
+
+    const validTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/jpg'];
+    if (!validTypes.includes(file.type.toLowerCase())) {
+      setScreenshotError('Unsupported image format. Allowed: JPG, PNG, WEBP.');
+      return;
+    }
+
+    const maxSize = 5 * 1024 * 1024;
+    if (file.size > maxSize) {
+      setScreenshotError(`File size (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds 5 MB limit.`);
+      return;
+    }
+
+    setScreenshotFile(file);
+    const reader = new FileReader();
+    reader.onload = (loadEvt) => {
+      const dataUrl = loadEvt.target.result;
+      setScreenshotPreview(dataUrl);
+      setScreenshotBase64(dataUrl);
+    };
+    reader.onerror = () => {
+      setScreenshotError('Failed to read selected image.');
+    };
+    reader.readAsDataURL(file);
+  };
+
   const fetchWithdrawals = useCallback(async () => {
     setLoading(true);
     setError(null);
@@ -260,6 +305,7 @@ export function WithdrawalsPage() {
     setActionError(null);
     setReviewNote('');
     setPaymentRef('');
+    handleRemoveScreenshot();
     try {
       const res = await withdrawalsApi.get(payoutCode);
       if (res.ok && res.withdrawal) {
@@ -333,14 +379,29 @@ export function WithdrawalsPage() {
     setSubmitting(true);
     setActionError(null);
     try {
-      const res = await withdrawalsApi.markPaid(selectedPayout.payout_code, {
+      const payload = {
         payment_reference: paymentRef.trim(),
         review_note: reviewNote.trim(),
-      });
+      };
+      if (screenshotBase64) {
+        payload.screenshot_base64 = screenshotBase64;
+        payload.screenshot_filename = screenshotFile?.name || 'payment_proof.jpg';
+        payload.screenshot_content_type = screenshotFile?.type || 'image/jpeg';
+      }
+
+      const res = await withdrawalsApi.markPaid(selectedPayout.payout_code, payload);
 
       if (res.ok) {
-        setActionSuccess(`Payout ${selectedPayout.payout_code} marked as PAID. Reference: ${paymentRef.trim()}.`);
+        let successMsg = `Payout ${selectedPayout.payout_code} marked as PAID.`;
+        if (paymentRef.trim()) {
+          successMsg += ` Reference: ${paymentRef.trim()}.`;
+        }
+        if (screenshotBase64) {
+          successMsg += ` (Screenshot attached to Telegram notification)`;
+        }
+        setActionSuccess(successMsg);
         setSelectedPayout(null);
+        handleRemoveScreenshot();
         fetchWithdrawals();
       } else {
         setActionError(res.message || 'Failed to mark withdrawal as paid.');
@@ -670,18 +731,90 @@ export function WithdrawalsPage() {
                     placeholder="e.g. TrxID 9K28A1M84"
                     value={paymentRef}
                     onChange={(e) => setPaymentRef(e.target.value)}
+                    disabled={submitting}
                   />
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Completion Note
+                    Completion Note (Optional)
                   </label>
                   <Input
                     placeholder="Optional disbursal details..."
                     value={reviewNote}
                     onChange={(e) => setReviewNote(e.target.value)}
                   />
+                </div>
+
+                {/* Payment Proof / Screenshot Upload Section */}
+                <div className="space-y-1.5 pt-1">
+                  <label className="block text-xs font-semibold text-slate-700">
+                    Payment Proof / Screenshot (Optional)
+                  </label>
+                  <p className="text-[11px] text-slate-500">
+                    JPG, PNG or WEBP (Max 5 MB). Sent directly as a Telegram photo confirmation with caption to the user.
+                  </p>
+
+                  {screenshotError && (
+                    <p className="text-xs text-rose-600 bg-rose-50 border border-rose-200 rounded-lg p-2">
+                      {screenshotError}
+                    </p>
+                  )}
+
+                  {!screenshotPreview ? (
+                    <label className="flex flex-col items-center justify-center border-2 border-dashed border-slate-300 hover:border-brand-400 bg-slate-50/50 hover:bg-slate-50 rounded-xl p-4 cursor-pointer transition-colors group">
+                      <Upload className="w-5 h-5 text-slate-400 group-hover:text-brand-600 mb-1" />
+                      <span className="text-xs font-medium text-slate-700 group-hover:text-brand-700">
+                        Select payment screenshot
+                      </span>
+                      <span className="text-[10px] text-slate-400 mt-0.5">
+                        Click to browse image file
+                      </span>
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={handleScreenshotChange}
+                      />
+                    </label>
+                  ) : (
+                    <div className="relative border border-slate-200 rounded-xl p-2.5 bg-white flex items-center gap-3">
+                      <img
+                        src={screenshotPreview}
+                        alt="Payment proof preview"
+                        className="w-16 h-16 object-cover rounded-lg border border-slate-200 shadow-sm"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium text-slate-800 truncate">
+                          {screenshotFile?.name || 'Selected screenshot'}
+                        </p>
+                        <p className="text-[10px] text-slate-400 mt-0.5">
+                          {screenshotFile?.size ? `${(screenshotFile.size / 1024).toFixed(1)} KB` : 'Ready to attach'}
+                        </p>
+                        <span className="inline-flex items-center text-[10px] font-semibold text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded mt-1">
+                          Attached for Telegram delivery
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-1">
+                        <label className="cursor-pointer text-[11px] font-medium text-brand-600 hover:text-brand-800 p-1">
+                          Replace
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            className="hidden"
+                            onChange={handleScreenshotChange}
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          onClick={handleRemoveScreenshot}
+                          className="text-[11px] font-medium text-rose-600 hover:text-rose-800 p-1"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-end gap-2 pt-2">

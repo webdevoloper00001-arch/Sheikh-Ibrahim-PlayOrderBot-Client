@@ -216,7 +216,7 @@ class TestFrontendUserInspectionDrawerContracts(unittest.TestCase):
         expected_hashes = {
             os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "7C737BDD3D5E2DE588A5EC0DB5CB74FD4E0410FC66722B829E61554FDDAA9576",
             os.path.join(self.project_root, "app", "localization", "messages.py"): "555DDD9AE908753E4EE0FC516460D7C57905F7CB76A206160CD9BDF7971DEE59",
-            os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "DC838E2E7B26765E90059FD1F00D22C260837305BF711239647E55D1991BD66B",
+            os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "A0EC94E7F0A16A36344C5BDDE86D08043BD465EF338C308FBEAA987767EDD4CB",
             os.path.join(self.project_root, "web", "src", "api", "client.js"): "135A479F8BC072A75839DB9BDEE3EBD8ABC6DFAABD1225FC5A2156C5F3D90AAA",
         }
         for file_path, expected_hash in expected_hashes.items():

@@ -227,17 +227,20 @@ export function SettingsPage() {
   // Group settings by category
   const categories = useMemo(() => {
     const map = {
-      operations: { title: 'Operations & Availability', items: [] },
-      features: { title: 'Operational Feature Flags', items: [] },
-      limits: { title: 'Financial Withdrawal Limits', items: [] },
-      rates: { title: 'Reward Rates & Exchange Ratios', items: [] },
-      system: { title: 'System & Security Settings', items: [] },
+      general: { title: 'General Bot Configuration', subtitle: 'Bot name, interface language, and registration availability', items: [] },
+      operations: { title: 'Operations & Availability', subtitle: 'Control bot availability, maintenance status, and submission guards', items: [] },
+      features: { title: 'Operational Feature Flags', subtitle: 'Enable or disable modular client capabilities', items: [] },
+      orders: { title: 'Order & Verification Settings', subtitle: 'Google Play auto-verification and user submission velocity bounds', items: [] },
+      limits: { title: 'Financial Withdrawal Limits', subtitle: 'Paisa bounds per single withdrawal request (100 paisa = 1.00 BDT)', items: [] },
+      rates: { title: 'Reward Rates & Exchange Ratios', subtitle: 'Cash rewards, GPC/Coupon pricing rates, and Binance conversion', items: [] },
+      notifications: { title: 'Notification & Alert Settings', subtitle: 'Telegram alerts and channel dispatch preferences', items: [] },
+      system: { title: 'System & Security Settings', subtitle: 'Security session timeouts, lockout limits, and fixed business rules', items: [] },
     };
 
     settings.forEach((s) => {
       const cat = s.category || 'system';
       if (!map[cat]) {
-        map[cat] = { title: `${cat.charAt(0).toUpperCase() + cat.slice(1)} Settings`, items: [] };
+        map[cat] = { title: `${cat.charAt(0).toUpperCase() + cat.slice(1)} Settings`, subtitle: 'Custom configuration group', items: [] };
       }
       map[cat].items.push(s);
     });
@@ -454,6 +457,97 @@ export function SettingsPage() {
               )}
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                {/* 0. General Bot Configuration */}
+                {categories.general?.items?.length > 0 && (
+                  <Card className="md:col-span-2">
+                    <CardHeader
+                      title={categories.general.title}
+                      subtitle={categories.general.subtitle}
+                    />
+                    <CardBody className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      {categories.general.items.map((item) => {
+                        const isToggle = item.data_type === 'boolean';
+                        const isChecked = editValues[item.key] === 'true' || editValues[item.key] === true;
+                        const hasAllowed = Array.isArray(item.allowed_values) && item.allowed_values.length > 0;
+
+                        if (isToggle) {
+                          return (
+                            <div
+                              key={item.key}
+                              className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors bg-white"
+                            >
+                              <div className="space-y-0.5 max-w-[70%]">
+                                <div className="flex items-center gap-2">
+                                  <h4 className="text-xs font-bold text-slate-900">{item.display_name}</h4>
+                                  {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                                </div>
+                                <p className="text-[11px] text-slate-500 leading-relaxed">{item.description}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleToggle(item.key)}
+                                disabled={!canEdit || item.is_read_only}
+                                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${
+                                  isChecked ? 'bg-brand-600' : 'bg-slate-300'
+                                } ${!canEdit || item.is_read_only ? 'opacity-50 cursor-not-allowed' : ''}`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                                    isChecked ? 'translate-x-5' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={item.key} className="space-y-1.5 p-3.5 rounded-xl border border-slate-200 bg-white">
+                            <div className="flex items-center justify-between gap-2">
+                              <label className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                {item.display_name}
+                                {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                              </label>
+                            </div>
+                            {hasAllowed ? (
+                              <select
+                                disabled={!canEdit || item.is_read_only}
+                                value={editValues[item.key] || item.default || ''}
+                                onChange={(e) => handleValueChange(item.key, e.target.value)}
+                                className="w-full text-xs rounded-lg border border-slate-300 px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-100 disabled:text-slate-500"
+                              >
+                                {item.allowed_values.map((opt) => (
+                                  <option key={opt} value={opt}>
+                                    {opt === 'bn' ? 'Bengali (বাংলা)' : opt === 'en' ? 'English (EN)' : opt}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : (
+                              <div className="relative">
+                                <input
+                                  type="text"
+                                  disabled={!canEdit || item.is_read_only}
+                                  value={editValues[item.key] || ''}
+                                  onChange={(e) => handleValueChange(item.key, e.target.value)}
+                                  className={`w-full text-xs rounded-lg border px-3 py-2 focus:outline-none ${
+                                    item.is_read_only
+                                      ? 'bg-slate-200/60 border-slate-300 text-slate-600 font-medium cursor-not-allowed'
+                                      : 'bg-white border-slate-300 focus:ring-2 focus:ring-brand-200'
+                                  }`}
+                                />
+                                {item.is_read_only && (
+                                  <Lock className="w-3.5 h-3.5 text-slate-400 absolute right-3 top-2.5" />
+                                )}
+                              </div>
+                            )}
+                            <p className="text-[11px] text-slate-500">{item.description}</p>
+                          </div>
+                        );
+                      })}
+                    </CardBody>
+                  </Card>
+                )}
+
                 {/* 1. Operations & Availability */}
                 {categories.operations?.items?.length > 0 && (
                   <Card>
@@ -543,6 +637,127 @@ export function SettingsPage() {
                                 }`}
                               />
                             </button>
+                          </div>
+                        );
+                      })}
+                    </CardBody>
+                  </Card>
+                )}
+
+                {/* 2b. Order & Verification Settings */}
+                {categories.orders?.items?.length > 0 && (
+                  <Card>
+                    <CardHeader
+                      title={categories.orders.title}
+                      subtitle={categories.orders.subtitle}
+                    />
+                    <CardBody className="space-y-4">
+                      {categories.orders.items.map((item) => {
+                        const isToggle = item.data_type === 'boolean';
+                        const isChecked = editValues[item.key] === 'true' || editValues[item.key] === true;
+
+                        if (isToggle) {
+                          return (
+                            <div
+                              key={item.key}
+                              className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors bg-white"
+                            >
+                              <div className="space-y-0.5 max-w-[70%]">
+                                <div className="flex items-center gap-2">
+                                  <h4 className="text-xs font-bold text-slate-900">{item.display_name}</h4>
+                                  {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                                </div>
+                                <p className="text-[11px] text-slate-500 leading-relaxed">{item.description}</p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleToggle(item.key)}
+                                disabled={!canEdit || item.is_read_only}
+                                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${
+                                  isChecked ? 'bg-brand-600' : 'bg-slate-300'
+                                } ${!canEdit || item.is_read_only ? 'opacity-50 cursor-not-allowed' : ''}`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                                    isChecked ? 'translate-x-5' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div key={item.key} className="space-y-1.5 p-3 rounded-xl border border-slate-200 bg-slate-50/50">
+                            <div className="flex items-center justify-between">
+                              <label className="text-xs font-bold text-slate-900 flex items-center gap-2">
+                                {item.display_name}
+                                {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                              </label>
+                            </div>
+                            <input
+                              type="number"
+                              disabled={!canEdit || item.is_read_only}
+                              value={editValues[item.key] || ''}
+                              onChange={(e) => handleValueChange(item.key, e.target.value)}
+                              className="w-full text-xs rounded-lg border border-slate-300 px-3 py-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-200 disabled:bg-slate-100 disabled:text-slate-500"
+                            />
+                            <p className="text-[11px] text-slate-500">{item.description}</p>
+                          </div>
+                        );
+                      })}
+                    </CardBody>
+                  </Card>
+                )}
+
+                {/* 2c. Notification & Alert Settings */}
+                {categories.notifications?.items?.length > 0 && (
+                  <Card>
+                    <CardHeader
+                      title={categories.notifications.title}
+                      subtitle={categories.notifications.subtitle}
+                    />
+                    <CardBody className="space-y-4">
+                      {categories.notifications.items.map((item) => {
+                        const isToggle = item.data_type === 'boolean';
+                        const isChecked = editValues[item.key] === 'true' || editValues[item.key] === true;
+
+                        return (
+                          <div
+                            key={item.key}
+                            className="flex items-center justify-between p-3.5 rounded-xl border border-slate-200 hover:border-slate-300 transition-colors bg-white"
+                          >
+                            <div className="space-y-0.5 max-w-[70%]">
+                              <div className="flex items-center gap-2">
+                                <h4 className="text-xs font-bold text-slate-900">{item.display_name}</h4>
+                                {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
+                              </div>
+                              <p className="text-[11px] text-slate-500 leading-relaxed">{item.description}</p>
+                            </div>
+                            {isToggle ? (
+                              <button
+                                type="button"
+                                onClick={() => handleToggle(item.key)}
+                                disabled={!canEdit || item.is_read_only}
+                                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none focus:ring-2 focus:ring-brand-500 focus:ring-offset-2 ${
+                                  isChecked ? 'bg-brand-600' : 'bg-slate-300'
+                                } ${!canEdit || item.is_read_only ? 'opacity-50 cursor-not-allowed' : ''}`}
+                              >
+                                <span
+                                  className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-lg ring-0 transition duration-200 ease-in-out ${
+                                    isChecked ? 'translate-x-5' : 'translate-x-0'
+                                  }`}
+                                />
+                              </button>
+                            ) : (
+                              <input
+                                type="text"
+                                disabled={!canEdit || item.is_read_only}
+                                value={editValues[item.key] || ''}
+                                onChange={(e) => handleValueChange(item.key, e.target.value)}
+                                className="w-1/3 text-xs rounded-lg border border-slate-300 px-3 py-1.5 bg-white"
+                              />
+                            )}
                           </div>
                         );
                       })}

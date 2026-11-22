@@ -35,6 +35,7 @@ class TestStartupTimeoutResilience(unittest.TestCase):
         reset_webhook_runtime()
         # Ensure clean environment for config tests
         self._env_backup = dict(os.environ)
+        os.environ.setdefault("TELEGRAM_BOT_TOKEN", "123456:TEST_TOKEN")
 
     def tearDown(self) -> None:
         reset_webhook_runtime()

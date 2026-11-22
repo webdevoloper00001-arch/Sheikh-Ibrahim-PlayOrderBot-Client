@@ -104,8 +104,8 @@ export function PaymentMethodsPage() {
       type: method.type || 'MANUAL',
       status: method.status || 'active',
       fee_pct: method.fee_pct !== undefined ? method.fee_pct : 0.0,
-      min_amount_bdt: method.min_amount_paisa ? Math.round(method.min_amount_paisa / 100) : 0,
-      max_amount_bdt: method.max_amount_paisa ? Math.round(method.max_amount_paisa / 100) : 25000,
+      min_amount_bdt: method.min_amount_paisa !== undefined && method.min_amount_paisa !== null ? Math.round(method.min_amount_paisa / 100) : 0,
+      max_amount_bdt: method.max_amount_paisa !== undefined && method.max_amount_paisa !== null ? Math.round(method.max_amount_paisa / 100) : 25000,
       instructions: method.instructions || '',
       reason: '',
     });
@@ -119,13 +119,19 @@ export function PaymentMethodsPage() {
     setIsSubmitting(true);
 
     try {
+      const minPaisa = Math.round((parseFloat(formData.min_amount_bdt) || 0) * 100);
+      const maxPaisa = Math.round((parseFloat(formData.max_amount_bdt) || 0) * 100);
+      if (minPaisa > maxPaisa) {
+        throw new Error('Minimum payout amount cannot exceed maximum payout amount.');
+      }
+
       const payload = {
         name: formData.name.trim(),
         type: formData.type,
         status: formData.status,
         fee_pct: parseFloat(formData.fee_pct) || 0.0,
-        min_amount_paisa: Math.round((parseFloat(formData.min_amount_bdt) || 0) * 100),
-        max_amount_paisa: Math.round((parseFloat(formData.max_amount_bdt) || 0) * 100),
+        min_amount_paisa: minPaisa,
+        max_amount_paisa: maxPaisa,
         instructions: formData.instructions.trim(),
         reason: formData.reason.trim() || (editingMethod ? 'Updated method' : 'Created method'),
       };
@@ -286,8 +292,8 @@ export function PaymentMethodsPage() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {methods.map((m) => {
             const isManual = (m.type || 'MANUAL').toUpperCase() === 'MANUAL';
-            const minBdt = m.min_amount_paisa ? (m.min_amount_paisa / 100).toFixed(0) : '0';
-            const maxBdt = m.max_amount_paisa ? (m.max_amount_paisa / 100).toFixed(0) : '25,000';
+            const minBdt = m.min_amount_paisa !== undefined && m.min_amount_paisa !== null ? Math.round(m.min_amount_paisa / 100).toLocaleString('en-US') : '0';
+            const maxBdt = m.max_amount_paisa !== undefined && m.max_amount_paisa !== null ? Math.round(m.max_amount_paisa / 100).toLocaleString('en-US') : '25,000';
             const isActive = m.status === 'active';
 
             return (

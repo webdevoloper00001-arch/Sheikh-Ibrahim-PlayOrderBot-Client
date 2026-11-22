@@ -3,18 +3,19 @@ import {
   RotateCcw,
   AlertCircle,
   Search,
-  Filter,
   CheckCircle2,
-  XCircle,
   Clock,
   Plus,
   RefreshCw,
-  ExternalLink,
   ShieldAlert,
-  FileText,
   User,
+  ChevronLeft,
+  ChevronRight,
+  HelpCircle,
+  ShieldCheck,
+  FileText,
 } from 'lucide-react';
-import { Card, CardHeader, CardBody } from '../components/common/Card';
+import { Card, CardBody } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
 import { Badge } from '../components/common/Badge';
 import { Button } from '../components/common/Button';
@@ -36,11 +37,23 @@ const STATUS_TABS = [
 export function RefundsPage() {
   const [disputes, setDisputes] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
+  const [stats, setStats] = useState({
+    total: 0,
+    open: 0,
+    in_review: 0,
+    resolved: 0,
+    reversed: 0,
+    dismissed: 0,
+  });
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
+
+  // Pagination
+  const [page, setPage] = useState(1);
+  const pageSize = 20;
 
   // User permissions
   const currentUser = useMemo(() => getCachedUser(), []);
@@ -64,6 +77,7 @@ export function RefundsPage() {
   // Status transition form
   const [targetStatus, setTargetStatus] = useState('RESOLVED');
   const [resolutionReason, setResolutionReason] = useState('');
+  const [executeRefund, setExecuteRefund] = useState(false);
 
   const fetchDisputes = useCallback(async () => {
     setIsLoading(true);
@@ -71,11 +85,27 @@ export function RefundsPage() {
     try {
       const res = await disputesApi.list({
         status: activeTab,
-        limit: 50,
+        limit: 100,
+        offset: (page - 1) * pageSize,
       });
       if (res && res.disputes) {
         setDisputes(res.disputes);
         setTotalCount(res.total || res.disputes.length);
+        if (res.stats) {
+          setStats(res.stats);
+        } else {
+          // Compute stats fallback from loaded disputes
+          const counts = { total: res.disputes.length, open: 0, in_review: 0, resolved: 0, reversed: 0, dismissed: 0 };
+          res.disputes.forEach((d) => {
+            const s = (d.status || 'OPEN').toUpperCase();
+            if (s === 'OPEN') counts.open += 1;
+            else if (s === 'IN_REVIEW' || s === 'UNDER_REVIEW') counts.in_review += 1;
+            else if (s === 'RESOLVED' || s === 'UPHELD') counts.resolved += 1;
+            else if (s === 'REVERSED') counts.reversed += 1;
+            else if (s === 'DISMISSED') counts.dismissed += 1;
+          });
+          setStats(counts);
+        }
       } else {
         setDisputes([]);
         setTotalCount(0);
@@ -86,11 +116,17 @@ export function RefundsPage() {
     } finally {
       setIsLoading(false);
     }
-  }, [activeTab]);
+  }, [activeTab, page]);
 
   useEffect(() => {
     fetchDisputes();
   }, [fetchDisputes]);
+
+  // Reset page when tab changes
+  const handleTabChange = (tabId) => {
+    setActiveTab(tabId);
+    setPage(1);
+  };
 
   // Client-side search filtering
   const filteredDisputes = useMemo(() => {
@@ -105,10 +141,14 @@ export function RefundsPage() {
     });
   }, [disputes, searchQuery]);
 
+  const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
+
   const handleOpenDetail = (dispute) => {
     setSelectedDispute(dispute);
-    setTargetStatus(dispute.status === 'OPEN' ? 'RESOLVED' : 'IN_REVIEW');
+    const cur = (dispute.status || 'OPEN').toUpperCase();
+    setTargetStatus(cur === 'OPEN' ? 'RESOLVED' : cur === 'IN_REVIEW' || cur === 'UNDER_REVIEW' ? 'RESOLVED' : 'IN_REVIEW');
     setResolutionReason('');
+    setExecuteRefund(false);
     setActionError(null);
     setIsDetailOpen(true);
   };
@@ -120,11 +160,11 @@ export function RefundsPage() {
     setActionError(null);
     try {
       await disputesApi.create({
-        order_code: newOrderCode.trim(),
+        order_code: newOrderCode.trim().toUpperCase(),
         reason: newReason.trim(),
         category: newCategory,
       });
-      setSuccessMsg(`Dispute created successfully for order ${newOrderCode.trim()}.`);
+      setSuccessMsg(`Dispute created successfully for order ${newOrderCode.trim().toUpperCase()}.`);
       setIsNewModalOpen(false);
       setNewOrderCode('');
       setNewReason('');
@@ -143,10 +183,14 @@ export function RefundsPage() {
     setActionError(null);
     try {
       const disputeCode = selectedDispute.dispute_code || selectedDispute.id;
-      await disputesApi.updateStatus(disputeCode, {
+      const payload = {
         status: targetStatus,
         reason: resolutionReason.trim(),
-      });
+      };
+      if (targetStatus === 'REVERSED' && executeRefund) {
+        payload.refund_order = true;
+      }
+      await disputesApi.updateStatus(disputeCode, payload);
       setSuccessMsg(`Dispute ${disputeCode} transitioned to ${targetStatus}.`);
       setIsDetailOpen(false);
       await fetchDisputes();
@@ -160,11 +204,21 @@ export function RefundsPage() {
   const getStatusBadgeVariant = (st) => {
     const s = String(st || '').toUpperCase();
     if (s === 'OPEN') return 'warning';
-    if (s === 'IN_REVIEW') return 'primary';
-    if (s === 'RESOLVED') return 'success';
+    if (s === 'IN_REVIEW' || s === 'UNDER_REVIEW') return 'primary';
+    if (s === 'RESOLVED' || s === 'UPHELD') return 'success';
     if (s === 'REVERSED') return 'danger';
     if (s === 'DISMISSED') return 'neutral';
     return 'neutral';
+  };
+
+  const getTabCount = (tabId) => {
+    if (tabId === 'ALL') return stats.total || totalCount;
+    if (tabId === 'OPEN') return stats.open;
+    if (tabId === 'IN_REVIEW') return stats.in_review;
+    if (tabId === 'RESOLVED') return stats.resolved;
+    if (tabId === 'REVERSED') return stats.reversed;
+    if (tabId === 'DISMISSED') return stats.dismissed;
+    return 0;
   };
 
   return (
@@ -177,7 +231,7 @@ export function RefundsPage() {
             Refunds & Customer Disputes
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Review customer disputes, investigate rejected voucher claims, and execute status resolutions.
+            Review customer claims, investigate voucher discrepancies, and execute authoritative case resolutions.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -196,6 +250,61 @@ export function RefundsPage() {
             </Button>
           )}
         </div>
+      </div>
+
+      {/* Metric Summary Cards */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <Card className="border-slate-200">
+          <CardBody className="p-3.5 sm:p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-slate-500">Total Cases</span>
+              <FileText className="w-4 h-4 text-slate-400" />
+            </div>
+            <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
+              {stats.total || totalCount}
+            </p>
+            <span className="text-[11px] text-slate-400">All registered dispute claims</span>
+          </CardBody>
+        </Card>
+
+        <Card className="border-amber-200 bg-amber-50/20">
+          <CardBody className="p-3.5 sm:p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-amber-700">Open Cases</span>
+              <AlertCircle className="w-4 h-4 text-amber-500" />
+            </div>
+            <p className="text-xl sm:text-2xl font-bold text-amber-900 mt-1">
+              {stats.open}
+            </p>
+            <span className="text-[11px] text-amber-600">Pending admin review</span>
+          </CardBody>
+        </Card>
+
+        <Card className="border-blue-200 bg-blue-50/20">
+          <CardBody className="p-3.5 sm:p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-blue-700">In Review</span>
+              <Clock className="w-4 h-4 text-blue-500" />
+            </div>
+            <p className="text-xl sm:text-2xl font-bold text-blue-900 mt-1">
+              {stats.in_review}
+            </p>
+            <span className="text-[11px] text-blue-600">Under active investigation</span>
+          </CardBody>
+        </Card>
+
+        <Card className="border-emerald-200 bg-emerald-50/20">
+          <CardBody className="p-3.5 sm:p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-emerald-700">Closed / Resolved</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+            </div>
+            <p className="text-xl sm:text-2xl font-bold text-emerald-900 mt-1">
+              {(stats.resolved || 0) + (stats.reversed || 0) + (stats.dismissed || 0)}
+            </p>
+            <span className="text-[11px] text-emerald-600">Upheld, reversed, or dismissed</span>
+          </CardBody>
+        </Card>
       </div>
 
       {/* Notifications */}
@@ -221,7 +330,7 @@ export function RefundsPage() {
         <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center gap-2.5 text-xs text-slate-600">
           <ShieldAlert className="w-4 h-4 text-slate-400 flex-shrink-0" />
           <span>
-            <strong>View-Only Role:</strong> You can inspect dispute records. Only Super Admin and Support Agents can modify dispute statuses.
+            <strong>View-Only Role:</strong> You can inspect dispute records. Only Super Admin, Support Agents, and Operators can create or resolve disputes.
           </span>
         </div>
       )}
@@ -229,21 +338,32 @@ export function RefundsPage() {
       {/* Controls Card */}
       <Card>
         <CardBody className="p-4 space-y-3">
-          {/* Status Tabs */}
+          {/* Status Tabs with Counts */}
           <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 pb-3">
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id)}
-                className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-                  activeTab === tab.id
-                    ? 'bg-slate-900 text-white'
-                    : 'text-slate-600 hover:bg-slate-100'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+            {STATUS_TABS.map((tab) => {
+              const count = getTabCount(tab.id);
+              const isActive = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  onClick={() => handleTabChange(tab.id)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium transition-colors flex items-center gap-1.5 ${
+                    isActive
+                      ? 'bg-slate-900 text-white'
+                      : 'text-slate-600 hover:bg-slate-100'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`text-[10px] px-1.5 py-0.2 rounded-full font-semibold ${
+                      isActive ? 'bg-slate-700 text-white' : 'bg-slate-200 text-slate-600'
+                    }`}
+                  >
+                    {count}
+                  </span>
+                </button>
+              );
+            })}
           </div>
 
           {/* Search Bar */}
@@ -258,7 +378,7 @@ export function RefundsPage() {
                 className="w-full pl-9 pr-4 py-1.5 text-xs rounded-md border border-slate-200 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
               />
             </div>
-            <span className="text-xs text-slate-400 font-medium">
+            <span className="text-xs text-slate-400 font-medium whitespace-nowrap">
               {filteredDisputes.length} {filteredDisputes.length === 1 ? 'case' : 'cases'}
             </span>
           </div>
@@ -278,71 +398,102 @@ export function RefundsPage() {
             <p className="text-xs text-slate-500 mt-1">
               {activeTab !== 'ALL'
                 ? `No disputes currently in '${activeTab}' status.`
-                : 'Zero open disputes recorded in the system.'}
+                : 'Zero customer disputes recorded in the system.'}
             </p>
           </div>
         ) : (
-          <Table>
-            <TableHead>
-              <tr>
-                <TableCell isHeader>Case ID</TableCell>
-                <TableCell isHeader>Order Code</TableCell>
-                <TableCell isHeader>User</TableCell>
-                <TableCell isHeader>Category & Reason</TableCell>
-                <TableCell isHeader>Status</TableCell>
-                <TableCell isHeader>Opened At</TableCell>
-                <TableCell isHeader className="text-right">Actions</TableCell>
-              </tr>
-            </TableHead>
-            <TableBody>
-              {filteredDisputes.map((d) => {
-                const code = d.dispute_code || d.id || 'DSP-???';
-                const orderCode = d.order_code || d.order_id || 'N/A';
-                const uid = d.user_id || d.telegram_id || 'N/A';
-                const createdStr = d.created_at ? d.created_at.slice(0, 16) : 'N/A';
+          <>
+            <Table>
+              <TableHead>
+                <tr>
+                  <TableCell isHeader>Case ID</TableCell>
+                  <TableCell isHeader>Order Code</TableCell>
+                  <TableCell isHeader>User</TableCell>
+                  <TableCell isHeader>Category & Reason</TableCell>
+                  <TableCell isHeader>Status</TableCell>
+                  <TableCell isHeader>Opened At</TableCell>
+                  <TableCell isHeader className="text-right">Actions</TableCell>
+                </tr>
+              </TableHead>
+              <TableBody>
+                {filteredDisputes.map((d) => {
+                  const code = d.dispute_code || d.id || 'DSP-???';
+                  const orderCode = d.order_code || d.order_id || 'N/A';
+                  const uid = d.user_id || d.telegram_id || 'N/A';
+                  const createdStr = d.created_at ? d.created_at.slice(0, 16) : 'N/A';
 
-                return (
-                  <TableRow key={code} className="hover:bg-slate-50/50">
-                    <TableCell className="font-mono text-xs font-semibold text-slate-900">
-                      {code}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs text-indigo-600">
-                      {orderCode}
-                    </TableCell>
-                    <TableCell className="text-xs text-slate-600">
-                      <div className="flex items-center gap-1 font-mono">
-                        <User className="w-3 h-3 text-slate-400" />
-                        {uid}
-                      </div>
-                    </TableCell>
-                    <TableCell className="text-xs text-slate-700 max-w-xs truncate">
-                      <span className="font-medium text-slate-900 block text-[11px]">
-                        {d.category || 'ORDER_DISPUTE'}
-                      </span>
-                      <span className="text-slate-500 truncate block">{d.reason}</span>
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={getStatusBadgeVariant(d.status)} dot>
-                        {d.status || 'OPEN'}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs text-slate-500 whitespace-nowrap">
-                      {createdStr}
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        size="xs"
-                        variant="ghost"
-                        onClick={() => handleOpenDetail(d)}
-                      >
-                        Inspect
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                  return (
+                    <TableRow key={code} className="hover:bg-slate-50/50">
+                      <TableCell className="font-mono text-xs font-semibold text-slate-900">
+                        {code}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs text-indigo-600 font-medium">
+                        {orderCode}
+                      </TableCell>
+                      <TableCell className="text-xs text-slate-600">
+                        <div className="flex items-center gap-1 font-mono">
+                          <User className="w-3 h-3 text-slate-400" />
+                          {uid}
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-xs text-slate-700 max-w-xs truncate">
+                        <span className="font-medium text-slate-900 block text-[11px]">
+                          {d.category || 'ORDER_DISPUTE'}
+                        </span>
+                        <span className="text-slate-500 truncate block">{d.reason}</span>
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={getStatusBadgeVariant(d.status)} dot>
+                          {d.status || 'OPEN'}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-slate-500 whitespace-nowrap">
+                        {createdStr}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          onClick={() => handleOpenDetail(d)}
+                        >
+                          Inspect
+                        </Button>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+
+            {/* Pagination Controls */}
+            {totalPages > 1 && (
+              <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+                <span>
+                  Showing page {page} of {totalPages} ({totalCount} total cases)
+                </span>
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    icon={ChevronLeft}
+                    onClick={() => setPage((p) => Math.max(1, p - 1))}
+                    disabled={page === 1}
+                  >
+                    Previous
+                  </Button>
+                  <Button
+                    size="xs"
+                    variant="ghost"
+                    icon={ChevronRight}
+                    onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={page === totalPages}
+                  >
+                    Next
+                  </Button>
+                </div>
+              </div>
+            )}
+          </>
         )}
       </Card>
 
@@ -422,13 +573,30 @@ export function RefundsPage() {
                       className="block w-full rounded-lg border border-slate-300 text-xs py-2 px-3 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 disabled:bg-slate-50"
                       disabled={isSubmitting}
                     >
-                      <option value="IN_REVIEW">In Review</option>
+                      <option value="IN_REVIEW">In Review (Keep under investigation)</option>
                       <option value="RESOLVED">Resolved (Approve Claim)</option>
-                      <option value="REVERSED">Reversed</option>
+                      <option value="REVERSED">Reversed (Order Reversal)</option>
                       <option value="DISMISSED">Dismissed (Reject Claim)</option>
                     </select>
                   </div>
                 </div>
+
+                {targetStatus === 'REVERSED' && (
+                  <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs space-y-1.5">
+                    <label className="flex items-center gap-2 cursor-pointer font-medium text-rose-900">
+                      <input
+                        type="checkbox"
+                        checked={executeRefund}
+                        onChange={(e) => setExecuteRefund(e.target.checked)}
+                        className="rounded border-rose-300 text-rose-600 focus:ring-rose-500"
+                      />
+                      <span>Also execute order reward reversal in ledger</span>
+                    </label>
+                    <p className="text-[11px] text-rose-600 pl-5">
+                      Atomically deducts credited reward amount from user balance and marks order as REFUNDED.
+                    </p>
+                  </div>
+                )}
 
                 <div>
                   <label htmlFor="dispute-resolution-reason" className="block text-xs font-medium text-slate-700 mb-1">

@@ -68,6 +68,29 @@ export function UserInspectionDrawer({
   onUserUpdated,
   currentUserRole = null,
 }) {
+  // Extract and normalize canonical target userId
+  const canonicalUserId = useMemo(() => {
+    if (!userId) return null;
+    if (typeof userId === 'object') {
+      const extracted = userId.user_id ?? userId.telegram_id ?? userId.id ?? null;
+      if (!extracted) return null;
+      try {
+        const n = parseInt(String(extracted).trim(), 10);
+        return isNaN(n) ? extracted : n;
+      } catch {
+        return extracted;
+      }
+    }
+    const str = String(userId).trim();
+    if (!str || str === 'undefined' || str === 'null') return null;
+    try {
+      const num = parseInt(str, 10);
+      return isNaN(num) ? str : num;
+    } catch {
+      return str;
+    }
+  }, [userId]);
+
   const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
@@ -226,7 +249,7 @@ export function UserInspectionDrawer({
 
   // 4. Reset & fetch when user changes or drawer opens (Preempts stale data display)
   useEffect(() => {
-    if (isOpen && userId) {
+    if (isOpen) {
       // Clear previous user's data to eliminate stale data display
       setProfile(null);
       setError(null);
@@ -239,24 +262,30 @@ export function UserInspectionDrawer({
       setAdjustmentReference('');
       setStatusReason('');
 
-      fetchFullProfile(userId);
+      if (canonicalUserId) {
+        fetchFullProfile(canonicalUserId);
+      }
     }
-  }, [isOpen, userId, fetchFullProfile]);
+  }, [isOpen, canonicalUserId, fetchFullProfile]);
 
   // 5. Lazy-load secondary resources on tab change
   useEffect(() => {
-    if (isOpen && userId) {
+    if (isOpen && canonicalUserId) {
       if (activeTab === 'notes' && notes.length === 0 && !notesLoading) {
-        fetchNotes(userId);
+        fetchNotes(canonicalUserId);
       } else if (activeTab === 'disputes' && disputes.length === 0 && !disputesLoading) {
-        fetchDisputes(userId);
+        fetchDisputes(canonicalUserId);
       }
     }
-  }, [activeTab, isOpen, userId, notes.length, disputes.length, notesLoading, disputesLoading, fetchNotes, fetchDisputes]);
+  }, [activeTab, isOpen, canonicalUserId, notes.length, disputes.length, notesLoading, disputesLoading, fetchNotes, fetchDisputes]);
 
   // Handler: Add Administrative Note
   const handleAddNote = async (e) => {
     e.preventDefault();
+    if (!canonicalUserId) {
+      setNoteError('No valid user selected.');
+      return;
+    }
     if (!noteContent.trim()) {
       setNoteError('Note content cannot be empty.');
       return;
@@ -268,14 +297,14 @@ export function UserInspectionDrawer({
     setNoteSubmitting(true);
     setNoteError(null);
     try {
-      const res = await usersApi.addNote(userId, {
+      const res = await usersApi.addNote(canonicalUserId, {
         note: noteContent.trim(),
         category: noteCategory,
       });
       if (res && res.ok) {
         setNoteContent('');
         setActionSuccess('Administrative note recorded successfully.');
-        fetchNotes(userId);
+        fetchNotes(canonicalUserId);
       } else {
         setNoteError(res?.message || 'Failed to save note.');
       }
@@ -288,6 +317,10 @@ export function UserInspectionDrawer({
 
   // Handler: Execute Account Standing Mutation
   const handleExecuteStatusChange = async () => {
+    if (!canonicalUserId) {
+      setStatusError('No valid user selected.');
+      return;
+    }
     if (!statusReason.trim()) {
       setStatusError('A justification reason is required for status mutations.');
       return;
@@ -295,7 +328,7 @@ export function UserInspectionDrawer({
     setStatusSubmitting(true);
     setStatusError(null);
     try {
-      const res = await usersApi.setStatus(userId, {
+      const res = await usersApi.setStatus(canonicalUserId, {
         status: targetStatus,
         reason: statusReason.trim(),
       });
@@ -303,7 +336,7 @@ export function UserInspectionDrawer({
         setStatusConfirmOpen(false);
         setStatusReason('');
         setActionSuccess(`User status successfully changed to ${targetStatus}.`);
-        fetchFullProfile(userId);
+        fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {
         setStatusError(res?.message || 'Failed to update user standing.');
@@ -317,6 +350,10 @@ export function UserInspectionDrawer({
 
   // Handler: Execute Balance Adjustment (Super Admin Only)
   const handleExecuteBalanceAdjustment = async () => {
+    if (!canonicalUserId) {
+      setBalanceError('No valid user selected.');
+      return;
+    }
     const numBdt = parseFloat(adjustmentBdt);
     if (isNaN(numBdt) || numBdt <= 0) {
       setBalanceError('Adjustment amount must be a positive number greater than 0.');
@@ -340,7 +377,7 @@ export function UserInspectionDrawer({
         payload.reference_id = adjustmentReference.trim();
       }
 
-      const res = await usersApi.adjustBalance(userId, payload);
+      const res = await usersApi.adjustBalance(canonicalUserId, payload);
       if (res && res.ok) {
         setBalanceConfirmOpen(false);
         setAdjustmentBdt('');
@@ -349,7 +386,7 @@ export function UserInspectionDrawer({
         setActionSuccess(
           `Balance adjustment of ৳${numBdt.toFixed(2)} BDT (${adjustmentDirection}) executed and ledgered.`
         );
-        fetchFullProfile(userId);
+        fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {
         setBalanceError(res?.message || 'Failed to execute balance adjustment.');
@@ -375,7 +412,9 @@ export function UserInspectionDrawer({
         setSelectedDispute(null);
         setDisputeResolutionNote('');
         setActionSuccess(`Dispute ${selectedDispute.dispute_code || selectedDispute.dispute_id} updated.`);
-        fetchDisputes(userId);
+        if (canonicalUserId) {
+          fetchDisputes(canonicalUserId);
+        }
       } else {
         setDisputeError(res?.message || 'Failed to update dispute status.');
       }
@@ -455,14 +494,18 @@ export function UserInspectionDrawer({
                     <h2 className="text-lg font-bold text-slate-900 tracking-tight">
                       {profile ? (
                         `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || 'Anonymous User'
+                      ) : canonicalUserId ? (
+                        `User: ${canonicalUserId}`
                       ) : (
-                        `User: ${userId}`
+                        'User Profile'
                       )}
                     </h2>
                     {profile && renderStatusBadge(profile.status || profile.account_status)}
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500 mt-1">
-                    <span className="font-mono text-slate-700 font-semibold">ID: {userId}</span>
+                    <span className="font-mono text-slate-700 font-semibold">
+                      ID: {canonicalUserId || 'N/A'}
+                    </span>
                     {profile?.username && (
                       <span className="text-brand-600 font-medium">@{profile.username}</span>
                     )}
@@ -481,8 +524,8 @@ export function UserInspectionDrawer({
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => fetchFullProfile(userId)}
-                  disabled={loading}
+                  onClick={() => canonicalUserId && fetchFullProfile(canonicalUserId)}
+                  disabled={loading || !canonicalUserId}
                   title="Reload Profile"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
@@ -594,10 +637,16 @@ export function UserInspectionDrawer({
               <div className="py-16 text-center">
                 <AlertCircle className="w-10 h-10 text-slate-300 mx-auto mb-3" />
                 <h3 className="text-sm font-semibold text-slate-800">No profile data available</h3>
-                <p className="text-xs text-slate-500 mt-1">Unable to load details for user ID: {userId}</p>
-                <Button size="sm" variant="outline" className="mt-4" onClick={() => fetchFullProfile(userId)}>
-                  Retry Query
-                </Button>
+                <p className="text-xs text-slate-500 mt-1">
+                  {canonicalUserId
+                    ? `Unable to load details for user ID: ${canonicalUserId}`
+                    : 'No valid user identifier was selected.'}
+                </p>
+                {canonicalUserId && (
+                  <Button size="sm" variant="outline" className="mt-4" onClick={() => fetchFullProfile(canonicalUserId)}>
+                    Retry Query
+                  </Button>
+                )}
               </div>
             ) : (
               <>
@@ -786,6 +835,24 @@ export function UserInspectionDrawer({
                             <span className="text-[11px] text-slate-400">Mobile Financial</span>
                           </div>
                         )}
+
+                  {/* Cellfin */}
+                  {paymentMethods.cellfin && (
+                    <div className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-100 flex items-center justify-between">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center font-bold text-xs text-emerald-700">
+                          CF
+                        </div>
+                        <div>
+                          <span className="font-bold text-emerald-700">Cellfin</span>
+                          <span className="text-[10px] text-slate-400 block">IBBL Digital Wallet</span>
+                        </div>
+                      </div>
+                      <span className="font-mono text-xs font-semibold text-slate-800">
+                        {paymentMethods.cellfin.account_number || paymentMethods.cellfin.number || 'N/A'}
+                      </span>
+                    </div>
+                  )}
 
                         {/* Cellfin */}
                         {paymentMethods.cellfin && (
@@ -1388,7 +1455,7 @@ export function UserInspectionDrawer({
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
               <div className="flex justify-between">
                 <span className="text-slate-500">Target User:</span>
-                <span className="font-mono font-bold text-slate-800">{userId}</span>
+                <span className="font-mono font-bold text-slate-800">{canonicalUserId || 'N/A'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Current Standing:</span>
@@ -1456,7 +1523,7 @@ export function UserInspectionDrawer({
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
               <div className="flex justify-between">
                 <span className="text-slate-500">User ID:</span>
-                <span className="font-mono font-bold text-slate-800">{userId}</span>
+                <span className="font-mono font-bold text-slate-800">{canonicalUserId || 'N/A'}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Current Balance:</span>

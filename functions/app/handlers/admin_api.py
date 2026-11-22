@@ -1824,12 +1824,26 @@ def handle_admin_api_request(
         rem_abs = max(0, int((session.created_at + mgr._absolute_lifetime) - now))
 
         u_data = dict(session.user_data or {})
-        if not u_data.get("role_display"):
-            u_data["role_display"] = resolve_admin_role_display(
-                session.user_id, repo=firestore_repo, admin_ids=admin_ids, user_data=u_data
-            )
-            u_data.setdefault("role", u_data["role_display"])
-            session.user_data = u_data
+        user_is_super = is_super_admin(session.user_id, user_data=u_data, admin_ids=admin_ids)
+        role_display = resolve_admin_role_display(
+            session.user_id, repo=firestore_repo, admin_ids=admin_ids, user_data=u_data
+        )
+        u_data["role_display"] = role_display
+        u_data["is_super_admin"] = user_is_super
+        raw_role = str(u_data.get("role") or "").strip().lower().replace(" ", "_").replace("-", "_")
+        if raw_role in ("super_admin", "superadmin", "owner") or (user_is_super and raw_role in ("", "admin", "super_admin")):
+            u_data["role"] = "super_admin"
+        elif raw_role in ("support_agent", "support", "operator"):
+            u_data["role"] = "support_agent"
+        elif raw_role in ("auditor", "compliance"):
+            u_data["role"] = "auditor"
+        elif raw_role in ("finance", "accountant"):
+            u_data["role"] = "finance"
+        elif raw_role in ("viewer", "readonly"):
+            u_data["role"] = "viewer"
+        else:
+            u_data["role"] = raw_role or "support_agent"
+        session.user_data = u_data
 
         resp_headers = dict(base_headers)
         resp_headers["Set-Cookie"] = make_session_cookie(raw_token, max_age=int(mgr._idle_timeout), secure=is_secure)
@@ -5399,9 +5413,22 @@ def handle_admin_api_request(
                 }).encode("utf-8"),
             )
 
-        # GET /api/admin/audit-logs — Paginated audit logs list
-        if len(parts) == 3:
+        # Check if export requested: GET /api/admin/audit-logs/export or ?format=csv / ?export=csv
+        is_export = (len(parts) == 4 and parts[3] == "export") or (
+            len(parts) == 3 and (
+                str(query_params.get("format", [None])[0] or "").strip().lower() == "csv" or
+                str(query_params.get("export", [None])[0] or "").strip().lower() == "csv"
+            )
+        )
+
+        # GET /api/admin/audit-logs or GET /api/admin/audit-logs/export
+        if is_export or len(parts) == 3:
             # 1. Parameter Validation
+            # Filter: event_id / id
+            event_id = query_params.get("event_id", [query_params.get("id", [None])[0]])[0]
+            if event_id:
+                event_id = str(event_id).strip()
+
             # Pagination: page
             raw_page = query_params.get("page", [None])[0]
             if raw_page is not None and str(raw_page).strip() != "":
@@ -5424,7 +5451,8 @@ def handle_admin_api_request(
 
             # Pagination: page_size / limit
             raw_ps = query_params.get("page_size", [query_params.get("limit", [None])[0]])[0]
-            max_limit = getattr(getattr(repo, "config", None), "pagination_max_limit", 100) or 100
+            max_limit = 1000 if is_export else (getattr(getattr(repo, "config", None), "pagination_max_limit", 100) or 100)
+            default_limit = 500 if is_export else 20
             if raw_ps is not None and str(raw_ps).strip() != "":
                 try:
                     parsed_ps = int(raw_ps)
@@ -5442,7 +5470,7 @@ def handle_admin_api_request(
                         "message": f"Parameter 'page_size' must be an integer, got '{raw_ps}'.",
                     }).encode("utf-8"))
             else:
-                page_size = min(20, max_limit)
+                page_size = min(default_limit, max_limit)
 
             # Pagination: offset
             raw_offset = query_params.get("offset", [None])[0]
@@ -5462,7 +5490,7 @@ def handle_admin_api_request(
                         "message": f"Parameter 'offset' must be an integer, got '{raw_offset}'.",
                     }).encode("utf-8"))
             else:
-                offset = (page - 1) * page_size
+                offset = 0 if is_export else ((page - 1) * page_size)
 
             # Filter: actor_telegram_id
             raw_tid = query_params.get("actor_telegram_id", [None])[0]
@@ -5529,19 +5557,24 @@ def handle_admin_api_request(
 
             # 2. Query Execution via AuditService / AuditDAO
             try:
-                logs_list, total = aud_svc.list_logs_paginated(
-                    actor_id=actor_id,
-                    actor_telegram_id=target_tid,
-                    action=action,
-                    category=category,
-                    status=log_status,
-                    entity_type=entity_type,
-                    entity_id=entity_id,
-                    start_date=norm_start,
-                    end_date=norm_end,
-                    limit=page_size,
-                    offset=offset,
-                )
+                if event_id:
+                    single_log = aud_svc.get_log_by_id(event_id)
+                    logs_list = [single_log] if single_log else []
+                    total = len(logs_list)
+                else:
+                    logs_list, total = aud_svc.list_logs_paginated(
+                        actor_id=actor_id,
+                        actor_telegram_id=target_tid,
+                        action=action,
+                        category=category,
+                        status=log_status,
+                        entity_type=entity_type,
+                        entity_id=entity_id,
+                        start_date=norm_start,
+                        end_date=norm_end,
+                        limit=page_size,
+                        offset=offset,
+                    )
             except Exception as exc:
                 logger.exception("Failed to query audit logs: %s", exc)
                 return (500, base_headers, json.dumps({
@@ -5552,6 +5585,76 @@ def handle_admin_api_request(
 
             # 3. Automated PII Sanitization
             sanitized_logs = [_sanitize_audit_log_record(l) for l in logs_list]
+
+            # 4. Handle CSV Export
+            if is_export:
+                csv_buffer = io.StringIO()
+                csv_writer = csv.writer(csv_buffer)
+                csv_writer.writerow([
+                    "Event ID",
+                    "Timestamp (UTC)",
+                    "Actor ID",
+                    "Actor Telegram ID",
+                    "Actor Role",
+                    "Action",
+                    "Category",
+                    "Entity Type",
+                    "Entity ID",
+                    "Status",
+                    "IP Address",
+                    "User Agent",
+                    "Details",
+                ])
+                for entry in sanitized_logs:
+                    dt_payload = entry.get("raw_details") or entry.get("details") or {}
+                    if isinstance(dt_payload, (dict, list)):
+                        dt_text = json.dumps(dt_payload)
+                    else:
+                        dt_text = str(dt_payload)
+                    csv_writer.writerow([
+                        entry.get("id", ""),
+                        entry.get("created_at", ""),
+                        entry.get("actor_id", ""),
+                        entry.get("actor_telegram_id", "") if entry.get("actor_telegram_id") is not None else "",
+                        entry.get("actor_role", ""),
+                        entry.get("action", ""),
+                        entry.get("category", ""),
+                        entry.get("entity_type", ""),
+                        entry.get("entity_id", "") if entry.get("entity_id") is not None else "",
+                        entry.get("status", ""),
+                        entry.get("ip_address", ""),
+                        entry.get("user_agent", ""),
+                        dt_text,
+                    ])
+
+                csv_bytes = csv_buffer.getvalue().encode("utf-8")
+                now_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+                export_headers = dict(base_headers)
+                export_headers["Content-Type"] = "text/csv; charset=utf-8"
+                export_headers["Content-Disposition"] = f'attachment; filename="audit_trail_{now_tag}.csv"'
+                export_headers["Content-Length"] = str(len(csv_bytes))
+
+                # Log the export action itself
+                try:
+                    if aud_svc and hasattr(aud_svc, "log"):
+                        aud_svc.log(
+                            actor_telegram_id=auth_user_id,
+                            actor_id=f"telegram:{auth_user_id}",
+                            action="AUDIT_LOGS_EXPORTED",
+                            category="SECURITY",
+                            entity_type="audit_logs",
+                            details={
+                                "exported_count": len(sanitized_logs),
+                                "category_filter": category,
+                                "status_filter": log_status,
+                                "action_filter": action,
+                            },
+                        )
+                except Exception:
+                    pass
+
+                return (200, export_headers, csv_bytes)
+
             total_pages = ((total + page_size - 1) // page_size) if total > 0 else 1
 
             return (
@@ -5574,7 +5677,7 @@ def handle_admin_api_request(
             )
 
         # GET /api/admin/audit-logs/{log_id} — Single log details
-        if len(parts) == 4:
+        if len(parts) == 4 and parts[3] != "export":
             log_id = parts[3]
             try:
                 log_entry = aud_svc.get_log_by_id(log_id)
@@ -6762,13 +6865,44 @@ def handle_admin_api_request(
             )
 
     # -------------------------------------------------------------------------
-    # Phase 4.5: Telegram Broadcast System Endpoints (/api/admin/broadcast)
+    # Phase 4.5 & Module 08: Telegram Broadcast System Endpoints (/api/admin/broadcast)
     # -------------------------------------------------------------------------
     if norm_path == "/api/admin/broadcast" or norm_path.startswith("/api/admin/broadcast/"):
         bc_svc = services.get("broadcast_service")
         if bc_svc is None:
             from app.services.broadcast_service import BroadcastService
             bc_svc = BroadcastService(firestore_repo=repo, audit_service=aud_svc, admin_ids=admin_ids)
+
+        # GET /api/admin/broadcast/stats — Broadcast delivery & campaign dashboard metrics
+        if norm_path == "/api/admin/broadcast/stats":
+            if norm_method != "GET":
+                return (
+                    405,
+                    base_headers,
+                    json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                )
+
+            if not has_admin_permission(auth_user_id, "broadcast:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "forbidden_insufficient_permissions",
+                        "message": "Access denied: Insufficient permissions to view broadcast stats.",
+                    }).encode("utf-8"),
+                )
+
+            metrics = bc_svc.get_metrics()
+            return (
+                200,
+                base_headers,
+                _safe_json_dumps({
+                    "success": True,
+                    "stats": metrics,
+                    "metrics": metrics,
+                }),
+            )
 
         # GET /api/admin/broadcast/audience — Calculate eligible recipients
         if norm_path == "/api/admin/broadcast/audience":
@@ -6849,6 +6983,37 @@ def handle_admin_api_request(
                 }),
             )
 
+        # POST /api/admin/broadcast/process-scheduled
+        if norm_path == "/api/admin/broadcast/process-scheduled":
+            if norm_method != "POST":
+                return (
+                    405,
+                    base_headers,
+                    json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                )
+
+            if not is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "forbidden_insufficient_permissions",
+                        "message": "Access denied: Only Super Administrators can trigger scheduled broadcast processing.",
+                    }).encode("utf-8"),
+                )
+
+            dispatched = bc_svc.process_scheduled_campaigns(actor_id=f"admin_{auth_user_id}")
+            return (
+                200,
+                base_headers,
+                _safe_json_dumps({
+                    "success": True,
+                    "dispatched_count": len(dispatched),
+                    "campaigns": dispatched,
+                }),
+            )
+
         # GET / POST /api/admin/broadcast/campaigns
         if norm_path == "/api/admin/broadcast/campaigns":
             if norm_method == "GET":
@@ -6863,7 +7028,21 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                campaigns = bc_svc.list_campaigns()
+                status_filter = query_params.get("status", [None])[0]
+                search_q = query_params.get("search", [None])[0]
+                try:
+                    limit_val = int(query_params.get("limit", [50])[0])
+                    offset_val = int(query_params.get("offset", [0])[0])
+                except (ValueError, TypeError):
+                    limit_val, offset_val = 50, 0
+
+                campaigns, total_count = bc_svc.list_campaigns(
+                    status=status_filter,
+                    search=search_q,
+                    limit=limit_val,
+                    offset=offset_val,
+                )
+                metrics = bc_svc.get_metrics()
                 can_dispatch = is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
                 return (
                     200,
@@ -6871,6 +7050,10 @@ def handle_admin_api_request(
                     _safe_json_dumps({
                         "success": True,
                         "campaigns": campaigns,
+                        "total": total_count,
+                        "limit": limit_val,
+                        "offset": offset_val,
+                        "metrics": metrics,
                         "can_dispatch": can_dispatch,
                     }),
                 )
@@ -6890,12 +7073,16 @@ def handle_admin_api_request(
                 target_aud = str(json_payload.get("target_audience") or "all").strip().lower()
                 c_msg = str(json_payload.get("message") or "").strip()
                 p_mode = str(json_payload.get("parse_mode") or "HTML").strip()
+                sched_at = json_payload.get("scheduled_at")
+                is_draft = bool(json_payload.get("is_draft", False))
 
                 ok, err_msg, campaign = bc_svc.create_campaign(
                     target_audience=target_aud,
                     message=c_msg,
                     parse_mode=p_mode,
                     actor_id=f"admin_{auth_user_id}",
+                    scheduled_at=sched_at,
+                    is_draft=is_draft,
                 )
                 if not ok:
                     return (
@@ -6913,7 +7100,7 @@ def handle_admin_api_request(
                     base_headers,
                     _safe_json_dumps({
                         "success": True,
-                        "message": "Broadcast campaign successfully created and queued.",
+                        "message": "Broadcast campaign successfully created.",
                         "campaign": campaign,
                     }),
                 )
@@ -6924,31 +7111,92 @@ def handle_admin_api_request(
                 json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
             )
 
-        # Parameterized: /api/admin/broadcast/campaigns/{id}/dispatch and /cancel
+        # Parameterized: /api/admin/broadcast/campaigns/{id} (GET, PUT, PATCH, /dispatch, /cancel)
         parts = [p for p in norm_path.split("/") if p]
         if len(parts) >= 5 and parts[3] == "campaigns":
             campaign_id = parts[4].strip()
-            action_name = parts[5].strip().lower() if len(parts) >= 6 else "dispatch"
+            action_name = parts[5].strip().lower() if len(parts) >= 6 else None
 
-            if norm_method != "POST":
+            # GET /api/admin/broadcast/campaigns/{id}
+            if len(parts) == 5 and norm_method == "GET":
+                if not has_admin_permission(auth_user_id, "broadcast:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                    return (
+                        403,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "forbidden_insufficient_permissions",
+                            "message": "Access denied: Insufficient permissions to view campaign.",
+                        }).encode("utf-8"),
+                    )
+
+                c_item = bc_svc.get_campaign(campaign_id)
+                if not c_item:
+                    return (
+                        404,
+                        base_headers,
+                        json.dumps({"success": False, "error": "not_found", "message": f"Campaign '{campaign_id}' not found."}).encode("utf-8"),
+                    )
                 return (
-                    405,
+                    200,
                     base_headers,
-                    json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                    _safe_json_dumps({"success": True, "campaign": c_item}),
                 )
 
-            if not is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+            # PUT or PATCH /api/admin/broadcast/campaigns/{id} — Edit draft or scheduled campaign
+            if len(parts) == 5 and norm_method in ("PUT", "PATCH"):
+                if not is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                    return (
+                        403,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "forbidden_insufficient_permissions",
+                            "message": "Access denied: Only Super Administrators can update broadcast campaigns.",
+                        }).encode("utf-8"),
+                    )
+
+                ok, err_msg, updated = bc_svc.update_campaign(campaign_id, json_payload, actor_id=f"admin_{auth_user_id}")
+                if not ok:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "campaign_update_failed",
+                            "message": err_msg,
+                        }).encode("utf-8"),
+                    )
                 return (
-                    403,
+                    200,
                     base_headers,
-                    json.dumps({
-                        "success": False,
-                        "error": "forbidden_insufficient_permissions",
-                        "message": "Access denied: Only Super Administrators can dispatch or cancel broadcasts.",
-                    }).encode("utf-8"),
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": f"Campaign '{campaign_id}' updated successfully.",
+                        "campaign": updated,
+                    }),
                 )
 
+            # Action: /dispatch
             if action_name == "dispatch":
+                if norm_method != "POST":
+                    return (
+                        405,
+                        base_headers,
+                        json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                    )
+
+                if not is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                    return (
+                        403,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "forbidden_insufficient_permissions",
+                            "message": "Access denied: Only Super Administrators can dispatch broadcasts.",
+                        }).encode("utf-8"),
+                    )
+
                 ok, err_msg, updated = bc_svc.dispatch_campaign(campaign_id, actor_id=f"admin_{auth_user_id}")
                 if not ok:
                     return (
@@ -6971,7 +7219,26 @@ def handle_admin_api_request(
                     }),
                 )
 
+            # Action: /cancel
             if action_name == "cancel":
+                if norm_method != "POST":
+                    return (
+                        405,
+                        base_headers,
+                        json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                    )
+
+                if not is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                    return (
+                        403,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "forbidden_insufficient_permissions",
+                            "message": "Access denied: Only Super Administrators can cancel broadcasts.",
+                        }).encode("utf-8"),
+                    )
+
                 ok, err_msg = bc_svc.cancel_campaign(campaign_id, actor_id=f"admin_{auth_user_id}")
                 if not ok:
                     return (

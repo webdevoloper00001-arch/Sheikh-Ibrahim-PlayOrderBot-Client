@@ -104,7 +104,7 @@ export function App() {
       case 'refunds':
         return <RefundsPage />;
       case 'broadcast':
-        return <BroadcastPage />;
+        return <BroadcastPage adminUser={adminUser} />;
       case 'reports':
         return <ReportsPage />;
       case 'settings':
