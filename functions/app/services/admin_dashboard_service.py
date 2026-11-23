@@ -390,7 +390,7 @@ class AdminDashboardService:
         total_available_bdt = float(Decimal(str(total_available_paisa)) / Decimal("100"))
         total_reserved_bdt = float(Decimal(str(total_reserved_paisa)) / Decimal("100"))
 
-        # 5. Queue health
+        # 5. Queue health & Server status
         oldest_order_age_minutes = 0
         if oldest_pending_order_dt:
             delta = ref_now - oldest_pending_order_dt
@@ -401,17 +401,21 @@ class AdminDashboardService:
             delta = ref_now - oldest_pending_payout_dt
             oldest_payout_age_minutes = max(0, int(delta.total_seconds() / 60))
 
-        queue_status = (
-            "HEALTHY"
-            if (pending_orders <= 20 and pending_withdrawals <= 10)
-            else "ATTENTION"
-        )
+        # Strictly decoupled Server Health and Queue Status
+        server_status = "Online"
+        if pending_orders <= 10 and pending_withdrawals <= 5:
+            queue_status = "Normal"
+        elif pending_orders <= 30 and pending_withdrawals <= 15:
+            queue_status = "Busy"
+        else:
+            queue_status = "Backlogged"
 
         result = {
             "success": True,
             "timestamp": ref_now.isoformat(),
             "timezone": "Asia/Dhaka",
             "period": norm_period,
+            "server_status": server_status,
             "period_boundaries": {
                 "start_utc": start_utc.isoformat(),
                 "end_utc": end_utc.isoformat(),

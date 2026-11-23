@@ -314,15 +314,15 @@ class TestBinanceWithdrawalCurrency(unittest.TestCase):
             self.assertIn("Binance", msg)
 
     def test_11_minimum_balance_and_rejection_safety(self):
-        """Balance below 300 BDT is blocked, and rejecting payout restores original BDT balance."""
-        # 250 BDT is below 300 BDT minimum
-        self.repo.atomic_credit_order(self.uid, "GPA.LOW-01", 25000, "GPC", order_updates={"list_price": 2.5})
-        ok, reason, _ = self.payout_service.request_payout(self.uid, 25000, "Binance", "88991122")
+        """Balance below 50 BDT is blocked, and rejecting payout restores original BDT balance."""
+        # 40 BDT is below 50 BDT minimum
+        self.repo.atomic_credit_order(self.uid, "GPA.LOW-01", 4000, "GPC", order_updates={"list_price": 0.4})
+        ok, reason, _ = self.payout_service.request_payout(self.uid, 4000, "Binance", "88991122")
         self.assertFalse(ok)
         self.assertIn("MIN_PAYOUT_ERROR", reason)
 
         # Credit up to 1290 BDT
-        self.repo.atomic_credit_order(self.uid, "GPA.RESTORE-01", 104000, "GPC", order_updates={"list_price": 10.4})
+        self.repo.atomic_credit_order(self.uid, "GPA.RESTORE-01", 125000, "GPC", order_updates={"list_price": 12.5})
         ok, _, payout = self.payout_service.request_payout(self.uid, 129000, "Binance", "88991122")
         self.assertTrue(ok)
         code = payout["payout_code"]

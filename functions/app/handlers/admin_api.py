@@ -368,25 +368,42 @@ def has_admin_permission(
     if user_data and isinstance(user_data, dict):
         role = str(user_data.get("role") or "").strip().lower().replace(" ", "_").replace("-", "_")
 
-    # Auditor / compliance role has strictly read-only access to audit trail, ledger, user profiles, notes, disputes, settings, payment methods, reports, broadcast, roles, pricing
+    # Auditor / compliance role has strictly read-only access across all modules
     if role in ("auditor", "compliance", "compliance_officer"):
         return permission in (
             "audit:read", "ledger:read", "reports:read", "users:read", "notes:read",
-            "disputes:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read"
+            "disputes:read", "settings:read", "payment_methods:read", "broadcast:read",
+            "roles:read", "pricing:read", "orders:read", "withdrawals:read"
         )
 
-    # Operational roles: support, support_agent, operator
-    if role in ("support", "support_agent", "operator", "agent"):
+    # Operator role can review/approve orders and process withdrawals, but cannot modify settings, pricing, or roles
+    if role == "operator":
         return permission in (
-            "orders:read", "orders:write", "disputes:read", "disputes:write",
-            "notes:read", "notes:write", "users:read", "settings:read",
-            "payment_methods:read", "broadcast:read", "roles:read", "pricing:read"
+            "orders:read", "orders:write",
+            "withdrawals:read", "withdrawals:write",
+            "disputes:read", "disputes:write",
+            "notes:read", "notes:write",
+            "users:read",
+            "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read",
+            "reports:read", "ledger:read", "audit:read"
+        )
+
+    # Support / Support Agent: read-only access to orders, users, withdrawals; notes & disputes write;
+    # CANNOT approve orders/payouts, adjust balances, modify pricing, or alter roles
+    if role in ("support", "support_agent", "agent"):
+        return permission in (
+            "orders:read",
+            "withdrawals:read",
+            "users:read",
+            "disputes:read", "disputes:write",
+            "notes:read", "notes:write",
+            "settings:read", "payment_methods:read", "pricing:read", "broadcast:read", "roles:read"
         )
 
     # Viewer role has read-only access
     if role in ("viewer", "readonly", "observer"):
         return permission in (
-            "users:read", "orders:read", "disputes:read", "notes:read",
+            "users:read", "orders:read", "withdrawals:read", "disputes:read", "notes:read",
             "reports:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read"
         )
 
@@ -3250,7 +3267,9 @@ def handle_admin_api_request(
             "period_withdrawn_bdt": kpis.get("payouts_disbursed_bdt", 0.0),
             "disbursed_volume_bdt": kpis.get("payouts_disbursed_bdt", 0.0),
             "total_user_balances_bdt": kpis.get("total_user_balance_bdt", 0.0),
-            "system_status": overview_data.get("queue_health", {}).get("status", "healthy"),
+            "server_status": overview_data.get("server_status", "Online"),
+            "queue_status": overview_data.get("queue_health", {}).get("status", "Normal"),
+            "system_status": overview_data.get("server_status", "Online"),
             **kpis,
         }
         resp = {
@@ -4536,7 +4555,7 @@ def handle_admin_api_request(
 
             # POST /api/admin/users/{user_id}/balance-adjustment (Phase 3, Milestone 3.2)
             if (
-                (len(parts) == 5 and parts[4] in ("balance-adjustment", "balance-adjust"))
+                (len(parts) == 5 and parts[4] in ("balance-adjustment", "balance-adjust", "adjust-balance"))
                 or (len(parts) == 6 and parts[4] == "balance" and parts[5] == "adjust")
             ):
                 if norm_method != "POST":
@@ -4893,6 +4912,17 @@ def handle_admin_api_request(
     if section == "withdrawals":
         # GET /api/admin/withdrawals — Paginated withdrawal list with FIFO ordering for pending
         if len(parts) == 3 and norm_method == "GET":
+            # RBAC Permission Check
+            if not has_admin_permission(auth_user_id, "withdrawals:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "permission_denied",
+                        "message": "Access denied: 'withdrawals:read' permission required.",
+                    }).encode("utf-8"),
+                )
             status = query_params.get("status", ["ALL"])[0]
             search = query_params.get("search", [""])[0]
             try:
@@ -5130,6 +5160,17 @@ def handle_admin_api_request(
 
         # POST /api/admin/withdrawals/{payout_code}/approve
         if len(parts) == 5 and parts[4] == "approve" and norm_method == "POST":
+            # RBAC Permission Check
+            if not has_admin_permission(auth_user_id, "withdrawals:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "permission_denied",
+                        "message": "Access denied: 'withdrawals:write' permission required.",
+                    }).encode("utf-8"),
+                )
             payout_code = parts[3]
             payout = repo.get_payout_by_code(payout_code)
             if not payout:
@@ -5171,6 +5212,17 @@ def handle_admin_api_request(
 
         # POST /api/admin/withdrawals/{payout_code}/reject
         if len(parts) == 5 and parts[4] == "reject" and norm_method == "POST":
+            # RBAC Permission Check
+            if not has_admin_permission(auth_user_id, "withdrawals:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "permission_denied",
+                        "message": "Access denied: 'withdrawals:write' permission required.",
+                    }).encode("utf-8"),
+                )
             payout_code = parts[3]
             payout = repo.get_payout_by_code(payout_code)
             if not payout:
@@ -5215,6 +5267,17 @@ def handle_admin_api_request(
 
         # POST /api/admin/withdrawals/{payout_code}/mark-paid
         if len(parts) == 5 and parts[4] == "mark-paid" and norm_method == "POST":
+            # RBAC Permission Check
+            if not has_admin_permission(auth_user_id, "withdrawals:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "permission_denied",
+                        "message": "Access denied: 'withdrawals:write' permission required.",
+                    }).encode("utf-8"),
+                )
             payout_code = parts[3]
             payout = repo.get_payout_by_code(payout_code)
             if not payout:

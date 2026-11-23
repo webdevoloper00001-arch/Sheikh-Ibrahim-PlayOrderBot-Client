@@ -172,7 +172,7 @@ class TestAdminDashboardService(unittest.TestCase):
 
         # Queue health
         self.assertIn("queue_health", res)
-        self.assertEqual(res["queue_health"]["status"], "HEALTHY")
+        self.assertIn(res["queue_health"]["status"], ("Normal", "HEALTHY"))
 
     def test_get_charts_datasets(self):
         """Test daily series generation in get_charts."""

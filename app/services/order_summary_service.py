@@ -138,11 +138,20 @@ def generate_order_summary(
             ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
     elif repo and hasattr(repo, "pricing_service") and repo.pricing_service:
         try:
-            ratio = repo.pricing_service.get_ratio(curr)
+            r_val = repo.pricing_service.get_ratio(curr)
+            ratio = Decimal(str(r_val)) if not isinstance(r_val, Decimal) else r_val
         except Exception:
             ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
     else:
         ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
+
+    if not isinstance(ratio, Decimal):
+        try:
+            ratio = Decimal(str(ratio))
+        except Exception:
+            ratio = Decimal("1")
+    if ratio <= Decimal("0"):
+        ratio = Decimal("1")
 
     # 4. Listed / Rounded Amount
     raw_amt = (

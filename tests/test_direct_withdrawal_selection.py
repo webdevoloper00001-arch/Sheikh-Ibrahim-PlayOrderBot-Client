@@ -175,7 +175,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
         _, kwargs = update.effective_message.reply_text.call_args
         text = kwargs.get("text") or update.effective_message.reply_text.call_args[0][0]
-        self.assertIn("300", text)
+        self.assertIn("50", text)
         self.assertIn("Minimum Withdrawal", text)
 
     def test_02_actual_available_balance_is_displayed(self):
@@ -195,8 +195,8 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_03_balance_below_minimum_prevents_proceeding(self):
         user_id = 1003
-        # 250 BDT available (< 300 BDT)
-        self._create_user_with_balance(user_id, 25000)
+        # 40 BDT available (< 50 BDT)
+        self._create_user_with_balance(user_id, 4000)
         self.user_service.set_user_payment_method(user_id, "bkash", "01711112222")
 
         update = self._setup_update_message(user_id)
@@ -205,8 +205,8 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
         _, kwargs = update.effective_message.reply_text.call_args
         text = kwargs.get("text") or update.effective_message.reply_text.call_args[0][0]
-        self.assertIn("250.00", text)
-        self.assertIn("300.00", text)
+        self.assertIn("40.00", text)
+        self.assertIn("50.00", text)
         # Verify no method selection buttons are provided
         reply_markup = kwargs.get("reply_markup")
         if reply_markup and isinstance(reply_markup, InlineKeyboardMarkup):
@@ -216,8 +216,8 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_04_balance_equal_to_minimum_allows_proceeding(self):
         user_id = 1004
-        # Exactly 300 BDT available
-        self._create_user_with_balance(user_id, 30000)
+        # Exactly 50 BDT available
+        self._create_user_with_balance(user_id, 5000)
         self.user_service.set_user_payment_method(user_id, "bkash", "01711112222")
 
         update = self._setup_update_message(user_id)
@@ -384,13 +384,13 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
         context.user_data["withdraw_wallet"] = "01711112222"
         context.user_data["awaiting_withdraw_amount"] = True
 
-        # Enter 200 BDT (< 300)
-        update = self._setup_update_message(user_id, "200")
+        # Enter 40 BDT (< 50)
+        update = self._setup_update_message(user_id, "40")
         asyncio.run(ref_handle_withdraw_amount_input(update, context))
 
         _, kwargs = update.effective_message.reply_text.call_args
         text = kwargs.get("text") or update.effective_message.reply_text.call_args[0][0]
-        self.assertIn("300.00", text)
+        self.assertIn("50.00", text)
         self.assertNotIn("withdraw_amount_paisa", context.user_data)
 
     def test_13_amount_above_available_balance_is_rejected(self):

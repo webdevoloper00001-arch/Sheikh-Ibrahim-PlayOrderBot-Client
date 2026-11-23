@@ -75,7 +75,9 @@ export function DashboardPage({ onNavigate }) {
     pending_payouts_bdt: 0,
     pending_payouts_count: 0,
     total_user_balances_bdt: 0,
-    system_status: 'healthy',
+    server_status: 'Online',
+    queue_status: 'Normal',
+    system_status: 'Online',
   });
 
   const [charts, setCharts] = useState({
@@ -297,7 +299,11 @@ export function DashboardPage({ onNavigate }) {
             <div className="flex items-center gap-2 mb-3">
               <Badge variant="neutral" size="sm" className="bg-white/20 text-white border-white/20">
                 <ShieldCheck className="w-3.5 h-3.5 mr-1" />
-                System: {overview.system_status || 'healthy'}
+                Server: {overview.server_status || 'Online'}
+              </Badge>
+              <Badge variant="neutral" size="sm" className="bg-white/20 text-white border-white/20">
+                <Activity className="w-3.5 h-3.5 mr-1" />
+                Queue: {overview.queue_status || 'Normal'}
               </Badge>
               <Badge variant="neutral" size="sm" className="bg-white/10 text-white border-white/10">
                 Asia/Dhaka (UTC+6)

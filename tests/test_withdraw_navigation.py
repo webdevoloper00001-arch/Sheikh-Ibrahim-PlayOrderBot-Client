@@ -155,17 +155,19 @@ class TestWithdrawNavigation(unittest.TestCase):
         self.assertEqual(sent_text, get_message("ref_withdraw_no_balance", "en"))
 
     def test_04_below_minimum_balance_response(self):
-        """User with balance below 300 BDT receives minimum threshold warning."""
-        # Credit 150 BDT (15000 paisa)
-        self._credit_balance(987654321, 15000)
+        """User with balance below 50 BDT receives minimum threshold warning."""
+        # Ensure user has a saved payment method so balance threshold is evaluated
+        self.user_service.set_user_payment_method(987654321, "bkash", "01711112222")
+        # Credit 40 BDT (4000 paisa)
+        self._credit_balance(987654321, 4000)
 
         update, context = self._create_update_and_context("💰 Withdraw Balance")
         asyncio.run(ref_handle_withdraw(update, context))
 
         update.effective_message.reply_text.assert_called_once()
         sent_text = update.effective_message.reply_text.call_args[0][0]
-        self.assertIn("300.00", sent_text)
-        self.assertIn("150.00", sent_text)
+        self.assertIn("50.00", sent_text)
+        self.assertIn("40.00", sent_text)
 
     # -------------------------------------------------------------------------
     # Criteria 5: Eligible balance executes withdrawal without KeyError

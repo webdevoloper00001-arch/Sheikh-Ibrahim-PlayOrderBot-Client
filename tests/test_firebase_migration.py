@@ -172,7 +172,7 @@ class TestFirebaseMigration(unittest.TestCase):
 
         # Minimum Withdrawal
         min_payout = self.settings_service.get_int("min_payout_bdt_paisa")
-        self.assertEqual(min_payout, 30000)  # 300 BDT
+        self.assertEqual(min_payout, 5000)  # 50 BDT
 
     def test_atomic_order_credit_and_product_balances(self):
         """Validates atomic order crediting and profile product counts in Firestore."""

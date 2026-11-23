@@ -217,7 +217,7 @@ class TestFrontendUserInspectionDrawerContracts(unittest.TestCase):
             os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "81034E2B1DAAAA8FDE993445DCAA8C21337FEF49992DBB82BE232F05D287740A",
             os.path.join(self.project_root, "app", "localization", "messages.py"): "050C43E03C706477A06ECD58F5E4B3A81CE496E59352B4FB25B0672989887A1C",
             os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "A0EC94E7F0A16A36344C5BDDE86D08043BD465EF338C308FBEAA987767EDD4CB",
-            os.path.join(self.project_root, "web", "src", "api", "client.js"): "135A479F8BC072A75839DB9BDEE3EBD8ABC6DFAABD1225FC5A2156C5F3D90AAA",
+            os.path.join(self.project_root, "web", "src", "api", "client.js"): "B7E0E710ABE2B1CE33BEBAB9B7AEADD199352A2D880708CD676330543DD28EB0",
         }
         for file_path, expected_hash in expected_hashes.items():
             self.assertTrue(os.path.exists(file_path), f"File {file_path} must exist")

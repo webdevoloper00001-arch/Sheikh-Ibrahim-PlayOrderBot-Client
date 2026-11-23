@@ -89,9 +89,9 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         self.assertIn("• Total: 1100 BDT", text)
 
     def test_02_withdrawal_below_minimum_rejected(self):
-        """Requirement 1: User with balance below 300 BDT cannot proceed with withdrawal."""
-        # Credit 200 BDT (20000 paisa < 30000 paisa)
-        self.repo.atomic_credit_order(self.uid, "GPA.111-BELOW", 20000, "GPC", order_updates={"list_price": 2})
+        """Requirement 1: User with balance below 50 BDT cannot proceed with withdrawal."""
+        # Credit 40 BDT (4000 paisa < 5000 paisa)
+        self.repo.atomic_credit_order(self.uid, "GPA.111-BELOW", 4000, "GPC", order_updates={"list_price": 0.4})
 
         mock_query = MagicMock()
         mock_query.data = "withdraw_select:bkash"
@@ -105,7 +105,7 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
         # Should show below minimum message
         mock_query.edit_message_text.assert_awaited_once()
         text = mock_query.edit_message_text.call_args[0][0]
-        self.assertIn("300.00", text)
+        self.assertIn("50.00", text)
 
         # No payout should be created
         active = self.payout_service.get_user_active_payout(self.uid)

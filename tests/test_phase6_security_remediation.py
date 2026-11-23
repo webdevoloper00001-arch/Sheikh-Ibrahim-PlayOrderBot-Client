@@ -456,8 +456,8 @@ class TestWithdrawalDecimalParsing(unittest.TestCase):
         for bad in ("0", "0.00", "-300", "-0.01", "abc", "", "3e2", "NaN", "nan", "Infinity", "-Infinity", "inf", "300.001", "300.123", "300.000"):
             self.assertIsNone(parse_withdrawal_bdt_to_paisa(bad), f"Should reject {bad!r}")
 
-        # Handler keeps state in WITHDRAW_AMOUNT for all invalid values and 299.99 (< 300 BDT min)
-        for bad in ("299.99", "0", "-300", "abc", "NaN", "Infinity", "-Infinity", "300.001", "300.1234"):
+        # Handler keeps state in WITHDRAW_AMOUNT for all invalid values and 49.99 (< 50 BDT min)
+        for bad in ("49.99", "0", "-300", "abc", "NaN", "Infinity", "-Infinity", "300.001", "300.1234"):
             st, paisa = self._run_amount_step(bad)
             self.assertEqual(st, WITHDRAW_AMOUNT, f"Handler should reject {bad!r}")
             self.assertIsNone(paisa)
