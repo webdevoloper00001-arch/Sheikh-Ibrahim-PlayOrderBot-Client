@@ -774,6 +774,55 @@ def _is_feature_enabled(feature_name: str, default: bool = True) -> bool:
     return raw.strip().lower() in ("true", "1", "yes", "on", "enable", "enabled")
 
 
+def _handle_google_play_rtdn_request(
+    body_bytes: bytes,
+    headers: Mapping[str, str],
+    base_headers: Dict[str, str],
+) -> Tuple[int, Dict[str, str], bytes]:
+    """
+    Handles Cloud Pub/Sub push requests for Google Play Real-Time Developer Notifications (RTDN).
+    Always returns HTTP 200 OK on parsed messages to prevent Pub/Sub delivery retry loops,
+    while processing refund and voided purchases in the background/transactionally.
+    """
+    try:
+        from app.services.google_play_service import GooglePlayService
+        parsed = GooglePlayService.parse_rtdn_payload(body_bytes)
+        if not parsed:
+            logger.warning("Received invalid or unparseable Google Play RTDN payload.")
+            return 400, base_headers, json.dumps({"error": "invalid_payload"}).encode("utf-8")
+
+        event_type = parsed.get("event_type")
+        is_refund = parsed.get("is_refund", False)
+        is_test = parsed.get("is_test", False)
+
+        logger.info("Received Google Play RTDN event: %s (is_refund=%s, is_test=%s)", event_type, is_refund, is_test)
+
+        if is_test:
+            return 200, base_headers, json.dumps({"status": "ok", "message": "test_notification_received"}).encode("utf-8")
+
+        if is_refund:
+            order_svc = None
+            if _bot_app is not None and getattr(_bot_app, "bot_data", None):
+                order_svc = _bot_app.bot_data.get("order_service")
+            if order_svc is None:
+                repo = get_webhook_repository()
+                from app.services.order_service import OrderService
+                order_svc = OrderService(firestore_repo=repo)
+
+            ok, status_msg, order_data = order_svc.handle_google_play_refund_event(parsed)
+            return 200, base_headers, json.dumps({
+                "status": "ok",
+                "processed": ok,
+                "result": status_msg,
+                "order_code": (order_data or {}).get("order_code"),
+            }).encode("utf-8")
+
+        return 200, base_headers, json.dumps({"status": "ok", "ignored": True, "event_type": event_type}).encode("utf-8")
+    except Exception as exc:
+        logger.exception("Error processing Google Play RTDN request: %s", exc)
+        return 500, base_headers, json.dumps({"error": "internal_error", "message": str(exc)}).encode("utf-8")
+
+
 def handle_webhook_request(
     method: str,
     path: str,
@@ -796,6 +845,14 @@ def handle_webhook_request(
     if norm_method in ("GET", "HEAD"):
         if norm_path in ("/", "/health", "/webhook", "/api/webhook"):
             return 200, base_headers, b"" if norm_method == "HEAD" else HEALTH_JSON
+
+    # 1b. Google Play Real-Time Developer Notifications (RTDN) webhook routes
+    if norm_path in ("/api/rtdn", "/api/google-play/rtdn", "/api/google-play/notifications"):
+        if norm_method == "GET":
+            return 200, base_headers, json.dumps({"status": "ok", "service": "google_play_rtdn"}).encode("utf-8")
+        if norm_method != "POST":
+            return 405, base_headers, json.dumps({"error": "method_not_allowed"}).encode("utf-8")
+        return _handle_google_play_rtdn_request(body_bytes=body_bytes, headers=headers, base_headers=base_headers)
 
     # 2. Admin API routes (/api/admin or /api/admin/*)
     if norm_path == "/api/admin" or norm_path.startswith("/api/admin/"):

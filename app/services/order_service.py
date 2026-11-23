@@ -3076,11 +3076,64 @@ class OrderService:
 
         return False, f"UNKNOWN_DECISION: {decision}"
 
+    def _notify_refund_to_user(
+        self,
+        order_data: Dict[str, Any],
+        user_balance: Optional[Dict[str, Any]] = None,
+    ) -> None:
+        """Constructs and safely sends Telegram notification to user when an order is refunded."""
+        try:
+            from app.handlers.admin_api import _safe_send_telegram_notification
+            uid = order_data.get("user_id") or order_data.get("telegram_id")
+            if not uid:
+                return
+            chat_id = int(uid)
+            gpa_id = (
+                order_data.get("order_id_normalized")
+                or order_data.get("google_play_order_id")
+                or order_data.get("order_code")
+                or "N/A"
+            )
+            rev_paisa = int(order_data.get("reversed_paisa") or 0)
+            unrec_paisa = int(order_data.get("unrecovered_paisa") or 0)
+            orig_reward = int(order_data.get("reward_amount_minor") or (rev_paisa + unrec_paisa))
+            rev_bdt = f"{rev_paisa / 100:.2f}"
+            orig_bdt = f"{orig_reward / 100:.2f}"
+
+            avail_bdt = "0.00"
+            ref_gpc = 0
+            ref_coupon = 0
+            if user_balance:
+                avail_bdt = f"{int(user_balance.get('available_paisa') or 0) / 100:.2f}"
+                ref_gpc = user_balance.get("refunded_gpc") or 0
+                ref_coupon = user_balance.get("refunded_coupon") or 0
+
+            debt_section = ""
+            if unrec_paisa > 0:
+                unrec_bdt = f"{unrec_paisa / 100:.2f}"
+                debt_section = f"\n⚠️ Unrecovered Amount: {unrec_bdt} BDT (will be deducted from future earnings)"
+
+            msg = (
+                f"⚠️ Order Refund Notification\n\n"
+                f"Order: {gpa_id}\n"
+                f"Status: Refunded by Google Play\n"
+                f"Original Reward: {orig_bdt} BDT\n"
+                f"Deducted from Balance: {rev_bdt} BDT"
+                f"{debt_section}\n\n"
+                f"💰 Your Current Balance:\n"
+                f"• Available: {avail_bdt} BDT\n"
+                f"• Refunded: GPC: {ref_gpc} | Coupon: {ref_coupon}"
+            )
+            _safe_send_telegram_notification(chat_id, msg)
+        except Exception as exc:
+            logger.warning("Failed to construct or send refund notification: %s", exc)
+
     def process_order_refund(
         self,
         order_code: str,
         admin_telegram_id: int = 0,
         reason: str = "Order refunded by Google Play or admin reversal",
+        refund_source: str = "MANUAL_ADMIN",
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         """
         Processes an authoritative refund for an order.
@@ -3088,12 +3141,19 @@ class OrderService:
         2. Atomically transitions submission_status to 'REFUNDED' and financial_status to 'REVERSED'.
         3. Appends an immutable REVERSAL entry to the ledger to deduct previously credited funds.
         4. Balances (Available vs Refunded) for GPC or Coupon automatically update proportionately.
+        5. Sends Telegram notification to user with balance breakdown.
         """
         if self.firestore_repo is not None:
             try:
-                ok, res_tag = self.firestore_repo.atomic_refund_order(order_code, admin_telegram_id, reason)
+                ok, res_tag = self.firestore_repo.atomic_refund_order(
+                    order_code, admin_telegram_id, reason, refund_source=refund_source
+                )
                 order_data = self.firestore_repo.get_order_by_code(order_code)
                 if ok:
+                    if order_data:
+                        uid = order_data.get("user_id") or order_data.get("telegram_id")
+                        user_balance = self.firestore_repo.get_balance(int(uid)) if uid else None
+                        self._notify_refund_to_user(order_data, user_balance)
                     return True, "ORDER_REFUNDED", order_data
                 return False, res_tag, order_data
             except Exception as exc:
@@ -3112,7 +3172,7 @@ class OrderService:
                         return False, "ORDER_NOT_FOUND", None
 
                     order_dict = dict(order)
-                    if order_dict.get("submission_status") == "REFUNDED" or order_dict.get("financial_status") in ("REVERSED", "REFUNDED"):
+                    if order_dict.get("submission_status") == "REFUNDED" or order_dict.get("financial_status") in ("REVERSED", "REFUNDED") or order_dict.get("is_refunded") is True:
                         return False, "ALREADY_REFUNDED", order_dict
 
                     order_id = int(order_dict["id"])
@@ -3141,7 +3201,7 @@ class OrderService:
                             user_id=user_id,
                             entry_type="REVERSAL",
                             amount_minor=-abs(reward_minor),
-                            created_by=str(admin_telegram_id or "SYSTEM_REFUND"),
+                            created_by=str(admin_telegram_id or refund_source),
                             related_order_id=order_id,
                             reason=f"Refund reversal for order {order_code}: {reason}",
                             idempotency_key=idempotency_key,
@@ -3150,11 +3210,16 @@ class OrderService:
 
                     updated_row = conn.execute("SELECT * FROM orders WHERE id = ?;", (order_id,)).fetchone()
                     res = dict(updated_row)
+                    res["is_refunded"] = True
+                    res["refund_source"] = refund_source
+                    res["reversed_paisa"] = reward_minor
+                    res["unrecovered_paisa"] = 0
                     if mem_order:
                         mem_order.update(res)
                     else:
                         self._runtime_orders[order_code] = res
                     logger.info("Order %s successfully refunded. Reversal of %s paisa recorded.", order_code, reward_minor)
+                    self._notify_refund_to_user(res, None)
                     return True, "REFUNDED", res
             except Exception as exc:
                 logger.warning("DB process_order_refund fallback to in-memory: %s", exc)
@@ -3163,20 +3228,25 @@ class OrderService:
         if not mem_order:
             return False, "ORDER_NOT_FOUND", None
 
-        if mem_order.get("submission_status") == "REFUNDED" or mem_order.get("financial_status") in ("REVERSED", "REFUNDED"):
+        if mem_order.get("submission_status") == "REFUNDED" or mem_order.get("financial_status") in ("REVERSED", "REFUNDED") or mem_order.get("is_refunded") is True:
             return False, "ALREADY_REFUNDED", dict(mem_order)
 
         order_id = int(mem_order.get("id") or 1)
         user_id = int(mem_order.get("user_id") or 1)
         prev_financial_status = mem_order.get("financial_status")
         reward_minor = int(mem_order.get("reward_amount_minor") or 0)
+        now_ts = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
 
         mem_order["submission_status"] = "REFUNDED"
         mem_order["financial_status"] = "REVERSED"
+        mem_order["is_refunded"] = True
+        mem_order["refund_source"] = refund_source
+        mem_order["reversed_paisa"] = reward_minor
+        mem_order["unrecovered_paisa"] = 0
         mem_order["reviewed_by"] = admin_telegram_id
-        mem_order["reviewed_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        mem_order["reviewed_at"] = now_ts
         mem_order["review_note"] = reason
-        mem_order["updated_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        mem_order["updated_at"] = now_ts
 
         if prev_financial_status == "CREDITED" and reward_minor > 0 and self.ledger_service:
             idempotency_key = f"order_refund_reversal_{order_id}"
@@ -3184,12 +3254,201 @@ class OrderService:
                 user_id=user_id,
                 entry_type="REVERSAL",
                 amount_minor=-abs(reward_minor),
-                created_by=str(admin_telegram_id or "SYSTEM_REFUND"),
+                created_by=str(admin_telegram_id or refund_source),
                 related_order_id=order_id,
                 reason=f"Refund reversal for order {order_code}: {reason}",
                 idempotency_key=idempotency_key,
             )
 
         logger.info("Order %s successfully refunded (in-memory). Reversal of %s paisa recorded.", order_code, reward_minor)
+        self._notify_refund_to_user(mem_order, None)
         return True, "REFUNDED", dict(mem_order)
+
+    def handle_google_play_refund_event(
+        self,
+        event_data: Dict[str, Any],
+    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        """
+        Processes an incoming Google Play Real-Time Developer Notification (RTDN) refund event.
+        Identifies order by GPA order ID or purchase token, and triggers automatic refund reversal.
+        """
+        order_id = str(event_data.get("order_id") or "").strip().upper()
+        purchase_token = str(event_data.get("purchase_token") or "").strip()
+        event_type = event_data.get("event_type") or "VOIDED_PURCHASE"
+
+        target_order = None
+
+        # 1. Search in Firestore repo if available
+        if self.firestore_repo is not None:
+            if order_id:
+                target_order = self.firestore_repo.get_order_by_normalized_id(order_id)
+            if not target_order and purchase_token:
+                target_order = self.firestore_repo.get_order_by_purchase_token(purchase_token)
+            if not target_order and order_id:
+                target_order = self.firestore_repo.get_order_by_code(order_id)
+
+        # 2. Search in runtime / memory
+        if not target_order:
+            for o in self._runtime_orders.values():
+                oid_norm = str(o.get("order_id_normalized") or "").strip().upper()
+                ocode = str(o.get("order_code") or "").strip().upper()
+                if order_id and (oid_norm == order_id or ocode == order_id):
+                    target_order = dict(o)
+                    break
+                if purchase_token:
+                    tok_hash = hashlib.sha256(purchase_token.encode("utf-8")).hexdigest()
+                    if o.get("purchase_token_hash") in (tok_hash, purchase_token):
+                        target_order = dict(o)
+                        break
+
+        # 3. Search in SQLite DB if available
+        if not target_order and self.db is not None:
+            try:
+                with self.db.transaction() as conn:
+                    if order_id:
+                        row = conn.execute(
+                            "SELECT * FROM orders WHERE order_id_normalized = ? OR order_code = ? LIMIT 1;",
+                            (order_id, order_id),
+                        ).fetchone()
+                        if row:
+                            target_order = dict(row)
+                    if not target_order and purchase_token:
+                        tok_hash = hashlib.sha256(purchase_token.encode("utf-8")).hexdigest()
+                        row = conn.execute(
+                            "SELECT * FROM orders WHERE purchase_token_hash = ? OR purchase_token_hash = ? LIMIT 1;",
+                            (tok_hash, purchase_token),
+                        ).fetchone()
+                        if row:
+                            target_order = dict(row)
+            except Exception as exc:
+                logger.warning("Error querying SQLite for refund order: %s", exc)
+
+        if not target_order:
+            logger.warning(
+                "Google Play refund event could not find matching order (order_id=%s, token=%s)",
+                order_id,
+                purchase_token[:10] if purchase_token else "N/A",
+            )
+            return False, "ORDER_NOT_FOUND", None
+
+        order_code = target_order.get("order_code")
+        if not order_code:
+            return False, "INVALID_ORDER_CODE", None
+
+        # Check idempotency before executing
+        if (
+            target_order.get("submission_status") == "REFUNDED"
+            or target_order.get("financial_status") in ("REVERSED", "REFUNDED")
+            or target_order.get("is_refunded") is True
+        ):
+            logger.info("Order %s already marked REFUNDED/REVERSED; RTDN event ignored idempotently.", order_code)
+            return True, "ALREADY_REFUNDED", target_order
+
+        reason_str = f"Google Play automated RTDN event: {event_type}"
+        ok, status_msg, updated_order = self.process_order_refund(
+            order_code=order_code,
+            admin_telegram_id=0,
+            reason=reason_str,
+            refund_source="RTDN",
+        )
+        return ok, status_msg, updated_order
+
+    def reconcile_voided_purchases(
+        self,
+        start_time_millis: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """
+        Polls Google Play Voided Purchases API and reconciles any orders
+        that were refunded or voided since the last reconciliation run.
+        """
+        if not self.google_play_service or not self.google_play_service.has_credentials():
+            logger.info("Google Play service credentials not configured; skipping voided purchases reconciliation.")
+            return {
+                "checked": 0,
+                "refunded": 0,
+                "skipped": 0,
+                "unmatched": 0,
+                "status": "UNCONFIGURED",
+            }
+
+        try:
+            voided_resp = self.google_play_service.list_voided_purchases(
+                start_time_millis=start_time_millis
+            )
+        except Exception as exc:
+            logger.error("Failed to query voided purchases API: %s", exc)
+            return {
+                "checked": 0,
+                "refunded": 0,
+                "skipped": 0,
+                "unmatched": 0,
+                "error": str(exc),
+            }
+
+        voided_list = voided_resp.get("voidedPurchases") or []
+        checked = len(voided_list)
+        refunded = 0
+        skipped = 0
+        unmatched = 0
+
+        for item in voided_list:
+            order_id = str(item.get("orderId") or "").strip().upper()
+            purchase_token = str(item.get("purchaseToken") or "").strip()
+            voided_reason = item.get("voidedReason", 0)
+            voided_source = item.get("voidedSource", 0)
+
+            # Match order
+            target_order = None
+            if self.firestore_repo is not None:
+                if order_id:
+                    target_order = self.firestore_repo.get_order_by_normalized_id(order_id)
+                if not target_order and purchase_token:
+                    target_order = self.firestore_repo.get_order_by_purchase_token(purchase_token)
+            if not target_order:
+                for o in self._runtime_orders.values():
+                    oid_norm = str(o.get("order_id_normalized") or "").strip().upper()
+                    if order_id and oid_norm == order_id:
+                        target_order = dict(o)
+                        break
+
+            if not target_order:
+                unmatched += 1
+                continue
+
+            order_code = target_order.get("order_code")
+            if (
+                target_order.get("submission_status") == "REFUNDED"
+                or target_order.get("financial_status") in ("REVERSED", "REFUNDED")
+                or target_order.get("is_refunded") is True
+            ):
+                skipped += 1
+                continue
+
+            reason_text = f"Google Play Voided Purchases API (reason={voided_reason}, source={voided_source})"
+            ok, _, _ = self.process_order_refund(
+                order_code=order_code,
+                admin_telegram_id=0,
+                reason=reason_text,
+                refund_source="VOIDED_PURCHASES_API",
+            )
+            if ok:
+                refunded += 1
+            else:
+                skipped += 1
+
+        logger.info(
+            "Voided purchases reconciliation completed: checked=%d, refunded=%d, skipped=%d, unmatched=%d",
+            checked,
+            refunded,
+            skipped,
+            unmatched,
+        )
+        return {
+            "checked": checked,
+            "refunded": refunded,
+            "skipped": skipped,
+            "unmatched": unmatched,
+            "status": "COMPLETED",
+        }
+
 

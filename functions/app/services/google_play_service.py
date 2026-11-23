@@ -7,12 +7,14 @@ typed error classification, token hashing, and secret protection.
 from dataclasses import dataclass
 from decimal import Decimal
 from enum import Enum
+import base64
 import hashlib
+import json
 import logging
 from pathlib import Path
 import re
 import socket
-from typing import Any, Dict, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Union
 
 from google.oauth2 import service_account
 from googleapiclient.discovery import Resource, build
@@ -751,4 +753,192 @@ class GooglePlayService:
                 order_state=order_state,
                 sanitized_details=sanitized_details,
             )
+
+    def list_voided_purchases(
+        self,
+        package_name: Optional[str] = None,
+        start_time_millis: Optional[int] = None,
+        end_time_millis: Optional[int] = None,
+        max_results: int = 1000,
+        token: Optional[str] = None,
+        type_: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """
+        Queries Google Play Developer API (purchases.voidedpurchases.list)
+        for purchases that have been voided (refunded, canceled, or chargebacked).
+        Returns a dict with 'voidedPurchases' list and pagination tokens.
+        """
+        packages_to_check = [package_name.strip()] if package_name else list(self.owned_packages)
+        if not packages_to_check:
+            logger.warning("list_voided_purchases called without target package_name or owned_packages.")
+            return {"voidedPurchases": []}
+
+        if not self.has_credentials():
+            logger.warning("Google Play credentials missing; cannot query voided purchases.")
+            return {"voidedPurchases": []}
+
+        client = self._get_client()
+        all_voided: List[Dict[str, Any]] = []
+        next_page_token: Optional[str] = None
+
+        for pkg in packages_to_check:
+            try:
+                request_params: Dict[str, Any] = {
+                    "packageName": pkg,
+                    "maxResults": min(max_results, 1000),
+                }
+                if start_time_millis is not None:
+                    request_params["startTime"] = str(start_time_millis)
+                if end_time_millis is not None:
+                    request_params["endTime"] = str(end_time_millis)
+                if token:
+                    request_params["token"] = token
+                if type_ is not None:
+                    request_params["type"] = type_
+
+                voided_resource = client.purchases().voidedpurchases()
+                response = voided_resource.list(**request_params).execute()
+
+                items = response.get("voidedPurchases") or []
+                for item in items:
+                    item_copy = dict(item)
+                    item_copy.setdefault("packageName", pkg)
+                    all_voided.append(item_copy)
+
+                token_pag = response.get("tokenPagination") or {}
+                if token_pag.get("nextPageToken"):
+                    next_page_token = token_pag["nextPageToken"]
+
+            except HttpError as http_err:
+                logger.error(
+                    "Google Play API HttpError while listing voided purchases for %s: %s (status %s)",
+                    pkg,
+                    http_err._get_reason(),
+                    http_err.resp.status,
+                )
+            except Exception as exc:
+                logger.exception(
+                    "Unexpected error querying voided purchases for %s: %s",
+                    pkg,
+                    type(exc).__name__,
+                )
+
+        return {
+            "voidedPurchases": all_voided,
+            "nextPageToken": next_page_token,
+            "totalCount": len(all_voided),
+        }
+
+    @staticmethod
+    def parse_rtdn_payload(body: Union[bytes, str, Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+        """
+        Parses and normalizes a Cloud Pub/Sub Real-Time Developer Notification (RTDN) payload.
+        Handles base64 decoding of message.data and standardizes event types:
+        - VOIDED_PURCHASE: voidedPurchaseNotification present
+        - ONE_TIME_PRODUCT_CANCELED: oneTimeProductNotification with notificationType == 2
+        - ONE_TIME_PRODUCT_PURCHASED: oneTimeProductNotification with notificationType == 1
+        - TEST: testNotification present
+        """
+        raw_json: Optional[Dict[str, Any]] = None
+        if isinstance(body, dict):
+            raw_json = body
+        elif isinstance(body, (bytes, bytearray)):
+            try:
+                raw_json = json.loads(body.decode("utf-8"))
+            except Exception:
+                logger.warning("Failed to decode RTDN payload as utf-8 JSON.")
+                return None
+        elif isinstance(body, str):
+            try:
+                raw_json = json.loads(body)
+            except Exception:
+                logger.warning("Failed to parse RTDN string payload as JSON.")
+                return None
+
+        if not raw_json or not isinstance(raw_json, dict):
+            return None
+
+        # If wrapped in Google Cloud Pub/Sub message structure:
+        # {"message": {"data": "<base64>", "messageId": "...", "publishTime": "..."}}
+        data_json = raw_json
+        if "message" in raw_json and isinstance(raw_json["message"], dict):
+            msg_obj = raw_json["message"]
+            raw_b64 = msg_obj.get("data")
+            if raw_b64 and isinstance(raw_b64, str):
+                try:
+                    decoded_bytes = base64.b64decode(raw_b64)
+                    data_json = json.loads(decoded_bytes.decode("utf-8"))
+                except Exception as exc:
+                    logger.warning("Failed to base64 decode Pub/Sub message.data: %s", exc)
+                    return None
+
+        if not isinstance(data_json, dict):
+            return None
+
+        version = data_json.get("version")
+        package_name = data_json.get("packageName")
+        event_time_millis = data_json.get("eventTimeMillis")
+
+        # 1. Test notification
+        if "testNotification" in data_json:
+            return {
+                "event_type": "TEST",
+                "is_test": True,
+                "is_refund": False,
+                "package_name": package_name,
+                "version": version,
+                "raw": data_json,
+            }
+
+        # 2. Voided purchase notification (explicit refund/cancellation/chargeback)
+        if "voidedPurchaseNotification" in data_json:
+            voided = data_json["voidedPurchaseNotification"]
+            order_id = voided.get("orderId")
+            purchase_token = voided.get("purchaseToken")
+            product_type = voided.get("productType")
+            refund_type = voided.get("refundType")
+            return {
+                "event_type": "VOIDED_PURCHASE",
+                "is_test": False,
+                "is_refund": True,
+                "order_id": order_id,
+                "purchase_token": purchase_token,
+                "package_name": package_name,
+                "event_time_millis": event_time_millis,
+                "product_type": product_type,
+                "refund_type": refund_type,
+                "raw": data_json,
+            }
+
+        # 3. One-time product notification (notificationType: 1 = PURCHASED, 2 = CANCELED)
+        if "oneTimeProductNotification" in data_json:
+            otp = data_json["oneTimeProductNotification"]
+            notification_type = otp.get("notificationType")
+            purchase_token = otp.get("purchaseToken")
+            sku = otp.get("sku")
+            order_id = otp.get("orderId")
+            is_canceled = notification_type == 2
+            return {
+                "event_type": "ONE_TIME_PRODUCT_CANCELED" if is_canceled else "ONE_TIME_PRODUCT_PURCHASED",
+                "is_test": False,
+                "is_refund": is_canceled,
+                "notification_type": notification_type,
+                "order_id": order_id,
+                "purchase_token": purchase_token,
+                "sku": sku,
+                "package_name": package_name,
+                "event_time_millis": event_time_millis,
+                "raw": data_json,
+            }
+
+        # 4. Generic or unrecognized notification
+        return {
+            "event_type": "UNKNOWN",
+            "is_test": False,
+            "is_refund": False,
+            "package_name": package_name,
+            "event_time_millis": event_time_millis,
+            "raw": data_json,
+        }
+
 

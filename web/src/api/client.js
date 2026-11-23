@@ -398,6 +398,19 @@ export const ordersApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  async refund(orderCode, payload = {}) {
+    return apiClient(`/api/admin/orders/${encodeURIComponent(orderCode)}/refund`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
+
+  async reconcileRefunds() {
+    return apiClient('/api/admin/orders/reconcile-refunds', {
+      method: 'POST',
+    });
+  },
 };
 
 /**

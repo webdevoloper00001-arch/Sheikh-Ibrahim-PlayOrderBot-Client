@@ -23,7 +23,7 @@ import { Input } from '../components/common/Input';
 import { Modal } from '../components/common/Modal';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import { disputesApi, getCachedUser } from '../api/client';
+import { disputesApi, ordersApi, getCachedUser } from '../api/client';
 
 const STATUS_TABS = [
   { id: 'ALL', label: 'All Cases' },
@@ -48,6 +48,7 @@ export function RefundsPage() {
   const [activeTab, setActiveTab] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
+  const [isReconciling, setIsReconciling] = useState(false);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
 
@@ -201,6 +202,27 @@ export function RefundsPage() {
     }
   };
 
+  const handleReconcileRefunds = async () => {
+    setIsReconciling(true);
+    setError(null);
+    try {
+      const res = await ordersApi.reconcileRefunds();
+      if (res && res.success) {
+        const statsObj = res.stats || {};
+        setSuccessMsg(
+          `Reconciliation completed: Checked ${statsObj.checked || 0} voided purchases. Automatically refunded ${statsObj.refunded || 0} orders (skipped ${statsObj.skipped || 0} already processed).`
+        );
+        await fetchDisputes();
+      } else {
+        setError(res?.message || 'Failed to reconcile voided purchases.');
+      }
+    } catch (err) {
+      setError(err?.message || 'Failed to connect to Google Play reconciliation service.');
+    } finally {
+      setIsReconciling(false);
+    }
+  };
+
   const getStatusBadgeVariant = (st) => {
     const s = String(st || '').toUpperCase();
     if (s === 'OPEN') return 'warning';
@@ -235,6 +257,17 @@ export function RefundsPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          {canWrite && (
+            <Button
+              size="sm"
+              variant="outline"
+              icon={RotateCcw}
+              onClick={handleReconcileRefunds}
+              disabled={isReconciling || isLoading}
+            >
+              {isReconciling ? 'Reconciling...' : 'Reconcile Google Play'}
+            </Button>
+          )}
           <Button
             size="sm"
             variant="ghost"

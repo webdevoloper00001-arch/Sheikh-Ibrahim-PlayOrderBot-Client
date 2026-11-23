@@ -30,6 +30,7 @@ const STATUS_TABS = [
   { key: 'ALL', label: 'All Orders' },
   { key: 'PENDING_REVIEW', label: 'Pending Review' },
   { key: 'APPROVED', label: 'Approved' },
+  { key: 'REFUNDED', label: 'Refunded' },
   { key: 'REJECTED', label: 'Rejected' },
 ];
 
@@ -612,6 +613,57 @@ export function OrdersPage() {
                 <span className="text-slate-600">{selectedOrder.expiration_date || 'Calculated at review'}</span>
               </div>
             </div>
+
+            {/* Refund & Reversal Audit Card */}
+            {(selectedOrder.status === 'REFUNDED' || selectedOrder.submission_status === 'REFUNDED' || selectedOrder.is_refunded) && (
+              <div className="border border-rose-200 bg-rose-50/50 rounded-xl p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-rose-800">
+                  <span className="flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-600" />
+                    Google Play Refund & Reversal Record
+                  </span>
+                  <Badge variant="danger" size="sm">REFUNDED</Badge>
+                </div>
+                <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5 text-xs pt-1">
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Refund Source</span>
+                    <span className="font-semibold text-slate-800">{selectedOrder.refund_source || 'Google Play API'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Detection Timestamp</span>
+                    <span className="font-semibold text-slate-800">{selectedOrder.refunded_at || selectedOrder.updated_at || 'N/A'}</span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Original Credited Reward</span>
+                    <span className="font-semibold text-slate-800">
+                      ৳{((selectedOrder.reward_amount_minor || 0) / 100).toFixed(2)} BDT
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Reversed from Balance</span>
+                    <span className="font-semibold text-rose-700">
+                      ৳{((selectedOrder.reversed_paisa !== undefined ? selectedOrder.reversed_paisa : (selectedOrder.reward_amount_minor || 0)) / 100).toFixed(2)} BDT
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Outstanding Recovery Debt</span>
+                    <span className={`font-semibold ${(selectedOrder.unrecovered_paisa || 0) > 0 ? 'text-amber-700' : 'text-slate-800'}`}>
+                      ৳{((selectedOrder.unrecovered_paisa || 0) / 100).toFixed(2)} BDT
+                    </span>
+                  </div>
+                  <div>
+                    <span className="text-slate-500 block text-[11px]">Reversal Tx Reference</span>
+                    <span className="font-mono text-[11px] text-slate-700">{selectedOrder.reversal_tx_id || 'N/A'}</span>
+                  </div>
+                </div>
+                {selectedOrder.review_note && (
+                  <div className="text-xs text-slate-600 bg-white/80 p-2 rounded border border-rose-100 mt-1">
+                    <span className="font-medium text-slate-700">Reason / Note: </span>
+                    {selectedOrder.review_note}
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Attachment preview if present */}
             {selectedOrder.screenshot_url && (

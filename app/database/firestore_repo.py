@@ -835,6 +835,8 @@ class FirestoreRepository:
             "telegram_id": int(user_id),
             "available_paisa": 0,
             "reserved_paisa": 0,
+            "outstanding_recovery_paisa": 0,
+            "refunded_balance_paisa": 0,
             "lifetime_credited_paisa": 0,
             "lifetime_paid_paisa": 0,
             "available_gpc": 0,
@@ -861,6 +863,8 @@ class FirestoreRepository:
         res["gpc_balance"] = res.get("available_gpc", 0)
         res["coupon_balance"] = res.get("available_coupon", 0)
         return res
+
+    get_balance = get_user_balance
 
     def get_user_product_balances(self, user_id: int) -> Dict[str, int]:
         """Returns GPC and Coupon counts for profile screen."""
@@ -956,11 +960,16 @@ class FirestoreRepository:
                     order_list_price = o_existing.get("list_price") or o_existing.get("exact_list_price") or o_existing.get("rounded_amount") or 1
 
                 cur_avail = int(b_data.get("available_paisa", 0))
+                cur_debt = int(b_data.get("outstanding_recovery_paisa", 0))
                 cur_lifetime = int(b_data.get("lifetime_credited_paisa", 0))
                 cur_gpc = b_data.get("available_gpc", 0)
                 cur_coupon = b_data.get("available_coupon", 0)
 
-                new_avail = cur_avail + amount_minor
+                # Automatic debt recovery offset if user has unrecovered refund liabilities
+                recovery_offset = min(cur_debt, amount_minor) if cur_debt > 0 else 0
+                credit_to_avail = amount_minor - recovery_offset
+                new_debt = cur_debt - recovery_offset
+                new_avail = cur_avail + credit_to_avail
                 new_lifetime = cur_lifetime + amount_minor
                 if item_type_upper == "GPC":
                     cur_gpc = _add_price(cur_gpc, order_list_price)
@@ -974,6 +983,7 @@ class FirestoreRepository:
                         "user_id": uid,
                         "telegram_id": uid,
                         "available_paisa": new_avail,
+                        "outstanding_recovery_paisa": new_debt,
                         "lifetime_credited_paisa": new_lifetime,
                         "available_gpc": cur_gpc,
                         "available_coupon": cur_coupon,
@@ -1015,6 +1025,24 @@ class FirestoreRepository:
                     "created_at": now_str,
                 }
                 txn.set(ledger_ref, ledger_payload)
+
+                # If debt recovery offset was applied, record offset in ledger
+                if recovery_offset > 0:
+                    offset_code = f"TX-RCV-{uuid.uuid4().hex[:8].upper()}"
+                    offset_ref = self.client.collection("ledger_transactions").document(offset_code)
+                    txn.set(offset_ref, {
+                        "entry_code": offset_code,
+                        "user_id": uid,
+                        "telegram_id": uid,
+                        "entry_type": "DEBT_RECOVERY_OFFSET",
+                        "amount_minor": -recovery_offset,
+                        "currency": "BDT",
+                        "related_order_id": order_code,
+                        "idempotency_key": f"debt_offset_{order_code}",
+                        "created_by": "SYSTEM",
+                        "reason": f"Automatic deduction for outstanding refund liability from order {order_code}",
+                        "created_at": now_str,
+                    })
                 return True
 
             try:
@@ -1076,7 +1104,11 @@ class FirestoreRepository:
             if order_list_price is None:
                 order_list_price = 1
 
-            b["available_paisa"] = int(b.get("available_paisa", 0)) + amount_minor
+            cur_debt = int(b.get("outstanding_recovery_paisa", 0))
+            recovery_offset = min(cur_debt, amount_minor) if cur_debt > 0 else 0
+            credit_to_avail = amount_minor - recovery_offset
+            b["outstanding_recovery_paisa"] = cur_debt - recovery_offset
+            b["available_paisa"] = int(b.get("available_paisa", 0)) + credit_to_avail
             b["lifetime_credited_paisa"] = int(b.get("lifetime_credited_paisa", 0)) + amount_minor
             if item_type_upper == "GPC":
                 b["available_gpc"] = _add_price(b.get("available_gpc", 0), order_list_price)
@@ -1115,6 +1147,21 @@ class FirestoreRepository:
                 "reason": f"Order {order_code} ({item_type_upper}) verification reward",
                 "created_at": now_str,
             }
+            if recovery_offset > 0:
+                rcv_code = f"TX-RCV-{uuid.uuid4().hex[:8].upper()}"
+                self._mock_data["ledger_transactions"][rcv_code] = {
+                    "entry_code": rcv_code,
+                    "user_id": uid,
+                    "telegram_id": uid,
+                    "entry_type": "DEBT_RECOVERY_OFFSET",
+                    "amount_minor": -recovery_offset,
+                    "currency": "BDT",
+                    "related_order_id": order_code,
+                    "idempotency_key": f"debt_offset_{order_code}",
+                    "created_by": "SYSTEM",
+                    "reason": f"Automatic deduction for outstanding refund liability from order {order_code}",
+                    "created_at": now_str,
+                }
             return True
 
     def atomic_add_pending_balance(
@@ -1623,6 +1670,24 @@ class FirestoreRepository:
                     "created_at": now_str,
                 }
                 txn.set(ledger_ref, ledger_payload)
+
+                # If debt recovery offset was applied, record offset in ledger
+                if recovery_offset > 0:
+                    offset_code = f"TX-RCV-{uuid.uuid4().hex[:8].upper()}"
+                    offset_ref = self.client.collection("ledger_transactions").document(offset_code)
+                    txn.set(offset_ref, {
+                        "entry_code": offset_code,
+                        "user_id": uid,
+                        "telegram_id": uid,
+                        "entry_type": "DEBT_RECOVERY_OFFSET",
+                        "amount_minor": -recovery_offset,
+                        "currency": "BDT",
+                        "related_order_id": order_code,
+                        "idempotency_key": f"debt_offset_{order_code}",
+                        "created_by": "SYSTEM",
+                        "reason": f"Automatic deduction for outstanding refund liability from order {order_code}",
+                        "created_at": now_str,
+                    })
                 return True, "SUCCESS"
 
             try:
@@ -2012,15 +2077,20 @@ class FirestoreRepository:
     def atomic_refund_order(
         self,
         order_code: str,
-        admin_telegram_id: int,
-        review_note: str,
+        admin_telegram_id: int = 0,
+        review_note: str = "",
+        refund_source: str = "MANUAL_ADMIN",
     ) -> Tuple[bool, str]:
         """
-        Atomically executes an order refund:
-        - Sets financial_status='REVERSED', submission_status='REJECTED'
-        - Reverses user available paisa
-        - Increments refunded GPC/Coupon count and decrements available count
-        - Inserts an append-only REVERSAL ledger entry
+        Atomically executes an order refund with balance reversal, idempotency, and debt recovery:
+        - Strictly checks idempotency: returns (False, "ALREADY_REFUNDED") if already refunded or reversed.
+        - If order was NOT credited, sets submission_status='REFUNDED', financial_status='NOT_ELIGIBLE', returns (True, "REFUNDED_UNCREDITED").
+        - If order was CREDITED:
+            * Deducts available_paisa down to min(cur_avail, reward_minor)
+            * If cur_avail < reward_minor, records remainder in balance.outstanding_recovery_paisa
+            * Increments refunded GPC/Coupon count and decrements available count
+            * Updates order status to REFUNDED, financial_status to REVERSED, records reversed_paisa & unrecovered_paisa
+            * Appends an immutable REVERSAL ledger entry
         """
         now_str = _get_utc_now_str()
         entry_code = f"TX-REV-{uuid.uuid4().hex[:8].upper()}"
@@ -2036,11 +2106,36 @@ class FirestoreRepository:
                 if not o_snap.exists:
                     return False, "ORDER_NOT_FOUND"
                 o_data = o_snap.to_dict() or {}
-                if o_data.get("financial_status") != "CREDITED":
-                    return False, "ORDER_NOT_CREDITED"
+
+                # Idempotency check: strictly refuse repeated deductions
+                if (
+                    o_data.get("submission_status") == "REFUNDED"
+                    or o_data.get("financial_status") in ("REVERSED", "REFUNDED")
+                    or o_data.get("is_refunded") is True
+                ):
+                    return False, "ALREADY_REFUNDED"
+
+                f_status = o_data.get("financial_status")
+                reward_minor = int(o_data.get("reward_amount_minor", 0))
+
+                # If order was never credited (e.g. pending or rejected), mark refunded with zero deduction
+                if f_status != "CREDITED" or reward_minor <= 0:
+                    txn.update(order_ref, {
+                        "submission_status": "REFUNDED",
+                        "financial_status": "NOT_ELIGIBLE" if f_status != "CREDITED" else "REVERSED",
+                        "is_refunded": True,
+                        "refunded_at": now_str,
+                        "refund_source": refund_source,
+                        "reversed_paisa": 0,
+                        "unrecovered_paisa": 0,
+                        "reviewed_by": int(admin_telegram_id),
+                        "reviewed_at": now_str,
+                        "review_note": review_note,
+                        "updated_at": now_str,
+                    })
+                    return True, "REFUNDED_UNCREDITED"
 
                 uid = int(o_data["user_id"])
-                reward_minor = int(o_data.get("reward_amount_minor", 0))
                 item_type = (o_data.get("item_type") or "GPC").strip().upper()
 
                 balance_ref = self.client.collection("balances").document(str(uid))
@@ -2048,11 +2143,21 @@ class FirestoreRepository:
                 b_data = b_snap.to_dict() or {}
 
                 cur_avail = int(b_data.get("available_paisa", 0))
-                new_avail = max(0, cur_avail - reward_minor)
+                cur_debt = int(b_data.get("outstanding_recovery_paisa", 0))
+                cur_refunded_bdt = int(b_data.get("refunded_balance_paisa", 0))
+
+                # Exact deduction calculation
+                deducted_paisa = min(cur_avail, reward_minor)
+                unrecovered_paisa = reward_minor - deducted_paisa
+                new_avail = cur_avail - deducted_paisa
+                new_debt = cur_debt + unrecovered_paisa
+                new_refunded_bdt = cur_refunded_bdt + reward_minor
 
                 order_lp = o_data.get("list_price") or o_data.get("exact_list_price") or o_data.get("rounded_amount") or 1
                 updates: Dict[str, Any] = {
                     "available_paisa": new_avail,
+                    "outstanding_recovery_paisa": new_debt,
+                    "refunded_balance_paisa": new_refunded_bdt,
                     "updated_at": now_str,
                 }
                 if item_type == "GPC":
@@ -2065,11 +2170,17 @@ class FirestoreRepository:
                 txn.update(balance_ref, updates)
 
                 txn.update(order_ref, {
-                    "submission_status": "REJECTED",
+                    "submission_status": "REFUNDED",
                     "financial_status": "REVERSED",
+                    "is_refunded": True,
+                    "refunded_at": now_str,
+                    "refund_source": refund_source,
+                    "reversed_paisa": deducted_paisa,
+                    "unrecovered_paisa": unrecovered_paisa,
                     "reviewed_by": int(admin_telegram_id),
                     "reviewed_at": now_str,
                     "review_note": review_note,
+                    "reversal_tx_id": entry_code,
                     "updated_at": now_str,
                 })
 
@@ -2078,12 +2189,12 @@ class FirestoreRepository:
                     "user_id": uid,
                     "telegram_id": uid,
                     "entry_type": "REVERSAL",
-                    "amount_minor": -reward_minor,
+                    "amount_minor": -deducted_paisa,
                     "currency": "BDT",
                     "related_order_id": order_code,
                     "idempotency_key": f"rev_{order_code}",
-                    "created_by": str(admin_telegram_id),
-                    "reason": f"Order {order_code} refunded/reversed: {review_note}",
+                    "created_by": str(admin_telegram_id or refund_source),
+                    "reason": f"Order {order_code} refunded ({refund_source}): {review_note}",
                     "created_at": now_str,
                 })
                 return True, "SUCCESS"
@@ -2091,53 +2202,92 @@ class FirestoreRepository:
             try:
                 return _txn(transaction)
             except Exception as exc:
-                logger.warning("Transaction error in atomic_reserve_payout (%s): %s", payout_code, exc)
+                logger.warning("Transaction error in atomic_refund_order (%s): %s", order_code, exc)
                 return False, "TRANSACTION_CONCURRENCY_ERROR"
 
         # Mock Mode
-        o = self._mock_data["orders"].get(order_code)
-        if not o:
-            return False, "ORDER_NOT_FOUND"
-        if o.get("financial_status") != "CREDITED":
-            return False, "ORDER_NOT_CREDITED"
+        with self._mock_lock:
+            o = self._mock_data["orders"].get(order_code)
+            if not o:
+                return False, "ORDER_NOT_FOUND"
 
-        uid = int(o["user_id"])
-        reward_minor = int(o.get("reward_amount_minor", 0))
-        item_type = (o.get("item_type") or "GPC").strip().upper()
+            # Idempotency check: strictly refuse repeated deductions
+            if (
+                o.get("submission_status") == "REFUNDED"
+                or o.get("financial_status") in ("REVERSED", "REFUNDED")
+                or o.get("is_refunded") is True
+            ):
+                return False, "ALREADY_REFUNDED"
 
-        order_lp = o.get("list_price") or o.get("exact_list_price") or o.get("rounded_amount") or 1
-        b = self._mock_data["balances"].setdefault(str(uid), {})
-        cur_avail = int(b.get("available_paisa", 0))
-        b["available_paisa"] = max(0, cur_avail - reward_minor)
-        if item_type == "GPC":
-            b["available_gpc"] = _sub_price(b.get("available_gpc", 0), order_lp)
-            b["refunded_gpc"] = _add_price(b.get("refunded_gpc", 0), order_lp)
-        else:
-            b["available_coupon"] = _sub_price(b.get("available_coupon", 0), order_lp)
-            b["refunded_coupon"] = _add_price(b.get("refunded_coupon", 0), order_lp)
-        b["updated_at"] = now_str
+            f_status = o.get("financial_status")
+            reward_minor = int(o.get("reward_amount_minor", 0))
 
-        o["submission_status"] = "REJECTED"
-        o["financial_status"] = "REVERSED"
-        o["reviewed_by"] = int(admin_telegram_id)
-        o["reviewed_at"] = now_str
-        o["review_note"] = review_note
-        o["updated_at"] = now_str
+            if f_status != "CREDITED" or reward_minor <= 0:
+                o["submission_status"] = "REFUNDED"
+                o["financial_status"] = "NOT_ELIGIBLE" if f_status != "CREDITED" else "REVERSED"
+                o["is_refunded"] = True
+                o["refunded_at"] = now_str
+                o["refund_source"] = refund_source
+                o["reversed_paisa"] = 0
+                o["unrecovered_paisa"] = 0
+                o["reviewed_by"] = int(admin_telegram_id)
+                o["reviewed_at"] = now_str
+                o["review_note"] = review_note
+                o["updated_at"] = now_str
+                return True, "REFUNDED_UNCREDITED"
 
-        self._mock_data["ledger_transactions"][entry_code] = {
-            "entry_code": entry_code,
-            "user_id": uid,
-            "telegram_id": uid,
-            "entry_type": "REVERSAL",
-            "amount_minor": -reward_minor,
-            "currency": "BDT",
-            "related_order_id": order_code,
-            "idempotency_key": f"rev_{order_code}",
-            "created_by": str(admin_telegram_id),
-            "reason": f"Order {order_code} refunded/reversed: {review_note}",
-            "created_at": now_str,
-        }
-        return True, "SUCCESS"
+            uid = int(o["user_id"])
+            item_type = (o.get("item_type") or "GPC").strip().upper()
+            order_lp = o.get("list_price") or o.get("exact_list_price") or o.get("rounded_amount") or 1
+
+            b = self._mock_data["balances"].setdefault(str(uid), {})
+            cur_avail = int(b.get("available_paisa", 0))
+            cur_debt = int(b.get("outstanding_recovery_paisa", 0))
+            cur_refunded_bdt = int(b.get("refunded_balance_paisa", 0))
+
+            deducted_paisa = min(cur_avail, reward_minor)
+            unrecovered_paisa = reward_minor - deducted_paisa
+            new_avail = cur_avail - deducted_paisa
+            new_debt = cur_debt + unrecovered_paisa
+
+            b["available_paisa"] = new_avail
+            b["outstanding_recovery_paisa"] = new_debt
+            b["refunded_balance_paisa"] = cur_refunded_bdt + reward_minor
+            if item_type == "GPC":
+                b["available_gpc"] = _sub_price(b.get("available_gpc", 0), order_lp)
+                b["refunded_gpc"] = _add_price(b.get("refunded_gpc", 0), order_lp)
+            else:
+                b["available_coupon"] = _sub_price(b.get("available_coupon", 0), order_lp)
+                b["refunded_coupon"] = _add_price(b.get("refunded_coupon", 0), order_lp)
+            b["updated_at"] = now_str
+
+            o["submission_status"] = "REFUNDED"
+            o["financial_status"] = "REVERSED"
+            o["is_refunded"] = True
+            o["refunded_at"] = now_str
+            o["refund_source"] = refund_source
+            o["reversed_paisa"] = deducted_paisa
+            o["unrecovered_paisa"] = unrecovered_paisa
+            o["reviewed_by"] = int(admin_telegram_id)
+            o["reviewed_at"] = now_str
+            o["review_note"] = review_note
+            o["reversal_tx_id"] = entry_code
+            o["updated_at"] = now_str
+
+            self._mock_data["ledger_transactions"][entry_code] = {
+                "entry_code": entry_code,
+                "user_id": uid,
+                "telegram_id": uid,
+                "entry_type": "REVERSAL",
+                "amount_minor": -deducted_paisa,
+                "currency": "BDT",
+                "related_order_id": order_code,
+                "idempotency_key": f"rev_{order_code}",
+                "created_by": str(admin_telegram_id or refund_source),
+                "reason": f"Order {order_code} refunded ({refund_source}): {review_note}",
+                "created_at": now_str,
+            }
+            return True, "SUCCESS"
 
     # -------------------------------------------------------------------------
     # ORDER OPERATIONS
@@ -2184,6 +2334,53 @@ class FirestoreRepository:
             if str(o.get("order_id_normalized")).strip().upper() == norm_id:
                 return dict(o)
         return None
+
+    def get_order_by_token_hash(self, token_hash: str) -> Optional[Dict[str, Any]]:
+        """Retrieves order by purchase_token_hash."""
+        if not token_hash:
+            return None
+        th = str(token_hash).strip()
+        if not self.use_mock and self.client is not None:
+            query = self.client.collection("orders").where("purchase_token_hash", "==", th).limit(1)
+            docs = list(query.stream())
+            return docs[0].to_dict() if docs else None
+        for o in self._mock_data["orders"].values():
+            if str(o.get("purchase_token_hash") or "").strip() == th:
+                return dict(o)
+        return None
+
+    def get_order_by_purchase_token(self, token: str) -> Optional[Dict[str, Any]]:
+        """Retrieves order by raw purchase token or hashed token."""
+        if not token:
+            return None
+        tok_clean = str(token).strip()
+        tok_hash = hashlib.sha256(tok_clean.encode("utf-8")).hexdigest()
+        by_hash = self.get_order_by_token_hash(tok_hash)
+        if by_hash:
+            return by_hash
+        # Fallback to direct match if raw token was stored
+        return self.get_order_by_token_hash(tok_clean)
+
+    def get_order_by_any_identifier(self, identifier: str) -> Optional[Dict[str, Any]]:
+        """
+        Finds order by order_code, order_id_normalized (GPA ID), or purchase token / token hash.
+        """
+        if not identifier:
+            return None
+        clean_id = str(identifier).strip()
+        # 1. By order_code
+        o = self.get_order_by_code(clean_id)
+        if o:
+            return o
+        # 2. By normalized GPA ID
+        o = self.get_order_by_normalized_id(clean_id)
+        if o:
+            return o
+        # 3. By purchase token hash or raw purchase token
+        o = self.get_order_by_token_hash(clean_id)
+        if o:
+            return o
+        return self.get_order_by_purchase_token(clean_id)
 
     def check_duplicate_order_id(self, normalized_order_id: str) -> Optional[Dict[str, Any]]:
         """Checks if a normalized order ID is already approved or pending."""

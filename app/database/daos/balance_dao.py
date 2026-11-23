@@ -106,6 +106,8 @@ class BalanceDAO:
             "available_paisa": 0,
             "reserved_paisa": 0,
             "pending_paisa": 0,
+            "outstanding_recovery_paisa": 0,
+            "refunded_balance_paisa": 0,
             "lifetime_credited_paisa": 0,
             "lifetime_paid_paisa": 0,
             "available_gpc": 0,
@@ -130,6 +132,8 @@ class BalanceDAO:
             "available_paisa",
             "reserved_paisa",
             "pending_paisa",
+            "outstanding_recovery_paisa",
+            "refunded_balance_paisa",
             "lifetime_credited_paisa",
             "lifetime_paid_paisa",
         )

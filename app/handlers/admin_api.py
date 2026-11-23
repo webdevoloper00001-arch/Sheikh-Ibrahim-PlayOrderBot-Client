@@ -3527,6 +3527,46 @@ def handle_admin_api_request(
                 }).encode("utf-8"),
             )
 
+        # POST /api/admin/orders/reconcile-refunds — Trigger Google Play Voided Purchases Reconciliation
+        if len(parts) == 4 and parts[3] in ("reconcile-refunds", "sync-voided") and norm_method == "POST":
+            if not has_admin_permission(auth_user_id, "orders:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "permission_denied",
+                        "message": "Access denied: 'orders:write' permission required.",
+                    }).encode("utf-8"),
+                )
+            if not ord_svc or not hasattr(ord_svc, "reconcile_voided_purchases"):
+                return (
+                    500,
+                    base_headers,
+                    json.dumps({"success": False, "error": "service_unavailable", "message": "Order service unavailable."}).encode("utf-8"),
+                )
+            reconcile_stats = ord_svc.reconcile_voided_purchases()
+            if aud_svc and hasattr(aud_svc, "log"):
+                try:
+                    aud_svc.log(
+                        actor_telegram_id=auth_user_id,
+                        action="RECONCILE_REFUNDS",
+                        entity_type="system",
+                        entity_id="voided_purchases",
+                        details=reconcile_stats,
+                    )
+                except Exception:
+                    pass
+            return (
+                200,
+                base_headers,
+                json.dumps({
+                    "success": True,
+                    "message": "Google Play voided purchases reconciliation completed.",
+                    "stats": reconcile_stats,
+                }).encode("utf-8"),
+            )
+
         # POST /api/admin/orders/{order_code}/approve — Order approval
         if len(parts) == 5 and parts[4] == "approve" and norm_method == "POST":
             # RBAC Permission Check
@@ -3800,6 +3840,60 @@ def handle_admin_api_request(
                     "success": True,
                     "order": updated,
                     "message": "Order rejected successfully.",
+                }).encode("utf-8"),
+            )
+
+        # POST /api/admin/orders/{order_code}/refund — Order refund reversal
+        if len(parts) == 5 and parts[4] == "refund" and norm_method == "POST":
+            if not has_admin_permission(auth_user_id, "orders:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "permission_denied",
+                        "message": "Access denied: 'orders:write' permission required.",
+                    }).encode("utf-8"),
+                )
+            order_code = parts[3]
+            order = (ord_svc.get_order_by_code(order_code) if ord_svc and hasattr(ord_svc, "get_order_by_code") else None) or (repo.get_order_by_code(order_code) if repo and hasattr(repo, "get_order_by_code") else None)
+            if not order:
+                return (
+                    404,
+                    base_headers,
+                    json.dumps({"success": False, "error": "order_not_found", "message": "Order not found."}).encode("utf-8"),
+                )
+            review_note = str(json_payload.get("review_note") or json_payload.get("reason") or "Refund issued by admin reversal").strip()
+            ok, status_msg, updated_order = ord_svc.process_order_refund(
+                order_code=order_code,
+                admin_telegram_id=auth_user_id,
+                reason=review_note,
+                refund_source="MANUAL_ADMIN",
+            )
+            if not ok:
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({"success": False, "error": status_msg, "message": f"Refund failed: {status_msg}"}).encode("utf-8"),
+                )
+            if aud_svc and hasattr(aud_svc, "log"):
+                try:
+                    aud_svc.log(
+                        actor_telegram_id=auth_user_id,
+                        action="ORDER_REFUND",
+                        entity_type="order",
+                        entity_id=order_code,
+                        details={"review_note": review_note, "status": status_msg},
+                    )
+                except Exception:
+                    pass
+            return (
+                200,
+                base_headers,
+                json.dumps({
+                    "success": True,
+                    "message": f"Order {order_code} was successfully refunded and balance reversed.",
+                    "order": updated_order,
                 }).encode("utf-8"),
             )
 
