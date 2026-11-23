@@ -719,64 +719,76 @@ export function OrdersPage() {
             {/* Review Note / Action Form if Pending */}
             {(selectedOrder.status === 'PENDING_REVIEW' || selectedOrder.submission_status === 'PENDING_REVIEW') ? (
               <div className="space-y-3 pt-2 border-t border-slate-100">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Reward Amount in Bangladeshi Taka (BDT)
-                  </label>
-                  <Input
-                    type="number"
-                    step="0.01"
-                    min="1"
-                    placeholder="e.g. 120.00"
-                    value={rewardInput}
-                    onChange={(e) => setRewardInput(e.target.value)}
-                  />
-                  <p className="text-[11px] text-slate-400 mt-1">
-                    Approving atomically credits the user vault balance and records a double-entry ledger transaction.
-                  </p>
-                </div>
+                {(selectedOrder.item_type || '').toUpperCase() === 'GPC' || (selectedOrder.item_type || '').toUpperCase() === 'COUPON' ? (
+                  <div className="p-3.5 bg-amber-50/70 border border-amber-200/80 rounded-xl text-xs text-amber-900 space-y-1.5">
+                    <div className="flex items-center gap-1.5 font-semibold text-amber-800">
+                      <AlertTriangle className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                      <span>Authoritative Verification Policy Notice</span>
+                    </div>
+                    <p className="text-[11px] leading-relaxed text-amber-700">
+                      GPC and Coupon orders are governed by Google Play automated verification and ledger integrity. Manual approval or rejection is restricted from the Admin Panel to prevent unauthorized financial mutations. If this order requires voided purchase reconciliation, use the <strong>Reconcile Voided Orders</strong> action.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Reward Amount in Bangladeshi Taka (BDT)
+                      </label>
+                      <Input
+                        type="number"
+                        step="0.01"
+                        min="1"
+                        placeholder="e.g. 120.00"
+                        value={rewardInput}
+                        onChange={(e) => setRewardInput(e.target.value)}
+                      />
+                      <p className="text-[11px] text-slate-400 mt-1">
+                        Approving atomically credits the user vault balance and records a double-entry ledger transaction.
+                      </p>
+                    </div>
 
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Review Note / Reason (Audited)
-                  </label>
-                  <textarea
-                    rows={2}
-                    className="w-full text-xs rounded-xl border border-slate-200 p-2.5 focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none"
-                    placeholder="Optional for approval, mandatory for rejection..."
-                    value={reviewNote}
-                    onChange={(e) => setReviewNote(e.target.value)}
-                  />
-                </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1">
+                        Review Note / Reason (Audited)
+                      </label>
+                      <textarea
+                        rows={2}
+                        className="w-full text-xs rounded-xl border border-slate-200 p-2.5 focus:ring-2 focus:ring-brand-500 focus:border-brand-500 outline-none"
+                        placeholder="Optional for approval, mandatory for rejection..."
+                        value={reviewNote}
+                        onChange={(e) => setReviewNote(e.target.value)}
+                      />
+                    </div>
 
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-rose-600 hover:bg-rose-50 border-rose-200"
-                    onClick={handleReject}
-                    disabled={submitting}
-                  >
-                    <XCircle className="w-4 h-4 mr-1.5" />
-                    Reject Order
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={handleApprove}
-                    disabled={
-                      submitting ||
-                      (selectedOrder.item_type || '').toUpperCase() === 'GPC' ||
-                      (selectedOrder.item_type || '').toUpperCase() === 'COUPON' ||
-                      isOrderExpired(selectedOrder) ||
-                      !selectedOrder.purchase_date ||
-                      selectedOrder.missing_purchase_date
-                    }
-                  >
-                    <CheckCircle2 className="w-4 h-4 mr-1.5" />
-                    {submitting ? 'Processing...' : 'Approve & Credit BDT'}
-                  </Button>
-                </div>
+                    <div className="flex items-center justify-end gap-2 pt-2">
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="text-rose-600 hover:bg-rose-50 border-rose-200"
+                        onClick={handleReject}
+                        disabled={submitting}
+                      >
+                        <XCircle className="w-4 h-4 mr-1.5" />
+                        Reject Order
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={handleApprove}
+                        disabled={
+                          submitting ||
+                          isOrderExpired(selectedOrder) ||
+                          !selectedOrder.purchase_date ||
+                          selectedOrder.missing_purchase_date
+                        }
+                      >
+                        <CheckCircle2 className="w-4 h-4 mr-1.5" />
+                        {submitting ? 'Processing...' : 'Approve & Credit BDT'}
+                      </Button>
+                    </div>
+                  </>
+                )}
               </div>
             ) : (
               <div className="p-3 bg-slate-50 rounded-xl text-xs text-slate-600">
