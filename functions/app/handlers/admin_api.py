@@ -368,11 +368,11 @@ def has_admin_permission(
     if user_data and isinstance(user_data, dict):
         role = str(user_data.get("role") or "").strip().lower().replace(" ", "_").replace("-", "_")
 
-    # Auditor / compliance role has strictly read-only access to audit trail, ledger, user profiles, notes, disputes, settings, payment methods, reports, broadcast, roles
+    # Auditor / compliance role has strictly read-only access to audit trail, ledger, user profiles, notes, disputes, settings, payment methods, reports, broadcast, roles, pricing
     if role in ("auditor", "compliance", "compliance_officer"):
         return permission in (
             "audit:read", "ledger:read", "reports:read", "users:read", "notes:read",
-            "disputes:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read"
+            "disputes:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read"
         )
 
     # Operational roles: support, support_agent, operator
@@ -380,14 +380,14 @@ def has_admin_permission(
         return permission in (
             "orders:read", "orders:write", "disputes:read", "disputes:write",
             "notes:read", "notes:write", "users:read", "settings:read",
-            "payment_methods:read", "broadcast:read", "roles:read"
+            "payment_methods:read", "broadcast:read", "roles:read", "pricing:read"
         )
 
     # Viewer role has read-only access
     if role in ("viewer", "readonly", "observer"):
         return permission in (
             "users:read", "orders:read", "disputes:read", "notes:read",
-            "reports:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read"
+            "reports:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read"
         )
 
     # Other non-super roles lack operational permissions
@@ -1579,6 +1579,7 @@ def _resolve_admin_services(
     reporting_service: Optional[Any] = None,
     broadcast_service: Optional[Any] = None,
     admin_role_service: Optional[Any] = None,
+    pricing_service: Optional[Any] = None,
     admin_ids: Optional[Set[int]] = None,
 ) -> Dict[str, Any]:
     """Resolves backend services, reusing bot_data instances or creating lightweight service wrappers."""
@@ -1593,6 +1594,7 @@ def _resolve_admin_services(
     rep_svc = reporting_service
     bc_svc = broadcast_service
     role_svc = admin_role_service
+    pricing_svc = pricing_service
 
     try:
         from app.webhook import _bot_app, get_webhook_repository
@@ -1609,6 +1611,7 @@ def _resolve_admin_services(
             rep_svc = rep_svc or bd.get("reporting_service")
             bc_svc = bc_svc or bd.get("broadcast_service")
             role_svc = role_svc or bd.get("admin_role_service")
+            pricing_svc = pricing_svc or bd.get("pricing_service")
         if repo is None:
             repo = get_webhook_repository()
     except Exception:
@@ -1661,6 +1664,13 @@ def _resolve_admin_services(
         except Exception:
             role_svc = None
 
+    if pricing_svc is None:
+        try:
+            from app.services.pricing_service import PricingService
+            pricing_svc = PricingService(firestore_repo=repo, audit_service=aud_svc, settings_service=set_svc)
+        except Exception:
+            pricing_svc = None
+
     return {
         "repo": repo,
         "order_service": ord_svc,
@@ -1673,6 +1683,7 @@ def _resolve_admin_services(
         "reporting_service": rep_svc,
         "broadcast_service": bc_svc,
         "admin_role_service": role_svc,
+        "pricing_service": pricing_svc,
     }
 
 
@@ -1701,6 +1712,7 @@ def handle_admin_api_request(
     reporting_service: Optional[Any] = None,
     broadcast_service: Optional[Any] = None,
     admin_role_service: Optional[Any] = None,
+    pricing_service: Optional[Any] = None,
 ) -> Tuple[int, Dict[str, str], bytes]:
     """
     Admin API request dispatcher for all authenticated Admin Control Center endpoints.
@@ -1773,6 +1785,7 @@ def handle_admin_api_request(
         "/api/admin/reports",
         "/api/admin/broadcast",
         "/api/admin/roles",
+        "/api/admin/pricing",
     )
     if not any(norm_path == pfx or norm_path.startswith(pfx + "/") for pfx in known_route_prefixes):
         return (
@@ -2806,6 +2819,7 @@ def handle_admin_api_request(
         reporting_service=reporting_service,
         broadcast_service=broadcast_service,
         admin_role_service=admin_role_service,
+        pricing_service=pricing_service,
     )
     repo = services["repo"]
     ord_svc = services["order_service"]
@@ -7471,6 +7485,376 @@ def handle_admin_api_request(
                         "message": f"Administrator account {target_tid} successfully removed.",
                     }),
                 )
+
+    # -------------------------------------------------------------------------
+    # Phase 4.7: Currency & Pricing Management Endpoints (/api/admin/pricing)
+    # -------------------------------------------------------------------------
+    if norm_path == "/api/admin/pricing" or norm_path.startswith("/api/admin/pricing/"):
+        pricing_svc = services.get("pricing_service")
+        if pricing_svc is None:
+            from app.services.pricing_service import PricingService
+            pricing_svc = PricingService(
+                firestore_repo=repo,
+                db=db,
+                audit_service=aud_svc,
+                settings_service=set_svc,
+            )
+
+        can_view = has_admin_permission(auth_user_id, "pricing:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
+        can_edit = is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
+
+        if not can_view:
+            return (
+                403,
+                base_headers,
+                json.dumps({
+                    "success": False,
+                    "error": "forbidden_insufficient_permissions",
+                    "message": "Access denied: Insufficient permissions to view Currency & Pricing Management.",
+                }).encode("utf-8"),
+            )
+
+        # GET /api/admin/pricing/overview
+        if norm_path == "/api/admin/pricing/overview":
+            if norm_method == "GET":
+                all_currs = pricing_svc.list_currencies(active_only=False)
+                active_currs = [c for c in all_currs if c.get("status") == "ACTIVE"]
+                rules = pricing_svc.list_pricing_rules(active_only=False)
+                active_rules = [r for r in rules if r.get("status") == "ACTIVE"]
+                rates = pricing_svc.get_reward_rates()
+                history = pricing_svc.get_history(limit=5)
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "overview": {
+                            "currencies_count": len(all_currs),
+                            "active_currencies_count": len(active_currs),
+                            "rules_count": len(rules),
+                            "active_rules_count": len(active_rules),
+                            "rates": rates,
+                            "recent_history": history,
+                        },
+                        "can_edit": can_edit,
+                    }),
+                )
+
+        # ---------------------------------------------------------------------
+        # Currencies Endpoints: /api/admin/pricing/currencies
+        # ---------------------------------------------------------------------
+        if norm_path == "/api/admin/pricing/currencies":
+            if norm_method == "GET":
+                active_only_param = query_params.get("active_only", ["false"])[0].lower() in ("true", "1")
+                search_q = query_params.get("search", [""])[0].strip().lower()
+                currs = pricing_svc.list_currencies(active_only=active_only_param)
+                if search_q:
+                    currs = [c for c in currs if search_q in c.get("code", "").lower() or search_q in c.get("name", "").lower()]
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "currencies": currs,
+                        "can_edit": can_edit,
+                    }),
+                )
+
+            if norm_method == "POST":
+                if not can_edit:
+                    return (
+                        403,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "forbidden_insufficient_permissions",
+                            "message": "Access denied: Only Super Administrators can configure currencies.",
+                        }).encode("utf-8"),
+                    )
+
+                code = json_payload.get("code", "")
+                name = json_payload.get("name", "")
+                ratio = json_payload.get("ratio")
+                symbol = json_payload.get("symbol", "")
+                reason = json_payload.get("reason", "Admin added currency")
+
+                try:
+                    new_curr = pricing_svc.add_currency(
+                        code=code,
+                        name=name,
+                        ratio=ratio,
+                        symbol=symbol,
+                        admin_id=auth_user_id,
+                        reason=reason,
+                    )
+                    return (
+                        201,
+                        base_headers,
+                        _safe_json_dumps({
+                            "success": True,
+                            "message": f"Currency '{code.upper()}' added successfully.",
+                            "currency": new_curr,
+                        }),
+                    )
+                except ValueError as ve:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"),
+                    )
+                except Exception as ex:
+                    logger.error("Failed to add currency: %s", ex)
+                    return (
+                        500,
+                        base_headers,
+                        json.dumps({"success": False, "error": "internal_error", "message": str(ex)}).encode("utf-8"),
+                    )
+
+        # Parameterized Currency Endpoints: /api/admin/pricing/currencies/{code}
+        if norm_path.startswith("/api/admin/pricing/currencies/"):
+            sub_path = norm_path[len("/api/admin/pricing/currencies/"):]
+            sub_parts = sub_path.split("/")
+            code = sub_parts[0].strip().upper()
+
+            # PATCH /api/admin/pricing/currencies/{code}/toggle
+            if len(sub_parts) == 2 and sub_parts[1] == "toggle":
+                if norm_method in ("PATCH", "POST"):
+                    if not can_edit:
+                        return (
+                            403,
+                            base_headers,
+                            json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"),
+                        )
+                    status = json_payload.get("status", "ACTIVE")
+                    reason = json_payload.get("reason", "Toggled currency status")
+                    try:
+                        updated = pricing_svc.toggle_currency(code, status=status, admin_id=auth_user_id, reason=reason)
+                        return (
+                            200,
+                            base_headers,
+                            _safe_json_dumps({"success": True, "currency": updated}),
+                        )
+                    except ValueError as ve:
+                        return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+            if len(sub_parts) == 1:
+                if norm_method == "GET":
+                    curr = pricing_svc.get_currency(code)
+                    if not curr:
+                        return (404, base_headers, json.dumps({"success": False, "error": "not_found", "message": f"Currency '{code}' not found."}).encode("utf-8"))
+                    return (200, base_headers, _safe_json_dumps({"success": True, "currency": curr, "can_edit": can_edit}))
+
+                if norm_method in ("PUT", "PATCH"):
+                    if not can_edit:
+                        return (403, base_headers, json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"))
+                    try:
+                        updated = pricing_svc.update_currency(
+                            code=code,
+                            ratio=json_payload.get("ratio"),
+                            name=json_payload.get("name"),
+                            symbol=json_payload.get("symbol"),
+                            status=json_payload.get("status"),
+                            admin_id=auth_user_id,
+                            reason=json_payload.get("reason", "Updated currency config"),
+                        )
+                        return (200, base_headers, _safe_json_dumps({"success": True, "currency": updated}))
+                    except ValueError as ve:
+                        return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+                if norm_method == "DELETE":
+                    if not can_edit:
+                        return (403, base_headers, json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"))
+                    try:
+                        res = pricing_svc.delete_currency(code=code, admin_id=auth_user_id, reason=json_payload.get("reason", "Deleted currency"))
+                        return (200, base_headers, _safe_json_dumps({"success": True, **res}))
+                    except ValueError as ve:
+                        return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+        # ---------------------------------------------------------------------
+        # Reward Rates Endpoints: /api/admin/pricing/rates
+        # ---------------------------------------------------------------------
+        if norm_path == "/api/admin/pricing/rates":
+            if norm_method == "GET":
+                rates = pricing_svc.get_reward_rates()
+                return (200, base_headers, _safe_json_dumps({"success": True, "rates": rates, "can_edit": can_edit}))
+
+            if norm_method == "POST":
+                if not can_edit:
+                    return (403, base_headers, json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"))
+
+                reason = json_payload.get("reason", "Admin updated reward rate")
+                updated_rates = {}
+
+                # Single rate update
+                if "reward_type" in json_payload and "rate_bdt" in json_payload:
+                    rtype = json_payload["reward_type"]
+                    rate_val = json_payload["rate_bdt"]
+                    try:
+                        res = pricing_svc.update_reward_rate(rtype, rate_val, admin_id=auth_user_id, reason=reason)
+                        updated_rates[rtype] = res
+                    except ValueError as ve:
+                        return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+                # Batch rates update
+                elif "rates" in json_payload and isinstance(json_payload["rates"], dict):
+                    for rtype, rval in json_payload["rates"].items():
+                        try:
+                            res = pricing_svc.update_reward_rate(rtype, rval, admin_id=auth_user_id, reason=reason)
+                            updated_rates[rtype] = res
+                        except ValueError as ve:
+                            return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+                else:
+                    return (400, base_headers, json.dumps({"success": False, "error": "invalid_payload", "message": "Must provide reward_type and rate_bdt, or rates object."}).encode("utf-8"))
+
+                all_rates = pricing_svc.get_reward_rates()
+                return (200, base_headers, _safe_json_dumps({"success": True, "message": "Reward rates updated.", "updated": updated_rates, "rates": all_rates}))
+
+        # POST /api/admin/pricing/rates/preview
+        if norm_path == "/api/admin/pricing/rates/preview" and norm_method == "POST":
+            rtype = json_payload.get("reward_type", "GPC")
+            new_r = json_payload.get("new_rate")
+            if new_r is None:
+                return (400, base_headers, json.dumps({"success": False, "error": "missing_rate", "message": "new_rate is required."}).encode("utf-8"))
+            try:
+                impact = pricing_svc.preview_rate_impact(rtype, new_r, sample_amounts=json_payload.get("sample_amounts"))
+                return (200, base_headers, _safe_json_dumps({"success": True, "impact": impact}))
+            except Exception as ex:
+                return (400, base_headers, json.dumps({"success": False, "error": "preview_error", "message": str(ex)}).encode("utf-8"))
+
+        # PATCH /api/admin/pricing/rates/{type}/toggle
+        if norm_path.startswith("/api/admin/pricing/rates/") and norm_path.endswith("/toggle"):
+            sub_type = norm_path[len("/api/admin/pricing/rates/"): -len("/toggle")].strip()
+            if not can_edit:
+                return (403, base_headers, json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"))
+            status = json_payload.get("status", "ACTIVE")
+            reason = json_payload.get("reason", f"Toggled {sub_type} reward type status")
+            try:
+                res = pricing_svc.toggle_reward_type(sub_type, status=status, admin_id=auth_user_id, reason=reason)
+                return (200, base_headers, _safe_json_dumps({"success": True, "rate": res}))
+            except ValueError as ve:
+                return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+        # ---------------------------------------------------------------------
+        # Pricing Rules Endpoints: /api/admin/pricing/rules
+        # ---------------------------------------------------------------------
+        if norm_path == "/api/admin/pricing/rules":
+            if norm_method == "GET":
+                active_only_param = query_params.get("active_only", ["false"])[0].lower() in ("true", "1")
+                search_q = query_params.get("search", [""])[0].strip().lower()
+                rules = pricing_svc.list_pricing_rules(active_only=active_only_param)
+                if search_q:
+                    rules = [r for r in rules if search_q in r.get("name", "").lower() or search_q in r.get("id", "").lower()]
+                return (200, base_headers, _safe_json_dumps({"success": True, "rules": rules, "can_edit": can_edit}))
+
+            if norm_method == "POST":
+                if not can_edit:
+                    return (403, base_headers, json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"))
+                try:
+                    rule = pricing_svc.add_pricing_rule(
+                        name=json_payload.get("name", ""),
+                        currency=json_payload.get("currency", "ALL"),
+                        reward_type=json_payload.get("reward_type", "ALL"),
+                        min_price=json_payload.get("min_price"),
+                        max_price=json_payload.get("max_price"),
+                        calculation_mode=json_payload.get("calculation_mode", "RATIO_RATE"),
+                        multiplier=json_payload.get("multiplier"),
+                        fixed_reward_bdt=json_payload.get("fixed_reward_bdt"),
+                        admin_id=auth_user_id,
+                        reason=json_payload.get("reason", "Admin added pricing rule"),
+                    )
+                    return (201, base_headers, _safe_json_dumps({"success": True, "message": "Pricing rule created.", "rule": rule}))
+                except ValueError as ve:
+                    return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+        # POST /api/admin/pricing/rules/preview
+        if norm_path == "/api/admin/pricing/rules/preview" and norm_method == "POST":
+            prices = json_payload.get("sample_prices", [1.0, 5.0, 10.0, 20.0, 50.0])
+            curr = json_payload.get("currency", "USD")
+            rtype = json_payload.get("reward_type", "GPC")
+            results = []
+            for p in prices:
+                try:
+                    p_dec = Decimal(str(p))
+                    bdt, ratio, rule_id = pricing_svc.calculate_reward_with_rules(p_dec, rtype, curr)
+                    results.append({
+                        "list_price": float(p_dec),
+                        "currency": curr,
+                        "reward_type": rtype,
+                        "calculated_bdt": float(bdt),
+                        "applied_ratio": float(ratio),
+                        "applied_rule_id": rule_id,
+                    })
+                except Exception as ex:
+                    results.append({"list_price": p, "error": str(ex)})
+            return (200, base_headers, _safe_json_dumps({"success": True, "preview": results}))
+
+        # Parameterized Rule Endpoints: /api/admin/pricing/rules/{id}
+        if norm_path.startswith("/api/admin/pricing/rules/"):
+            sub_path = norm_path[len("/api/admin/pricing/rules/"):]
+            sub_parts = sub_path.split("/")
+            rid = sub_parts[0].strip()
+
+            # PATCH /api/admin/pricing/rules/{id}/toggle
+            if len(sub_parts) == 2 and sub_parts[1] == "toggle":
+                if norm_method in ("PATCH", "POST"):
+                    if not can_edit:
+                        return (403, base_headers, json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"))
+                    status = json_payload.get("status", "ACTIVE")
+                    reason = json_payload.get("reason", "Toggled rule status")
+                    try:
+                        updated = pricing_svc.toggle_pricing_rule(rid, status=status, admin_id=auth_user_id, reason=reason)
+                        return (200, base_headers, _safe_json_dumps({"success": True, "rule": updated}))
+                    except ValueError as ve:
+                        return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+            if len(sub_parts) == 1:
+                if norm_method == "GET":
+                    rule = pricing_svc.get_pricing_rule(rid)
+                    if not rule:
+                        return (404, base_headers, json.dumps({"success": False, "error": "not_found", "message": f"Rule '{rid}' not found."}).encode("utf-8"))
+                    return (200, base_headers, _safe_json_dumps({"success": True, "rule": rule, "can_edit": can_edit}))
+
+                if norm_method in ("PUT", "PATCH"):
+                    if not can_edit:
+                        return (403, base_headers, json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"))
+                    try:
+                        updated = pricing_svc.update_pricing_rule(
+                            rule_id=rid,
+                            name=json_payload.get("name"),
+                            currency=json_payload.get("currency"),
+                            reward_type=json_payload.get("reward_type"),
+                            min_price=json_payload.get("min_price"),
+                            max_price=json_payload.get("max_price"),
+                            calculation_mode=json_payload.get("calculation_mode"),
+                            multiplier=json_payload.get("multiplier"),
+                            fixed_reward_bdt=json_payload.get("fixed_reward_bdt"),
+                            status=json_payload.get("status"),
+                            admin_id=auth_user_id,
+                            reason=json_payload.get("reason", "Updated pricing rule"),
+                        )
+                        return (200, base_headers, _safe_json_dumps({"success": True, "rule": updated}))
+                    except ValueError as ve:
+                        return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+                if norm_method == "DELETE":
+                    if not can_edit:
+                        return (403, base_headers, json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Super Admin required."}).encode("utf-8"))
+                    try:
+                        res = pricing_svc.delete_pricing_rule(rule_id=rid, admin_id=auth_user_id, reason=json_payload.get("reason", "Deleted pricing rule"))
+                        return (200, base_headers, _safe_json_dumps({"success": True, **res}))
+                    except ValueError as ve:
+                        return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
+        # ---------------------------------------------------------------------
+        # Configuration History: /api/admin/pricing/history
+        # ---------------------------------------------------------------------
+        if norm_path == "/api/admin/pricing/history":
+            if norm_method == "GET":
+                limit_param = int(query_params.get("limit", ["50"])[0])
+                type_param = query_params.get("config_type", [""])[0]
+                hist = pricing_svc.get_history(limit=limit_param, config_type=type_param if type_param else None)
+                return (200, base_headers, _safe_json_dumps({"success": True, "history": hist, "can_edit": can_edit}))
 
 
     # For unknown / unsupported endpoints under /api/admin/*

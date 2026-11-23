@@ -68,8 +68,35 @@ class GpcCouponService:
     """Service handling in-memory GPC/Coupon classification, price rounding, and reward calculations."""
     SUPPORTED_CURRENCIES = SUPPORTED_CURRENCIES
 
-    def __init__(self, settings_service: Optional[SettingsService] = None) -> None:
+    def __init__(
+        self,
+        settings_service: Optional[SettingsService] = None,
+        pricing_service: Optional[Any] = None,
+    ) -> None:
         self.settings_service = settings_service
+        self.pricing_service = pricing_service
+
+    def is_currency_supported(self, currency: str) -> bool:
+        """Checks if a currency is supported and currently active."""
+        curr = (currency or "").strip().upper()
+        if self.pricing_service and hasattr(self.pricing_service, "get_active_currency_ratios"):
+            try:
+                active = self.pricing_service.get_active_currency_ratios()
+                if curr in active:
+                    return True
+            except Exception:
+                pass
+        return curr in self.SUPPORTED_CURRENCIES
+
+    def get_conversion_ratio(self, currency: str = "USD") -> Decimal:
+        """Returns the dynamic or default conversion ratio for a currency."""
+        curr = (currency or "USD").strip().upper()
+        if self.pricing_service and hasattr(self.pricing_service, "get_ratio"):
+            try:
+                return self.pricing_service.get_ratio(curr)
+            except Exception:
+                pass
+        return CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
 
     def get_threshold(self, currency: str = "USD") -> Decimal:
         """
@@ -100,8 +127,13 @@ class GpcCouponService:
         """Returns the configurable BDT rate per unit (or per 7 HKD) for GPC or Coupon."""
         cat = (item_type or "GPC").strip().upper()
         curr = (currency or "USD").strip().upper()
-        if curr not in self.SUPPORTED_CURRENCIES:
+        if not self.is_currency_supported(curr):
             raise ValueError(f"Currency '{curr}' is not supported. Supported: {self.SUPPORTED_CURRENCIES}")
+        if self.pricing_service and hasattr(self.pricing_service, "get_rate"):
+            try:
+                return self.pricing_service.get_rate(cat, curr)
+            except Exception:
+                pass
         if self.settings_service and hasattr(self.settings_service, "get_rate"):
             try:
                 return self.settings_service.get_rate(cat, curr)
@@ -552,10 +584,14 @@ class GpcCouponService:
             raise ValueError(f"Invalid list_price: {raw}")
 
         curr = (currency or "USD").strip().upper()
-        if curr not in self.SUPPORTED_CURRENCIES:
+        if not self.is_currency_supported(curr):
             raise ValueError(f"Currency '{curr}' is not supported. Supported: {self.SUPPORTED_CURRENCIES}")
-        rate = category_rate if category_rate is not None else self.get_rate(category, curr)
 
-        ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
+        if self.pricing_service and category_rate is None and hasattr(self.pricing_service, "calculate_reward_with_rules"):
+            reward_bdt, applied_ratio, rule_id = self.pricing_service.calculate_reward_with_rules(amt, category, curr)
+            return reward_bdt
+
+        rate = category_rate if category_rate is not None else self.get_rate(category, curr)
+        ratio = self.get_conversion_ratio(curr)
         return ((amt / ratio) * rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 

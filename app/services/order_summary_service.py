@@ -130,7 +130,19 @@ def generate_order_summary(
 
     # 3. Currency & Ratio
     curr = (currency or order_data.get("currency") or "USD").strip().upper()
-    ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
+    applied_r = order_data.get("applied_conversion_ratio")
+    if applied_r is not None:
+        try:
+            ratio = Decimal(str(applied_r))
+        except Exception:
+            ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
+    elif repo and hasattr(repo, "pricing_service") and repo.pricing_service:
+        try:
+            ratio = repo.pricing_service.get_ratio(curr)
+        except Exception:
+            ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
+    else:
+        ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
 
     # 4. Listed / Rounded Amount
     raw_amt = (

@@ -339,7 +339,8 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     binance_rate = ss.get_int("binance_usdt_bdt_rate", 129) if ss else 129
 
     def _fmt_ratio(key: str, default: Any = 1) -> str:
-        val = CURRENCY_CONVERSION_RATIOS.get(key, default)
+        ps = context.bot_data.get("pricing_service") if hasattr(context, "bot_data") and isinstance(context.bot_data, dict) else None
+        val = ps.get_ratio(key) if ps and hasattr(ps, "get_ratio") else CURRENCY_CONVERSION_RATIOS.get(key, default)
         try:
             f = float(val)
             return str(int(f)) if f.is_integer() else str(f)
@@ -576,7 +577,7 @@ async def show_balance(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
     bal = ls.get_user_balance(profile["id"])
-    min_payout_bdt = ss.get_int("min_payout_bdt_paisa", 30000) / 100.0
+    min_payout_bdt = ss.get_int("min_payout_bdt_paisa", 5000) / 100.0
 
     text = get_message(
         "balance_card",
@@ -822,7 +823,7 @@ async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE)
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
 
     reward_bdt = (ss.get_int("default_reward_bdt_paisa", 6000) / 100.0) if ss else 60.0
-    min_payout_bdt = (ss.get_int("min_payout_bdt_paisa", 30000) / 100.0) if ss else 300.0
+    min_payout_bdt = (ss.get_int("min_payout_bdt_paisa", 5000) / 100.0) if ss else 50.0
     usd_rate = ss.get_float("default_usd_bdt_rate", 60.0) if ss else 60.0
     comm = ss.get("commission_rate_percent", "0") if ss else "0"
 
@@ -1433,9 +1434,9 @@ async def start_withdrawal(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
     uid = profile.get("id") or profile.get("telegram_id") or user.id
     bal = ls.get_user_balance(uid)
-    min_payout_bdt = ss.get_int("min_payout_bdt_paisa", 30000) / 100.0
+    min_payout_bdt = ss.get_int("min_payout_bdt_paisa", 5000) / 100.0
 
-    if bal["available_paisa"] < ss.get_int("min_payout_bdt_paisa", 30000):
+    if bal["available_paisa"] < ss.get_int("min_payout_bdt_paisa", 5000):
         err_msg = (
             f"❌ **{get_message('withdraw_error_amount', lang)}**\n\n"
             f"• বর্তমান ব্যালান্স: {bal['available_paisa'] / 100.0:.2f} BDT\n"
@@ -1512,7 +1513,7 @@ async def withdraw_wallet_received(update: Update, context: ContextTypes.DEFAULT
 
     bal = ls.get_user_balance(uid)
     available_paisa = bal.get("available_paisa", 0)
-    min_paisa = ss.get_int("min_payout_bdt_paisa", 30000) if ss else 30000
+    min_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
 
     if available_paisa < min_paisa:
         await update.effective_message.reply_text(
@@ -1574,7 +1575,7 @@ async def withdraw_amount_received(update: Update, context: ContextTypes.DEFAULT
         return ConversationHandler.END
 
     bal = ls.get_user_balance(uid)
-    min_paisa = ss.get_int("min_payout_bdt_paisa", 30000)
+    min_paisa = ss.get_int("min_payout_bdt_paisa", 5000)
 
     if amount_paisa < min_paisa or amount_paisa > bal["available_paisa"]:
         await update.effective_message.reply_text(get_message("withdraw_error_amount", lang))
@@ -1633,7 +1634,7 @@ async def withdraw_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE)
     method = context.user_data.get("withdraw_method", "bKash")
     wallet = context.user_data.get("withdraw_wallet", "")
     amt_paisa = context.user_data.get("withdraw_amount_paisa", 0)
-    min_paisa = ss.get_int("min_payout_bdt_paisa", 30000)
+    min_paisa = ss.get_int("min_payout_bdt_paisa", 5000)
 
     raw_uid = getattr(update, "update_id", None)
     idem_key: Optional[str] = None
@@ -2370,11 +2371,11 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             await update.effective_message.reply_text(msg, reply_markup=get_reference_reply_keyboard(lang))
             return
 
-        # B. Check available balance and minimum threshold (300 BDT)
+        # B. Check available balance and minimum threshold (50 BDT)
         bal = ls.get_user_balance(uid)
         avail_paisa = bal.get("available_paisa", 0)
         ss: Optional[SettingsService] = context.bot_data.get("settings_service")
-        min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 30000) if ss else 30000
+        min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
         min_payout_bdt = min_payout_paisa / 100.0
         avail_bdt = avail_paisa / 100.0
 
@@ -2466,7 +2467,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
     ps: PayoutService = context.bot_data["payout_service"]
     ls: LedgerService = context.bot_data["ledger_service"]
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
-    min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 30000) if ss else 30000
+    min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
     min_payout_bdt = min_payout_paisa / 100.0
 
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
@@ -2682,7 +2683,7 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
     us: UserService = context.bot_data["user_service"]
     ls: LedgerService = context.bot_data["ledger_service"]
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
-    min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 30000) if ss else 30000
+    min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
     min_payout_bdt = min_payout_paisa / 100.0
 
     raw_text = update.effective_message.text.strip()

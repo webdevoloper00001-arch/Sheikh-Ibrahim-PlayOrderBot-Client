@@ -54,7 +54,7 @@ class PayoutService:
         amount_paisa: int,
         payment_method: str,
         recipient_wallet: str,
-        min_payout_paisa: int = 30000,
+        min_payout_paisa: int = 5000,
         idempotency_key: Optional[str] = None,
         preferred_method: Optional[str] = None,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:

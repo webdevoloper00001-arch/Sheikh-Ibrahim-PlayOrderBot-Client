@@ -13,6 +13,7 @@ import { OrdersPage } from './pages/OrdersPage';
 import { UsersPage } from './pages/UsersPage';
 import { WithdrawalsPage } from './pages/WithdrawalsPage';
 import { PaymentMethodsPage } from './pages/PaymentMethodsPage';
+import { CurrencyPricingPage } from './pages/CurrencyPricingPage';
 import { LedgerPage } from './pages/LedgerPage';
 import { RefundsPage } from './pages/RefundsPage';
 import { BroadcastPage } from './pages/BroadcastPage';
@@ -99,6 +100,8 @@ export function App() {
         return <WithdrawalsPage />;
       case 'payment-methods':
         return <PaymentMethodsPage />;
+      case 'currency-pricing':
+        return <CurrencyPricingPage />;
       case 'ledger':
         return <LedgerPage />;
       case 'refunds':

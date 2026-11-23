@@ -14,6 +14,7 @@ import {
   History,
   LogOut,
   Shield,
+  Coins,
 } from 'lucide-react';
 
 export const MODULES = [
@@ -22,6 +23,7 @@ export const MODULES = [
   { id: 'users', name: 'Users', icon: Users },
   { id: 'withdrawals', name: 'Withdrawals', icon: Wallet },
   { id: 'payment-methods', name: 'Payment Methods', icon: CreditCard },
+  { id: 'currency-pricing', name: 'Currency & Pricing', icon: Coins },
   { id: 'ledger', name: 'Financial Ledger', icon: BookOpen },
   { id: 'refunds', name: 'Refunds & Disputes', icon: RotateCcw },
   { id: 'broadcast', name: 'Broadcast', icon: Megaphone },

@@ -113,6 +113,7 @@ class OrderService:
         firestore_repo: Optional[Any] = None,
         now_provider: Optional[Callable[[], datetime]] = None,
         settings_service: Optional[Any] = None,
+        pricing_service: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.ledger_service = ledger_service
@@ -121,6 +122,9 @@ class OrderService:
         self.firestore_repo = firestore_repo
         self.now_provider = now_provider
         self.settings_service = settings_service or getattr(self.gpc_coupon_service, "settings_service", None)
+        self.pricing_service = pricing_service
+        if self.pricing_service and self.gpc_coupon_service and getattr(self.gpc_coupon_service, "pricing_service", None) is None:
+            self.gpc_coupon_service.pricing_service = self.pricing_service
 
     def get_eligibility_start_timestamp(self) -> datetime:
         if getattr(self, "_custom_start_timestamp", None) is not None:
@@ -1510,8 +1514,33 @@ class OrderService:
                     total_price=total_price,
                 )
 
+            if hasattr(self.gpc_coupon_service, "is_currency_supported"):
+                if not self.gpc_coupon_service.is_currency_supported(order_currency):
+                    logger.warning("Order %s has inactive or unsupported currency '%s'; queued for manual classification", order_code, order_currency)
+                    return self._create_manual_review_order(
+                        order_code=order_code,
+                        user_id=user_id,
+                        verify_res=verify_res,
+                        normalized_id=normalized_id,
+                        tok_hash=tok_hash,
+                        v_data=v_data,
+                        purchase_date_str=purchase_date_str,
+                        expiration_date_str=expiration_date_str,
+                        expire_at_str=expire_at_str,
+                        review_note=f"Currency '{order_currency}' is inactive or unsupported; queued for manual classification",
+                        list_price=list_price,
+                        total_price=total_price,
+                    )
+
             category_rate = self.gpc_coupon_service.get_rate(detected_category, order_currency)
-            reward_bdt = self.gpc_coupon_service.calculate_reward_bdt(exact_list_price, detected_category, category_rate, currency=order_currency)
+            applied_ratio = self.gpc_coupon_service.get_conversion_ratio(order_currency)
+            applied_rule_id = None
+            if hasattr(self.gpc_coupon_service, "pricing_service") and self.gpc_coupon_service.pricing_service:
+                reward_bdt, applied_ratio, applied_rule_id = self.gpc_coupon_service.pricing_service.calculate_reward_with_rules(
+                    exact_list_price, detected_category, order_currency
+                )
+            else:
+                reward_bdt = self.gpc_coupon_service.calculate_reward_bdt(exact_list_price, detected_category, category_rate, currency=order_currency)
             paisa_to_credit = int((reward_bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
 
             if paisa_to_credit <= 0:
@@ -1574,6 +1603,19 @@ class OrderService:
                 "total_price": float(total_price) if total_price is not None else None,
                 "rounded_amount": float(rounded_amount) if rounded_amount is not None else None,
                 "category_rate": float(category_rate) if category_rate is not None else None,
+                "applied_conversion_ratio": float(applied_ratio) if applied_ratio is not None else None,
+                "applied_reward_rate": float(category_rate) if category_rate is not None else None,
+                "applied_pricing_rule_id": applied_rule_id,
+                "calculation_metadata": {
+                    "currency": order_currency,
+                    "list_price": float(list_price) if list_price is not None else None,
+                    "conversion_ratio": float(applied_ratio) if applied_ratio is not None else None,
+                    "reward_rate": float(category_rate) if category_rate is not None else None,
+                    "reward_type": item_type,
+                    "reward_bdt": float(reward_bdt),
+                    "applied_rule_id": applied_rule_id,
+                    "calculated_at": now_verified_str,
+                },
                 "submission_status": "APPROVED",
                 "verification_status": "GOOGLE_API_CONFIRMED",
                 "financial_status": "CREDITED",

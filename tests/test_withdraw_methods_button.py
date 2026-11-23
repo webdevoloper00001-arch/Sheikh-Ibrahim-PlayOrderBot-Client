@@ -303,8 +303,8 @@ class TestWithdrawMethodsButton(unittest.TestCase):
         bal = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal["available_paisa"], 0)
 
-        min_payout_paisa = self.settings_service.get_int("min_payout_bdt_paisa", 30000)
-        self.assertEqual(min_payout_paisa, 30000)
+        min_payout_paisa = self.settings_service.get_int("min_payout_bdt_paisa", 5000)
+        self.assertEqual(min_payout_paisa, 5000)
 
 
 if __name__ == "__main__":

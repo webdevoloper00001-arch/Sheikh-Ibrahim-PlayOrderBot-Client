@@ -112,7 +112,7 @@ class Database:
     def _seed_default_settings(self) -> None:
         defaults = {
             "default_reward_bdt_paisa": "6000",
-            "min_payout_bdt_paisa": "30000",
+            "min_payout_bdt_paisa": "5000",
             "default_usd_bdt_rate": "60.0",
             "maintenance_mode": "false",
             "commission_rate_percent": "0",

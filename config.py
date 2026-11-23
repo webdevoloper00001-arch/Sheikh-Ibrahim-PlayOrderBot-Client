@@ -38,7 +38,7 @@ class AppConfig:
     database_path: Path = field(init=False)
     evidence_dir: Path = field(init=False)
     default_reward_bdt_paisa: int = 6000  # 60.00 BDT
-    min_payout_bdt_paisa: int = 30000     # 300.00 BDT
+    min_payout_bdt_paisa: int = 5000      # 50.00 BDT
     max_payout_bdt_paisa: int = 2500000   # 25,000.00 BDT
     currency_code: str = "BDT"            # 3-letter ISO currency code
     currency_symbol: str = "৳"            # Display currency symbol
@@ -331,9 +331,9 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         reward_paisa = 6000
 
     try:
-        min_payout = int(os.getenv("MIN_PAYOUT_BDT_PAISA", "30000"))
+        min_payout = int(os.getenv("MIN_PAYOUT_BDT_PAISA", "5000"))
     except ValueError:
-        min_payout = 30000
+        min_payout = 5000
 
     try:
         usd_rate = float(os.getenv("DEFAULT_USD_BDT_RATE", "60.0"))

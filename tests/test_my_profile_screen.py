@@ -346,9 +346,9 @@ class TestMyProfileScreen(unittest.TestCase):
         bal_after_credit = self.ledger_service.get_user_balance(self.user_id)
         self.assertEqual(bal_after_credit["available_paisa"], 6000)
 
-        # 3. Minimum payout remains 30000 paisa (300 BDT)
-        min_payout_paisa = self.settings_service.get_int("min_payout_bdt_paisa", 30000)
-        self.assertEqual(min_payout_paisa, 30000)
+        # 3. Minimum payout remains 5000 paisa (50 BDT)
+        min_payout_paisa = self.settings_service.get_int("min_payout_bdt_paisa", 5000)
+        self.assertEqual(min_payout_paisa, 5000)
 
         # 4. Default USD-BDT rate is 60.0
         default_usd_rate = self.settings_service.get_float("default_usd_bdt_rate", 60.0)

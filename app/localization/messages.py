@@ -338,7 +338,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_prompt_amount": (
             "💵 **উত্তোলনের পরিমাণ**\n\n"
-            "আপনি কত টাকা উত্তোলন করতে চান? (পূর্ণসংখ্যায় লিখুন, যেমন: `300`):"
+            "আপনি কত টাকা উত্তোলন করতে চান? (পূর্ণসংখ্যায় লিখুন, যেমন: `50`):"
         ),
         "withdraw_submitted_success": (
             "✅ **উত্তোলনের অনুরোধ সফলভাবে গ্রহণ করা হয়েছে!**\n\n"
@@ -515,7 +515,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "• ন্যূনতম সীমা: `{min_payout_bdt}` BDT\n\n"
             "আপনি কি এই উত্তোলনের আবেদনটি নিশ্চিত করতে চান?"
         ),
-        "ref_withdraw_amount_invalid": "❌ অনুগ্রহ করে শুধুমাত্র সঠিক সংখ্যা লিখুন (যেমন: `300` বা `500.50`)।",
+        "ref_withdraw_amount_invalid": "❌ অনুগ্রহ করে শুধুমাত্র সঠিক সংখ্যা লিখুন (যেমন: `50` বা `500.50`)।",
         "ref_withdraw_amount_below_min": "❌ উত্তোলনের পরিমাণ ন্যূনতম সীমা `{min_payout_bdt}` BDT-এর কম হতে পারবে না।",
         "ref_withdraw_amount_above_balance": "❌ উত্তোলনের পরিমাণ আপনার উপলব্ধ ব্যালেন্স `{available_bdt}` BDT-এর বেশি হতে পারবে না।",
         "ref_withdraw_cancelled": "❌ উত্তোলনের আবেদন বাতিল করা হয়েছে।",
@@ -891,7 +891,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_prompt_amount": (
             "💵 **Withdrawal Amount**\n\n"
-            "Enter the amount in BDT you wish to withdraw (whole integer, e.g., `300`):"
+            "Enter the amount in BDT you wish to withdraw (whole integer, e.g., `50`):"
         ),
         "withdraw_submitted_success": (
             "✅ **Withdrawal Request Received!**\n\n"
@@ -1068,7 +1068,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "• Minimum Requirement: `{min_payout_bdt}` BDT\n\n"
             "Are you sure you want to confirm this withdrawal request?"
         ),
-        "ref_withdraw_amount_invalid": "❌ Please enter a valid numeric amount (e.g. `300` or `500.50`).",
+        "ref_withdraw_amount_invalid": "❌ Please enter a valid numeric amount (e.g. `50` or `500.50`).",
         "ref_withdraw_amount_below_min": "❌ Withdrawal amount cannot be less than the minimum of `{min_payout_bdt}` BDT.",
         "ref_withdraw_amount_above_balance": "❌ Withdrawal amount cannot exceed your available balance of `{available_bdt}` BDT.",
         "ref_withdraw_cancelled": "❌ Withdrawal cancelled.",
@@ -1451,7 +1451,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_prompt_amount": (
             "💵 **提现金额**\n\n"
-            "请输入您要提现的整数金额（例如：`300`）："
+            "请输入您要提现的整数金额（例如：`50`）："
         ),
         "withdraw_submitted_success": (
             "✅ **提现申请已受理！**\n\n"

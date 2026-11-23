@@ -291,12 +291,12 @@ class TestReferenceUIClone(unittest.TestCase):
         self.assertIn("You have nothing to be paid right now", resp)
 
     def test_06b_withdraw_balance_below_300_bdt_minimum(self):
-        """6b. User with positive balance below 300 BDT minimum is rejected with threshold error."""
-        # Credit user1 with 85 BDT (8,500 paisa)
+        """6b. User with positive balance below 50 BDT minimum is rejected with threshold error."""
+        # Credit user1 with 35 BDT (3,500 paisa)
         self.ledger_service.append_entry(
             user_id=self.user1["id"],
             entry_type="ORDER_CREDIT",
-            amount_minor=8500,
+            amount_minor=3500,
             created_by="SYSTEM",
             reason="GPC reward",
         )
@@ -309,7 +309,7 @@ class TestReferenceUIClone(unittest.TestCase):
         run_async(ref_handle_withdraw(mock_update, ctx))
         resp = mock_msg.reply_text.call_args[0][0]
         self.assertIn("Minimum Withdrawal", resp)
-        self.assertIn("300.00", resp)
+        self.assertIn("50.00", resp)
         self.assertIn("Additional Needed", resp)
 
     def test_07_withdraw_balance_joins_fifo_queue(self):
@@ -683,17 +683,17 @@ class TestReferenceUIClone(unittest.TestCase):
         self.assertEqual(standalone_us._runtime_display_names[9999], "Offline Trader")
 
     def test_22_withdrawal_minimum_300_bdt_consistency(self):
-        """22. PayoutService strictly enforces 300 BDT minimum by default."""
+        """22. PayoutService strictly enforces 50 BDT minimum by default."""
         self.ledger_service.append_entry(self.user1["id"], "ORDER_CREDIT", 20000, "SYSTEM")
-        # Trying to withdraw 200 BDT (< 300 BDT default) must fail
+        # Trying to withdraw 40 BDT (< 50 BDT default) must fail
         ok, msg, p = self.payout_service.request_payout(
             user_id=self.user1["id"],
-            amount_paisa=20000,
+            amount_paisa=4000,
             payment_method="bKash",
             recipient_wallet="01712345678",
         )
         self.assertFalse(ok)
-        self.assertIn("MIN_PAYOUT_ERROR: Minimum payout is 300.00 BDT", msg)
+        self.assertIn("MIN_PAYOUT_ERROR: Minimum payout is 50.00 BDT", msg)
         self.assertIsNone(p)
 
     def test_23_start_command_displays_reference_reply_keyboard(self):

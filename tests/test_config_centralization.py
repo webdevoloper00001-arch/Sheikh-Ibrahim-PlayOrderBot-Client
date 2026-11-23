@@ -28,7 +28,7 @@ class TestConfigCentralization(unittest.TestCase):
         self.assertEqual(cfg.currency_code, "BDT")
         self.assertEqual(cfg.currency_symbol, "৳")
         self.assertEqual(cfg.order_eligibility_days, 60)
-        self.assertEqual(cfg.min_payout_bdt_paisa, 30000)
+        self.assertEqual(cfg.min_payout_bdt_paisa, 5000)
         self.assertEqual(cfg.max_payout_bdt_paisa, 2500000)
         self.assertEqual(cfg.gpc_coupon_threshold_usd, 0.20)
         self.assertEqual(cfg.binance_usdt_bdt_rate, 129.0)

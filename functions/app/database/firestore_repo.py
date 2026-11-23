@@ -1514,7 +1514,7 @@ class FirestoreRepository:
             entry_code = f"TX-RSV-{payout_code}"
             ledger_idem = f"rsv_{payout_code}"
 
-        if amount_minor < 30000:
+        if amount_minor < 5000:
             return False, "MINIMUM_NOT_MET"
 
         if not self.use_mock and self.client is not None:
@@ -2399,6 +2399,36 @@ class FirestoreRepository:
                     deduped.append(p)
             deduped.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
             return deduped[:limit]
+
+    def orders_exist_with_currency(self, currency_code: str) -> bool:
+        """Checks if any historical order exists with the specified currency code."""
+        code_norm = (currency_code or "").strip().upper()
+        if not self.use_mock and self.client is not None:
+            try:
+                docs = list(self.client.collection("orders").where("currency", "==", code_norm).limit(1).stream())
+                return len(docs) > 0
+            except Exception:
+                pass
+        orders = self._mock_data.get("orders", {})
+        for o in orders.values():
+            if str(o.get("currency", "")).upper() == code_norm:
+                return True
+        return False
+
+    def orders_exist_with_pricing_rule(self, rule_id: str) -> bool:
+        """Checks if any historical order exists referencing the specified pricing rule ID."""
+        rid = (rule_id or "").strip()
+        if not self.use_mock and self.client is not None:
+            try:
+                docs = list(self.client.collection("orders").where("applied_pricing_rule_id", "==", rid).limit(1).stream())
+                return len(docs) > 0
+            except Exception:
+                pass
+        orders = self._mock_data.get("orders", {})
+        for o in orders.values():
+            if str(o.get("applied_pricing_rule_id", "")) == rid:
+                return True
+        return False
 
     # -------------------------------------------------------------------------
     # SETTINGS & AUDIT

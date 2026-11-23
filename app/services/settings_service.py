@@ -135,11 +135,11 @@ SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     "min_payout_bdt_paisa": {
         "key": "min_payout_bdt_paisa",
         "display_name": "Minimum Withdrawal (Paisa)",
-        "description": "Minimum single withdrawal threshold in paisa (e.g. 30000 paisa = 300.00 BDT).",
+        "description": "Minimum single withdrawal threshold in paisa (e.g. 5000 paisa = 50.00 BDT).",
         "category": "limits",
         "data_type": "integer",
         "runtime_behavior": "runtime_dynamic",
-        "default": "30000",
+        "default": "5000",
         "min_value": 1000,       # 10.00 BDT
         "max_value": 5000000,    # 50,000.00 BDT
         "is_read_only": False,
