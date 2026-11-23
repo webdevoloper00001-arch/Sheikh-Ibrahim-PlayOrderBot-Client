@@ -228,7 +228,7 @@ class TestSuspendedAccountEnforcement(unittest.TestCase):
         # Missing account_status user profile defaults to not suspended
         no_status_uid = 61002
         self.repo._mock_data["users"][str(no_status_uid)] = {"id": no_status_uid, "telegram_id": no_status_uid}
-        self.repo._mock_data["balances"][str(no_status_uid)] = {"user_id": no_status_uid, "available_paisa": 40000, "reserved_paisa": 0}
+        self.repo._mock_data["balances"][str(no_status_uid)] = {"user_id": no_status_uid, "available_paisa": 30000, "reserved_paisa": 0}
         ok_p, _, _ = self.payout_service.request_payout(no_status_uid, 30000, "bKash", "01711223344", 30000, "upd_default_ok")
         self.assertTrue(ok_p)
 
@@ -236,7 +236,7 @@ class TestSuspendedAccountEnforcement(unittest.TestCase):
         self.user_service.set_account_status(self.uid, "ACTIVE")
         self.assertEqual(self.repo.get_user_by_telegram_id(self.uid)["account_status"], "ACTIVE")
 
-        ok_after, _, _ = self.payout_service.request_payout(self.uid, 30000, "bKash", "01711223344", 30000, "upd_after_unblock")
+        ok_after, _, _ = self.payout_service.request_payout(self.uid, 50000, "bKash", "01711223344", 30000, "upd_after_unblock")
         self.assertTrue(ok_after)
 
 
@@ -447,6 +447,7 @@ class TestWithdrawalDecimalParsing(unittest.TestCase):
         self.assertEqual(parse_withdrawal_bdt_to_paisa("300.14"), 30014)  # No float truncation
 
         for val, expected_paisa in [("300", 30000), ("300.00", 30000), ("300.01", 30001), ("300.14", 30014)]:
+            self.repo.update_balances(self.uid, available_paisa=expected_paisa, lifetime_credited_paisa=expected_paisa)
             st, paisa = self._run_amount_step(val)
             self.assertEqual(st, WITHDRAW_CONFIRM, f"Failed for {val}")
             self.assertEqual(paisa, expected_paisa)

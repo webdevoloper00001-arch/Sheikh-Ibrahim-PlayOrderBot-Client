@@ -77,6 +77,35 @@ class PayoutService:
                 None,
             )
 
+        active = self.get_user_active_payout(user_id)
+        if active:
+            return (
+                False,
+                "ACTIVE_PAYOUT_EXISTS: You already have an active withdrawal request in the queue.",
+                None,
+            )
+
+        bal = None
+        if self.firestore_repo is not None:
+            bal = self.firestore_repo.get_user_balance(user_id)
+        elif self.ledger_service is not None:
+            bal = self.ledger_service.get_user_balance(user_id)
+
+        if bal:
+            avail_paisa = int(bal.get("available_paisa", 0))
+            if avail_paisa < amount_paisa:
+                return (
+                    False,
+                    f"INSUFFICIENT_BALANCE: Available balance is {avail_paisa / 100:.2f} BDT.",
+                    None,
+                )
+            if amount_paisa != avail_paisa:
+                return (
+                    False,
+                    f"FULL_BALANCE_REQUIRED: Withdrawals must be for your entire available balance ({avail_paisa / 100:.2f} BDT). Partial withdrawals are not permitted.",
+                    None,
+                )
+
         if payment_method in ("bKash", "Nagad") or str(payment_method).strip().lower() in ("cellfin", "cellfin (ibbl)"):
             mob = recipient_wallet.split("(")[0].strip() if "(" in recipient_wallet else recipient_wallet.strip()
             if not self.validate_wallet_number(mob):
@@ -136,6 +165,13 @@ class PayoutService:
                         f"INSUFFICIENT_BALANCE: Available balance is {b.get('available_paisa', 0) / 100:.2f} BDT.",
                         None,
                     )
+                elif reason == "FULL_BALANCE_REQUIRED":
+                    b = self.firestore_repo.get_user_balance(user_id)
+                    return (
+                        False,
+                        f"FULL_BALANCE_REQUIRED: Withdrawals must be for your entire available balance ({b.get('available_paisa', 0) / 100:.2f} BDT). Partial withdrawals are not permitted.",
+                        None,
+                    )
                 elif reason == "ACTIVE_PAYOUT_EXISTS":
                     return (
                         False,
@@ -173,6 +209,12 @@ class PayoutService:
                         return (
                             False,
                             f"INSUFFICIENT_BALANCE: Available balance is {balance['available_paisa'] / 100:.2f} BDT.",
+                            None,
+                        )
+                    if balance["available_paisa"] != amount_paisa:
+                        return (
+                            False,
+                            f"FULL_BALANCE_REQUIRED: Withdrawals must be for your entire available balance ({balance['available_paisa'] / 100:.2f} BDT). Partial withdrawals are not permitted.",
                             None,
                         )
 

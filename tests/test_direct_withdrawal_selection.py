@@ -286,7 +286,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_08_cellfin_can_be_used_for_new_withdrawals(self):
         user_id = 1008
-        self._create_user_with_balance(user_id, 100000)
+        self._create_user_with_balance(user_id, 35000)
 
         # 1. Setting payment method with cellfin succeeds
         ok_set, msg_set = self.user_service.save_user_cellfin_account(user_id, "Rahim Ahmed", "01711223344")
@@ -310,7 +310,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
         update = self._setup_update_callback(user_id_2, "withdraw_select:cellfin")
         context = self._setup_context(user_id_2)
         asyncio.run(ref_withdraw_callback(update, context))
-        self.assertTrue(context.user_data.get("awaiting_withdraw_amount", False))
+        self.assertFalse(context.user_data.get("awaiting_withdraw_amount", True))
         self.assertEqual(context.user_data.get("withdraw_method"), "CellFin (IBBL)")
 
     def test_09_historical_cellfin_records_remain_readable(self):
@@ -438,19 +438,19 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
         context.user_data["withdraw_wallet"] = "01711112222"
         context.user_data["awaiting_withdraw_amount"] = True
 
-        update = self._setup_update_message(user_id, "350.50")
+        update = self._setup_update_message(user_id, "500.00")
         asyncio.run(ref_handle_withdraw_amount_input(update, context))
 
-        self.assertEqual(context.user_data.get("withdraw_amount_paisa"), 35050)
+        self.assertEqual(context.user_data.get("withdraw_amount_paisa"), 50000)
         self.assertFalse(context.user_data.get("awaiting_withdraw_amount"))
         _, kwargs = update.effective_message.reply_text.call_args
         text = kwargs.get("text") or update.effective_message.reply_text.call_args[0][0]
-        self.assertIn("350.50", text)
+        self.assertIn("500.00", text)
         self.assertIn("Withdrawal Confirmation", text)
 
     def test_16_correct_method_and_amount_are_stored(self):
         user_id = 1016
-        self._create_user_with_balance(user_id, 80000)
+        self._create_user_with_balance(user_id, 50000)
         self.user_service.save_user_bank_account(user_id, "Alice Smith", "City Bank", "1102938475")
 
         context = self._setup_context(user_id)
@@ -459,7 +459,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
         update_cb = self._setup_update_callback(user_id, "withdraw_select:bank")
         asyncio.run(ref_withdraw_callback(update_cb, context))
 
-        # 2. Enter 500 BDT
+        # 2. Enter 500 BDT (full balance)
         update_msg = self._setup_update_message(user_id, "500")
         asyncio.run(ref_handle_withdraw_amount_input(update_msg, context))
 
@@ -482,7 +482,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
         users = [2001, 2002, 2003]
         payout_codes = []
         for idx, uid in enumerate(users):
-            self._create_user_with_balance(uid, 50000)
+            self._create_user_with_balance(uid, 35000)
             ok, _, p = self.payout_service.request_payout(
                 user_id=uid,
                 amount_paisa=35000,
@@ -502,7 +502,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
     def test_18_queue_position_is_calculated_correctly(self):
         u1, u2, u3 = 2011, 2012, 2013
         for uid in (u1, u2, u3):
-            self._create_user_with_balance(uid, 50000)
+            self._create_user_with_balance(uid, 35000)
 
         ok1, _, p1 = self.payout_service.request_payout(u1, 35000, "bKash", "01711110001")
         ok2, _, p2 = self.payout_service.request_payout(u2, 35000, "bKash", "01711110002")
@@ -515,7 +515,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
     def test_19_position_updates_after_earlier_withdrawals_become_paid(self):
         u1, u2, u3 = 2021, 2022, 2023
         for uid in (u1, u2, u3):
-            self._create_user_with_balance(uid, 50000)
+            self._create_user_with_balance(uid, 35000)
 
         _, _, p1 = self.payout_service.request_payout(u1, 35000, "bKash", "01711110001")
         _, _, p2 = self.payout_service.request_payout(u2, 35000, "bKash", "01711110002")
@@ -537,7 +537,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
     def test_20_position_updates_after_earlier_withdrawals_become_rejected(self):
         u1, u2, u3 = 2031, 2032, 2033
         for uid in (u1, u2, u3):
-            self._create_user_with_balance(uid, 50000)
+            self._create_user_with_balance(uid, 35000)
 
         _, _, p1 = self.payout_service.request_payout(u1, 35000, "bKash", "01711110001")
         _, _, p2 = self.payout_service.request_payout(u2, 35000, "bKash", "01711110002")
@@ -558,7 +558,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_21_existing_queue_message_is_displayed_correctly(self):
         user_id = 2041
-        self._create_user_with_balance(user_id, 50000)
+        self._create_user_with_balance(user_id, 35000)
         self.user_service.set_user_payment_method(user_id, "bkash", "01711112222")
 
         # Create active payout
@@ -581,7 +581,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_22_first_withdrawal_request_is_accepted(self):
         user_id = 3001
-        self._create_user_with_balance(user_id, 50000)
+        self._create_user_with_balance(user_id, 35000)
 
         ok, msg, payout = self.payout_service.request_payout(
             user_id=user_id,
@@ -595,7 +595,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_23_second_request_while_first_is_pending_is_blocked(self):
         user_id = 3002
-        self._create_user_with_balance(user_id, 100000)
+        self._create_user_with_balance(user_id, 35000)
 
         # First request succeeds
         ok1, _, _ = self.payout_service.request_payout(user_id, 35000, "bKash", "01711112222")
@@ -608,7 +608,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_24_pressing_withdraw_repeatedly_does_not_create_duplicate_requests(self):
         user_id = 3003
-        self._create_user_with_balance(user_id, 100000)
+        self._create_user_with_balance(user_id, 35000)
         self.user_service.set_user_payment_method(user_id, "bkash", "01711112222")
 
         # Submit first payout
@@ -629,7 +629,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_25_paid_request_allows_a_new_withdrawal(self):
         user_id = 3004
-        self._create_user_with_balance(user_id, 100000)
+        self._create_user_with_balance(user_id, 35000)
 
         ok1, _, p1 = self.payout_service.request_payout(user_id, 35000, "bKash", "01711112222")
         self.assertTrue(ok1)
@@ -643,6 +643,9 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
         )
         self.assertTrue(app_ok)
 
+        # Credit user again for second withdrawal
+        self._create_user_with_balance(user_id, 35000)
+
         # New withdrawal request is now allowed
         ok2, msg2, p2 = self.payout_service.request_payout(user_id, 35000, "bKash", "01711112222")
         self.assertTrue(ok2)
@@ -650,12 +653,12 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_26_rejected_request_allows_a_new_withdrawal(self):
         user_id = 3005
-        self._create_user_with_balance(user_id, 100000)
+        self._create_user_with_balance(user_id, 35000)
 
         ok1, _, p1 = self.payout_service.request_payout(user_id, 35000, "bKash", "01711112222")
         self.assertTrue(ok1)
 
-        # Admin rejects
+        # Admin rejects -> restores balance to 35000
         rej_ok, _ = self.payout_service.admin_process_payout(
             payout_code=p1["payout_code"],
             admin_telegram_id=999,
@@ -671,7 +674,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_27_concurrent_requests_cannot_create_multiple_active_withdrawals(self):
         user_id = 3006
-        self._create_user_with_balance(user_id, 100000)
+        self._create_user_with_balance(user_id, 35000)
 
         results = []
 
@@ -697,7 +700,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_28_multiple_workers_cannot_bypass_active_request_restriction(self):
         user_id = 3007
-        self._create_user_with_balance(user_id, 100000)
+        self._create_user_with_balance(user_id, 35000)
 
         # Worker 1 and Worker 2 sharing the same repository
         worker1_ps = PayoutService(db=self.db, ledger_service=self.ledger_service, firestore_repo=self.repo)
@@ -716,7 +719,7 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_29_existing_admin_payout_processing_still_works(self):
         user_id = 4001
-        self._create_user_with_balance(user_id, 60000)
+        self._create_user_with_balance(user_id, 40000)
 
         ok, _, p = self.payout_service.request_payout(user_id, 40000, "Nagad", "01811112222")
         self.assertTrue(ok)
@@ -735,14 +738,14 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
 
     def test_30_existing_balance_reservation_and_transaction_logic_still_works(self):
         user_id = 4002
-        self._create_user_with_balance(user_id, 80000)
+        self._create_user_with_balance(user_id, 50000)
 
         # Reserve 500 BDT (50000 paisa)
         ok, _, p = self.payout_service.request_payout(user_id, 50000, "bKash", "01711112222")
         self.assertTrue(ok)
 
         bal = self.ledger_service.get_user_balance(user_id)
-        self.assertEqual(bal["available_paisa"], 30000)
+        self.assertEqual(bal["available_paisa"], 0)
         self.assertEqual(bal["reserved_paisa"], 50000)
 
         # Reject releases reserved funds back to available
@@ -755,12 +758,12 @@ class TestDirectWithdrawalSelection(unittest.TestCase):
         self.assertTrue(rej_ok)
 
         bal_after = self.ledger_service.get_user_balance(user_id)
-        self.assertEqual(bal_after["available_paisa"], 80000)
+        self.assertEqual(bal_after["available_paisa"], 50000)
         self.assertEqual(bal_after["reserved_paisa"], 0)
 
     def test_31_existing_user_notifications_still_work(self):
         user_id = 4003
-        self._create_user_with_balance(user_id, 50000)
+        self._create_user_with_balance(user_id, 35000)
 
         ok, _, p = self.payout_service.request_payout(user_id, 35000, "bKash", "01711112222")
         self.assertTrue(ok)

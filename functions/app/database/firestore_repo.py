@@ -1588,6 +1588,8 @@ class FirestoreRepository:
                 avail = int(b_data.get("available_paisa", 0))
                 if avail < amount_minor:
                     return False, "INSUFFICIENT_FUNDS"
+                if amount_minor != avail:
+                    return False, "FULL_BALANCE_REQUIRED"
 
                 active_code = b_data.get("active_payout_code")
                 if active_code and active_code != payout_code:
@@ -1670,31 +1672,24 @@ class FirestoreRepository:
                     "created_at": now_str,
                 }
                 txn.set(ledger_ref, ledger_payload)
-
-                # If debt recovery offset was applied, record offset in ledger
-                if recovery_offset > 0:
-                    offset_code = f"TX-RCV-{uuid.uuid4().hex[:8].upper()}"
-                    offset_ref = self.client.collection("ledger_transactions").document(offset_code)
-                    txn.set(offset_ref, {
-                        "entry_code": offset_code,
-                        "user_id": uid,
-                        "telegram_id": uid,
-                        "entry_type": "DEBT_RECOVERY_OFFSET",
-                        "amount_minor": -recovery_offset,
-                        "currency": "BDT",
-                        "related_order_id": order_code,
-                        "idempotency_key": f"debt_offset_{order_code}",
-                        "created_by": "SYSTEM",
-                        "reason": f"Automatic deduction for outstanding refund liability from order {order_code}",
-                        "created_at": now_str,
-                    })
                 return True, "SUCCESS"
 
             try:
                 return _txn(transaction)
             except Exception as exc:
-                logger.warning("Transaction error in atomic_reserve_payout (%s): %s", payout_code, exc)
-                return False, "TRANSACTION_CONCURRENCY_ERROR"
+                exc_str = str(exc).lower()
+                is_concurrency = (
+                    "aborted" in exc_str
+                    or "conflict" in exc_str
+                    or "contention" in exc_str
+                    or "already exists" in exc_str
+                    or "transaction failed" in exc_str
+                )
+                if is_concurrency:
+                    logger.warning("Firestore transaction contention in atomic_reserve_payout (%s): %s", payout_code, exc)
+                    return False, "TRANSACTION_CONCURRENCY_ERROR"
+                logger.exception("Unexpected error in atomic_reserve_payout (%s): %s", payout_code, exc)
+                return False, f"TRANSACTION_FAILED: {exc}"
 
         # Mock Mode
         with self._mock_lock:
@@ -1735,6 +1730,8 @@ class FirestoreRepository:
             avail = int(b.get("available_paisa", 0))
             if avail < amount_minor:
                 return False, "INSUFFICIENT_FUNDS"
+            if amount_minor != avail:
+                return False, "FULL_BALANCE_REQUIRED"
 
             cur_gpc = b.get("available_gpc", 0)
             cur_coupon = b.get("available_coupon", 0)
@@ -1884,8 +1881,19 @@ class FirestoreRepository:
             try:
                 return _txn(transaction)
             except Exception as exc:
-                logger.warning("Transaction error in atomic_reserve_payout (%s): %s", payout_code, exc)
-                return False, "TRANSACTION_CONCURRENCY_ERROR"
+                exc_str = str(exc).lower()
+                is_concurrency = (
+                    "aborted" in exc_str
+                    or "conflict" in exc_str
+                    or "contention" in exc_str
+                    or "already exists" in exc_str
+                    or "transaction failed" in exc_str
+                )
+                if is_concurrency:
+                    logger.warning("Firestore transaction contention in atomic_approve_payout (%s): %s", payout_code, exc)
+                    return False, "TRANSACTION_CONCURRENCY_ERROR"
+                logger.exception("Unexpected error in atomic_approve_payout (%s): %s", payout_code, exc)
+                return False, f"TRANSACTION_FAILED: {exc}"
 
         # Mock Mode
         p = self._mock_data["withdrawals"].get(payout_code)
@@ -2019,8 +2027,19 @@ class FirestoreRepository:
             try:
                 return _txn(transaction)
             except Exception as exc:
-                logger.warning("Transaction error in atomic_reserve_payout (%s): %s", payout_code, exc)
-                return False, "TRANSACTION_CONCURRENCY_ERROR"
+                exc_str = str(exc).lower()
+                is_concurrency = (
+                    "aborted" in exc_str
+                    or "conflict" in exc_str
+                    or "contention" in exc_str
+                    or "already exists" in exc_str
+                    or "transaction failed" in exc_str
+                )
+                if is_concurrency:
+                    logger.warning("Firestore transaction contention in atomic_approve_payout (%s): %s", payout_code, exc)
+                    return False, "TRANSACTION_CONCURRENCY_ERROR"
+                logger.exception("Unexpected error in atomic_approve_payout (%s): %s", payout_code, exc)
+                return False, f"TRANSACTION_FAILED: {exc}"
 
         # Mock Mode
         p = self._mock_data["withdrawals"].get(payout_code)
@@ -2445,21 +2464,64 @@ class FirestoreRepository:
         user_orders.sort(key=lambda x: x.get("created_at", ""), reverse=True)
         return user_orders[:limit]
 
-    def get_lifetime_orders_for_user(self, user_id: int) -> List[Dict[str, Any]]:
+    def get_lifetime_orders_for_user(
+        self,
+        user_id: Union[int, str],
+        telegram_id: Optional[Union[int, str]] = None,
+    ) -> List[Dict[str, Any]]:
         """
         Retrieves all historical order records for a user without limit.
-        Used for calculating lifetime user order statistics.
+        Checks candidate IDs across user_id and telegram_id (int and str) to guarantee
+        that no orders are missed regardless of storage format or ID representation.
         """
-        uid = int(user_id)
-        if not self.use_mock and self.client is not None:
-            try:
-                query = self.client.collection("orders").where("user_id", "==", uid)
-                return [d.to_dict() for d in query.stream()]
-            except Exception as exc:
-                logger.error("Firestore get_lifetime_orders_for_user error: %s", exc)
-                return []
+        candidate_ids = set()
+        for v in (user_id, telegram_id):
+            if v is not None:
+                try:
+                    candidate_ids.add(int(v))
+                except (ValueError, TypeError):
+                    pass
+                candidate_ids.add(str(v))
 
-        return [dict(o) for o in self._mock_data["orders"].values() if int(o.get("user_id", -1)) == uid]
+        orders_map: Dict[str, Dict[str, Any]] = {}
+
+        if not self.use_mock and self.client is not None:
+            for cid in candidate_ids:
+                for field in ("user_id", "telegram_id"):
+                    try:
+                        query = self.client.collection("orders").where(field, "==", cid)
+                        for doc in query.stream():
+                            d = doc.to_dict()
+                            if d:
+                                key = str(d.get("order_code") or d.get("id") or doc.id)
+                                orders_map[key] = d
+                    except Exception as exc:
+                        logger.error("Firestore get_lifetime_orders_for_user error (%s=%s): %s", field, cid, exc)
+            return list(orders_map.values())
+
+        int_candidates = {x for x in candidate_ids if isinstance(x, int)}
+        str_candidates = {str(x) for x in candidate_ids}
+
+        for o in self._mock_data.get("orders", {}).values():
+            ouid = o.get("user_id")
+            otid = o.get("telegram_id")
+            match = False
+            if ouid in candidate_ids or otid in candidate_ids:
+                match = True
+            elif str(ouid) in str_candidates or str(otid) in str_candidates:
+                match = True
+            else:
+                try:
+                    if int(ouid) in int_candidates or int(otid) in int_candidates:
+                        match = True
+                except (ValueError, TypeError):
+                    pass
+
+            if match:
+                key = str(o.get("order_code") or o.get("id") or id(o))
+                orders_map[key] = dict(o)
+
+        return list(orders_map.values())
 
     def cleanup_expired_orders(self, now_dt: Optional[datetime] = None) -> int:
         """

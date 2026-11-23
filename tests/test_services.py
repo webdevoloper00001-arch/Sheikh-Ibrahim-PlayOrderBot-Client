@@ -122,16 +122,16 @@ class TestServices(unittest.TestCase):
         user = self.user_service.get_or_create_user(telegram_id=4001)
         user_id = user["id"]
 
-        # Directly credit user 50,000 paisa (500 BDT)
+        # Directly credit user 30,000 paisa (300 BDT)
         self.ledger_service.append_entry(
             user_id=user_id,
             entry_type="ADMIN_ADJUSTMENT",
-            amount_minor=50000,
+            amount_minor=30000,
             created_by="TEST",
             reason="Initial test balance",
         )
 
-        # Request payout of 30,000 paisa (300 BDT)
+        # Request payout of full balance: 30,000 paisa (300 BDT)
         ok, msg, payout = self.payout_service.request_payout(
             user_id=user_id,
             amount_paisa=30000,
@@ -142,12 +142,12 @@ class TestServices(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(payout["status"], "REQUESTED")
 
-        # Available balance must immediately decrease by 300 BDT, reserved balance must be 300 BDT
+        # Available balance must immediately decrease to 0, reserved balance must be 300 BDT
         bal = self.ledger_service.get_user_balance(user_id)
-        self.assertEqual(bal["available_paisa"], 20000)
+        self.assertEqual(bal["available_paisa"], 0)
         self.assertEqual(bal["reserved_paisa"], 30000)
 
-        # Double spend attempt: requesting 25,000 BDT should fail because only 20,000 is available
+        # Double spend attempt: requesting 25,000 BDT while active payout exists fails
         ok_ds, msg_ds, _ = self.payout_service.request_payout(
             user_id=user_id,
             amount_paisa=25000,
@@ -168,9 +168,9 @@ class TestServices(unittest.TestCase):
         self.assertTrue(ok_paid)
         self.assertEqual(res_paid, "PAID")
 
-        # Reserved balance must drop to 0, available remains 20,000
+        # Reserved balance must drop to 0, available remains 0
         bal_final = self.ledger_service.get_user_balance(user_id)
-        self.assertEqual(bal_final["available_paisa"], 20000)
+        self.assertEqual(bal_final["available_paisa"], 0)
         self.assertEqual(bal_final["reserved_paisa"], 0)
 
     def test_payout_rejection_and_balance_release(self):
@@ -186,17 +186,17 @@ class TestServices(unittest.TestCase):
 
         ok, _, payout = self.payout_service.request_payout(
             user_id=user_id,
-            amount_paisa=35000,
+            amount_paisa=40000,
             payment_method="Nagad",
             recipient_wallet="01811223344",
             min_payout_paisa=30000,
         )
         self.assertTrue(ok)
 
-        # Before rejection: available = 5,000, reserved = 35,000
+        # Before rejection: available = 0, reserved = 40,000
         bal1 = self.ledger_service.get_user_balance(user_id)
-        self.assertEqual(bal1["available_paisa"], 5000)
-        self.assertEqual(bal1["reserved_paisa"], 35000)
+        self.assertEqual(bal1["available_paisa"], 0)
+        self.assertEqual(bal1["reserved_paisa"], 40000)
 
         # Admin rejects payout
         ok_rej, res_rej = self.payout_service.admin_process_payout(
@@ -208,7 +208,7 @@ class TestServices(unittest.TestCase):
         self.assertTrue(ok_rej)
         self.assertEqual(res_rej, "REJECTED")
 
-        # After rejection: the 35,000 must be released back to available balance!
+        # After rejection: the 40,000 must be released back to available balance!
         bal2 = self.ledger_service.get_user_balance(user_id)
         self.assertEqual(bal2["available_paisa"], 40000)
         self.assertEqual(bal2["reserved_paisa"], 0)

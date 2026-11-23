@@ -611,29 +611,63 @@ async def show_my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     os_: OrderService = context.bot_data["order_service"]
 
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
-    orders = os_.list_user_orders(profile["id"], limit=8)
+    all_orders = os_.get_all_submitted_orders(profile["id"], telegram_id=user.id)
 
-    if not orders:
+    # Determine page from callback data if paginated
+    page = 0
+    if query and query.data and "page:" in query.data:
+        try:
+            page = int(query.data.split("page:")[1].split(":")[0])
+        except (IndexError, ValueError):
+            page = 0
+
+    PAGE_SIZE = 8
+    if not all_orders:
         msg = f"📋 **{get_message('btn_my_orders', lang)}**\n\n{get_message('empty_list', lang)}"
+        reply_markup = get_back_to_menu_keyboard(lang)
     else:
+        total = len(all_orders)
+        total_pages = max(1, (total + PAGE_SIZE - 1) // PAGE_SIZE)
+        page = max(0, min(page, total_pages - 1))
+        page_orders = all_orders[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
+
         status_icons = {
             "PENDING_REVIEW": "⏳",
             "APPROVED": "✅",
             "REJECTED": "❌",
             "NEEDS_INFORMATION": "⚠️",
             "DUPLICATE": "⛔",
+            "REFUNDED": "↩️",
+            "EXPIRED": "⌛",
+            "ORDER_EXPIRED": "⌛",
         }
-        lines = [f"📋 **{get_message('btn_my_orders', lang)} ({len(orders)})**\n"]
-        for o in orders:
-            icon = status_icons.get(o["submission_status"], "•")
+        header = f"📋 **{get_message('btn_my_orders', lang)} ({total})**"
+        if total_pages > 1:
+            header += f" — Page {page + 1}/{total_pages}"
+        lines = [header + "\n"]
+        for o in page_orders:
+            icon = status_icons.get(o.get("submission_status") or o.get("verification_status"), "•")
             lines.append(
-                f"{icon} `{o['order_code']}` | **{o['submission_status']}**\n"
-                f"   📦 {o['application_package']} | ID: `{o['order_id_normalized'] or 'N/A'}`\n"
-                f"   🗓️ {str(o['created_at'])[:10]}\n"
+                f"{icon} `{o.get('order_code') or o.get('order_id_normalized') or 'N/A'}` | **{o.get('submission_status') or 'SUBMITTED'}**\n"
+                f"   📦 {o.get('application_package') or 'Google Play'} | ID: `{o.get('order_id_normalized') or 'N/A'}`\n"
+                f"   🗓️ {str(o.get('created_at', ''))[:10]}\n"
             )
         msg = "\n".join(lines)
 
-    reply_markup = get_back_to_menu_keyboard(lang)
+        nav_buttons = []
+        if page > 0:
+            prev_label = "⬅️ Previous" if lang != "bn" else "⬅️ পূর্ববর্তী"
+            nav_buttons.append(InlineKeyboardButton(prev_label, callback_data=f"menu:my_orders:page:{page - 1}"))
+        if page + 1 < total_pages:
+            next_label = "Next ➡️" if lang != "bn" else "পরবর্তী ➡️"
+            nav_buttons.append(InlineKeyboardButton(next_label, callback_data=f"menu:my_orders:page:{page + 1}"))
+
+        if nav_buttons:
+            inline_rows = [nav_buttons, [InlineKeyboardButton(get_message("btn_main_menu", lang), callback_data="menu:main")]]
+            reply_markup = InlineKeyboardMarkup(inline_rows)
+        else:
+            reply_markup = get_back_to_menu_keyboard(lang)
+
     if query:
         await query.edit_message_text(msg, reply_markup=reply_markup, parse_mode="Markdown")
     elif update.effective_message:
@@ -1458,6 +1492,11 @@ async def start_withdrawal(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             InlineKeyboardButton("Nagad 📱", callback_data="w_method:Nagad"),
         ],
         [
+            InlineKeyboardButton("CellFin (IBBL) 🏦", callback_data="w_method:CellFin"),
+            InlineKeyboardButton("Bank Transfer 🏛️", callback_data="w_method:Bank"),
+        ],
+        [
+            InlineKeyboardButton("Binance (USDT) 🟡", callback_data="w_method:Binance"),
             InlineKeyboardButton(get_message("btn_cancel", lang), callback_data="cancel_conv"),
         ],
     ])
@@ -1493,9 +1532,36 @@ async def withdraw_wallet_received(update: Update, context: ContextTypes.DEFAULT
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
     wallet = update.effective_message.text.strip()
 
-    if not ps.validate_wallet_number(wallet):
-        await update.effective_message.reply_text(get_message("withdraw_error_wallet", lang))
-        return WITHDRAW_WALLET
+    method = str(context.user_data.get("withdraw_method", "bKash")).strip()
+    m_lower = method.lower()
+    if m_lower in ("bkash", "nagad"):
+        if not ps.validate_wallet_number(wallet):
+            await update.effective_message.reply_text(get_message("withdraw_error_wallet", lang))
+            return WITHDRAW_WALLET
+    elif "cellfin" in m_lower:
+        mob = wallet.split("(")[0].strip() if "(" in wallet else wallet.strip()
+        if not ps.validate_wallet_number(mob):
+            await update.effective_message.reply_text(
+                "❌ অনুগ্রহ করে একটি সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন।" if lang == "bn" else "❌ Please provide a valid 11-digit mobile number for CellFin."
+            )
+            return WITHDRAW_WALLET
+    elif "binance" in m_lower:
+        cleaned_b = wallet.replace("UID:", "").strip()
+        if len(cleaned_b) < 5:
+            await update.effective_message.reply_text(
+                "❌ অনুগ্রহ করে একটি সঠিক Binance Pay ID / UID দিন।" if lang == "bn" else "❌ Please provide a valid Binance Pay ID / UID."
+            )
+            return WITHDRAW_WALLET
+    elif "bank" in m_lower:
+        if len(wallet) < 5:
+            await update.effective_message.reply_text(
+                "❌ অনুগ্রহ করে সঠিক ব্যাংক অ্যাকাউন্ট বিবরণ দিন।" if lang == "bn" else "❌ Please provide valid bank account details."
+            )
+            return WITHDRAW_WALLET
+    else:
+        if not wallet:
+            await update.effective_message.reply_text(get_message("withdraw_error_wallet", lang))
+            return WITHDRAW_WALLET
 
     if await _reject_if_suspended(update, context, lang):
         return ConversationHandler.END
@@ -1526,14 +1592,27 @@ async def withdraw_wallet_received(update: Update, context: ContextTypes.DEFAULT
     context.user_data["withdraw_amount_paisa"] = available_paisa
 
     amount_bdt_dec = Decimal(available_paisa) / Decimal("100")
-    method = context.user_data.get("withdraw_method", "bKash")
-    summary = (
-        f"💸 **নিশ্চিতকরণ (Confirmation)**\n\n"
-        f"• পরিমাণ: **{amount_bdt_dec:.2f} BDT**\n"
-        f"• মাধ্যম: {method}\n"
-        f"• ওয়ালেট নম্বর: `{wallet}`\n\n"
-        f"উত্তোলন নিশ্চিত করতে নিচের বোতাম চাপুন:"
-    )
+    is_binance = str(method).strip().lower() == "binance"
+    if is_binance:
+        usdt_val = (amount_bdt_dec / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        summary = (
+            f"💸 **নিশ্চিতকরণ (Confirmation)**\n\n"
+            f"• উত্তোলনের পরিমাণ: **{amount_bdt_dec:.2f} BDT**\n"
+            f"• কনভার্সন রেট: **129 BDT = 1 USDT**\n"
+            f"• প্রদেয় পরিমাণ: **{usdt_val:.2f} USDT**\n"
+            f"• পেমেন্ট কারেন্সি: **USDT**\n"
+            f"• মাধ্যম: {method}\n"
+            f"• ওয়ালেট নম্বর: `{wallet}`\n\n"
+            f"উত্তোলন নিশ্চিত করতে নিচের বোতাম চাপুন:"
+        )
+    else:
+        summary = (
+            f"💸 **নিশ্চিতকরণ (Confirmation)**\n\n"
+            f"• পরিমাণ: **{amount_bdt_dec:.2f} BDT**\n"
+            f"• মাধ্যম: {method}\n"
+            f"• ওয়ালেট নম্বর: `{wallet}`\n\n"
+            f"উত্তোলন নিশ্চিত করতে নিচের বোতাম চাপুন:"
+        )
     reply_markup = InlineKeyboardMarkup([
         [
             InlineKeyboardButton(get_message("btn_confirm", lang), callback_data="confirm_withdraw"),
@@ -1579,6 +1658,20 @@ async def withdraw_amount_received(update: Update, context: ContextTypes.DEFAULT
 
     if amount_paisa < min_paisa or amount_paisa > bal["available_paisa"]:
         await update.effective_message.reply_text(get_message("withdraw_error_amount", lang))
+        return WITHDRAW_AMOUNT
+
+    if amount_paisa != bal["available_paisa"]:
+        avail_bdt = bal["available_paisa"] / 100.0
+        err_msg = (
+            f"❌ **উত্তোলন শুধুমাত্র সম্পূর্ণ ব্যালান্সের জন্য প্রযোজ্য (Full Balance Required)**\n\n"
+            f"• আপনার বর্তমান ব্যালান্স: **{avail_bdt:.2f} BDT**\n"
+            f"• আংশিক উত্তোলন (Partial withdrawal) অনুমোদিত নয়। আপনাকে আপনার সম্পূর্ণ ব্যালান্স ({avail_bdt:.2f} BDT) উত্তোলন করতে হবে।"
+            if lang == "bn" else
+            f"❌ **Full Balance Withdrawal Required**\n\n"
+            f"• Current Available Balance: **{avail_bdt:.2f} BDT**\n"
+            f"• Partial withdrawals are not permitted. You must withdraw your entire available balance ({avail_bdt:.2f} BDT)."
+        )
+        await update.effective_message.reply_text(err_msg, parse_mode="Markdown")
         return WITHDRAW_AMOUNT
 
     context.user_data["withdraw_amount_paisa"] = amount_paisa
@@ -2539,7 +2632,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         context.user_data["withdraw_method"] = method_name
         context.user_data["withdraw_wallet"] = wallet
         context.user_data["withdraw_amount_paisa"] = avail_paisa
-        context.user_data["awaiting_withdraw_amount"] = True
+        context.user_data["awaiting_withdraw_amount"] = False
 
         masked = mask_payment_details(method_name, wallet)
         is_binance = str(method_name).strip().lower() == "binance"
@@ -2709,6 +2802,23 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
         )
         return
 
+    if amount_paisa != avail_paisa:
+        err_msg = (
+            f"❌ **উত্তোলন শুধুমাত্র সম্পূর্ণ ব্যালান্সের জন্য প্রযোজ্য (Full Balance Required)**\n\n"
+            f"• আপনার বর্তমান ব্যালান্স: **{avail_bdt:.2f} BDT**\n"
+            f"• আংশিক উত্তোলন (Partial withdrawal) অনুমোদিত নয়। আপনাকে আপনার সম্পূর্ণ ব্যালান্স ({avail_bdt:.2f} BDT) উত্তোলন করতে হবে।"
+            if lang == "bn" else
+            f"❌ **Full Balance Withdrawal Required**\n\n"
+            f"• Current Available Balance: **{avail_bdt:.2f} BDT**\n"
+            f"• Partial withdrawals are not permitted. You must withdraw your entire available balance ({avail_bdt:.2f} BDT)."
+        )
+        await update.effective_message.reply_text(
+            err_msg,
+            reply_markup=get_reference_reply_keyboard(lang),
+            parse_mode="Markdown",
+        )
+        return
+
     if amount_paisa > avail_paisa:
         await update.effective_message.reply_text(
             get_message("ref_withdraw_amount_above_balance", lang, available_bdt=f"{avail_bdt:.2f}"),
@@ -2782,64 +2892,94 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
     if await _reject_if_suspended(update, context, lang, reply_markup=get_reference_reply_keyboard(lang)):
         context.user_data["awaiting_order_id"] = False
         return
-    profile = us.get_or_create_user(user.id, user.username, user.first_name)
-    uid = profile["id"]
-    user_name = profile.get("username") or user.username or profile.get("first_name") or user.first_name or "User"
 
-    data = query.data
+    try:
+        profile = us.get_or_create_user(user.id, user.username, user.first_name)
+        uid = profile["id"]
+        tid = profile.get("telegram_id") or user.id
+        user_name = profile.get("username") or user.username or profile.get("first_name") or user.first_name or "User"
 
-    if data == "orders_pdf:all":
-        orders = os.get_all_submitted_orders(uid)
-        displayed_orders = PdfService.filter_submitted_orders(orders)
-        if not displayed_orders:
-            await query.edit_message_text(get_message("ref_orders_none_submitted", lang))
-            return
-        lifetime_stats = os.get_lifetime_order_stats(uid)
-        pdf_bytes = PdfService.generate_all_orders_pdf(
-            user_name,
-            user.id,
-            displayed_orders,
-            lifetime_stats=lifetime_stats,
-            username=user.username or profile.get("username"),
-        )
-        doc_io = io.BytesIO(pdf_bytes)
-        doc_io.name = f"All_Orders_{user.id}.pdf"
-        if update.effective_message:
-            await update.effective_message.reply_document(
-                document=doc_io,
-                filename=f"All_Orders_{user.id}.pdf",
-                caption=f"📄 All Submitted Orders ({len(displayed_orders)} total)",
+        data = query.data
+
+        if data == "orders_pdf:all":
+            orders = os.get_all_submitted_orders(user_id=uid, telegram_id=tid)
+            displayed_orders = PdfService.filter_submitted_orders(orders)
+            if not displayed_orders:
+                await query.edit_message_text(get_message("ref_orders_none_submitted", lang))
+                return
+            lifetime_stats = os.get_lifetime_order_stats(user_id=uid, telegram_id=tid)
+            pdf_bytes = PdfService.generate_all_orders_pdf(
+                user_name,
+                user.id,
+                displayed_orders,
+                lifetime_stats=lifetime_stats,
+                username=user.username or profile.get("username"),
             )
+            doc_io = io.BytesIO(pdf_bytes)
+            doc_io.name = f"All_Orders_{user.id}.pdf"
+            if update.effective_message:
+                await update.effective_message.reply_document(
+                    document=doc_io,
+                    filename=f"All_Orders_{user.id}.pdf",
+                    caption=f"📄 All Submitted Orders ({len(displayed_orders)} total)",
+                )
+            elif update.effective_chat:
+                await context.bot.send_document(
+                    chat_id=update.effective_chat.id,
+                    document=doc_io,
+                    filename=f"All_Orders_{user.id}.pdf",
+                    caption=f"📄 All Submitted Orders ({len(displayed_orders)} total)",
+                )
 
-    elif data == "orders_pdf:refunded":
-        orders = os.get_refunded_orders(uid)
-        if not orders:
-            await query.edit_message_text(get_message("ref_orders_none_refunded", lang))
-            return
-        pdf_bytes = PdfService.generate_refunded_orders_pdf(user_name, user.id, orders)
-        doc_io = io.BytesIO(pdf_bytes)
-        doc_io.name = f"Refunded_Orders_{user.id}.pdf"
-        if update.effective_message:
-            await update.effective_message.reply_document(
-                document=doc_io,
-                filename=f"Refunded_Orders_{user.id}.pdf",
-                caption=f"↩️ Refunded Orders ({len(orders)} total)",
-            )
+        elif data == "orders_pdf:refunded":
+            orders = os.get_refunded_orders(user_id=uid, telegram_id=tid)
+            if not orders:
+                await query.edit_message_text(get_message("ref_orders_none_refunded", lang))
+                return
+            pdf_bytes = PdfService.generate_refunded_orders_pdf(user_name, user.id, orders)
+            doc_io = io.BytesIO(pdf_bytes)
+            doc_io.name = f"Refunded_Orders_{user.id}.pdf"
+            if update.effective_message:
+                await update.effective_message.reply_document(
+                    document=doc_io,
+                    filename=f"Refunded_Orders_{user.id}.pdf",
+                    caption=f"↩️ Refunded Orders ({len(orders)} total)",
+                )
+            elif update.effective_chat:
+                await context.bot.send_document(
+                    chat_id=update.effective_chat.id,
+                    document=doc_io,
+                    filename=f"Refunded_Orders_{user.id}.pdf",
+                    caption=f"↩️ Refunded Orders ({len(orders)} total)",
+                )
 
-    elif data == "orders_pdf:rejected":
-        orders = os.get_rejected_orders(uid)
-        if not orders:
-            await query.edit_message_text(get_message("ref_orders_none_rejected", lang))
-            return
-        pdf_bytes = PdfService.generate_rejected_orders_pdf(user_name, user.id, orders)
-        doc_io = io.BytesIO(pdf_bytes)
-        doc_io.name = f"Rejected_Orders_{user.id}.pdf"
-        if update.effective_message:
-            await update.effective_message.reply_document(
-                document=doc_io,
-                filename=f"Rejected_Orders_{user.id}.pdf",
-                caption=f"❌ Rejected Orders ({len(orders)} total)",
-            )
+        elif data == "orders_pdf:rejected":
+            orders = os.get_rejected_orders(user_id=uid, telegram_id=tid)
+            if not orders:
+                await query.edit_message_text(get_message("ref_orders_none_rejected", lang))
+                return
+            pdf_bytes = PdfService.generate_rejected_orders_pdf(user_name, user.id, orders)
+            doc_io = io.BytesIO(pdf_bytes)
+            doc_io.name = f"Rejected_Orders_{user.id}.pdf"
+            if update.effective_message:
+                await update.effective_message.reply_document(
+                    document=doc_io,
+                    filename=f"Rejected_Orders_{user.id}.pdf",
+                    caption=f"❌ Rejected Orders ({len(orders)} total)",
+                )
+            elif update.effective_chat:
+                await context.bot.send_document(
+                    chat_id=update.effective_chat.id,
+                    document=doc_io,
+                    filename=f"Rejected_Orders_{user.id}.pdf",
+                    caption=f"❌ Rejected Orders ({len(orders)} total)",
+                )
+    except Exception as exc:
+        logger.exception("Failed to generate or deliver PDF report: %s", exc)
+        try:
+            await query.edit_message_text(f"❌ Failed to generate PDF report: {exc}")
+        except Exception:
+            pass
 
 
 async def ref_handle_search_order(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

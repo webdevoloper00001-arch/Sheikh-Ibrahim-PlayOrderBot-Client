@@ -53,22 +53,28 @@ class TestMinimumWithdrawal50BDT(unittest.TestCase):
 
     def test_02_boundary_exact_50_accepted(self):
         """2. ৳50.00 (5000 paisa) is accepted and reserved."""
+        uid = 7002
+        self.repo.get_or_create_user(telegram_id=uid, username="exact_50_user")
+        self.repo.atomic_credit_order(user_id=uid, order_code="ORD-EXACT-50", amount_minor=5000)
         ok, msg, p = self.payout_svc.request_payout(
-            user_id=self.user_id,
+            user_id=uid,
             amount_paisa=5000,
             payment_method="bKash",
             recipient_wallet="01712345678",
         )
         self.assertTrue(ok)
         self.assertEqual(p["amount_minor"], 5000)
-        bal = self.ledger_svc.get_user_balance(self.user_id)
+        bal = self.ledger_svc.get_user_balance(uid)
         self.assertEqual(bal["reserved_paisa"], 5000)
-        self.assertEqual(bal["available_paisa"], 45000)
+        self.assertEqual(bal["available_paisa"], 0)
 
     def test_03_boundary_above_50_accepted(self):
         """3. ৳50.01 (5001 paisa) is accepted and reserved."""
+        uid = 7003
+        self.repo.get_or_create_user(telegram_id=uid, username="above_50_user")
+        self.repo.atomic_credit_order(user_id=uid, order_code="ORD-ABOVE-50", amount_minor=5001)
         ok, msg, p = self.payout_svc.request_payout(
-            user_id=self.user_id,
+            user_id=uid,
             amount_paisa=5001,
             payment_method="Nagad",
             recipient_wallet="01812345678",
@@ -78,8 +84,11 @@ class TestMinimumWithdrawal50BDT(unittest.TestCase):
 
     def test_04_300_bdt_accepted(self):
         """4. ৳300.00 (30000 paisa) continues to be accepted seamlessly."""
+        uid = 7004
+        self.repo.get_or_create_user(telegram_id=uid, username="user_300")
+        self.repo.atomic_credit_order(user_id=uid, order_code="ORD-300", amount_minor=30000)
         ok, msg, p = self.payout_svc.request_payout(
-            user_id=self.user_id,
+            user_id=uid,
             amount_paisa=30000,
             payment_method="bKash",
             recipient_wallet="01712345678",
@@ -89,8 +98,11 @@ class TestMinimumWithdrawal50BDT(unittest.TestCase):
 
     def test_05_cancellation_and_balance_restoration(self):
         """5. Rejecting or cancelling withdrawal restores reserved balance to available balance atomically."""
+        uid = 7005
+        self.repo.get_or_create_user(telegram_id=uid, username="cancel_user")
+        self.repo.atomic_credit_order(user_id=uid, order_code="ORD-CANCEL", amount_minor=5000)
         ok, _, p = self.payout_svc.request_payout(
-            user_id=self.user_id,
+            user_id=uid,
             amount_paisa=5000,
             payment_method="bKash",
             recipient_wallet="01712345678",
@@ -108,9 +120,9 @@ class TestMinimumWithdrawal50BDT(unittest.TestCase):
         self.assertTrue(rej_ok)
 
         # Verify balance restored
-        bal = self.ledger_svc.get_user_balance(self.user_id)
+        bal = self.ledger_svc.get_user_balance(uid)
         self.assertEqual(bal["reserved_paisa"], 0)
-        self.assertEqual(bal["available_paisa"], 50000)
+        self.assertEqual(bal["available_paisa"], 5000)
 
     def test_06_all_supported_payment_methods(self):
         """6. All payout methods (bKash, Nagad, Bank, CellFin, Binance) support ৳50 minimum."""
@@ -124,7 +136,7 @@ class TestMinimumWithdrawal50BDT(unittest.TestCase):
         for idx, (method, wallet) in enumerate(methods_and_wallets):
             uid = 8000 + idx
             self.repo.get_or_create_user(telegram_id=uid, username=f"user_{method}")
-            self.repo.atomic_credit_order(user_id=uid, order_code=f"ORD-CREDIT-{method}", amount_minor=10000)
+            self.repo.atomic_credit_order(user_id=uid, order_code=f"ORD-CREDIT-{method}", amount_minor=5000)
 
             ok, msg, p = self.payout_svc.request_payout(
                 user_id=uid,
@@ -148,8 +160,23 @@ class TestMinimumWithdrawal50BDT(unittest.TestCase):
         usdt_300 = (amount_300 / binance_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         self.assertEqual(usdt_300, Decimal("2.33"))
 
-    def test_08_independence_from_pricing_changes(self):
-        """8. Minimum withdrawal threshold remains 50 BDT regardless of reward rates or currency ratios."""
+    def test_08_partial_withdrawal_rejected(self):
+        """8. Partial withdrawal is strictly rejected when amount != available balance."""
+        uid = 7008
+        self.repo.get_or_create_user(telegram_id=uid, username="partial_user")
+        self.repo.atomic_credit_order(user_id=uid, order_code="ORD-PARTIAL", amount_minor=15000)
+        ok, msg, p = self.payout_svc.request_payout(
+            user_id=uid,
+            amount_paisa=5000,
+            payment_method="bKash",
+            recipient_wallet="01712345678",
+        )
+        self.assertFalse(ok)
+        self.assertIn("FULL_BALANCE_REQUIRED", msg)
+        self.assertIsNone(p)
+
+    def test_09_independence_from_pricing_changes(self):
+        """9. Minimum withdrawal threshold remains 50 BDT regardless of reward rates or currency ratios."""
         # Change GPC rate from 80 to 95 BDT
         self.pricing_svc.update_reward_rate("GPC", Decimal("95.00"))
         # Change EUR ratio from 1.09 to 1.25

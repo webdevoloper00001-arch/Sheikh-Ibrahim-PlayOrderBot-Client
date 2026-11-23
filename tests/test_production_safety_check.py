@@ -121,21 +121,21 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertFalse(w_fail)
         self.assertIn("MIN_PAYOUT_ERROR", w_msg)
 
-        # 6. Withdrawal Request: 500 BDT (50000 paisa) succeeds and reserves balance
+        # 6. Withdrawal Request: Full balance 900 BDT (90000 paisa) succeeds and reserves balance
         w_ok, w_tag, payout_data = payout_service.request_payout(
             user_id=1,
-            amount_paisa=50000,
+            amount_paisa=90000,
             payment_method="Binance",
             recipient_wallet="77112233",
             min_payout_paisa=30000,
         )
         self.assertTrue(w_ok)
-        self.assertEqual(payout_data["amount_minor"], 50000)
+        self.assertEqual(payout_data["amount_minor"], 90000)
 
-        # Check balance after reservation: 900 - 500 = 400 BDT available
+        # Check balance after reservation: 900 - 900 = 0 BDT available
         bal_after_req = ledger_service.get_user_balance(user_id=1)
-        self.assertEqual(bal_after_req["available_paisa"], 40000)
-        self.assertEqual(bal_after_req["reserved_paisa"], 50000)
+        self.assertEqual(bal_after_req["available_paisa"], 0)
+        self.assertEqual(bal_after_req["reserved_paisa"], 90000)
 
         # 7. FIFO Queue Position
         q_pos = payout_service.get_queue_position(payout_data["id"])
@@ -151,11 +151,11 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertTrue(admin_ok)
         self.assertEqual(admin_tag, "PAID")
 
-        # 9. Verify Ledger balance after completion: available remains 400 BDT, reserved is 0, lifetime_paid is 500 BDT
+        # 9. Verify Ledger balance after completion: available is 0 BDT (full balance withdrawn), reserved is 0, lifetime_paid is 900 BDT
         bal_final = ledger_service.get_user_balance(user_id=1)
-        self.assertEqual(bal_final["available_paisa"], 40000)
+        self.assertEqual(bal_final["available_paisa"], 0)
         self.assertEqual(bal_final["reserved_paisa"], 0)
-        self.assertEqual(bal_final["lifetime_paid_paisa"], 50000)
+        self.assertEqual(bal_final["lifetime_paid_paisa"], 90000)
 
         # 10. Refund Reversal on another order
         mock_gps.verify_order_by_id.return_value = VerificationResult(
@@ -173,8 +173,8 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertEqual(ord2["item_type"], "Coupon")
         self.assertEqual(ord2["reward_amount_minor"], 30000)
 
-        # Available balance increased by 300 BDT: 400 + 300 = 700 BDT
-        self.assertEqual(ledger_service.get_user_balance(user_id=1)["available_paisa"], 70000)
+        # Available balance increased by 300 BDT: 0 + 300 = 300 BDT
+        self.assertEqual(ledger_service.get_user_balance(user_id=1)["available_paisa"], 30000)
 
         # Process refund on ord2
         ref_ok, ref_tag, ref_data = order_service.process_order_refund(ord2["order_code"], admin_telegram_id=999999)
@@ -182,8 +182,8 @@ class TestProductionSafetyCheck(unittest.TestCase):
         self.assertEqual(ref_tag, "REFUNDED")
         self.assertEqual(ref_data["financial_status"], "REVERSED")
 
-        # After refund reversal: available balance drops back by 300 BDT to 400 BDT
-        self.assertEqual(ledger_service.get_user_balance(user_id=1)["available_paisa"], 40000)
+        # After refund reversal: available balance drops back by 300 BDT to 0 BDT
+        self.assertEqual(ledger_service.get_user_balance(user_id=1)["available_paisa"], 0)
 
         # Refunded product balances update
         prod_bal_after_ref = user_service.get_user_product_balances(user_id=1)

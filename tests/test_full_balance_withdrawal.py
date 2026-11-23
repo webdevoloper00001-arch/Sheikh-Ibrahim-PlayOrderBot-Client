@@ -29,7 +29,7 @@ from app.services.user_service import UserService
 from app.services.order_service import OrderService
 from app.services.ledger_service import LedgerService
 from app.services.payout_service import PayoutService
-from app.services.settings_service import SettingsService
+from app.services.settings_service import SettingsService, SETTING_DEFINITIONS
 
 
 def run_async(coro):
@@ -45,6 +45,9 @@ class TestFullBalanceWithdrawal(unittest.TestCase):
     """Test suite for full balance withdrawal and profile balance reset."""
 
     def setUp(self):
+        SettingsService._runtime_settings = {
+            k: str(v["default"]) for k, v in SETTING_DEFINITIONS.items()
+        }
         self.repo = FirestoreRepository(use_mock=True)
         self.user_service = UserService(firestore_repo=self.repo)
         self.ledger_service = LedgerService(firestore_repo=self.repo)

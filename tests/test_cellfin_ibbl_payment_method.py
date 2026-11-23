@@ -324,7 +324,7 @@ class TestCellFinIBBLPaymentMethod(unittest.TestCase):
         update_sel = self._setup_update_callback(user_id, "withdraw_select:cellfin")
         asyncio.run(ref_withdraw_callback(update_sel, context))
 
-        self.assertTrue(context.user_data.get("awaiting_withdraw_amount"))
+        self.assertFalse(context.user_data.get("awaiting_withdraw_amount", False))
         self.assertEqual(context.user_data.get("withdraw_method"), "CellFin (IBBL)")
         self.assertEqual(context.user_data.get("withdraw_wallet"), "01755443322 (Tariqul Islam)")
 

@@ -2487,37 +2487,86 @@ class OrderService:
                 return res
         return None
 
-    def get_all_submitted_orders(self, user_id: int) -> List[Dict[str, Any]]:
-        """Retrieves all submitted orders for a user ordered newest first."""
+    def get_all_submitted_orders(
+        self,
+        user_id: Union[int, str],
+        telegram_id: Optional[Union[int, str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Retrieves all submitted orders for a user ordered newest first without truncation."""
+        candidate_ids = set()
+        for v in (user_id, telegram_id):
+            if v is not None:
+                try:
+                    candidate_ids.add(int(v))
+                except (ValueError, TypeError):
+                    pass
+                candidate_ids.add(str(v))
+
+        orders_map: Dict[str, Dict[str, Any]] = {}
+
         if self.firestore_repo is not None:
             try:
-                orders = self.firestore_repo.list_orders_for_user(user_id)
-                if orders:
-                    return orders
-            except Exception:
-                pass
+                fs_orders = self.firestore_repo.get_lifetime_orders_for_user(user_id=user_id, telegram_id=telegram_id)
+                if fs_orders:
+                    for o in fs_orders:
+                        key = str(o.get("order_code") or o.get("id") or id(o))
+                        orders_map[key] = o
+            except Exception as exc:
+                logger.error("Error retrieving lifetime orders from Firestore: %s", exc)
+
         if self.db is not None:
             try:
                 with self.db.get_connection() as conn:
                     cursor = conn.execute(
                         """
                         SELECT * FROM orders
-                        WHERE user_id = ?
+                        WHERE user_id = ? OR telegram_id = ? OR user_id = ? OR telegram_id = ?
                         ORDER BY created_at DESC;
                         """,
-                        (user_id,),
+                        (user_id, telegram_id, telegram_id, user_id),
                     )
-                    return [dict(r) for r in cursor.fetchall()]
+                    for r in cursor.fetchall():
+                        d = dict(r)
+                        key = str(d.get("order_code") or d.get("id") or id(d))
+                        if key not in orders_map:
+                            orders_map[key] = d
             except Exception:
                 pass
-        user_orders = [dict(o) for o in self._runtime_orders.values() if o.get("user_id") == user_id]
-        user_orders.sort(key=lambda x: x.get("created_at") or "", reverse=True)
-        return user_orders
 
-    def get_lifetime_order_stats(self, user_id: int) -> Dict[str, int]:
+        int_candidates = {x for x in candidate_ids if isinstance(x, int)}
+        str_candidates = {str(x) for x in candidate_ids}
+
+        for o in self._runtime_orders.values():
+            ouid = o.get("user_id")
+            otid = o.get("telegram_id")
+            match = False
+            if ouid in candidate_ids or otid in candidate_ids:
+                match = True
+            elif str(ouid) in str_candidates or str(otid) in str_candidates:
+                match = True
+            else:
+                try:
+                    if int(ouid) in int_candidates or int(otid) in int_candidates:
+                        match = True
+                except (ValueError, TypeError):
+                    pass
+            if match:
+                key = str(o.get("order_code") or o.get("id") or id(o))
+                if key not in orders_map:
+                    orders_map[key] = dict(o)
+
+        res = list(orders_map.values())
+        res.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+        return res
+
+    def get_lifetime_order_stats(
+        self,
+        user_id: Union[int, str],
+        telegram_id: Optional[Union[int, str]] = None,
+    ) -> Dict[str, int]:
         """
         Calculates lifetime GPC, Coupon, and Eligible order statistics for a user:
-        - Retrieves the user's complete historical Firestore order records
+        - Retrieves the user's complete historical order records via shared get_all_submitted_orders
         - Enforces strict user ownership filtering
         - Excludes REJECTED and ORDER_EXPIRED orders
         - Excludes REFUNDED and REVERSED orders
@@ -2526,32 +2575,18 @@ class OrderService:
         - Safe aggregation with integer counts; returns 0 if no orders exist
         Returns: {"gpc": int, "coupon": int, "eligible": int}
         """
-        uid = int(user_id)
-        all_orders: List[Dict[str, Any]] = []
+        candidate_ids = set()
+        for v in (user_id, telegram_id):
+            if v is not None:
+                try:
+                    candidate_ids.add(int(v))
+                except (ValueError, TypeError):
+                    pass
+                candidate_ids.add(str(v))
+        int_candidates = {x for x in candidate_ids if isinstance(x, int)}
+        str_candidates = {str(x) for x in candidate_ids}
 
-        if self.firestore_repo is not None:
-            try:
-                all_orders = self.firestore_repo.get_lifetime_orders_for_user(uid)
-            except Exception as exc:
-                logger.error("Error retrieving lifetime orders from Firestore: %s", exc)
-                all_orders = []
-
-        if not all_orders and self.db is not None:
-            try:
-                with self.db.get_connection() as conn:
-                    cursor = conn.execute(
-                        "SELECT * FROM orders WHERE user_id = ?;",
-                        (uid,),
-                    )
-                    all_orders = [dict(r) for r in cursor.fetchall()]
-            except Exception as exc:
-                logger.error("Error retrieving lifetime orders from DB: %s", exc)
-
-        if not all_orders:
-            all_orders = [
-                dict(o) for o in self._runtime_orders.values()
-                if int(o.get("user_id", -1)) == uid
-            ]
+        all_orders = self.get_all_submitted_orders(user_id=user_id, telegram_id=telegram_id)
 
         seen_order_ids = set()
         gpc_count = 0
@@ -2559,7 +2594,20 @@ class OrderService:
 
         for o in all_orders:
             # 1. Enforce strict user ownership filtering
-            if int(o.get("user_id", -1)) != uid:
+            ouid = o.get("user_id")
+            otid = o.get("telegram_id")
+            matched = False
+            if ouid in candidate_ids or otid in candidate_ids:
+                matched = True
+            elif str(ouid) in str_candidates or str(otid) in str_candidates:
+                matched = True
+            else:
+                try:
+                    if int(ouid) in int_candidates or int(otid) in int_candidates:
+                        matched = True
+                except (ValueError, TypeError):
+                    pass
+            if not matched:
                 continue
 
             # 2. Prevent duplicate counting by unique order ID
@@ -2588,7 +2636,6 @@ class OrderService:
                 gpc_count += 1
             elif cat_raw == "COUPON":
                 coupon_count += 1
-            # Invalid or unclassified orders are NOT counted as GPC or Coupon
 
         return {
             "gpc": gpc_count,
@@ -2596,58 +2643,40 @@ class OrderService:
             "eligible": gpc_count + coupon_count,
         }
 
-    def get_refunded_orders(self, user_id: int) -> List[Dict[str, Any]]:
-        """Retrieves all refunded/reversed orders for a user."""
-        if self.firestore_repo is not None:
-            try:
-                orders = self.firestore_repo.list_refunded_orders(user_id)
-                if orders:
-                    return orders
-            except Exception:
-                pass
-        if self.db is not None:
-            try:
-                with self.db.get_connection() as conn:
-                    cursor = conn.execute(
-                        """
-                        SELECT * FROM orders
-                        WHERE user_id = ? AND (submission_status = 'REFUNDED' OR financial_status = 'REVERSED')
-                        ORDER BY updated_at DESC;
-                        """,
-                        (user_id,),
-                    )
-                    return [dict(r) for r in cursor.fetchall()]
-            except Exception:
-                pass
-        refunded = [dict(o) for o in self._runtime_orders.values() if o.get("user_id") == user_id and (o.get("submission_status") == "REFUNDED" or o.get("financial_status") in ("REVERSED", "REFUNDED"))]
-        refunded.sort(key=lambda x: x.get("updated_at") or x.get("created_at") or "", reverse=True)
+    def get_refunded_orders(
+        self,
+        user_id: Union[int, str],
+        telegram_id: Optional[Union[int, str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Retrieves all refunded/reversed orders for a user using the shared lifetime source."""
+        all_orders = self.get_all_submitted_orders(user_id=user_id, telegram_id=telegram_id)
+        refunded = [
+            o for o in all_orders
+            if (
+                str(o.get("submission_status") or "").upper() == "REFUNDED"
+                or str(o.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED")
+                or bool(o.get("is_refunded"))
+            )
+        ]
+        refunded.sort(key=lambda x: str(x.get("updated_at") or x.get("created_at") or ""), reverse=True)
         return refunded
 
-    def get_rejected_orders(self, user_id: int) -> List[Dict[str, Any]]:
-        """Retrieves all rejected orders for a user."""
-        if self.firestore_repo is not None:
-            try:
-                orders = self.firestore_repo.list_rejected_orders(user_id)
-                if orders:
-                    return orders
-            except Exception:
-                pass
-        if self.db is not None:
-            try:
-                with self.db.get_connection() as conn:
-                    cursor = conn.execute(
-                        """
-                        SELECT * FROM orders
-                        WHERE user_id = ? AND (submission_status = 'REJECTED' OR verification_status IN ('GOOGLE_API_FAILED', 'UNVERIFIABLE'))
-                        ORDER BY created_at DESC;
-                        """,
-                        (user_id,),
-                    )
-                    return [dict(r) for r in cursor.fetchall()]
-            except Exception:
-                pass
-        rejected = [dict(o) for o in self._runtime_orders.values() if o.get("user_id") == user_id and (o.get("submission_status") == "REJECTED" or o.get("verification_status") in ("GOOGLE_API_FAILED", "UNVERIFIABLE"))]
-        rejected.sort(key=lambda x: x.get("created_at") or "", reverse=True)
+    def get_rejected_orders(
+        self,
+        user_id: Union[int, str],
+        telegram_id: Optional[Union[int, str]] = None,
+    ) -> List[Dict[str, Any]]:
+        """Retrieves all rejected orders for a user using the shared lifetime source."""
+        all_orders = self.get_all_submitted_orders(user_id=user_id, telegram_id=telegram_id)
+        rejected = [
+            o for o in all_orders
+            if (
+                str(o.get("submission_status") or "").upper() == "REJECTED"
+                or str(o.get("verification_status") or "").upper() in ("GOOGLE_API_FAILED", "UNVERIFIABLE", "REJECTED")
+                or bool(o.get("is_rejected"))
+            )
+        ]
+        rejected.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
         return rejected
 
     def admin_review_order(
