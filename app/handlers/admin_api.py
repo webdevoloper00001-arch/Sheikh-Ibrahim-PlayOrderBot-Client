@@ -3370,7 +3370,12 @@ def handle_admin_api_request(
         if not isinstance(o, dict):
             return o
         doc = dict(o)
-        raw_status = doc.get("submission_status") or doc.get("status") or "PENDING_REVIEW"
+        raw_status = doc.get("submission_status") or doc.get("status")
+        if not raw_status:
+            raw_status = "APPROVED" if doc.get("financial_status") == "CREDITED" else "APPROVED"
+        elif str(raw_status).upper() in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED"):
+            if not doc.get("is_refunded") and doc.get("financial_status") != "REVERSED":
+                raw_status = "APPROVED"
         doc["submission_status"] = raw_status
         doc["status"] = raw_status
 
@@ -3622,6 +3627,35 @@ def handle_admin_api_request(
                 }).encode("utf-8"),
             )
 
+        # POST /api/admin/orders/auto-approve-pending — Batch auto-approve any pending orders
+        if len(parts) == 4 and parts[3] in ("auto-approve-pending", "auto-approve") and norm_method == "POST":
+            if not has_admin_permission(auth_user_id, "orders:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "permission_denied",
+                        "message": "Access denied: 'orders:write' permission required.",
+                    }).encode("utf-8"),
+                )
+            if not ord_svc or not hasattr(ord_svc, "auto_approve_all_pending_orders"):
+                return (
+                    500,
+                    base_headers,
+                    json.dumps({"success": False, "error": "service_unavailable", "message": "Order service unavailable."}).encode("utf-8"),
+                )
+            convert_stats = ord_svc.auto_approve_all_pending_orders(admin_telegram_id=auth_user_id)
+            return (
+                200,
+                base_headers,
+                json.dumps({
+                    "success": True,
+                    "message": "Pending orders conversion completed.",
+                    **convert_stats,
+                }).encode("utf-8"),
+            )
+
         # POST /api/admin/orders/{order_code}/approve — Order approval
         if len(parts) == 5 and parts[4] == "approve" and norm_method == "POST":
             # RBAC Permission Check
@@ -3645,7 +3679,7 @@ def handle_admin_api_request(
                     json.dumps({"success": False, "error": "order_not_found", "message": "Order not found."}).encode("utf-8"),
                 )
             curr_status = (order.get("submission_status") or order.get("status") or "").upper()
-            if curr_status != "PENDING_REVIEW":
+            if curr_status not in ("PENDING_REVIEW", "PENDING_VERIFICATION", "PENDING", "SUBMITTED"):
                 return (
                     400,
                     base_headers,

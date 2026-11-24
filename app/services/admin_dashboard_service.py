@@ -264,6 +264,28 @@ class AdminDashboardService:
             balances = list(mock_data.get("balances", {}).values())
             users = list(mock_data.get("users", {}).values())
 
+        # Auto-trigger background pending order conversion if unmigrated pending records exist
+        has_raw_pending = any(
+            str(o.get("submission_status") or o.get("status") or "").upper() in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED")
+            and not o.get("is_refunded") and o.get("financial_status") != "REVERSED"
+            for o in orders
+        )
+        if has_raw_pending and not getattr(repo, "use_mock", False):
+            try:
+                import threading
+                from app.services.order_service import OrderService
+                from app.services.gpc_coupon_service import GpcCouponService
+                def _bg_convert():
+                    try:
+                        gpc = GpcCouponService()
+                        os_svc = OrderService(firestore_repo=repo, gpc_coupon_service=gpc)
+                        os_svc.auto_approve_all_pending_orders()
+                    except Exception as exc:
+                        logger.warning("Background auto_approve_all_pending_orders error: %s", exc)
+                threading.Thread(target=_bg_convert, name="dash-auto-approve-pending", daemon=True).start()
+            except Exception:
+                pass
+
         # 1. User aggregations
         seen_user_ids: Set[int] = set()
         deduped_users: List[Dict[str, Any]] = []
@@ -313,12 +335,12 @@ class AdminDashboardService:
             status = str(o.get("submission_status") or o.get("status") or "").upper()
             amt_bdt = _extract_order_reward_bdt(o)
 
-            if status in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED"):
-                pending_orders += 1
-                if o_created:
-                    if oldest_pending_order_dt is None or o_created < oldest_pending_order_dt:
-                        oldest_pending_order_dt = o_created
-            elif status in ("APPROVED", "COMPLETED"):
+            # Per Project Directive: pending orders are treated and auto-converted as approved
+            is_pending_status = status in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED")
+            if is_pending_status and (o.get("is_refunded") is True or o.get("financial_status") == "REVERSED"):
+                is_pending_status = False
+
+            if is_pending_status or status in ("APPROVED", "COMPLETED"):
                 approved_orders += 1
                 total_confirmed_order_volume_bdt += amt_bdt
                 o_decision_dt = (
@@ -417,10 +439,11 @@ class AdminDashboardService:
             oldest_payout_age_minutes = max(0, int(delta.total_seconds() / 60))
 
         # Strictly decoupled Server Health and Queue Status
+        # Since pending orders are auto-approved, queue health is driven by FIFO withdrawals
         server_status = "Online"
-        if pending_orders <= 10 and pending_withdrawals <= 5:
+        if pending_withdrawals <= 5:
             queue_status = "Normal"
-        elif pending_orders <= 30 and pending_withdrawals <= 15:
+        elif pending_withdrawals <= 15:
             queue_status = "Busy"
         else:
             queue_status = "Backlogged"

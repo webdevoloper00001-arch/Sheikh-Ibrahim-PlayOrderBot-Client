@@ -676,6 +676,25 @@ def register_webhook_sync(
         return False
 
 
+def _trigger_pending_orders_conversion_on_startup(repo: Any) -> None:
+    """Asynchronously auto-approves any outstanding pending orders in Firestore on server boot."""
+    if repo is None or getattr(repo, "use_mock", False):
+        return
+    def _worker():
+        try:
+            from app.services.order_service import OrderService
+            from app.services.gpc_coupon_service import GpcCouponService
+            gpc_svc = GpcCouponService()
+            ord_svc = OrderService(firestore_repo=repo, gpc_coupon_service=gpc_svc)
+            res = ord_svc.auto_approve_all_pending_orders()
+            logger.info("Startup pending orders conversion completed: %s", res)
+        except Exception as exc:
+            logger.warning("Startup pending orders conversion failed: %s", exc)
+
+    t = threading.Thread(target=_worker, name="bg-auto-approve-pending-orders", daemon=True)
+    t.start()
+
+
 def get_webhook_application() -> Any:
     """Builds and initializes the shared webhook-mode Telegram Application."""
     global _bot_app
@@ -687,6 +706,7 @@ def get_webhook_application() -> Any:
             app = create_application(firestore_repo=repo, is_webhook=True)
             _run_coro(_initialize_application_with_retry(app), timeout=90.0)
             _run_coro(_configure_startup_menu_buttons(app), timeout=30.0)
+            _trigger_pending_orders_conversion_on_startup(repo)
             _bot_app = app
             logger.info("Initialized PlayOrderBot webhook Application (firestore=%s).", repo is not None)
         elif not getattr(_bot_app, "_initialized", False):

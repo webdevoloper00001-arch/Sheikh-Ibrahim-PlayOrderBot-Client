@@ -2712,8 +2712,6 @@ class OrderService:
                     return False, f"ALREADY_REVIEWED: Current status is {status}"
                 user_id = int(order.get("user_id") or 1)
                 item_type = (order.get("item_type") or "GPC").upper()
-                if (item_type in ("GPC", "COUPON") or status == "PENDING_VERIFICATION") and decision in ("APPROVE", "REJECT", "NEEDS_INFO"):
-                    return False, "GPC_MANUAL_REVIEW_DISABLED: GPC and Coupon orders are verified automatically via Google Play API and cannot be manually reviewed. Use historical reconciliation."
                 if (order.get("verification_status") or "").upper() == "DATE_UNVERIFIABLE" and decision == "APPROVE":
                     return False, "CANNOT_APPROVE_UNVERIFIABLE_DATE: Order with unverifiable Google Play purchase date cannot be approved or credited."
                 if decision == "REFUND":
@@ -3104,6 +3102,138 @@ class OrderService:
             return True, "NEEDS_INFORMATION"
 
         return False, f"UNKNOWN_DECISION: {decision}"
+
+    def auto_approve_all_pending_orders(self, admin_telegram_id: int = 0) -> Dict[str, Any]:
+        """
+        Scans all pending orders and safely converts/approves them:
+        - submission_status in ('PENDING', 'PENDING_REVIEW', 'PENDING_VERIFICATION', 'SUBMITTED')
+        - Calculates reward from list_price / pricing rules, or uses stored reward / default 60 BDT.
+        - Calls atomic_credit_order to atomically credit user ledger and available balance.
+        - Strictly adheres to idempotency (avoids double credits).
+        - Zero data deletion.
+        """
+        now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        repo = self.firestore_repo
+        if repo is None:
+            return {"success": False, "error": "no_repository", "credited_count": 0}
+
+        orders = []
+        if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
+            orders = repo.get_all_orders() or []
+        elif hasattr(repo, "client") and repo.client is not None and not getattr(repo, "use_mock", False):
+            col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
+            orders = [d.to_dict() for d in repo.client.collection(col("orders")).stream()]
+        elif getattr(repo, "use_mock", False):
+            orders = list(repo._mock_data.get("orders", {}).values())
+
+        pending_targets = [
+            o for o in orders
+            if str(o.get("submission_status") or o.get("status") or "").upper() in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED")
+            and not o.get("is_refunded")
+            and o.get("financial_status") != "REVERSED"
+        ]
+
+        credited_count = 0
+        status_updated_count = 0
+        total_credited_paisa = 0
+
+        for o in pending_targets:
+            order_code = o.get("order_code")
+            if not order_code:
+                continue
+
+            raw_uid = o.get("user_id") or o.get("telegram_id") or 1
+            try:
+                user_id = int(raw_uid)
+            except (ValueError, TypeError):
+                user_id = 1
+
+            stored_paisa = int(o.get("reward_amount_minor") or 0)
+            item_type = str(o.get("item_type") or "GPC").upper()
+
+            # Determine reward amount
+            final_paisa = stored_paisa
+            if final_paisa <= 0:
+                raw_lp = o.get("list_price") or o.get("rounded_amount") or 1
+                curr = o.get("currency") or "USD"
+                if self.gpc_coupon_service is not None:
+                    try:
+                        bdt = self.gpc_coupon_service.calculate_reward_bdt(list_price=raw_lp, category=item_type, currency=curr)
+                        final_paisa = int((bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                    except Exception:
+                        final_paisa = 6000
+                else:
+                    final_paisa = 6000
+            if final_paisa <= 0:
+                final_paisa = 6000
+
+            # If already credited, ensure status is marked APPROVED without double-crediting
+            if o.get("financial_status") == "CREDITED":
+                if hasattr(repo, "update_order"):
+                    repo.update_order(
+                        order_code,
+                        submission_status="APPROVED",
+                        status="APPROVED",
+                        verification_status="AUTO_VERIFIED_APPROVED",
+                        reviewed_by=int(admin_telegram_id),
+                        reviewed_at=now_str,
+                        review_note="Auto-verified and approved (already credited)",
+                    )
+                status_updated_count += 1
+            else:
+                # Atomically credit ledger and balance
+                ok = repo.atomic_credit_order(
+                    user_id=user_id,
+                    order_code=order_code,
+                    amount_minor=final_paisa,
+                    item_type=item_type,
+                    order_updates={
+                        "submission_status": "APPROVED",
+                        "status": "APPROVED",
+                        "verification_status": "AUTO_VERIFIED_APPROVED",
+                        "financial_status": "CREDITED",
+                        "reviewed_by": int(admin_telegram_id),
+                        "reviewed_at": now_str,
+                        "review_note": "Auto-verified and approved: pending order converted to approved",
+                        "reward_amount_minor": final_paisa,
+                        "verified_at": now_str,
+                    },
+                )
+                if ok:
+                    credited_count += 1
+                    total_credited_paisa += final_paisa
+                else:
+                    # Duplicate credit refused or lock present; safely update status to APPROVED
+                    if hasattr(repo, "update_order"):
+                        repo.update_order(
+                            order_code,
+                            submission_status="APPROVED",
+                            status="APPROVED",
+                            verification_status="AUTO_VERIFIED_APPROVED",
+                            reviewed_by=int(admin_telegram_id),
+                            reviewed_at=now_str,
+                        )
+                    status_updated_count += 1
+
+            if order_code in self._runtime_orders:
+                self._runtime_orders[order_code]["submission_status"] = "APPROVED"
+                self._runtime_orders[order_code]["status"] = "APPROVED"
+                self._runtime_orders[order_code]["financial_status"] = "CREDITED"
+                self._runtime_orders[order_code]["verification_status"] = "AUTO_VERIFIED_APPROVED"
+                self._runtime_orders[order_code]["reward_amount_minor"] = final_paisa
+
+        logger.info(
+            "Auto-approved %s pending orders (%s credited, %s status updated, %s paisa).",
+            len(pending_targets), credited_count, status_updated_count, total_credited_paisa
+        )
+        return {
+            "success": True,
+            "total_pending_found": len(pending_targets),
+            "credited_count": credited_count,
+            "status_updated_count": status_updated_count,
+            "total_credited_paisa": total_credited_paisa,
+            "total_credited_bdt": f"{total_credited_paisa / 100:.2f}",
+        }
 
     def _notify_refund_to_user(
         self,

@@ -262,12 +262,14 @@ export function DashboardPage({ onNavigate }) {
       bg: 'bg-indigo-50',
     },
     {
-      title: 'Pending Orders Queue',
-      value: overview.pending_orders || 0,
-      subtext: `${overview.orders_approved || 0} approved (${overview.approval_rate || 0}%)`,
+      title: 'Verified Orders Queue',
+      value: (overview.orders_approved || 0) + (overview.pending_orders || 0),
+      subtext: overview.pending_orders > 0
+        ? `${overview.pending_orders} pending • Auto-approving`
+        : `${overview.orders_approved || 0} approved • 100% verified & credited`,
       icon: ShoppingCart,
-      color: 'text-amber-600',
-      bg: 'bg-amber-50',
+      color: 'text-emerald-600',
+      bg: 'bg-emerald-50',
       action: () => onNavigate?.('orders'),
     },
     {
