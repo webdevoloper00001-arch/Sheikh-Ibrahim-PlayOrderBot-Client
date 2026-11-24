@@ -4,7 +4,7 @@ services:
     runtime: docker
     branch: main
     healthCheckPath: /health
-    autoDeploy: false
+    autoDeploy: true
     envVars:
       - key: WEBHOOK_MODE
         value: "true"

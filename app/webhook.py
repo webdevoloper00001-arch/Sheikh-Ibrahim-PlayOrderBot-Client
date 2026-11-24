@@ -511,6 +511,8 @@ def resolve_webhook_url(raw_url: Optional[str] = None) -> Optional[str]:
         candidate = os.getenv("WEBHOOK_URL")
     if not candidate:
         candidate = os.getenv("RENDER_EXTERNAL_URL")
+    if not candidate and (os.getenv("RENDER") == "true" or os.getenv("RENDER_SERVICE_ID")):
+        candidate = "https://sheikh-ibrahim-playorderbot-client.onrender.com"
     if not candidate or not isinstance(candidate, str):
         return None
 
@@ -662,7 +664,7 @@ def register_webhook_sync(
         )
         return False
 
-    secret = (secret_token or os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip()
+    secret = (secret_token or os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip().strip("'\"").strip()
     allow_insecure = os.getenv("ALLOW_INSECURE_WEBHOOK_IN_TESTS", "").strip().lower() in ("true", "1", "yes")
     if not secret and not allow_insecure:
         logger.warning(
@@ -854,6 +856,175 @@ def _handle_google_play_rtdn_request(
         return 500, base_headers, json.dumps({"error": "internal_error", "message": str(exc)}).encode("utf-8")
 
 
+def _handle_webhook_status_request(
+    method: str,
+    path: str,
+    headers: Mapping[str, str],
+    body_bytes: bytes,
+    base_headers: Dict[str, str],
+) -> Tuple[int, Dict[str, str], bytes]:
+    """
+    Live Telegram Webhook status, diagnostic verification, and self-healing registration endpoint.
+    Accessible via GET or POST at /api/webhook/status or /webhook/status.
+
+    Supports:
+    - ?register=1 or ?force=1 (or POST): forces re-registration with Telegram Bot API
+    - ?simulate=1: dispatches a synthetic harmless /start update to verify update processing end-to-end
+    """
+    query_str = path.split("?", 1)[1] if "?" in path else ""
+    query_params = urllib.parse.parse_qs(query_str)
+    force_register = (
+        query_params.get("register", [""])[0].lower() in ("1", "true", "yes")
+        or query_params.get("force", [""])[0].lower() in ("1", "true", "yes")
+        or method == "POST"
+    )
+
+    clean_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip().strip("'\"").strip()
+    raw_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    token_prefix = (raw_token[:6] + "...") if len(raw_token) > 6 else ""
+
+    expected_url = resolve_webhook_url() or "https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook"
+
+    app = None
+    bot = None
+    try:
+        app = get_webhook_application()
+        bot = getattr(app, "bot", app)
+    except Exception as app_exc:
+        logger.error("Failed to initialize webhook application: %s", app_exc)
+        return 500, base_headers, json.dumps({
+            "ok": False,
+            "error": f"application_init_failed: {type(app_exc).__name__}: {str(app_exc)}",
+            "bot_token_present": bool(raw_token),
+            "expected_url": expected_url,
+        }).encode("utf-8")
+
+    bot_info = None
+    bot_error = None
+    if bot and hasattr(bot, "get_me"):
+        try:
+            me = _run_coro(bot.get_me(), timeout=15.0)
+            bot_info = {
+                "id": me.id,
+                "username": me.username,
+                "first_name": me.first_name,
+                "can_join_groups": getattr(me, "can_join_groups", None),
+                "can_read_all_group_messages": getattr(me, "can_read_all_group_messages", None),
+            }
+        except Exception as me_exc:
+            bot_error = f"{type(me_exc).__name__}: {str(me_exc)}"
+
+    wh_info = None
+    wh_error = None
+    if bot and hasattr(bot, "get_webhook_info"):
+        try:
+            wh = _run_coro(bot.get_webhook_info(), timeout=15.0)
+            wh_info = {
+                "url": wh.url,
+                "has_custom_certificate": wh.has_custom_certificate,
+                "pending_update_count": wh.pending_update_count,
+                "ip_address": getattr(wh, "ip_address", None),
+                "last_error_date": wh.last_error_date.isoformat() if getattr(wh, "last_error_date", None) else None,
+                "last_error_message": getattr(wh, "last_error_message", None),
+                "last_synchronization_error_date": (
+                    wh.last_synchronization_error_date.isoformat()
+                    if getattr(wh, "last_synchronization_error_date", None)
+                    else None
+                ),
+                "max_connections": getattr(wh, "max_connections", None),
+                "allowed_updates": list(wh.allowed_updates) if getattr(wh, "allowed_updates", None) else None,
+            }
+        except Exception as wh_exc:
+            wh_error = f"{type(wh_exc).__name__}: {str(wh_exc)}"
+
+    current_wh_url = (wh_info or {}).get("url", "")
+    url_mismatch = bool(expected_url and current_wh_url != expected_url)
+    needs_re_reg = force_register or (wh_info is not None and (url_mismatch or not current_wh_url))
+
+    re_reg_result = None
+    if needs_re_reg and bot is not None:
+        try:
+            logger.info("Executing self-healing Telegram webhook registration (force=%s, mismatch=%s)...", force_register, url_mismatch)
+            re_reg_result = register_webhook_sync(app, raw_url=expected_url, secret_token=clean_secret)
+            # Re-fetch updated info
+            try:
+                wh2 = _run_coro(bot.get_webhook_info(), timeout=15.0)
+                wh_info = {
+                    "url": wh2.url,
+                    "has_custom_certificate": wh2.has_custom_certificate,
+                    "pending_update_count": wh2.pending_update_count,
+                    "ip_address": getattr(wh2, "ip_address", None),
+                    "last_error_date": wh2.last_error_date.isoformat() if getattr(wh2, "last_error_date", None) else None,
+                    "last_error_message": getattr(wh2, "last_error_message", None),
+                    "last_synchronization_error_date": (
+                        wh2.last_synchronization_error_date.isoformat()
+                        if getattr(wh2, "last_synchronization_error_date", None)
+                        else None
+                    ),
+                    "max_connections": getattr(wh2, "max_connections", None),
+                    "allowed_updates": list(wh2.allowed_updates) if getattr(wh2, "allowed_updates", None) else None,
+                }
+            except Exception:
+                pass
+        except Exception as reg_exc:
+            re_reg_result = False
+            wh_error = f"Registration error: {type(reg_exc).__name__}: {str(reg_exc)}"
+
+    channel_info = {}
+    if bot and hasattr(bot, "get_chat") and not hasattr(bot, "_mock_name"):
+        try:
+            target_chan = "@saimbot556"
+            chat_obj = _run_coro(bot.get_chat(chat_id=target_chan), timeout=10.0)
+            channel_info["channel_title"] = getattr(chat_obj, "title", None)
+            channel_info["channel_username"] = getattr(chat_obj, "username", None)
+            bot_id = getattr(bot, "id", None) or (bot_info or {}).get("id")
+            if bot_id:
+                m = _run_coro(bot.get_chat_member(chat_id=target_chan, user_id=bot_id), timeout=10.0)
+                channel_info["bot_status_in_channel"] = getattr(m, "status", None)
+        except Exception as c_exc:
+            channel_info["channel_error"] = f"{type(c_exc).__name__}: {str(c_exc)}"
+
+    sim_result = None
+    if query_params.get("simulate", [""])[0].lower() in ("1", "true", "yes") and app is not None:
+        try:
+            from telegram import Chat, Message, User
+            from datetime import datetime, timezone
+            s_uid = 999999001
+            u = User(id=s_uid, first_name="DiagTester", is_bot=False, username="diag_tester")
+            c = Chat(id=s_uid, type="private")
+            m = Message(message_id=1, date=datetime.now(timezone.utc), chat=c, from_user=u, text="/start")
+            upd = Update(update_id=s_uid, message=m)
+            _run_coro(_process_update_with_persistence(app, upd), timeout=15.0)
+            sim_result = {"status": "ok", "processed": True}
+        except Exception as sim_exc:
+            sim_result = {"status": "error", "error": f"{type(sim_exc).__name__}: {str(sim_exc)}"}
+
+    response_payload = {
+        "ok": bool(wh_info and wh_info.get("url") == expected_url and not wh_info.get("last_error_message")),
+        "bot": bot_info,
+        "bot_error": bot_error,
+        "webhook": wh_info,
+        "webhook_error": wh_error,
+        "config": {
+            "expected_url": expected_url,
+            "secret_token_configured": bool(clean_secret),
+            "secret_token_length": len(clean_secret),
+            "bot_token_present": bool(raw_token),
+            "bot_token_prefix": token_prefix,
+            "webhook_url_env": os.getenv("WEBHOOK_URL"),
+            "render_url_env": os.getenv("RENDER_EXTERNAL_URL"),
+        },
+        "channel_guard": channel_info,
+        "self_healing": {
+            "triggered": bool(needs_re_reg),
+            "url_mismatch": url_mismatch,
+            "registration_success": re_reg_result,
+        },
+        "simulated_update": sim_result,
+    }
+    return 200, base_headers, json.dumps(response_payload, indent=2, default=str).encode("utf-8")
+
+
 def handle_webhook_request(
     method: str,
     path: str,
@@ -877,7 +1048,21 @@ def handle_webhook_request(
         if norm_path in ("/", "/health", "/webhook", "/api/webhook"):
             return 200, base_headers, b"" if norm_method == "HEAD" else HEALTH_JSON
 
-    # 1b. Google Play Real-Time Developer Notifications (RTDN) webhook routes
+    # 1b. Diagnostic Webhook Status & Self-Healing Endpoint
+    if norm_path in ("/api/webhook/status", "/webhook/status", "/api/diag/webhook"):
+        if norm_method not in ("GET", "POST", "HEAD"):
+            return 405, base_headers, json.dumps({"error": "method_not_allowed"}).encode("utf-8")
+        if norm_method == "HEAD":
+            return 200, base_headers, b""
+        return _handle_webhook_status_request(
+            method=norm_method,
+            path=path,
+            headers=headers,
+            body_bytes=body_bytes,
+            base_headers=base_headers,
+        )
+
+    # 1c. Google Play Real-Time Developer Notifications (RTDN) webhook routes
     if norm_path in ("/api/rtdn", "/api/google-play/rtdn", "/api/google-play/notifications"):
         if norm_method == "GET":
             return 200, base_headers, json.dumps({"status": "ok", "service": "google_play_rtdn"}).encode("utf-8")
@@ -943,7 +1128,7 @@ def handle_webhook_request(
     if norm_method != "POST":
         return 405, base_headers, json.dumps({"error": "method_not_allowed"}).encode("utf-8")
 
-    expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip()
+    expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip().strip("'\"").strip()
     allow_insecure = os.getenv("ALLOW_INSECURE_WEBHOOK_IN_TESTS", "").strip().lower() in ("true", "1", "yes")
     if not expected_secret:
         if not allow_insecure:
@@ -1101,7 +1286,7 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
 
 def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
     """Starts a standalone threaded HTTP webhook server (for Render Docker containers or VPS)."""
-    expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip()
+    expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip().strip("'\"").strip()
     allow_insecure = os.getenv("ALLOW_INSECURE_WEBHOOK_IN_TESTS", "").strip().lower() in ("true", "1", "yes")
     if not expected_secret and not allow_insecure:
         raise RuntimeError(
@@ -1125,6 +1310,23 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
 
     # Automatically register Telegram Webhook now that server socket is bound and listening
     register_webhook_sync(app, secret_token=expected_secret)
+
+    # Background retry worker after server starts to ensure registration succeeded
+    def _bg_registration_verifier() -> None:
+        import time
+        time.sleep(4.0)
+        try:
+            bot = getattr(app, "bot", app)
+            target_url = resolve_webhook_url() or "https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook"
+            clean_sec = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip().strip("'\"").strip()
+            wh = _run_coro(bot.get_webhook_info(), timeout=15.0)
+            if not getattr(wh, "url", None) or wh.url != target_url:
+                logger.info("Background verifier detected unregistered/mismatched webhook; registering now...")
+                register_webhook_sync(app, raw_url=target_url, secret_token=clean_sec)
+        except Exception as v_exc:
+            logger.warning("Background webhook verifier error: %s", v_exc)
+
+    threading.Thread(target=_bg_registration_verifier, name="bg-webhook-verifier", daemon=True).start()
 
     try:
         server.serve_forever()

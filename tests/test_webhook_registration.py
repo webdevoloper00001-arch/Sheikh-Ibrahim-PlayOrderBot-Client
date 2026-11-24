@@ -12,6 +12,7 @@ Covers:
 """
 
 import asyncio
+import json
 import os
 import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -225,7 +226,7 @@ class TestWebhookRegistration(unittest.TestCase):
         self.assertEqual(kwargs.get("url"), "https://testbot.onrender.com/webhook")
         self.assertEqual(kwargs.get("secret_token"), "test_webhook_secret_32_characters_long")
 
-    # 16. Existing webhook request validation remains functional
+    # 16. Existing webhook update processing remains functional
     def test_existing_webhook_update_processing_remains_functional(self) -> None:
         os.environ["TELEGRAM_WEBHOOK_SECRET"] = "correct_secret_token_12345"
 
@@ -246,6 +247,59 @@ class TestWebhookRegistration(unittest.TestCase):
             body_bytes=b'{"update_id": 1}',
         )
         self.assertEqual(status, 403)
+
+    # 17. URL resolution falls back to canonical domain when RENDER=true
+    def test_resolve_webhook_url_falls_back_to_production_on_render_env(self) -> None:
+        os.environ.pop("WEBHOOK_URL", None)
+        os.environ.pop("RENDER_EXTERNAL_URL", None)
+        os.environ["RENDER"] = "true"
+        resolved = resolve_webhook_url()
+        self.assertEqual(resolved, "https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook")
+
+    # 18. /api/webhook/status returns diagnostic report
+    def test_webhook_status_endpoint_returns_diagnostic_json(self) -> None:
+        os.environ["TELEGRAM_BOT_TOKEN"] = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+        os.environ["TELEGRAM_WEBHOOK_SECRET"] = "valid_secret_123"
+
+        mock_bot = AsyncMock()
+        mock_me = MagicMock(id=123456, username="test_bot", first_name="TestBot", can_join_groups=True, can_read_all_group_messages=False)
+        mock_bot.get_me = AsyncMock(return_value=mock_me)
+        mock_wh = MagicMock(
+            url="https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook",
+            has_custom_certificate=False,
+            pending_update_count=0,
+            ip_address="1.2.3.4",
+            last_error_date=None,
+            last_error_message=None,
+            last_synchronization_error_date=None,
+            max_connections=40,
+            allowed_updates=["message"],
+        )
+        mock_bot.get_webhook_info = AsyncMock(return_value=mock_wh)
+        mock_app = MagicMock(bot=mock_bot)
+
+        with patch("app.webhook.get_webhook_application", return_value=mock_app):
+            status, headers, body = handle_webhook_request(
+                method="GET",
+                path="/api/webhook/status",
+                headers={},
+                body_bytes=b"",
+            )
+            self.assertEqual(status, 200)
+            data = json.loads(body.decode("utf-8"))
+            self.assertTrue(data.get("ok"))
+            self.assertEqual(data.get("bot", {}).get("username"), "test_bot")
+            self.assertEqual(data.get("webhook", {}).get("url"), "https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook")
+
+    # 19. /api/webhook/status rejects unsupported methods
+    def test_webhook_status_endpoint_rejects_unsupported_methods(self) -> None:
+        status, _, body = handle_webhook_request(
+            method="DELETE",
+            path="/api/webhook/status",
+            headers={},
+            body_bytes=b"",
+        )
+        self.assertEqual(status, 405)
 
 
 if __name__ == "__main__":
