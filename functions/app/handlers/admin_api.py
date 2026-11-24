@@ -5093,8 +5093,12 @@ def handle_admin_api_request(
                 if "binance_uid" in w:
                     w["binance_uid"] = masked
                 w["amount_bdt"] = float(Decimal(str(w.get("amount_minor", 0))) / Decimal("100"))
-                if str(w.get("status", "")).upper() in active_statuses:
+                cur_status = str(w.get("status", "")).upper()
+                if cur_status in active_statuses:
                     w["queue_position"] = offset + idx + 1
+                    if cur_status in ("APPROVED", "UNDER_REVIEW", "PROCESSING", "PENDING"):
+                        w["raw_status"] = cur_status
+                        w["status"] = "REQUESTED"
 
             return (
                 200,
@@ -5156,6 +5160,10 @@ def handle_admin_api_request(
             if "binance_uid" in p_dict:
                 p_dict["binance_uid"] = masked
             p_dict["amount_bdt"] = float(Decimal(str(p_dict.get("amount_minor", 0))) / Decimal("100"))
+            cur_status = str(p_dict.get("status", "")).upper()
+            if cur_status in ("APPROVED", "UNDER_REVIEW", "PROCESSING", "PENDING"):
+                p_dict["raw_status"] = cur_status
+                p_dict["status"] = "REQUESTED"
             return 200, base_headers, json.dumps({"success": True, "withdrawal": p_dict}).encode("utf-8")
 
         # POST /api/admin/withdrawals/{payout_code}/reveal-account (or /reveal) — Secure Account Reveal for Super Admin

@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import {
   Wallet,
-  CheckCircle,
   XCircle,
   Clock,
   Search,
@@ -317,29 +316,6 @@ export function WithdrawalsPage() {
     }
   };
 
-  const handleApprove = async () => {
-    if (!selectedPayout) return;
-    setSubmitting(true);
-    setActionError(null);
-    try {
-      const res = await withdrawalsApi.approve(selectedPayout.payout_code, {
-        review_note: reviewNote.trim(),
-      });
-
-      if (res.ok) {
-        setActionSuccess(`Payout ${selectedPayout.payout_code} approved for disbursal.`);
-        setSelectedPayout(null);
-        fetchWithdrawals();
-      } else {
-        setActionError(res.message || 'Failed to approve withdrawal.');
-      }
-    } catch (err) {
-      setActionError(err?.message || 'Error approving withdrawal.');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const handleReject = async () => {
     if (!selectedPayout) return;
     if (!reviewNote.trim()) {
@@ -416,10 +392,11 @@ export function WithdrawalsPage() {
     switch (status) {
       case 'PAID':
         return <Badge variant="success" dot>Paid</Badge>;
-      case 'APPROVED':
-        return <Badge variant="primary" dot>Approved</Badge>;
       case 'REQUESTED':
       case 'UNDER_REVIEW':
+      case 'APPROVED':
+      case 'PROCESSING':
+      case 'PENDING':
         return <Badge variant="warning" dot>Pending Review</Badge>;
       case 'REJECTED':
         return <Badge variant="danger" dot>Rejected</Badge>;
@@ -533,7 +510,7 @@ export function WithdrawalsPage() {
               <TableBody>
                 {withdrawals.map((w, index) => {
                   const amtBdt = ((w.amount_minor || 0) / 100);
-                  const isPending = w.status === 'REQUESTED' || w.status === 'UNDER_REVIEW';
+                  const isPending = ['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PENDING'].includes(w.status);
                   return (
                     <TableRow key={w.payout_code}>
                       <TableCell>
@@ -671,60 +648,19 @@ export function WithdrawalsPage() {
             </div>
 
             {/* Status-specific action controls */}
-            {selectedPayout.status === 'REQUESTED' || selectedPayout.status === 'UNDER_REVIEW' ? (
-              <div className="space-y-3 pt-2 border-t border-slate-100">
-                <div className="text-xs text-slate-600">
-                  <strong>Decision Required:</strong> You may approve this payout for queue disbursal, or reject it to immediately refund reserved funds back to the user vault.
-                </div>
-
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Administrative Note (Audited)
-                  </label>
-                  <textarea
-                    rows={2}
-                    placeholder="Mandatory if rejecting..."
-                    value={reviewNote}
-                    onChange={(e) => setReviewNote(e.target.value)}
-                    className="w-full text-xs rounded-xl border border-slate-200 p-2.5 focus:ring-2 focus:ring-brand-500 outline-none"
-                  />
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="text-rose-600 hover:bg-rose-50 border-rose-200"
-                    onClick={handleReject}
-                    disabled={submitting}
-                  >
-                    <XCircle className="w-4 h-4 mr-1.5" />
-                    Reject & Refund
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    onClick={handleApprove}
-                    disabled={submitting}
-                  >
-                    <CheckCircle className="w-4 h-4 mr-1.5" />
-                    {submitting ? 'Approving...' : 'Approve for Payment'}
-                  </Button>
-                </div>
-              </div>
-            ) : selectedPayout.status === 'APPROVED' ? (
+            {['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PENDING'].includes(selectedPayout.status) ? (
               <div className="space-y-3 pt-2 border-t border-slate-100">
                 <div className="p-2.5 bg-brand-50 border border-brand-200 rounded-xl text-xs text-brand-900">
-                  <strong>Ready for Disbursal:</strong> Disburse ৳{((selectedPayout.amount_minor || 0) / 100).toFixed(2)} BDT via{' '}
+                  <strong>Review & Process Disbursement:</strong> Disburse ৳{((selectedPayout.amount_minor || 0) / 100).toFixed(2)} BDT via{' '}
                   <strong className="underline decoration-brand-300">
                     {selectedPayout.payment_method || selectedPayout.method || 'the verified method'}
                   </strong>{' '}
-                  to the destination account above (use Reveal to view the full unmasked number), then enter the transaction ID below.
+                  to the destination account above (use Reveal to view the full unmasked number), then enter the transaction ID below to mark as Paid, or provide a note to Reject & Refund.
                 </div>
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    MFS Transaction ID / Reference (Mandatory)
+                    MFS Transaction ID / Reference (Mandatory for Paid)
                   </label>
                   <Input
                     placeholder="e.g. TrxID 9K28A1M84"
@@ -736,12 +672,13 @@ export function WithdrawalsPage() {
 
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">
-                    Completion Note (Optional)
+                    Administrative / Completion Note (Mandatory if rejecting)
                   </label>
                   <Input
-                    placeholder="Optional disbursal details..."
+                    placeholder="Mandatory if rejecting, optional if marking paid..."
                     value={reviewNote}
                     onChange={(e) => setReviewNote(e.target.value)}
+                    disabled={submitting}
                   />
                 </div>
 
@@ -824,6 +761,7 @@ export function WithdrawalsPage() {
                     onClick={handleReject}
                     disabled={submitting}
                   >
+                    <XCircle className="w-4 h-4 mr-1.5" />
                     Reject & Refund
                   </Button>
                   <Button
