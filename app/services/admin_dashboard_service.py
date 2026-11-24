@@ -265,10 +265,25 @@ class AdminDashboardService:
             users = list(mock_data.get("users", {}).values())
 
         # 1. User aggregations
-        total_registered_users = len(users)
-        new_users_in_period = 0
+        seen_user_ids: Set[int] = set()
+        deduped_users: List[Dict[str, Any]] = []
         for u in users:
-            u_created = parse_iso_or_sql_dt(u.get("created_at"))
+            uid = u.get("id") or u.get("telegram_id")
+            if uid is not None:
+                try:
+                    uid_int = int(uid)
+                    if uid_int in seen_user_ids:
+                        continue
+                    seen_user_ids.add(uid_int)
+                except (ValueError, TypeError):
+                    pass
+            deduped_users.append(u)
+
+        total_registered_users = len(deduped_users)
+        new_users_in_period = 0
+        for u in deduped_users:
+            raw_ts = u.get("created_at") or u.get("registered_at")
+            u_created = parse_iso_or_sql_dt(raw_ts)
             if u_created and start_utc <= u_created <= end_utc and u_created <= ref_now:
                 new_users_in_period += 1
 
@@ -609,6 +624,7 @@ class AdminDashboardService:
         mock_orders: List[Dict[str, Any]] = []
         mock_withdrawals: List[Dict[str, Any]] = []
         mock_audits: List[Dict[str, Any]] = []
+        mock_users: List[Dict[str, Any]] = []
 
         if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
             try:
@@ -631,18 +647,30 @@ class AdminDashboardService:
                         mock_audits = res[:limit]
                 except Exception:
                     pass
+            if hasattr(repo, "get_all_users") and callable(repo.get_all_users):
+                try:
+                    res = repo.get_all_users(limit=limit)
+                    if isinstance(res, list):
+                        mock_users = res[:limit]
+                except Exception:
+                    pass
         elif hasattr(repo, "client") and repo.client is not None and not getattr(repo, "use_mock", False):
             try:
                 col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
                 mock_orders = [d.to_dict() for d in repo.client.collection(col("orders")).order_by("created_at", direction="DESCENDING").limit(limit).stream()]
                 mock_withdrawals = [d.to_dict() for d in repo.client.collection(col("withdrawals")).order_by("created_at", direction="DESCENDING").limit(limit).stream()]
                 mock_audits = [d.to_dict() for d in repo.client.collection(col("audit_logs")).order_by("created_at", direction="DESCENDING").limit(limit).stream()]
+                try:
+                    mock_users = [d.to_dict() for d in repo.client.collection(col("users")).order_by("created_at", direction="DESCENDING").limit(limit).stream()]
+                except Exception:
+                    mock_users = [d.to_dict() for d in repo.client.collection(col("users")).limit(limit).stream()]
             except Exception as exc:
                 logger.error("Error fetching recent activity: %s", exc)
         elif hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
             mock_orders = list(repo._mock_data.get("orders", {}).values())[:limit]
             mock_withdrawals = list(repo._mock_data.get("withdrawals", {}).values())[:limit]
             mock_audits = list(repo._mock_data.get("audit_logs", {}).values())[:limit]
+            mock_users = list(repo._mock_data.get("users", {}).values())[:limit]
 
         for o in mock_orders:
             code = o.get("order_code") or f"ORD-{str(o.get('id', ''))}"
@@ -686,6 +714,28 @@ class AdminDashboardService:
                 "timestamp": ts_str,
                 "time": ts_str,
                 "details": f"{a.get('entity_type', '')} {a.get('entity_id', '')} {a.get('details', '')}".strip(),
+            })
+
+        seen_user_ids: Set[str] = set()
+        for u in mock_users:
+            raw_uid = u.get("id") or u.get("telegram_id")
+            uid_str = str(raw_uid) if raw_uid is not None else ""
+            if not uid_str or uid_str in seen_user_ids:
+                continue
+            seen_user_ids.add(uid_str)
+            raw_ts = u.get("created_at") or u.get("registered_at") or ""
+            ts_str = str(raw_ts)
+            username = u.get("username")
+            masked_user = f"@{username[:2]}***" if username and len(username) > 2 else f"User {uid_str}"
+            events.append({
+                "id": f"evt_user_{uid_str}",
+                "type": "user",
+                "title": f"New User Registered ({masked_user})",
+                "status": "ACTIVE",
+                "user_id": raw_uid,
+                "timestamp": ts_str,
+                "time": ts_str,
+                "details": f"Account Status: {(u.get('account_status') or 'ACTIVE').upper()}",
             })
 
         # Sort reverse chronologically

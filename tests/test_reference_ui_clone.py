@@ -568,11 +568,12 @@ class TestReferenceUIClone(unittest.TestCase):
 
     def test_16_payment_history_pdf_and_last5(self):
         """16. Payment history generates PDF of completed payouts or displays formatted last 5."""
-        # Credit and create 2 completed payouts
-        self.ledger_service.append_entry(self.user1["id"], "ORDER_CREDIT", 100000, "SYSTEM")
+        # Credit and create 2 completed payouts (full balance each time)
+        self.ledger_service.append_entry(self.user1["id"], "ORDER_CREDIT", 50000, "SYSTEM")
         _, _, p1 = self.payout_service.request_payout(self.user1["id"], 50000, "bKash", "01712345678", min_payout_paisa=0)
         self.payout_service.admin_process_payout(p1["payout_code"], 9999, "PAID", payment_reference="TRX1111")
 
+        self.ledger_service.append_entry(self.user1["id"], "ORDER_CREDIT", 50000, "SYSTEM")
         _, _, p2 = self.payout_service.request_payout(self.user1["id"], 50000, "Nagad", "01812345678", min_payout_paisa=0)
         self.payout_service.admin_process_payout(p2["payout_code"], 9999, "PAID", payment_reference="TRX2222")
 

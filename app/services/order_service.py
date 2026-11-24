@@ -9,7 +9,7 @@ import logging
 import re
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
-from typing import Any, Callable, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import uuid
 from app.database.connection import Database
 from app.services.ledger_service import LedgerService

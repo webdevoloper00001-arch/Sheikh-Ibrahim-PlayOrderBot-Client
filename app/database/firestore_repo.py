@@ -22,7 +22,9 @@ import json
 import logging
 import os
 from pathlib import Path
+import random
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import uuid
 
@@ -1565,7 +1567,6 @@ class FirestoreRepository:
             return False, "MINIMUM_NOT_MET"
 
         if not self.use_mock and self.client is not None:
-            transaction = self.client.transaction()
             balance_ref = self.client.collection("balances").document(doc_id)
             payout_ref = self.client.collection("withdrawals").document(payout_code)
             ledger_ref = self.client.collection("ledger_transactions").document(entry_code)
@@ -1585,11 +1586,6 @@ class FirestoreRepository:
                 if not b_snap.exists:
                     return False, "INSUFFICIENT_FUNDS"
                 b_data = b_snap.to_dict() or {}
-                avail = int(b_data.get("available_paisa", 0))
-                if avail < amount_minor:
-                    return False, "INSUFFICIENT_FUNDS"
-                if amount_minor != avail:
-                    return False, "FULL_BALANCE_REQUIRED"
 
                 active_code = b_data.get("active_payout_code")
                 if active_code and active_code != payout_code:
@@ -1599,6 +1595,12 @@ class FirestoreRepository:
                         a_data = a_snap.to_dict() or {}
                         if a_data.get("status") in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"):
                             return False, "ACTIVE_PAYOUT_EXISTS"
+
+                avail = int(b_data.get("available_paisa", 0))
+                if avail < amount_minor:
+                    return False, "INSUFFICIENT_FUNDS"
+                if amount_minor != avail:
+                    return False, "FULL_BALANCE_REQUIRED"
 
                 cur_reserved = int(b_data.get("reserved_paisa", 0))
                 new_avail = avail - amount_minor
@@ -1674,22 +1676,37 @@ class FirestoreRepository:
                 txn.set(ledger_ref, ledger_payload)
                 return True, "SUCCESS"
 
-            try:
-                return _txn(transaction)
-            except Exception as exc:
-                exc_str = str(exc).lower()
-                is_concurrency = (
-                    "aborted" in exc_str
-                    or "conflict" in exc_str
-                    or "contention" in exc_str
-                    or "already exists" in exc_str
-                    or "transaction failed" in exc_str
-                )
-                if is_concurrency:
-                    logger.warning("Firestore transaction contention in atomic_reserve_payout (%s): %s", payout_code, exc)
-                    return False, "TRANSACTION_CONCURRENCY_ERROR"
-                logger.exception("Unexpected error in atomic_reserve_payout (%s): %s", payout_code, exc)
-                return False, f"TRANSACTION_FAILED: {exc}"
+            max_attempts = 4
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    transaction = self.client.transaction()
+                    return _txn(transaction)
+                except Exception as exc:
+                    exc_str = str(exc).lower()
+                    is_concurrency = (
+                        "aborted" in exc_str
+                        or "conflict" in exc_str
+                        or "contention" in exc_str
+                        or "already exists" in exc_str
+                        or "transaction failed" in exc_str
+                        or "failed to commit transaction" in exc_str
+                    )
+                    if is_concurrency and attempt < max_attempts:
+                        sleep_time = (0.1 * (2 ** (attempt - 1))) + random.uniform(0.05, 0.15)
+                        logger.warning(
+                            "Firestore transaction contention in atomic_reserve_payout (%s, attempt %d/%d), retrying in %.2fs: %s",
+                            payout_code, attempt, max_attempts, sleep_time, exc,
+                        )
+                        time.sleep(sleep_time)
+                        continue
+                    elif is_concurrency:
+                        logger.warning(
+                            "Firestore transaction contention in atomic_reserve_payout (%s): %s",
+                            payout_code, exc,
+                        )
+                        return False, "TRANSACTION_CONCURRENCY_ERROR"
+                    logger.exception("Unexpected error in atomic_reserve_payout (%s): %s", payout_code, exc)
+                    return False, f"TRANSACTION_FAILED: {exc}"
 
         # Mock Mode
         with self._mock_lock:

@@ -1746,6 +1746,10 @@ async def withdraw_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE)
     )
 
     if not success:
+        if "CONCURRENCY" in str(msg).upper():
+            busy_msg = get_message("withdraw_server_busy", lang)
+            await query.edit_message_text(busy_msg, reply_markup=get_back_to_menu_keyboard(lang))
+            return ConversationHandler.END
         await query.edit_message_text(f"❌ {msg}", reply_markup=get_back_to_menu_keyboard(lang))
         return ConversationHandler.END
 
@@ -2667,102 +2671,115 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         return
 
     if data == "withdraw_confirm":
-        amt_paisa = context.user_data.get("withdraw_amount_paisa")
-        method = context.user_data.get("withdraw_method")
-        wallet = context.user_data.get("withdraw_wallet")
-
-        if not amt_paisa or not method or not wallet:
+        if context.user_data.get("withdraw_in_flight"):
             try:
-                await query.answer("Session expired or invalid.", show_alert=True)
+                await query.answer("Withdrawal is currently being processed. Please wait...", show_alert=False)
             except Exception:
                 pass
             return
+        context.user_data["withdraw_in_flight"] = True
+        try:
+            amt_paisa = context.user_data.get("withdraw_amount_paisa")
+            method = context.user_data.get("withdraw_method")
+            wallet = context.user_data.get("withdraw_wallet")
 
-        # Check if already has active payout
-        active = ps.get_user_active_payout(uid)
-        if active:
-            active_id = active.get("payout_code") or active.get("id")
-            pos = ps.get_queue_position(active_id)
+            if not amt_paisa or not method or not wallet:
+                try:
+                    await query.answer("Session expired or invalid.", show_alert=True)
+                except Exception:
+                    pass
+                return
+
+            # Check if already has active payout
+            active = ps.get_user_active_payout(uid)
+            if active:
+                active_id = active.get("payout_code") or active.get("id")
+                pos = ps.get_queue_position(active_id)
+                context.user_data["awaiting_withdraw_amount"] = False
+                context.user_data.pop("withdraw_method", None)
+                context.user_data.pop("withdraw_wallet", None)
+                context.user_data.pop("withdraw_amount_paisa", None)
+                try:
+                    await query.answer()
+                except Exception:
+                    pass
+                await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
+                return
+
+            # Check balance again
+            bal = ls.get_user_balance(uid)
+            avail_paisa = bal.get("available_paisa", 0)
+            if amt_paisa > avail_paisa:
+                try:
+                    await query.answer()
+                except Exception:
+                    pass
+                await query.edit_message_text(
+                    get_message("ref_withdraw_amount_above_balance", lang, available_bdt=f"{avail_paisa / 100.0:.2f}")
+                )
+                return
+
+            idem_key = f"cbq_{query.id}"
+            ok, resp_tag, payout = ps.request_payout(
+                user_id=uid,
+                amount_paisa=amt_paisa,
+                payment_method=method,
+                recipient_wallet=wallet,
+                min_payout_paisa=min_payout_paisa,
+                idempotency_key=idem_key,
+            )
+
             context.user_data["awaiting_withdraw_amount"] = False
             context.user_data.pop("withdraw_method", None)
             context.user_data.pop("withdraw_wallet", None)
             context.user_data.pop("withdraw_amount_paisa", None)
+
             try:
                 await query.answer()
             except Exception:
                 pass
-            await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
-            return
 
-        # Check balance again
-        bal = ls.get_user_balance(uid)
-        avail_paisa = bal.get("available_paisa", 0)
-        if amt_paisa > avail_paisa:
-            try:
-                await query.answer()
-            except Exception:
-                pass
-            await query.edit_message_text(
-                get_message("ref_withdraw_amount_above_balance", lang, available_bdt=f"{avail_paisa / 100.0:.2f}")
-            )
-            return
-
-        idem_key = f"cbq_{query.id}"
-        ok, resp_tag, payout = ps.request_payout(
-            user_id=uid,
-            amount_paisa=amt_paisa,
-            payment_method=method,
-            recipient_wallet=wallet,
-            min_payout_paisa=min_payout_paisa,
-            idempotency_key=idem_key,
-        )
-
-        context.user_data["awaiting_withdraw_amount"] = False
-        context.user_data.pop("withdraw_method", None)
-        context.user_data.pop("withdraw_wallet", None)
-        context.user_data.pop("withdraw_amount_paisa", None)
-
-        try:
-            await query.answer()
-        except Exception:
-            pass
-
-        if not ok:
-            if "ACTIVE_PAYOUT_EXISTS" in str(resp_tag):
-                active = ps.get_user_active_payout(uid)
-                if active:
-                    active_id = active.get("payout_code") or active.get("id")
-                    pos = ps.get_queue_position(active_id)
-                    await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
+            if not ok:
+                if "ACTIVE_PAYOUT_EXISTS" in str(resp_tag):
+                    active = ps.get_user_active_payout(uid)
+                    if active:
+                        active_id = active.get("payout_code") or active.get("id")
+                        pos = ps.get_queue_position(active_id)
+                        await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
+                        return
+                if "CONCURRENCY" in str(resp_tag).upper():
+                    await query.edit_message_text(get_message("ref_withdraw_server_busy", lang))
                     return
-            await query.edit_message_text(f"❌ {resp_tag}")
-            return
+                await query.edit_message_text(f"❌ {resp_tag}")
+                return
 
-        payout_id = payout.get("payout_code") or payout.get("id") if isinstance(payout, dict) else payout
-        pos = ps.get_queue_position(payout_id)
-        amt_bdt = f"{amt_paisa / 100:.2f}"
-        is_binance = str(method).strip().lower() == "binance"
-        if is_binance:
-            usdt_val = (Decimal(amt_bdt) / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            success_msg = get_message(
-                "ref_withdraw_success_binance",
-                lang,
-                position=pos,
-                amount=amt_bdt,
-                amount_usdt=f"{usdt_val:.2f}",
-                method=method,
-                wallet=wallet,
-            )
-        else:
-            success_msg = get_message(
-                "ref_withdraw_success",
-                lang,
-                position=pos,
-                amount=amt_bdt,
-                method=method,
-                wallet=wallet,
-            )
-        await query.edit_message_text(success_msg, parse_mode="Markdown")
+            payout_id = payout.get("payout_code") or payout.get("id") if isinstance(payout, dict) else payout
+            pos = ps.get_queue_position(payout_id)
+            amt_bdt = f"{amt_paisa / 100:.2f}"
+            is_binance = str(method).strip().lower() == "binance"
+            if is_binance:
+                usdt_val = (Decimal(amt_bdt) / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                success_msg = get_message(
+                    "ref_withdraw_success_binance",
+                    lang,
+                    position=pos,
+                    amount=amt_bdt,
+                    amount_usdt=f"{usdt_val:.2f}",
+                    method=method,
+                    wallet=wallet,
+                )
+            else:
+                success_msg = get_message(
+                    "ref_withdraw_success",
+                    lang,
+                    position=pos,
+                    amount=amt_bdt,
+                    method=method,
+                    wallet=wallet,
+                )
+            await query.edit_message_text(success_msg, parse_mode="Markdown")
+        finally:
+            context.user_data["withdraw_in_flight"] = False
         return
 
 
@@ -2903,9 +2920,32 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
 
         if data == "orders_pdf:all":
             orders = os.get_all_submitted_orders(user_id=uid, telegram_id=tid)
+            if not orders:
+                await query.edit_message_text(get_message("ref_orders_none_submitted", lang))
+                return
             displayed_orders = PdfService.filter_submitted_orders(orders)
             if not displayed_orders:
-                await query.edit_message_text(get_message("ref_orders_none_submitted", lang))
+                pdf_bytes = PdfService.generate_rejected_orders_pdf(user_name, user.id, orders)
+                doc_io = io.BytesIO(pdf_bytes)
+                doc_io.name = f"All_Orders_Rejected_{user.id}.pdf"
+                caption = (
+                    f"❌ আপনার সমস্ত ({len(orders)}টি) অর্ডার বাতিল (Rejected) হয়েছে। নিচে বিস্তারিত PDF রিপোর্ট দেওয়া হলো:"
+                    if lang == "bn"
+                    else f"❌ All your ({len(orders)} total) submitted orders were rejected. Details attached below:"
+                )
+                if update.effective_message:
+                    await update.effective_message.reply_document(
+                        document=doc_io,
+                        filename=f"All_Orders_Rejected_{user.id}.pdf",
+                        caption=caption,
+                    )
+                elif update.effective_chat:
+                    await context.bot.send_document(
+                        chat_id=update.effective_chat.id,
+                        document=doc_io,
+                        filename=f"All_Orders_Rejected_{user.id}.pdf",
+                        caption=caption,
+                    )
                 return
             lifetime_stats = os.get_lifetime_order_stats(user_id=uid, telegram_id=tid)
             pdf_bytes = PdfService.generate_all_orders_pdf(

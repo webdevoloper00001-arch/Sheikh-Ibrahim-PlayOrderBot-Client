@@ -436,6 +436,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "দয়া করে অপেক্ষা করুন, অ্যাডমিন এই ক্রমানুসারেই পরিশোধ করছেন।"
         ),
         "ref_withdraw_need_method": "⚠️ দয়া করে প্রথমে প্রধান মেনুর 💳 **পেমেন্ট মাধ্যম** অপশন থেকে আপনার অ্যাকাউন্ট সেট করুন।",
+        "ref_withdraw_server_busy": "⚠️ পেমেন্ট সার্ভার বর্তমানে ব্যস্ত রয়েছে। অনুগ্রহ করে কয়েক মুহূর্ত পর আবার চেষ্টা করুন।",
+        "withdraw_server_busy": "⚠️ পেমেন্ট সার্ভার বর্তমানে ব্যস্ত রয়েছে। অনুগ্রহ করে কয়েক মুহূর্ত পর আবার চেষ্টা করুন।",
 
         "ref_my_all_orders_menu": "📄 **আমার সমস্ত অর্ডার**\n\nএকটি রিপোর্ট নির্বাচন করুন (PDF আকারে পাঠানো হবে):",
         "ref_orders_none_submitted": "ℹ️ আপনি এখনো কোনো অর্ডার জমা দেননি।",
@@ -1072,6 +1074,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_withdraw_amount_below_min": "❌ Withdrawal amount cannot be less than the minimum of `{min_payout_bdt}` BDT.",
         "ref_withdraw_amount_above_balance": "❌ Withdrawal amount cannot exceed your available balance of `{available_bdt}` BDT.",
         "ref_withdraw_cancelled": "❌ Withdrawal cancelled.",
+        "ref_withdraw_server_busy": "⚠️ The payment server is currently busy processing requests. Please try again in a few moments.",
+        "withdraw_server_busy": "⚠️ The payment server is currently busy processing requests. Please try again in a few moments.",
 
         "ref_payment_history_menu": "💸 **Payment History**",
         "ref_payment_history_empty": "You haven't received any payments yet.",

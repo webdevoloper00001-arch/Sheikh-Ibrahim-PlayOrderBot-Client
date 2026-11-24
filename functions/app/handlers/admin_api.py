@@ -373,7 +373,7 @@ def has_admin_permission(
         return permission in (
             "audit:read", "ledger:read", "reports:read", "users:read", "notes:read",
             "disputes:read", "settings:read", "payment_methods:read", "broadcast:read",
-            "roles:read", "pricing:read", "orders:read", "withdrawals:read"
+            "roles:read", "pricing:read", "orders:read", "withdrawals:read", "dashboard:read"
         )
 
     # Operator role can review/approve orders and process withdrawals, but cannot modify settings, pricing, or roles
@@ -385,7 +385,7 @@ def has_admin_permission(
             "notes:read", "notes:write",
             "users:read",
             "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read",
-            "reports:read", "ledger:read", "audit:read"
+            "reports:read", "ledger:read", "audit:read", "dashboard:read"
         )
 
     # Support / Support Agent: read-only access to orders, users, withdrawals; notes & disputes write;
@@ -404,7 +404,8 @@ def has_admin_permission(
     if role in ("viewer", "readonly", "observer"):
         return permission in (
             "users:read", "orders:read", "withdrawals:read", "disputes:read", "notes:read",
-            "reports:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read"
+            "reports:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read",
+            "dashboard:read"
         )
 
     # Other non-super roles lack operational permissions
@@ -3229,6 +3230,17 @@ def handle_admin_api_request(
     # 5. DASHBOARD & ANALYTICS MODULE
     # -------------------------------------------------------------------------
     if section == "overview" and norm_method == "GET":
+        if not has_admin_permission(auth_user_id, "dashboard:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+            return (
+                403,
+                base_headers,
+                json.dumps({
+                    "ok": False,
+                    "success": False,
+                    "error": "forbidden_insufficient_permissions",
+                    "message": "Access denied: Insufficient permissions to view dashboard metrics.",
+                }).encode("utf-8"),
+            )
         period = query_params.get("period", ["today"])[0]
         start_date = query_params.get("start_date", [None])[0] or query_params.get("startDate", [None])[0]
         end_date = query_params.get("end_date", [None])[0] or query_params.get("endDate", [None])[0]
@@ -3270,6 +3282,8 @@ def handle_admin_api_request(
             "server_status": overview_data.get("server_status", "Online"),
             "queue_status": overview_data.get("queue_health", {}).get("status", "Normal"),
             "system_status": overview_data.get("server_status", "Online"),
+            "oldest_order_age_minutes": overview_data.get("queue_health", {}).get("oldest_order_age_minutes", 0),
+            "oldest_payout_age_minutes": overview_data.get("queue_health", {}).get("oldest_payout_age_minutes", 0),
             **kpis,
         }
         resp = {
@@ -3280,6 +3294,17 @@ def handle_admin_api_request(
         return 200, base_headers, json.dumps(resp).encode("utf-8")
 
     if section == "charts" and norm_method == "GET":
+        if not has_admin_permission(auth_user_id, "dashboard:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+            return (
+                403,
+                base_headers,
+                json.dumps({
+                    "ok": False,
+                    "success": False,
+                    "error": "forbidden_insufficient_permissions",
+                    "message": "Access denied: Insufficient permissions to view dashboard charts.",
+                }).encode("utf-8"),
+            )
         raw_period = query_params.get("period", [None])[0]
         raw_days = query_params.get("days", [None])[0]
         period = raw_period or (f"{raw_days}d" if raw_days else "7d")
@@ -3314,6 +3339,17 @@ def handle_admin_api_request(
         return 200, base_headers, json.dumps(resp).encode("utf-8")
 
     if section in ("recent-activity", "activity") and norm_method == "GET":
+        if not has_admin_permission(auth_user_id, "dashboard:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+            return (
+                403,
+                base_headers,
+                json.dumps({
+                    "ok": False,
+                    "success": False,
+                    "error": "forbidden_insufficient_permissions",
+                    "message": "Access denied: Insufficient permissions to view dashboard activity.",
+                }).encode("utf-8"),
+            )
         try:
             limit = int(query_params.get("limit", [15])[0])
         except (ValueError, TypeError):

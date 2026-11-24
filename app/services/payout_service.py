@@ -258,7 +258,6 @@ class PayoutService:
 
                     row = conn.execute("SELECT * FROM payout_requests WHERE id = ?;", (payout_id,)).fetchone()
                     res = dict(row)
-                    self._runtime_payouts.append(res)
                     return True, "SUCCESS", res
             except sqlite3.IntegrityError as exc:
                 logger.warning("DB IntegrityError in request_payout for user %s: %s", user_id, exc)
@@ -412,6 +411,7 @@ class PayoutService:
                     return active
             except Exception:
                 pass
+            return None
         if self.db is not None:
             try:
                 with self.db.get_connection() as conn:
@@ -429,6 +429,7 @@ class PayoutService:
                         return dict(row)
             except Exception:
                 pass
+            return None
         for p in self._runtime_payouts:
             if p["user_id"] == user_id and p["status"] in ('REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PENDING'):
                 return dict(p)

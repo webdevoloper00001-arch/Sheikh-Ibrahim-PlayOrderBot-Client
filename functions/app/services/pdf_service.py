@@ -442,6 +442,9 @@ class PdfService:
         - Completely excludes pure REJECTED orders
         - Keeps ORDER_EXPIRED orders visible in the detail table
         """
+        if not orders:
+            return []
+
         def _is_expired(o: Dict[str, Any]) -> bool:
             vs = (o.get("verification_status") or "").strip().upper()
             ss = (o.get("submission_status") or "").strip().upper()
@@ -672,30 +675,33 @@ class PdfService:
             amt_str = f"{amt_clean} {cat_clean}"
 
             # Actual status display
-            if o.get("status"):
+            st = str(o.get("submission_status") or "").strip()
+            vs = str(o.get("verification_status") or "").strip()
+            fs = str(o.get("financial_status") or "").strip()
+
+            if _is_expired(o):
+                status_display = "EXPIRED"
+            elif st.upper() == "REJECTED" or vs.upper() == "REJECTED" or bool(o.get("is_rejected")):
+                status_display = "Rejected"
+            elif st.upper() == "REFUNDED" or vs.upper() == "REFUNDED" or bool(o.get("is_refunded")):
+                status_display = "Refunded"
+            elif o.get("status"):
                 status_display = str(o["status"])
             elif o.get("payout_status"):
                 ps = str(o["payout_status"]).strip().upper()
                 status_display = "Paid" if ps == "PAID" else ("Available" if ps == "AVAILABLE" else ps.capitalize())
-            elif _is_expired(o):
-                status_display = "EXPIRED"
+            elif amt <= Decimal("0") or fs == "NOT_ELIGIBLE":
+                status_display = f"{st} (Unverified)" if st else "Unverified"
+            elif st.upper() == "APPROVED":
+                status_display = "Paid" if (o.get("is_paid") or o.get("paid_at") or fs == "PAID") else "Available"
+            elif st.upper() in ("PAID", "COMPLETED"):
+                status_display = "Paid"
+            elif st.upper() == "AVAILABLE":
+                status_display = "Available"
+            elif st.upper() in ("PENDING", "PENDING_REVIEW"):
+                status_display = "Pending"
             else:
-                st = str(o.get("submission_status") or "").strip()
-                fs = str(o.get("financial_status") or "").strip()
-                if amt <= Decimal("0") or fs == "NOT_ELIGIBLE":
-                    status_display = f"{st} (Unverified)" if st else "Unverified"
-                elif st.upper() == "APPROVED":
-                    status_display = "Paid" if (o.get("is_paid") or o.get("paid_at") or fs == "PAID") else "Available"
-                elif st.upper() in ("PAID", "COMPLETED"):
-                    status_display = "Paid"
-                elif st.upper() == "AVAILABLE":
-                    status_display = "Available"
-                elif st.upper() in ("PENDING", "PENDING_REVIEW"):
-                    status_display = "Pending"
-                elif st.upper() == "REFUNDED":
-                    status_display = "Refunded"
-                else:
-                    status_display = st.capitalize() if st else "Approved"
+                status_display = st.capitalize() if st else "Approved"
 
             # White background
             page_ops.append(f"1 1 1 rg {start_x:.2f} {row_bottom:.2f} {usable_w:.2f} {row_height:.2f} re f")

@@ -98,6 +98,7 @@ class TestCriticalFirestoreFailureHandling(unittest.TestCase):
 
     def test_payout_reservation_firestore_failure_no_fallback(self):
         """Firestore failure in atomic_reserve_payout returns (False, PERSISTENCE_ERROR...) and does not fall back."""
+        self.repo.atomic_credit_order(112233, "ORD-INIT-BAL", 50000, "GPC")
         with patch.object(self.repo, "atomic_reserve_payout", side_effect=Exception("Database lock acquisition failure")):
             ok, reason, payout = self.payout_service.request_payout(
                 user_id=112233,
