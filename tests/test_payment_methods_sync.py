@@ -89,6 +89,22 @@ class TestPaymentMethodsSync(unittest.TestCase):
         self.assertEqual(fee_paisa, 1000)
         self.assertEqual(amount_paisa - fee_paisa, 99000)
 
+    def test_in_memory_cache_and_bank_rail_isolation(self):
+        # Initial call populates cache
+        methods = self.svc.list_methods()
+        self.assertIsNotNone(self.svc._cached_methods)
+        self.assertEqual(len(methods), len(self.svc._cached_methods))
+
+        # Bank rail should resolve to Bank Transfer, NOT Cellfin/Islami Bank
+        bank_cfg = self.svc.get_rail_config("bank")
+        self.assertEqual(bank_cfg.get("id"), "bank_transfer")
+        self.assertNotIn("cellfin", bank_cfg.get("id"))
+
+        # Mutating a method clears cache automatically
+        self.svc.update_method("bkash_personal", {"name": "Updated bKash"}, actor_id="admin_1")
+        self.assertIsNone(self.svc._cached_methods)
+
 
 if __name__ == "__main__":
     unittest.main()
+

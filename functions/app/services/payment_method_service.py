@@ -8,6 +8,8 @@ for global system payment methods in the Admin Control Center.
 from __future__ import annotations
 
 import logging
+import re
+import time
 from typing import Any, Dict, List, Optional, Tuple
 
 from app.database.daos.payment_method_dao import PaymentMethodDAO
@@ -22,6 +24,8 @@ class PaymentMethodService:
     """
     Domain service for global payment method configurations.
     Enforces validation, RBAC-appropriate status transitions, and audit trails.
+    Includes in-memory caching with TTL to guarantee lightning-fast O(1)
+    evaluations in Telegram bot handlers without saturating webhook event loops.
     """
 
     def __init__(
@@ -29,6 +33,7 @@ class PaymentMethodService:
         dao: Optional[PaymentMethodDAO] = None,
         audit_service: Optional[Any] = None,
         firestore_repo: Optional[Any] = None,
+        cache_ttl_seconds: float = 60.0,
     ) -> None:
         self.dao = dao or (
             getattr(firestore_repo, "payment_method_dao", None)
@@ -37,13 +42,54 @@ class PaymentMethodService:
         )
         self.audit_service = audit_service
         self.firestore_repo = firestore_repo
+        self.cache_ttl = cache_ttl_seconds
+        self._cached_methods: Optional[List[Dict[str, Any]]] = None
+        self._cached_by_id: Dict[str, Dict[str, Any]] = {}
+        self._cached_rails: Dict[str, Dict[str, Any]] = {}
+        self._last_cache_time: float = 0.0
+
+    def clear_cache(self) -> None:
+        """Invalidates in-memory payment method cache."""
+        self._cached_methods = None
+        self._cached_by_id.clear()
+        self._cached_rails.clear()
+        self._last_cache_time = 0.0
+
+    def _ensure_cache(self, force: bool = False) -> List[Dict[str, Any]]:
+        """Ensures active system payment methods are loaded into memory."""
+        now = time.time()
+        if not force and self._cached_methods is not None and (now - self._last_cache_time) < self.cache_ttl:
+            return self._cached_methods
+
+        try:
+            raw_methods = self.dao.list_all()
+        except Exception as exc:
+            logger.warning("PaymentMethodService: dao.list_all() failed, using cached or empty: %s", exc)
+            if self._cached_methods is not None:
+                return self._cached_methods
+            raw_methods = []
+
+        active_list: List[Dict[str, Any]] = []
+        by_id: Dict[str, Dict[str, Any]] = {}
+        for m in raw_methods:
+            if not m.get("is_deleted", False):
+                mid = str(m.get("id", "")).strip().lower()
+                active_list.append(m)
+                if mid:
+                    by_id[mid] = m
+
+        self._cached_methods = active_list
+        self._cached_by_id = by_id
+        self._cached_rails.clear()
+        self._last_cache_time = now
+        return self._cached_methods
 
     def list_methods(self, active_only: bool = False) -> List[Dict[str, Any]]:
         """Lists all system payment methods, optionally filtering for active only."""
-        all_methods = self.dao.list_all()
+        all_methods = self._ensure_cache()
         if active_only:
             return [m for m in all_methods if m.get("status") == "active"]
-        return all_methods
+        return list(all_methods)
 
     def initialize_default_methods(
         self,
@@ -52,9 +98,10 @@ class PaymentMethodService:
     ) -> List[Dict[str, Any]]:
         """
         Explicitly seeds initial system payment methods if empty.
-        Records an audit log entry for the initialization.
+        Records an audit log entry for the initialization and refreshes cache.
         """
         seeded = self.dao.seed_initial_defaults()
+        self.clear_cache()
         self._record_audit(
             actor_id=actor_id,
             action="PAYMENT_METHODS_INITIALIZED",
@@ -68,7 +115,14 @@ class PaymentMethodService:
 
     def get_method(self, method_id: str) -> Optional[Dict[str, Any]]:
         """Gets a single payment method by ID."""
-        return self.dao.get(str(method_id))
+        mid = str(method_id).strip().lower()
+        self._ensure_cache()
+        if mid in self._cached_by_id:
+            return self._cached_by_id[mid]
+        res = self.dao.get(str(method_id))
+        if res and not res.get("is_deleted", False):
+            return res
+        return None
 
     # -------------------------------------------------------------------------
     # TELEGRAM BOT PAYOUT RAILS INTEGRATION
@@ -100,30 +154,44 @@ class PaymentMethodService:
     def get_method_for_rail(self, rail_key: str) -> Optional[Dict[str, Any]]:
         """
         Retrieves authoritative system payment method matching a Telegram bot rail key.
-        Supports direct ID match, configured aliases (e.g. bkash_personal for bkash),
-        or substring matching.
+        Uses in-memory cache for O(1) speed without network round-trips.
         """
         canonical = self.resolve_rail_key(rail_key)
+        if canonical in self._cached_rails:
+            return self._cached_rails[canonical]
+
+        self._ensure_cache()
+
         # 1. Direct ID check
-        m = self.dao.get(canonical)
-        if m and not m.get("is_deleted"):
-            return m
+        if canonical in self._cached_by_id:
+            found = self._cached_by_id[canonical]
+            self._cached_rails[canonical] = found
+            return found
 
         # 2. Alias IDs check
         aliases = self.RAIL_ALIASES.get(canonical, [])
         for alias in aliases:
-            m = self.dao.get(alias)
-            if m and not m.get("is_deleted"):
-                return m
+            if alias in self._cached_by_id:
+                found = self._cached_by_id[alias]
+                self._cached_rails[canonical] = found
+                return found
 
-        # 3. Search in all active/available methods
-        all_methods = self.dao.list_all()
-        for method in all_methods:
-            if method.get("is_deleted"):
+        # 3. Search in all active/available methods with safe matching
+        for method in self._cached_methods or []:
+            mid = str(method.get("id", "")).lower()
+            mname = str(method.get("name", "")).lower()
+            # If canonical is "bank", do NOT mistakenly match "cellfin_ibbl" (which mentions Islami Bank)
+            if canonical == "bank" and "cellfin" in mid:
                 continue
-            mid = method.get("id", "").lower()
-            mname = method.get("name", "").lower()
-            if mid == canonical or mid in aliases or canonical in mid or canonical in mname:
+            if mid == canonical or mid in aliases:
+                self._cached_rails[canonical] = method
+                return method
+            if mid.startswith(canonical) or (f"_{canonical}" in mid):
+                self._cached_rails[canonical] = method
+                return method
+            # Match word boundary in name (e.g. 'bank' matches 'Bank Transfer', but not 'Islami Bank' if cellfin is in ID)
+            if re.search(r"\b" + re.escape(canonical) + r"\b", mname):
+                self._cached_rails[canonical] = method
                 return method
 
         return None
@@ -133,11 +201,11 @@ class PaymentMethodService:
         Returns full configuration for a rail key, falling back to safe system defaults
         if unconfigured in storage.
         """
-        found = self.get_method_for_rail(rail_key)
+        canonical = self.resolve_rail_key(rail_key)
+        found = self.get_method_for_rail(canonical)
         if found:
             return found
 
-        canonical = self.resolve_rail_key(rail_key)
         defaults = {
             "bkash": {
                 "id": "bkash_personal",
@@ -296,6 +364,7 @@ class PaymentMethodService:
 
         cleaned["id"] = mid
         created = self.dao.set(mid, cleaned)
+        self.clear_cache()
 
         # Audit Trail
         self._record_audit(
@@ -326,6 +395,7 @@ class PaymentMethodService:
         updated_data = dict(existing)
         updated_data.update(cleaned)
         saved = self.dao.set(mid, updated_data)
+        self.clear_cache()
 
         # Audit Trail
         self._record_audit(
@@ -354,6 +424,7 @@ class PaymentMethodService:
 
         deleted = self.dao.delete(mid)
         if deleted:
+            self.clear_cache()
             self._record_audit(
                 actor_id=actor_id,
                 action="PAYMENT_METHOD_DELETED",

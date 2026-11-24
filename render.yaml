@@ -22,6 +22,8 @@ services:
         value: "com.imagefiletoolkit.image_file_toolkit"
       - key: DEFAULT_LANGUAGE
         value: "bn"
+      - key: WEBHOOK_URL
+        value: "https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook"
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_WEBHOOK_SECRET
