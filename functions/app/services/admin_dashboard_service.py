@@ -314,7 +314,9 @@ class AdminDashboardService:
         period_orders = 0
         pending_orders = 0
         approved_orders = 0
+        period_approved_orders = 0
         rejected_orders = 0
+        period_rejected_orders = 0
         period_confirmed_order_volume_bdt = Decimal("0.0")
         total_confirmed_order_volume_bdt = Decimal("0.0")
         period_distinct_users: Set[int] = set()
@@ -350,8 +352,15 @@ class AdminDashboardService:
                 )
                 if o_decision_dt and start_utc <= o_decision_dt <= end_utc:
                     period_confirmed_order_volume_bdt += amt_bdt
+                    period_approved_orders += 1
             elif status in ("REJECTED", "CANCELLED"):
                 rejected_orders += 1
+                o_decision_dt = (
+                    parse_iso_or_sql_dt(o.get("reviewed_at"))
+                    or o_created
+                )
+                if o_decision_dt and start_utc <= o_decision_dt <= end_utc:
+                    period_rejected_orders += 1
 
             if o_created and start_utc <= o_created <= end_utc:
                 period_orders += 1
@@ -469,8 +478,12 @@ class AdminDashboardService:
                 "total_orders": total_orders,
                 "orders_count": period_orders,
                 "pending_orders": pending_orders,
-                "approved_orders": approved_orders,
-                "rejected_orders": rejected_orders,
+                "approved_orders": period_approved_orders if norm_period != "all" else approved_orders,
+                "total_approved_orders": approved_orders,
+                "period_approved_orders": period_approved_orders,
+                "rejected_orders": period_rejected_orders if norm_period != "all" else rejected_orders,
+                "total_rejected_orders": rejected_orders,
+                "period_rejected_orders": period_rejected_orders,
                 "approval_rate_pct": approval_rate,
                 "rejection_rate_pct": rejection_rate,
                 "confirmed_order_volume_bdt": float(period_confirmed_order_volume_bdt),

@@ -66,6 +66,8 @@ export function DashboardPage({ onNavigate }) {
     active_users: 0,
     pending_orders: 0,
     orders_approved: 0,
+    total_orders_approved: 0,
+    period_orders_approved: 0,
     orders_rejected: 0,
     total_orders: 0,
     approval_rate: 0,
@@ -265,8 +267,8 @@ export function DashboardPage({ onNavigate }) {
       title: 'Verified Orders Queue',
       value: (overview.orders_approved || 0) + (overview.pending_orders || 0),
       subtext: overview.pending_orders > 0
-        ? `${overview.pending_orders} pending • Auto-approving`
-        : `${overview.orders_approved || 0} approved • 100% verified & credited`,
+        ? `${overview.pending_orders} pending • Total: ${(overview.total_orders_approved || overview.total_approved_orders || overview.orders_approved || 0).toLocaleString()} • Auto-approving`
+        : `Total: ${(overview.total_orders_approved || overview.total_approved_orders || overview.orders_approved || 0).toLocaleString()} • 100% verified & credited`,
       icon: ShoppingCart,
       color: 'text-emerald-600',
       bg: 'bg-emerald-50',

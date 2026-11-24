@@ -155,13 +155,25 @@ class TestAdminDashboardService(unittest.TestCase):
         self.assertTrue(res.get("success"))
         kpis = res["kpis"]
 
-        # Today has ORD-1001 (APPROVED, 150 BDT) and ORD-1002 (PENDING, 60 BDT)
+        # Today has ORD-1001 (APPROVED, 150 BDT) and ORD-1002 (PENDING auto-approved, 60 BDT)
         self.assertEqual(kpis["total_orders"], 3)
         self.assertEqual(kpis["orders_count"], 2)  # In period (today)
-        self.assertEqual(kpis["pending_orders"], 1)
-        self.assertEqual(kpis["approved_orders"], 1)
-        self.assertEqual(kpis["rejected_orders"], 1)
-        self.assertEqual(kpis["confirmed_order_volume_bdt"], 150.0)
+        self.assertEqual(kpis["pending_orders"], 0)
+        self.assertEqual(kpis["approved_orders"], 2)  # Scoped to period (today)
+        self.assertEqual(kpis["period_approved_orders"], 2)
+        self.assertEqual(kpis["total_approved_orders"], 2)
+        self.assertEqual(kpis["rejected_orders"], 0)  # In period (today ORD-1003 is 2 days ago)
+        self.assertEqual(kpis["total_rejected_orders"], 1)
+        self.assertEqual(kpis["confirmed_order_volume_bdt"], 210.0)
+        self.assertEqual(kpis["total_confirmed_order_volume_bdt"], 210.0)
+
+        # All-time check
+        res_all = self.service.get_overview(period="all", now_ts=self.now_ts, bypass_cache=True)
+        kpis_all = res_all["kpis"]
+        self.assertEqual(kpis_all["approved_orders"], 2)
+        self.assertEqual(kpis_all["total_approved_orders"], 2)
+        self.assertEqual(kpis_all["rejected_orders"], 1)
+        self.assertEqual(kpis_all["total_rejected_orders"], 1)
 
         # Withdrawals: PAY-5001 (PAID, 100 BDT), PAY-5002 (REQUESTED, 50 BDT)
         self.assertEqual(kpis["total_withdrawals"], 2)
