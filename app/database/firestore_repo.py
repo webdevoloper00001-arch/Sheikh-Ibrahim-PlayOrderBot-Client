@@ -603,13 +603,24 @@ class FirestoreRepository:
         """Retrieves user profile by Telegram ID."""
         doc_id = str(int(telegram_id))
         if not self.use_mock and self.client is not None:
-            doc = self.client.collection("users").document(doc_id).get()
-            if doc.exists:
-                data = doc.to_dict() or {}
-                if "id" not in data:
-                    data["id"] = int(data.get("telegram_id") or doc_id)
-                return data
-            return None
+            try:
+                doc = self.client.collection("users").document(doc_id).get()
+                if doc.exists:
+                    data = doc.to_dict() or {}
+                    if "id" not in data:
+                        data["id"] = int(data.get("telegram_id") or doc_id)
+                    return data
+                # Query fallback if document ID is not numeric string
+                q = self.client.collection("users").where("telegram_id", "==", int(telegram_id)).limit(1)
+                for d in q.stream():
+                    data = d.to_dict() or {}
+                    if "id" not in data:
+                        data["id"] = int(data.get("telegram_id") or doc_id)
+                    return data
+                return None
+            except Exception as exc:
+                logger.error("Firestore get_user_by_telegram_id error (%s): %s", doc_id, exc)
+                return None
         res = self._mock_data["users"].get(doc_id)
         if res and isinstance(res, dict) and "id" not in res:
             res["id"] = int(res.get("telegram_id") or doc_id)
@@ -657,10 +668,13 @@ class FirestoreRepository:
             "preferred_method": None,
         }
         if not self.use_mock and self.client is not None:
-            doc = self.client.collection("payment_methods").document(doc_id).get()
-            if doc.exists:
-                data = doc.to_dict() or {}
-                default_methods.update({k: v for k, v in data.items() if k in default_methods})
+            try:
+                doc = self.client.collection("payment_methods").document(doc_id).get()
+                if doc.exists:
+                    data = doc.to_dict() or {}
+                    default_methods.update({k: v for k, v in data.items() if k in default_methods})
+            except Exception as exc:
+                logger.warning("Firestore get_user_payment_methods failed (%s): %s", doc_id, exc)
             return default_methods
 
         stored = self._mock_data["payment_methods"].get(doc_id, {})
@@ -2474,19 +2488,58 @@ class FirestoreRepository:
         return None
 
     def list_orders_for_user(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
-        """Lists recent orders submitted by a user."""
+        """Lists recent orders submitted by a user with resilient fallbacks."""
         uid = int(user_id)
+        limit = max(1, limit)
         if not self.use_mock and self.client is not None:
-            query = (
-                self.client.collection("orders")
-                .where("user_id", "==", uid)
-                .order_by("created_at", direction=firestore.Query.DESCENDING)
-                .limit(limit)
-            )
-            return [d.to_dict() for d in query.stream()]
+            results: List[Dict[str, Any]] = []
+            try:
+                query = (
+                    self.client.collection("orders")
+                    .where("user_id", "==", uid)
+                    .order_by("created_at", direction=firestore.Query.DESCENDING)
+                    .limit(limit)
+                )
+                results = [d.to_dict() for d in query.stream()]
+            except Exception as exc:
+                logger.warning("Firestore list_orders_for_user ordered query failed, trying un-ordered query: %s", exc)
+                try:
+                    q_simple = self.client.collection("orders").where("user_id", "==", uid).limit(limit * 2)
+                    results = [d.to_dict() for d in q_simple.stream()]
+                except Exception as inner_exc:
+                    logger.error("Firestore list_orders_for_user fallback failed: %s", inner_exc)
+                    results = []
 
-        user_orders = [o for o in self._mock_data["orders"].values() if o.get("user_id") == uid]
-        user_orders.sort(key=lambda x: x.get("created_at", ""), reverse=True)
+            if not results:
+                try:
+                    q_str = self.client.collection("orders").where("user_id", "==", str(uid)).limit(limit * 2)
+                    results.extend([d.to_dict() for d in q_str.stream()])
+                except Exception:
+                    pass
+
+            if not results:
+                try:
+                    q_tid = self.client.collection("orders").where("telegram_id", "==", uid).limit(limit * 2)
+                    results.extend([d.to_dict() for d in q_tid.stream()])
+                except Exception:
+                    pass
+
+            seen = set()
+            deduped = []
+            for r in results:
+                code = r.get("order_code") or r.get("id") or r.get("order_id_normalized")
+                if code and code not in seen:
+                    seen.add(code)
+                    deduped.append(r)
+            deduped.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
+            return deduped[:limit]
+
+        user_orders = [
+            dict(o) for o in self._mock_data["orders"].values()
+            if o.get("user_id") == uid or str(o.get("user_id")) == str(uid)
+            or o.get("telegram_id") == uid or str(o.get("telegram_id")) == str(uid)
+        ]
+        user_orders.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
         return user_orders[:limit]
 
     def get_lifetime_orders_for_user(

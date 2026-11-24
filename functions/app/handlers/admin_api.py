@@ -75,6 +75,25 @@ def _safe_json_dumps(obj: Any) -> bytes:
         return str(o)
     return json.dumps(obj, default=_default).encode("utf-8")
 
+
+def _safe_int_val(val: Any, default: int = 0) -> int:
+    """Safely converts arbitrary values to integer, treating None or malformed as default."""
+    if val is None:
+        return default
+    try:
+        return int(val)
+    except (ValueError, TypeError):
+        try:
+            return int(float(val))
+        except (ValueError, TypeError):
+            return default
+
+
+def _safe_minor_to_bdt(minor_val: Any) -> float:
+    """Safely converts paisa/minor units to BDT float with 2 decimal precision."""
+    val_int = _safe_int_val(minor_val, 0)
+    return float(Decimal(str(val_int)) / Decimal("100"))
+
 # Freshness window constraints (in seconds)
 MAX_INIT_DATA_AGE_SECONDS = 300       # 5 minutes
 MAX_FUTURE_CLOCK_SKEW_SECONDS = 30    # 30 seconds NTP tolerance
@@ -4090,13 +4109,13 @@ def handle_admin_api_request(
                 masked_methods = {k: mask_wallet_account(v) for k, v in p_methods.items() if v}
 
                 u_dict = dict(user)
-                avail_minor = bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0)
-                res_minor = bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0)
-                life_minor = bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0)
+                avail_minor = _safe_int_val(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
+                res_minor = _safe_int_val(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
+                life_minor = _safe_int_val(bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0))
 
-                u_dict["available_bdt"] = float(Decimal(str(avail_minor)) / Decimal("100"))
-                u_dict["reserved_bdt"] = float(Decimal(str(res_minor)) / Decimal("100"))
-                u_dict["lifetime_paid_bdt"] = float(Decimal(str(life_minor)) / Decimal("100"))
+                u_dict["available_bdt"] = _safe_minor_to_bdt(avail_minor)
+                u_dict["reserved_bdt"] = _safe_minor_to_bdt(res_minor)
+                u_dict["lifetime_paid_bdt"] = _safe_minor_to_bdt(life_minor)
                 u_dict["balance_minor"] = avail_minor
                 u_dict["pending_minor"] = res_minor
                 u_dict["payment_methods_masked"] = masked_methods
@@ -4210,262 +4229,283 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                # 1. User Existence Verification (404 if missing)
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                try:
+                    # 1. User Existence Verification (404 if missing)
+                    user = None
+                    if hasattr(repo, "get_user_by_telegram_id"):
+                        user = repo.get_user_by_telegram_id(target_user_id)
+                    if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
+                        user = repo.get_user_by_id(target_user_id)
+                    if not isinstance(user, dict) and hasattr(repo, "get_user"):
+                        user = repo.get_user(target_user_id)
 
-                if not user or not isinstance(user, dict):
+                    if not user or not isinstance(user, dict):
+                        return (
+                            404,
+                            base_headers,
+                            json.dumps({
+                                "success": False,
+                                "error": "user_not_found",
+                                "message": f"User '{target_user_id}' not found.",
+                            }).encode("utf-8"),
+                        )
+
+                    # 2. Server-side Role Resolution (never trust client parameters)
+                    is_super = is_super_admin(
+                        auth_user_id,
+                        user_data=getattr(session, "user_data", None),
+                        admin_ids=admin_ids,
+                    )
+                    actor_role = getattr(session, "user_data", {}).get("role", "Super Admin" if is_super else "Support Agent")
+
+                    # 3. Retrieve Financial Balances & Metrics (Integer Paisa)
+                    bal = None
+                    if hasattr(repo, "get_user_balance"):
+                        bal = repo.get_user_balance(target_user_id)
+                    if not isinstance(bal, dict) and hasattr(repo, "get_balance"):
+                        bal = repo.get_balance(target_user_id)
+                    if not isinstance(bal, dict):
+                        bal = {}
+
+                    avail_minor = _safe_int_val(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
+                    res_minor = _safe_int_val(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
+                    life_minor = _safe_int_val(bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0))
+                    life_earned_minor = _safe_int_val(bal.get("lifetime_earned_paisa") if bal.get("lifetime_earned_paisa") is not None else bal.get("lifetime_earned_minor", 0))
+
+                    financial_summary = {
+                        "available_paisa": avail_minor,
+                        "available_bdt": _safe_minor_to_bdt(avail_minor),
+                        "reserved_paisa": res_minor,
+                        "reserved_bdt": _safe_minor_to_bdt(res_minor),
+                        "lifetime_paid_paisa": life_minor,
+                        "lifetime_paid_bdt": _safe_minor_to_bdt(life_minor),
+                        "lifetime_earned_paisa": life_earned_minor,
+                        "lifetime_earned_bdt": _safe_minor_to_bdt(life_earned_minor),
+                        "balance_minor": avail_minor,
+                        "pending_minor": res_minor,
+                    }
+
+                    # 4. Retrieve Saved Payment Methods & Apply Role-Based Privacy Masking
+                    raw_methods = None
+                    if hasattr(repo, "get_user_payment_methods"):
+                        raw_methods = repo.get_user_payment_methods(target_user_id)
+                    if not isinstance(raw_methods, dict):
+                        raw_methods = {}
+
+                    # Create masked variants
+                    masked_methods = {}
+                    for k, v in raw_methods.items():
+                        if v is None:
+                            masked_methods[k] = None
+                        elif k in ("bank_name", "preferred_method", "bank_account_holder"):
+                            masked_methods[k] = v
+                        else:
+                            masked_methods[k] = mask_payment_account(v)
+
+                    active_payment_methods = dict(raw_methods) if is_super else dict(masked_methods)
+
+                    # 5. Retrieve Order History & Calculate Summary
+                    orders = []
+                    if hasattr(repo, "list_orders_for_user"):
+                        orders = repo.list_orders_for_user(target_user_id, limit=100)
+                    elif hasattr(repo, "get_orders_by_user"):
+                        orders = repo.get_orders_by_user(target_user_id)
+                    if not isinstance(orders, list):
+                        orders = []
+
+                    approved_count = 0
+                    rejected_count = 0
+                    pending_count = 0
+                    total_rewards_earned_minor = 0
+
+                    sanitized_orders = []
+                    for o in orders:
+                        if isinstance(o, dict):
+                            o_item = dict(o)
+                            st = str(o_item.get("status") or "").upper()
+                            if st in ("APPROVED", "PROCESSED", "COMPLETED"):
+                                approved_count += 1
+                                r_minor = o_item.get("reward_paisa") if o_item.get("reward_paisa") is not None else o_item.get("reward_minor")
+                                if r_minor is None and o_item.get("reward_bdt") is not None:
+                                    try:
+                                        r_minor = int(float(o_item["reward_bdt"]) * 100)
+                                    except (ValueError, TypeError):
+                                        r_minor = 0
+                                total_rewards_earned_minor += _safe_int_val(r_minor, 0)
+                            elif st in ("REJECTED", "EXPIRED"):
+                                rejected_count += 1
+                            elif st in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "PROCESSING", "SUBMITTED"):
+                                pending_count += 1
+
+                            if "amount_bdt" not in o_item and o_item.get("amount_minor") is not None:
+                                o_item["amount_bdt"] = _safe_minor_to_bdt(o_item["amount_minor"])
+                            if "reward_bdt" not in o_item and o_item.get("reward_minor") is not None:
+                                o_item["reward_bdt"] = _safe_minor_to_bdt(o_item["reward_minor"])
+
+                            if not is_super:
+                                for sensitive_field in ("wallet", "account_number", "recipient_wallet", "bank_account"):
+                                    if sensitive_field in o_item and o_item[sensitive_field]:
+                                        o_item[sensitive_field] = mask_payment_account(o_item[sensitive_field])
+                            sanitized_orders.append(o_item)
+
+                    orders_summary = {
+                        "total_orders": len(orders),
+                        "approved_orders": approved_count,
+                        "rejected_orders": rejected_count,
+                        "pending_orders": pending_count,
+                        "total_reward_earned_paisa": total_rewards_earned_minor,
+                        "total_reward_earned_bdt": _safe_minor_to_bdt(total_rewards_earned_minor),
+                    }
+
+                    # 6. Retrieve Withdrawals & Mask Account Details for Non-Super Admin
+                    withdrawals = []
+                    if hasattr(repo, "list_payouts_for_user"):
+                        withdrawals = repo.list_payouts_for_user(target_user_id, limit=50)
+                    elif hasattr(repo, "get_payouts_by_user"):
+                        withdrawals = repo.get_payouts_by_user(target_user_id)
+                    if not isinstance(withdrawals, list):
+                        withdrawals = []
+
+                    sanitized_withdrawals = []
+                    for w in withdrawals:
+                        if isinstance(w, dict):
+                            w_item = dict(w)
+                            method_val = str(
+                                w_item.get("payment_method")
+                                or w_item.get("method")
+                                or w_item.get("payout_method")
+                                or w_item.get("channel")
+                                or ""
+                            ).strip() or "Method unavailable"
+                            w_item["payment_method"] = method_val
+                            w_item["method"] = method_val
+
+                            if w_item.get("amount_minor") is not None and "amount_bdt" not in w_item:
+                                w_item["amount_bdt"] = _safe_minor_to_bdt(w_item["amount_minor"])
+
+                            raw_target = str(
+                                w_item.get("recipient_wallet")
+                                or w_item.get("account_number")
+                                or w_item.get("wallet_details")
+                                or w_item.get("wallet_number")
+                                or w_item.get("bank_account_number")
+                                or w_item.get("binance_uid")
+                                or ""
+                            ).strip()
+                            masked_target = mask_payment_account(raw_target) if raw_target else "N/A"
+                            w_item["wallet_masked"] = masked_target
+                            w_item["account_number_masked"] = masked_target
+
+                            if not is_super:
+                                for fld in ("recipient_wallet", "account_number", "wallet_details", "wallet_number", "bank_account_number", "binance_uid"):
+                                    if fld in w_item and w_item[fld]:
+                                        w_item[fld] = masked_target
+                            sanitized_withdrawals.append(w_item)
+
+                    # 7. Referral Information
+                    referrals_count = 0
+                    if hasattr(repo, "count_referrals") and callable(repo.count_referrals):
+                        try:
+                            c_ref = repo.count_referrals(target_user_id)
+                            if isinstance(c_ref, int):
+                                referrals_count = c_ref
+                            elif isinstance(c_ref, (float, str)) and str(c_ref).isdigit():
+                                referrals_count = int(c_ref)
+                        except Exception:
+                            referrals_count = 0
+
+                    referral_info = {
+                        "referred_by": user.get("referred_by"),
+                        "referral_code": user.get("referral_code") or str(target_user_id),
+                        "total_referrals": referrals_count,
+                    }
+
+                    # 8. User Profile Construction (Sanitized of System Secrets)
+                    raw_tid = user.get("telegram_id")
+                    if raw_tid is not None:
+                        try:
+                            tid_int = int(str(raw_tid).replace("telegram:", "").strip())
+                        except (ValueError, TypeError):
+                            tid_int = target_user_id
+                    else:
+                        tid_int = target_user_id
+
+                    profile = {
+                        "user_id": target_user_id,
+                        "telegram_id": tid_int,
+                        "username": user.get("username"),
+                        "first_name": user.get("first_name"),
+                        "last_name": user.get("last_name"),
+                        "display_name": user.get("display_name") or (f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or None),
+                        "status": user.get("status", "ACTIVE"),
+                        "account_status": user.get("status", "ACTIVE"),
+                        "created_at": user.get("created_at"),
+                        "registered_at": user.get("registered_at") or user.get("created_at"),
+                        "language": user.get("language") or user.get("lang") or "bn",
+                        "is_blocked": bool(user.get("status") in ("BLOCKED", "SUSPENDED") or user.get("is_blocked")),
+                        "financial_summary": financial_summary,
+                        "available_bdt": financial_summary["available_bdt"],
+                        "reserved_bdt": financial_summary["reserved_bdt"],
+                        "lifetime_paid_bdt": financial_summary["lifetime_paid_bdt"],
+                        "balance_minor": financial_summary["available_paisa"],
+                        "pending_minor": financial_summary["reserved_paisa"],
+                        "payment_methods": active_payment_methods,
+                        "payment_methods_masked": {k: mask_payment_account(v) for k, v in raw_methods.items() if v},
+                        "orders": sanitized_orders,
+                        "orders_summary": orders_summary,
+                        "withdrawals": sanitized_withdrawals,
+                        "referrals": referral_info,
+                        "privacy_mode": "unmasked" if is_super else "masked",
+                        "actor_role": actor_role,
+                    }
+
+                    # Strictly scrub any credential, hash, or auth token
+                    for secret_key in ("password", "password_hash", "password_salt", "token", "session_token", "secret", "private_key", "credentials"):
+                        profile.pop(secret_key, None)
+
+                    # 9. Audit Event Logging (USER_PROFILE_INSPECTED)
+                    if aud_svc and hasattr(aud_svc, "log"):
+                        try:
+                            aud_svc.log(
+                                actor_telegram_id=auth_user_id,
+                                actor_id=f"telegram:{auth_user_id}",
+                                action="USER_PROFILE_INSPECTED",
+                                category="USER",
+                                entity_type="user",
+                                entity_id=str(target_user_id),
+                                details={
+                                    "target_user_id": target_user_id,
+                                    "mode": "unmasked" if is_super else "masked",
+                                    "role": actor_role,
+                                },
+                                ip_address=headers.get("x-forwarded-for") or headers.get("X-Forwarded-For"),
+                                user_agent=headers.get("user-agent") or headers.get("User-Agent"),
+                                status="SUCCESS",
+                            )
+                        except Exception as exc:
+                            logger.warning("Failed to record full profile audit log: %s", exc)
+
+                    # 10. Return Secure Payload
                     return (
-                        404,
+                        200,
+                        base_headers,
+                        _safe_json_dumps({
+                            "success": True,
+                            "profile": profile,
+                            "privacy_mode": "unmasked" if is_super else "masked",
+                        }),
+                    )
+                except Exception as exc:
+                    logger.exception("Unhandled error generating full profile for user %s: %s", target_user_id, exc)
+                    return (
+                        500,
                         base_headers,
                         json.dumps({
                             "success": False,
-                            "error": "user_not_found",
-                            "message": f"User '{target_user_id}' not found.",
+                            "error": "profile_generation_failed",
+                            "message": f"Failed to retrieve user profile: {type(exc).__name__}",
                         }).encode("utf-8"),
                     )
-
-                # 2. Server-side Role Resolution (never trust client parameters)
-                is_super = is_super_admin(
-                    auth_user_id,
-                    user_data=getattr(session, "user_data", None),
-                    admin_ids=admin_ids,
-                )
-                actor_role = getattr(session, "user_data", {}).get("role", "Super Admin" if is_super else "Support Agent")
-
-                # 3. Retrieve Financial Balances & Metrics (Integer Paisa)
-                bal = None
-                if hasattr(repo, "get_user_balance"):
-                    bal = repo.get_user_balance(target_user_id)
-                if not isinstance(bal, dict) and hasattr(repo, "get_balance"):
-                    bal = repo.get_balance(target_user_id)
-                if not isinstance(bal, dict):
-                    bal = {}
-
-                avail_minor = bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0)
-                res_minor = bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0)
-                life_minor = bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0)
-                life_earned_minor = bal.get("lifetime_earned_paisa") if bal.get("lifetime_earned_paisa") is not None else bal.get("lifetime_earned_minor", 0)
-
-                financial_summary = {
-                    "available_paisa": int(avail_minor),
-                    "available_bdt": float(Decimal(str(avail_minor)) / Decimal("100")),
-                    "reserved_paisa": int(res_minor),
-                    "reserved_bdt": float(Decimal(str(res_minor)) / Decimal("100")),
-                    "lifetime_paid_paisa": int(life_minor),
-                    "lifetime_paid_bdt": float(Decimal(str(life_minor)) / Decimal("100")),
-                    "lifetime_earned_paisa": int(life_earned_minor),
-                    "lifetime_earned_bdt": float(Decimal(str(life_earned_minor)) / Decimal("100")),
-                    "balance_minor": int(avail_minor),
-                    "pending_minor": int(res_minor),
-                }
-
-                # 4. Retrieve Saved Payment Methods & Apply Role-Based Privacy Masking
-                raw_methods = None
-                if hasattr(repo, "get_user_payment_methods"):
-                    raw_methods = repo.get_user_payment_methods(target_user_id)
-                if not isinstance(raw_methods, dict):
-                    raw_methods = {}
-
-                # Create masked variants
-                masked_methods = {}
-                for k, v in raw_methods.items():
-                    if v is None:
-                        masked_methods[k] = None
-                    elif k in ("bank_name", "preferred_method", "bank_account_holder"):
-                        masked_methods[k] = v
-                    else:
-                        masked_methods[k] = mask_payment_account(v)
-
-                active_payment_methods = dict(raw_methods) if is_super else dict(masked_methods)
-
-                # 5. Retrieve Order History & Calculate Summary
-                orders = []
-                if hasattr(repo, "list_orders_for_user"):
-                    orders = repo.list_orders_for_user(target_user_id, limit=100)
-                elif hasattr(repo, "get_orders_by_user"):
-                    orders = repo.get_orders_by_user(target_user_id)
-                if not isinstance(orders, list):
-                    orders = []
-
-                approved_count = 0
-                rejected_count = 0
-                pending_count = 0
-                total_rewards_earned_minor = 0
-
-                sanitized_orders = []
-                for o in orders:
-                    if isinstance(o, dict):
-                        o_item = dict(o)
-                        st = str(o_item.get("status") or "").upper()
-                        if st in ("APPROVED", "PROCESSED", "COMPLETED"):
-                            approved_count += 1
-                            r_minor = o_item.get("reward_paisa") if o_item.get("reward_paisa") is not None else o_item.get("reward_minor")
-                            if r_minor is None and o_item.get("reward_bdt") is not None:
-                                try:
-                                    r_minor = int(float(o_item["reward_bdt"]) * 100)
-                                except (ValueError, TypeError):
-                                    r_minor = 0
-                            total_rewards_earned_minor += int(r_minor or 0)
-                        elif st in ("REJECTED", "EXPIRED"):
-                            rejected_count += 1
-                        elif st in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "PROCESSING", "SUBMITTED"):
-                            pending_count += 1
-
-                        if "amount_bdt" not in o_item and o_item.get("amount_minor") is not None:
-                            o_item["amount_bdt"] = float(Decimal(str(o_item["amount_minor"])) / Decimal("100"))
-                        if "reward_bdt" not in o_item and o_item.get("reward_minor") is not None:
-                            o_item["reward_bdt"] = float(Decimal(str(o_item["reward_minor"])) / Decimal("100"))
-
-                        if not is_super:
-                            for sensitive_field in ("wallet", "account_number", "recipient_wallet", "bank_account"):
-                                if sensitive_field in o_item and o_item[sensitive_field]:
-                                    o_item[sensitive_field] = mask_payment_account(o_item[sensitive_field])
-                        sanitized_orders.append(o_item)
-
-                orders_summary = {
-                    "total_orders": len(orders),
-                    "approved_orders": approved_count,
-                    "rejected_orders": rejected_count,
-                    "pending_orders": pending_count,
-                    "total_reward_earned_paisa": total_rewards_earned_minor,
-                    "total_reward_earned_bdt": float(Decimal(str(total_rewards_earned_minor)) / Decimal("100")),
-                }
-
-                # 6. Retrieve Withdrawals & Mask Account Details for Non-Super Admin
-                withdrawals = []
-                if hasattr(repo, "list_payouts_for_user"):
-                    withdrawals = repo.list_payouts_for_user(target_user_id, limit=50)
-                elif hasattr(repo, "get_payouts_by_user"):
-                    withdrawals = repo.get_payouts_by_user(target_user_id)
-                if not isinstance(withdrawals, list):
-                    withdrawals = []
-
-                sanitized_withdrawals = []
-                for w in withdrawals:
-                    if isinstance(w, dict):
-                        w_item = dict(w)
-                        method_val = str(
-                            w_item.get("payment_method")
-                            or w_item.get("method")
-                            or w_item.get("payout_method")
-                            or w_item.get("channel")
-                            or ""
-                        ).strip() or "Method unavailable"
-                        w_item["payment_method"] = method_val
-                        w_item["method"] = method_val
-
-                        if w_item.get("amount_minor") is not None and "amount_bdt" not in w_item:
-                            w_item["amount_bdt"] = float(Decimal(str(w_item["amount_minor"])) / Decimal("100"))
-
-                        raw_target = str(
-                            w_item.get("recipient_wallet")
-                            or w_item.get("account_number")
-                            or w_item.get("wallet_details")
-                            or w_item.get("wallet_number")
-                            or w_item.get("bank_account_number")
-                            or w_item.get("binance_uid")
-                            or ""
-                        ).strip()
-                        masked_target = mask_payment_account(raw_target) if raw_target else "N/A"
-                        w_item["wallet_masked"] = masked_target
-                        w_item["account_number_masked"] = masked_target
-
-                        if not is_super:
-                            for fld in ("recipient_wallet", "account_number", "wallet_details", "wallet_number", "bank_account_number", "binance_uid"):
-                                if fld in w_item and w_item[fld]:
-                                    w_item[fld] = masked_target
-                        sanitized_withdrawals.append(w_item)
-
-                # 7. Referral Information
-                referrals_count = 0
-                if hasattr(repo, "count_referrals") and callable(repo.count_referrals):
-                    try:
-                        c_ref = repo.count_referrals(target_user_id)
-                        if isinstance(c_ref, int):
-                            referrals_count = c_ref
-                        elif isinstance(c_ref, (float, str)) and str(c_ref).isdigit():
-                            referrals_count = int(c_ref)
-                    except Exception:
-                        referrals_count = 0
-
-                referral_info = {
-                    "referred_by": user.get("referred_by"),
-                    "referral_code": user.get("referral_code") or str(target_user_id),
-                    "total_referrals": referrals_count,
-                }
-
-                # 8. User Profile Construction (Sanitized of System Secrets)
-                profile = {
-                    "user_id": target_user_id,
-                    "telegram_id": int(user.get("telegram_id") or target_user_id),
-                    "username": user.get("username"),
-                    "first_name": user.get("first_name"),
-                    "last_name": user.get("last_name"),
-                    "display_name": user.get("display_name") or (f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or None),
-                    "status": user.get("status", "ACTIVE"),
-                    "account_status": user.get("status", "ACTIVE"),
-                    "created_at": user.get("created_at"),
-                    "registered_at": user.get("registered_at") or user.get("created_at"),
-                    "language": user.get("language") or user.get("lang") or "bn",
-                    "is_blocked": bool(user.get("status") in ("BLOCKED", "SUSPENDED") or user.get("is_blocked")),
-                    "financial_summary": financial_summary,
-                    "available_bdt": financial_summary["available_bdt"],
-                    "reserved_bdt": financial_summary["reserved_bdt"],
-                    "lifetime_paid_bdt": financial_summary["lifetime_paid_bdt"],
-                    "balance_minor": financial_summary["available_paisa"],
-                    "pending_minor": financial_summary["reserved_paisa"],
-                    "payment_methods": active_payment_methods,
-                    "payment_methods_masked": {k: mask_payment_account(v) for k, v in raw_methods.items() if v},
-                    "orders": sanitized_orders,
-                    "orders_summary": orders_summary,
-                    "withdrawals": sanitized_withdrawals,
-                    "referrals": referral_info,
-                    "privacy_mode": "unmasked" if is_super else "masked",
-                    "actor_role": actor_role,
-                }
-
-                # Strictly scrub any credential, hash, or auth token
-                for secret_key in ("password", "password_hash", "password_salt", "token", "session_token", "secret", "private_key", "credentials"):
-                    profile.pop(secret_key, None)
-
-                # 9. Audit Event Logging (USER_PROFILE_INSPECTED)
-                if aud_svc and hasattr(aud_svc, "log"):
-                    try:
-                        aud_svc.log(
-                            actor_telegram_id=auth_user_id,
-                            actor_id=f"telegram:{auth_user_id}",
-                            action="USER_PROFILE_INSPECTED",
-                            category="USER",
-                            entity_type="user",
-                            entity_id=str(target_user_id),
-                            details={
-                                "target_user_id": target_user_id,
-                                "mode": "unmasked" if is_super else "masked",
-                                "role": actor_role,
-                            },
-                            ip_address=headers.get("x-forwarded-for") or headers.get("X-Forwarded-For"),
-                            user_agent=headers.get("user-agent") or headers.get("User-Agent"),
-                            status="SUCCESS",
-                        )
-                    except Exception as exc:
-                        logger.warning("Failed to record full profile audit log: %s", exc)
-
-                # 10. Return Secure Payload
-                return (
-                    200,
-                    base_headers,
-                    _safe_json_dumps({
-                        "success": True,
-                        "profile": profile,
-                        "privacy_mode": "unmasked" if is_super else "masked",
-                    }),
-                )
 
             # GET /api/admin/users/{user_id}/status — Current account status retrieval
             if len(parts) == 5 and parts[4] == "status" and norm_method == "GET":

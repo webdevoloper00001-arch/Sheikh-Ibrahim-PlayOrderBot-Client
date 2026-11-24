@@ -226,6 +226,17 @@ def dispatch_admin_api_request(
                 "message": "Admin API module is not yet implemented (Phase 2+).",
             }).encode("utf-8"),
         )
+    except Exception as exc:
+        logger.exception("Unhandled error processing Admin API request to '%s': %s", path, exc)
+        return (
+            500,
+            base_headers,
+            json.dumps({
+                "success": False,
+                "error": "internal_server_error",
+                "message": f"Internal server error: {type(exc).__name__}",
+            }).encode("utf-8"),
+        )
 
 
 def get_webhook_lease_seconds(default: int = 65) -> int:
@@ -1042,12 +1053,18 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
         else:
             body = self.rfile.read(content_len) if content_len > 0 else b""
             headers_dict = {k: v for k, v in self.headers.items()} if self.headers else {}
-            status, resp_headers, resp_body = handle_webhook_request(
-                method=method,
-                path=getattr(self, "path", "/"),
-                headers=headers_dict,
-                body_bytes=body,
-            )
+            try:
+                status, resp_headers, resp_body = handle_webhook_request(
+                    method=method,
+                    path=getattr(self, "path", "/"),
+                    headers=headers_dict,
+                    body_bytes=body,
+                )
+            except Exception as exc:
+                logger.exception("Unhandled error in webhook HTTP handler for %s %s: %s", method, getattr(self, "path", "/"), exc)
+                status = 500
+                resp_headers = {"Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff"}
+                resp_body = json.dumps({"error": "internal_error", "message": f"{type(exc).__name__}: {str(exc)}"}).encode("utf-8")
 
         self.send_response(status)
         for hk, hv in resp_headers.items():

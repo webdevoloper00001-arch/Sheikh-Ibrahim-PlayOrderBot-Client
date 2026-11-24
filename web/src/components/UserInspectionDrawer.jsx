@@ -202,9 +202,31 @@ export function UserInspectionDrawer({
         setProfile(res.profile);
         setTargetStatus(res.profile.status || 'ACTIVE');
       } else {
+        // Fallback: If full-profile returns error or is unavailable, try basic profile endpoint
+        try {
+          const basicRes = await usersApi.get(targetId);
+          if (basicRes && basicRes.ok && basicRes.user) {
+            setProfile(basicRes.user);
+            setTargetStatus(basicRes.user.status || 'ACTIVE');
+            return;
+          }
+        } catch {
+          // Ignore fallback error and report primary error
+        }
         setError(res?.message || 'Failed to retrieve user profile.');
       }
     } catch (err) {
+      // Fallback: Try basic profile endpoint on fetch/network error
+      try {
+        const basicRes = await usersApi.get(targetId);
+        if (basicRes && basicRes.ok && basicRes.user) {
+          setProfile(basicRes.user);
+          setTargetStatus(basicRes.user.status || 'ACTIVE');
+          return;
+        }
+      } catch {
+        // Ignore fallback error
+      }
       setError(err?.message || 'Network error fetching user profile.');
     } finally {
       setLoading(false);
