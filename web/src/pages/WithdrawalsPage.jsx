@@ -33,7 +33,6 @@ import { withdrawalsApi } from '../api/client';
 const STATUS_TABS = [
   { key: 'ALL', label: 'All Payouts' },
   { key: 'REQUESTED', label: 'Pending Review' },
-  { key: 'APPROVED', label: 'Approved (Awaiting Disbursal)' },
   { key: 'PAID', label: 'Paid (Completed)' },
   { key: 'REJECTED', label: 'Rejected' },
 ];
