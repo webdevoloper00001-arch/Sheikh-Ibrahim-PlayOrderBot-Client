@@ -556,15 +556,12 @@ class TestWithdrawalAndOrderBugFixes(unittest.TestCase):
         run_async(ref_orders_pdf_callback(update, ctx))
 
         # Must NOT show ref_orders_none_submitted
-        mock_query.edit_message_text.assert_not_awaited()
-        # Must send document with caption matching 4 total orders
-        mock_message.reply_document.assert_awaited_once()
-        call_kwargs = mock_message.reply_document.call_args[1]
-        self.assertIn("4 total", call_kwargs["caption"])
-        doc_stream = call_kwargs["document"]
-        pdf_content = doc_stream.getvalue().decode("latin-1")
-        self.assertIn("GPA.REJ-TEST-001", pdf_content)
-        self.assertIn("Rejected", pdf_content)
+        # Must NOT send an empty or misleading PDF
+        mock_message.reply_document.assert_not_awaited()
+        # Must show informative ref_orders_none_verified message
+        mock_query.edit_message_text.assert_awaited_once()
+        msg_text = mock_query.edit_message_text.call_args[0][0]
+        self.assertTrue("যাচাইকৃত" in msg_text or "verified orders" in msg_text.lower())
 
     def test_18_concurrency_error_shows_user_friendly_message(self):
         """When Firestore transaction contention occurs, user receives friendly busy message rather than raw constant."""

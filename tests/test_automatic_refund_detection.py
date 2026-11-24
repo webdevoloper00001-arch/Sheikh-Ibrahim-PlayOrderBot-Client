@@ -163,11 +163,11 @@ class TestAutomaticRefundDetection(unittest.TestCase):
         self.assertTrue(ok)
 
         bal = self.repo.get_balance(user_id)
-        self.assertEqual(bal["available_paisa"], 0)  # Cannot be negative
+        self.assertEqual(bal["available_paisa"], -4000)  # Option A: balance goes negative
         self.assertEqual(bal["outstanding_recovery_paisa"], 4000)  # 40 BDT recorded as recovery liability
 
         order = self.repo.get_order_by_code(order_code)
-        self.assertEqual(order["reversed_paisa"], 6000)
+        self.assertEqual(order["reversed_paisa"], 10000)  # Full original reward reversed
         self.assertEqual(order["unrecovered_paisa"], 4000)
 
     # 5. Full spend: user earned 100 BDT, spent all 100 BDT (has 0 BDT), refund records 100 BDT debt
@@ -191,11 +191,11 @@ class TestAutomaticRefundDetection(unittest.TestCase):
         self.assertTrue(ok)
 
         bal = self.repo.get_balance(user_id)
-        self.assertEqual(bal["available_paisa"], 0)
+        self.assertEqual(bal["available_paisa"], -10000)  # Option A: balance goes negative
         self.assertEqual(bal["outstanding_recovery_paisa"], 10000)  # Entire 100 BDT is outstanding debt
 
         order = self.repo.get_order_by_code(order_code)
-        self.assertEqual(order["reversed_paisa"], 0)
+        self.assertEqual(order["reversed_paisa"], 10000)  # Full original reward reversed
         self.assertEqual(order["unrecovered_paisa"], 10000)
 
     # 6. Recovery offset on next order: user with 40 BDT debt earns 100 BDT -> 40 BDT offset, 60 BDT credited

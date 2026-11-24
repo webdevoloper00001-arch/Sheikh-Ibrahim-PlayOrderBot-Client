@@ -441,6 +441,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "ref_my_all_orders_menu": "📄 **আমার সমস্ত অর্ডার**\n\nএকটি রিপোর্ট নির্বাচন করুন (PDF আকারে পাঠানো হবে):",
         "ref_orders_none_submitted": "ℹ️ আপনি এখনো কোনো অর্ডার জমা দেননি।",
+        "ref_orders_none_verified": "ℹ️ আপনার কোনো সফলভাবে যাচাইকৃত (Verified) অর্ডার পাওয়া যায়নি। অপেক্ষমান অর্ডারগুলো যাচাই সম্পন্ন হলে এখানে দেখা যাবে।",
         "ref_orders_none_refunded": "✅ আপনার কোনো অর্ডার রিফান্ড করা হয়নি।",
         "ref_orders_none_rejected": "✅ আপনার কোনো বাতিল অর্ডার নেই।",
 
@@ -994,6 +995,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "ref_my_all_orders_menu": "📄 **My All Orders**\n\nChoose a report (sent as a PDF):",
         "ref_orders_none_submitted": "ℹ️ You haven't submitted any orders yet.",
+        "ref_orders_none_verified": "ℹ️ You do not have any successfully verified orders yet. Orders currently pending or under review will appear once verified.",
         "ref_orders_none_refunded": "✅ None of your orders were refunded.",
         "ref_orders_none_rejected": "✅ You have no rejected orders.",
 

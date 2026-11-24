@@ -2925,27 +2925,10 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                 return
             displayed_orders = PdfService.filter_submitted_orders(orders)
             if not displayed_orders:
-                pdf_bytes = PdfService.generate_rejected_orders_pdf(user_name, user.id, orders)
-                doc_io = io.BytesIO(pdf_bytes)
-                doc_io.name = f"All_Orders_Rejected_{user.id}.pdf"
-                caption = (
-                    f"❌ আপনার সমস্ত ({len(orders)}টি) অর্ডার বাতিল (Rejected) হয়েছে। নিচে বিস্তারিত PDF রিপোর্ট দেওয়া হলো:"
-                    if lang == "bn"
-                    else f"❌ All your ({len(orders)} total) submitted orders were rejected. Details attached below:"
+                await query.edit_message_text(
+                    get_message("ref_orders_none_verified", lang),
+                    reply_markup=get_back_to_menu_keyboard(lang),
                 )
-                if update.effective_message:
-                    await update.effective_message.reply_document(
-                        document=doc_io,
-                        filename=f"All_Orders_Rejected_{user.id}.pdf",
-                        caption=caption,
-                    )
-                elif update.effective_chat:
-                    await context.bot.send_document(
-                        chat_id=update.effective_chat.id,
-                        document=doc_io,
-                        filename=f"All_Orders_Rejected_{user.id}.pdf",
-                        caption=caption,
-                    )
                 return
             lifetime_stats = os.get_lifetime_order_stats(user_id=uid, telegram_id=tid)
             pdf_bytes = PdfService.generate_all_orders_pdf(
@@ -2957,18 +2940,23 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
             )
             doc_io = io.BytesIO(pdf_bytes)
             doc_io.name = f"All_Orders_{user.id}.pdf"
+            caption = (
+                f"📄 সমস্ত যাচাইকৃত অর্ডার ({len(displayed_orders)}টি মোট)"
+                if lang == "bn"
+                else f"📄 All Verified Orders ({len(displayed_orders)} total)"
+            )
             if update.effective_message:
                 await update.effective_message.reply_document(
                     document=doc_io,
                     filename=f"All_Orders_{user.id}.pdf",
-                    caption=f"📄 All Submitted Orders ({len(displayed_orders)} total)",
+                    caption=caption,
                 )
             elif update.effective_chat:
                 await context.bot.send_document(
                     chat_id=update.effective_chat.id,
                     document=doc_io,
                     filename=f"All_Orders_{user.id}.pdf",
-                    caption=f"📄 All Submitted Orders ({len(displayed_orders)} total)",
+                    caption=caption,
                 )
 
         elif data == "orders_pdf:refunded":

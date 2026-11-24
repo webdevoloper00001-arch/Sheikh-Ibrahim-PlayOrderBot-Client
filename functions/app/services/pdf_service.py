@@ -436,47 +436,95 @@ class PdfService:
         return builder.build()
 
     @classmethod
+    def is_order_verified(cls, o: Dict[str, Any]) -> bool:
+        """
+        Authoritatively evaluates whether an order has been successfully verified.
+        Must satisfy all criteria:
+        1. Not expired, rejected, refunded, reversed, or failed.
+        2. Not pending verification, pending review, or awaiting information.
+        3. Completed/Approved submission status with credited/positive financial status.
+        4. Valid positive reward/price amount (not unverified zero-amount).
+        """
+        if not o or not isinstance(o, dict):
+            return False
+
+        # 1. Explicit Exclusions: Expired, Rejected, Refunded
+        if o.get("is_expired") or o.get("is_rejected") or o.get("is_refunded"):
+            return False
+
+        st = str(o.get("submission_status") or o.get("status") or "").strip().upper()
+        vs = str(o.get("verification_status") or "").strip().upper()
+        fs = str(o.get("financial_status") or "").strip().upper()
+
+        # Rejected, failed, or canceled
+        if st in ("REJECTED", "CANCELLED", "CANCELED", "DUPLICATE", "FAILED") or "REJECT" in st or "FAIL" in st:
+            return False
+        if vs in (
+            "GOOGLE_API_FAILED",
+            "REJECTED",
+            "FAILED",
+            "PURCHASE_BEFORE_COMMON_START",
+            "PURCHASE_BEFORE_SYSTEM_START",
+            "FUTURE_PURCHASE_DATE",
+            "INSUFFICIENT_EVIDENCE",
+            "UNVERIFIABLE",
+            "DATE_UNVERIFIABLE",
+        ):
+            return False
+
+        # Expired
+        if st == "EXPIRED" or vs == "ORDER_EXPIRED":
+            return False
+
+        # Refunded or reversed
+        if st == "REFUNDED" or vs == "REFUNDED" or fs in ("REFUNDED", "REVERSED"):
+            return False
+
+        # Pending / Awaiting verification / Under review
+        if st in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "UNDER_INVESTIGATION", "NEEDS_INFORMATION", "SUBMITTED", "UNVERIFIED"):
+            return False
+        if vs in ("NOT_CHECKED", "PENDING_VERIFICATION", "PURCHASE_PENDING", "UNVERIFIED"):
+            return False
+        if fs in ("NOT_ELIGIBLE", "AWAITING_CREDIT", "NOT_CREDITED"):
+            return False
+
+        # 2. Amount and Financial Safety: Must have valid positive amount
+        amt_val = o.get("rounded_amount")
+        if amt_val is None:
+            amt_val = o.get("list_price")
+        if amt_val is None:
+            amt_val = o.get("amount")
+
+        if amt_val is not None:
+            try:
+                if Decimal(str(amt_val)) <= Decimal("0"):
+                    return False
+            except Exception:
+                return False
+        else:
+            reward_minor = o.get("reward_amount_minor") or o.get("reward_amount_paisa") or 0
+            if int(reward_minor) <= 0:
+                return False
+
+        # 3. Positive Affirmation: Must be approved/completed/verified
+        if st in ("APPROVED", "COMPLETED", "PAID", "VERIFIED", "AVAILABLE"):
+            return True
+
+        if vs in ("GOOGLE_API_CONFIRMED", "VERIFIED", "MANUAL_REVIEW"):
+            return True
+
+        return False
+
+    @classmethod
     def filter_submitted_orders(cls, orders: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         """
-        Filters submitted orders for the All Submitted Orders PDF:
-        - Completely excludes pure REJECTED orders
-        - Keeps ORDER_EXPIRED orders visible in the detail table
+        Filters submitted orders for the All Verified Orders PDF:
+        - Includes ONLY successfully verified orders.
+        - Completely excludes pending, unverified, expired, rejected, failed, refunded, and reversed orders.
         """
         if not orders:
             return []
-
-        def _is_expired(o: Dict[str, Any]) -> bool:
-            vs = (o.get("verification_status") or "").strip().upper()
-            ss = (o.get("submission_status") or "").strip().upper()
-            return vs == "ORDER_EXPIRED" or ss == "EXPIRED" or bool(o.get("is_expired"))
-
-        def _is_category_verified(o: Dict[str, Any]) -> bool:
-            if "category_verified" in o:
-                return bool(o["category_verified"])
-            if "is_category_verified" in o:
-                return bool(o["is_category_verified"])
-            vs = (o.get("verification_status") or "").strip().upper()
-            if vs in ("GOOGLE_API_CONFIRMED", "VERIFIED"):
-                return True
-            list_p = o.get("list_price")
-            tot_p = o.get("total_price")
-            cat_rate = o.get("category_rate")
-            if list_p is not None and tot_p is not None and cat_rate is not None:
-                try:
-                    if Decimal(str(list_p)) > Decimal("0") and Decimal(str(tot_p)) >= Decimal("0"):
-                        return True
-                except Exception:
-                    pass
-            return False
-
-        def _is_rejected(o: Dict[str, Any]) -> bool:
-            if _is_expired(o):
-                return False
-            vs = (o.get("verification_status") or "").strip().upper()
-            ss = (o.get("submission_status") or "").strip().upper()
-            return ss == "REJECTED" or vs == "REJECTED" or bool(o.get("is_rejected"))
-
-        return [o for o in orders if not _is_rejected(o)]
+        return [o for o in orders if cls.is_order_verified(o)]
 
     @classmethod
     def generate_all_orders_pdf(
@@ -486,11 +534,12 @@ class PdfService:
         orders: List[Dict[str, Any]],
         lifetime_stats: Optional[Dict[str, int]] = None,
         username: Optional[str] = None,
+        report_title: Optional[str] = None,
         **kwargs,
     ) -> bytes:
         """
-        Generates All Submitted Orders PDF Report matching the reference visual design:
-        - Title: "Play Earnings - All Submitted Orders" (centered bold)
+        Generates All Verified Orders PDF Report matching the reference visual design:
+        - Title: "Play Earnings - All Verified Orders" (centered bold)
         - Sub-header:
           - Username / Telegram identifier (e.g. "heartless556 (8560553334)")
           - Generated date/time (BD timezone) and total count (e.g. "Generated 21 Nov 2026, 03:56 PM (BD time) · 92 order(s)")
@@ -499,7 +548,7 @@ class PdfService:
           2. Order ID
           3. Submitted (BD)
           4. Amount (e.g. "1 GPC", "0.5 Coupon")
-          5. Status (actual status: "Paid", "Available", "Approved", "Expired", etc.)
+          5. Status (actual status: "Verified", "Paid", etc.)
         - Styling:
           - Green header bar (0.14 0.48 0.26 rg) with white bold text
           - Clean white data rows
@@ -525,31 +574,7 @@ class PdfService:
             margin_bottom=30.0,
         )
 
-        def _is_expired(o: Dict[str, Any]) -> bool:
-            vs = (o.get("verification_status") or "").strip().upper()
-            ss = (o.get("submission_status") or "").strip().upper()
-            return vs == "ORDER_EXPIRED" or ss == "EXPIRED" or bool(o.get("is_expired"))
-
-        def _is_category_verified(o: Dict[str, Any]) -> bool:
-            if "category_verified" in o:
-                return bool(o["category_verified"])
-            if "is_category_verified" in o:
-                return bool(o["is_category_verified"])
-            vs = (o.get("verification_status") or "").strip().upper()
-            if vs in ("GOOGLE_API_CONFIRMED", "VERIFIED"):
-                return True
-            list_p = o.get("list_price")
-            tot_p = o.get("total_price")
-            cat_rate = o.get("category_rate")
-            if list_p is not None and tot_p is not None and cat_rate is not None:
-                try:
-                    if Decimal(str(list_p)) > Decimal("0") and Decimal(str(tot_p)) >= Decimal("0"):
-                        return True
-                except Exception:
-                    pass
-            return False
-
-        # Filter out pure rejected orders; keep expired and approved/pending
+        # Filter: includes ONLY successfully verified orders
         displayed_orders = cls.filter_submitted_orders(orders)
 
         # Compute credited totals
@@ -563,21 +588,11 @@ class PdfService:
                 continue
             seen_ids.add(oid_k)
 
-            st = (o.get("submission_status") or "").strip().upper()
-            vs = (o.get("verification_status") or "").strip().upper()
-            fs = (o.get("financial_status") or "").strip().upper()
-
-            if (
-                st in ("REFUNDED", "REJECTED")
-                or vs in ("REFUNDED", "REJECTED", "ORDER_EXPIRED")
-                or fs in ("REFUNDED", "REVERSED", "NOT_ELIGIBLE")
-                or o.get("is_refunded")
-                or o.get("is_expired")
-                or _is_expired(o)
-            ):
-                continue
-
             amt_val = o.get("rounded_amount") if o.get("rounded_amount") is not None else o.get("list_price")
+            if amt_val is None:
+                amt_val = o.get("amount")
+            if amt_val is None and (o.get("reward_amount_minor") or 0) > 0:
+                amt_val = Decimal("1")
             try:
                 amt = Decimal(str(amt_val)) if amt_val is not None else Decimal("0")
             except Exception:
@@ -626,7 +641,7 @@ class PdfService:
         builder.pages_ops.append(page_ops)
 
         # Centered title
-        title_text = "Play Earnings - All Submitted Orders"
+        title_text = report_title or "Play Earnings - All Verified Orders"
         title_w = get_string_width(title_text, 15.0)
         title_x = (builder.page_width - title_w) / 2.0
         page_ops.append(f"BT /F2 15 Tf 0 0 0 rg {title_x:.2f} 794.00 Td ({escape_pdf_text(title_text)}) Tj ET")
@@ -662,6 +677,10 @@ class PdfService:
             sub_date = format_bd_datetime(o.get("created_at") or o.get("purchase_date"))
 
             amt_val = o.get("rounded_amount") if o.get("rounded_amount") is not None else o.get("list_price")
+            if amt_val is None:
+                amt_val = o.get("amount")
+            if amt_val is None and (o.get("reward_amount_minor") or 0) > 0:
+                amt_val = Decimal("1")
             try:
                 amt = Decimal(str(amt_val)) if amt_val is not None else Decimal("0")
             except Exception:
@@ -670,38 +689,25 @@ class PdfService:
 
             cat_raw = (o.get("item_type") or o.get("category") or "GPC").strip()
             cat_clean = "Coupon" if cat_raw.lower() == "coupon" else "GPC"
-            if _is_expired(o) and not _is_category_verified(o):
-                cat_clean = "N/A"
             amt_str = f"{amt_clean} {cat_clean}"
 
-            # Actual status display
+            # Actual status display for verified orders
             st = str(o.get("submission_status") or "").strip()
             vs = str(o.get("verification_status") or "").strip()
             fs = str(o.get("financial_status") or "").strip()
 
-            if _is_expired(o):
-                status_display = "EXPIRED"
-            elif st.upper() == "REJECTED" or vs.upper() == "REJECTED" or bool(o.get("is_rejected")):
-                status_display = "Rejected"
-            elif st.upper() == "REFUNDED" or vs.upper() == "REFUNDED" or bool(o.get("is_refunded")):
-                status_display = "Refunded"
-            elif o.get("status"):
+            if o.get("is_paid") or o.get("paid_at") or fs.upper() == "PAID" or str(o.get("payout_status")).upper() == "PAID" or str(o.get("status")).upper() == "PAID":
+                status_display = "Paid"
+            elif o.get("status") and str(o.get("status")).capitalize() in ("Paid", "Available", "Verified", "Approved"):
                 status_display = str(o["status"])
-            elif o.get("payout_status"):
-                ps = str(o["payout_status"]).strip().upper()
-                status_display = "Paid" if ps == "PAID" else ("Available" if ps == "AVAILABLE" else ps.capitalize())
-            elif amt <= Decimal("0") or fs == "NOT_ELIGIBLE":
-                status_display = f"{st} (Unverified)" if st else "Unverified"
             elif st.upper() == "APPROVED":
-                status_display = "Paid" if (o.get("is_paid") or o.get("paid_at") or fs == "PAID") else "Available"
+                status_display = "Paid" if (o.get("is_paid") or o.get("paid_at") or fs.upper() == "PAID") else "Verified"
             elif st.upper() in ("PAID", "COMPLETED"):
                 status_display = "Paid"
-            elif st.upper() == "AVAILABLE":
-                status_display = "Available"
-            elif st.upper() in ("PENDING", "PENDING_REVIEW"):
-                status_display = "Pending"
+            elif vs.upper() in ("GOOGLE_API_CONFIRMED", "VERIFIED") or st.upper() == "VERIFIED":
+                status_display = "Verified"
             else:
-                status_display = st.capitalize() if st else "Approved"
+                status_display = "Verified"
 
             # White background
             page_ops.append(f"1 1 1 rg {start_x:.2f} {row_bottom:.2f} {usable_w:.2f} {row_height:.2f} re f")

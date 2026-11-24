@@ -336,7 +336,7 @@ class TestOrderHistoryAndPdfPreservation(unittest.TestCase):
         pdf_text = pdf_bytes.decode("latin-1")
 
         # Verify Header and Metadata matching reference design
-        self.assertIn("Play Earnings - All Submitted Orders", pdf_text)
+        self.assertIn("Play Earnings - All Verified Orders", pdf_text)
         self.assertIn(f"\\({self.uid}\\)", pdf_text)
 
         # Verify All Historical Eligible Orders and Amounts appear in PDF

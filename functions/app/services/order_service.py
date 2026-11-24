@@ -3140,7 +3140,7 @@ class OrderService:
             debt_section = ""
             if unrec_paisa > 0:
                 unrec_bdt = f"{unrec_paisa / 100:.2f}"
-                debt_section = f"\n⚠️ Unrecovered Amount: {unrec_bdt} BDT (will be deducted from future earnings)"
+                debt_section = f"\n⚠️ Outstanding Negative Balance: {unrec_bdt} BDT (will be automatically offset by future earnings)"
 
             msg = (
                 f"⚠️ Order Refund Notification\n\n"

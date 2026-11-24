@@ -967,11 +967,11 @@ class FirestoreRepository:
                 cur_gpc = b_data.get("available_gpc", 0)
                 cur_coupon = b_data.get("available_coupon", 0)
 
-                # Automatic debt recovery offset if user has unrecovered refund liabilities
-                recovery_offset = min(cur_debt, amount_minor) if cur_debt > 0 else 0
-                credit_to_avail = amount_minor - recovery_offset
-                new_debt = cur_debt - recovery_offset
-                new_avail = cur_avail + credit_to_avail
+                # Option A: Negative Balance Recovery
+                # New earnings automatically offset outstanding negative balance first.
+                effective_balance = cur_avail - cur_debt if (cur_debt > 0 and cur_avail >= 0) else cur_avail
+                new_avail = effective_balance + amount_minor
+                new_debt = max(0, -new_avail)
                 new_lifetime = cur_lifetime + amount_minor
                 if item_type_upper == "GPC":
                     cur_gpc = _add_price(cur_gpc, order_list_price)
@@ -1028,7 +1028,8 @@ class FirestoreRepository:
                 }
                 txn.set(ledger_ref, ledger_payload)
 
-                # If debt recovery offset was applied, record offset in ledger
+                # If debt recovery offset was applied where debt was tracked separately from available_paisa
+                recovery_offset = min(cur_debt, amount_minor) if (cur_debt > 0 and cur_avail >= 0) else 0
                 if recovery_offset > 0:
                     offset_code = f"TX-RCV-{uuid.uuid4().hex[:8].upper()}"
                     offset_ref = self.client.collection("ledger_transactions").document(offset_code)
@@ -1106,11 +1107,17 @@ class FirestoreRepository:
             if order_list_price is None:
                 order_list_price = 1
 
+            cur_avail = int(b.get("available_paisa", 0))
             cur_debt = int(b.get("outstanding_recovery_paisa", 0))
-            recovery_offset = min(cur_debt, amount_minor) if cur_debt > 0 else 0
-            credit_to_avail = amount_minor - recovery_offset
-            b["outstanding_recovery_paisa"] = cur_debt - recovery_offset
-            b["available_paisa"] = int(b.get("available_paisa", 0)) + credit_to_avail
+
+            # Option A: Negative Balance Recovery
+            effective_balance = cur_avail - cur_debt if (cur_debt > 0 and cur_avail >= 0) else cur_avail
+            new_avail = effective_balance + amount_minor
+            new_debt = max(0, -new_avail)
+            recovery_offset = min(cur_debt, amount_minor) if (cur_debt > 0 and cur_avail >= 0) else 0
+
+            b["outstanding_recovery_paisa"] = new_debt
+            b["available_paisa"] = new_avail
             b["lifetime_credited_paisa"] = int(b.get("lifetime_credited_paisa", 0)) + amount_minor
             if item_type_upper == "GPC":
                 b["available_gpc"] = _add_price(b.get("available_gpc", 0), order_list_price)
@@ -2182,11 +2189,11 @@ class FirestoreRepository:
                 cur_debt = int(b_data.get("outstanding_recovery_paisa", 0))
                 cur_refunded_bdt = int(b_data.get("refunded_balance_paisa", 0))
 
-                # Exact deduction calculation
-                deducted_paisa = min(cur_avail, reward_minor)
-                unrecovered_paisa = reward_minor - deducted_paisa
-                new_avail = cur_avail - deducted_paisa
-                new_debt = cur_debt + unrecovered_paisa
+                # Option A: Deduct full original reward amount, allowing balance to become negative
+                deducted_paisa = reward_minor
+                new_avail = cur_avail - reward_minor
+                new_debt = max(0, -new_avail)
+                unrecovered_paisa = new_debt
                 new_refunded_bdt = cur_refunded_bdt + reward_minor
 
                 order_lp = o_data.get("list_price") or o_data.get("exact_list_price") or o_data.get("rounded_amount") or 1
@@ -2281,10 +2288,11 @@ class FirestoreRepository:
             cur_debt = int(b.get("outstanding_recovery_paisa", 0))
             cur_refunded_bdt = int(b.get("refunded_balance_paisa", 0))
 
-            deducted_paisa = min(cur_avail, reward_minor)
-            unrecovered_paisa = reward_minor - deducted_paisa
-            new_avail = cur_avail - deducted_paisa
-            new_debt = cur_debt + unrecovered_paisa
+            # Option A: Deduct full original reward amount, allowing balance to become negative
+            deducted_paisa = reward_minor
+            new_avail = cur_avail - reward_minor
+            new_debt = max(0, -new_avail)
+            unrecovered_paisa = new_debt
 
             b["available_paisa"] = new_avail
             b["outstanding_recovery_paisa"] = new_debt

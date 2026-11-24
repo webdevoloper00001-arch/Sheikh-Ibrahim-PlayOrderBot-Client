@@ -28,7 +28,6 @@ import { ordersApi } from '../api/client';
 
 const STATUS_TABS = [
   { key: 'ALL', label: 'All Orders' },
-  { key: 'PENDING_REVIEW', label: 'Pending Review' },
   { key: 'APPROVED', label: 'Approved' },
   { key: 'REFUNDED', label: 'Refunded' },
   { key: 'REJECTED', label: 'Rejected' },

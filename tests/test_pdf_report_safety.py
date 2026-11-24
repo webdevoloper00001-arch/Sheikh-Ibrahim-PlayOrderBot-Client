@@ -88,7 +88,7 @@ class TestPdfReportSafety(unittest.TestCase):
         pdf_text = pdf_bytes.decode("latin-1")
 
         # Title and User metadata must remain present matching reference design
-        self.assertIn("Play Earnings - All Submitted Orders", pdf_text)
+        self.assertIn("Play Earnings - All Verified Orders", pdf_text)
         self.assertIn(r"Noman \(12345678\)", pdf_text)
         self.assertIn("Generated", pdf_text)
         self.assertIn(r"\(BD time\)", pdf_text)
@@ -104,7 +104,7 @@ class TestPdfReportSafety(unittest.TestCase):
         self.assertNotIn("Combined Verified Reward", pdf_text)
 
     def test_zero_amount_financial_safety(self):
-        """C. Zero amount approved order is marked unverified and receives 0.00 reward."""
+        """C. Zero amount unverified order is excluded from verified orders report."""
         pdf_bytes = PdfService.generate_all_orders_pdf(
             user_name="Noman",
             telegram_id=12345678,
@@ -112,14 +112,8 @@ class TestPdfReportSafety(unittest.TestCase):
         )
         pdf_text = pdf_bytes.decode("latin-1")
 
-        # Order GPA.3378-7082-8144-22255 is present
-        self.assertIn("GPA.3378-7082-8144-22255", pdf_text)
-
-        # It must be clearly identified as Unverified
-        self.assertIn(r"APPROVED \(Unverified\)", pdf_text)
-
-        # Legacy 60.00 BDT reward must NOT be included; reward displayed is 0.00
-        self.assertIn("0.00", pdf_text)
+        # Zero-amount unverified order GPA.3378-7082-8144-22255 must NOT be present
+        self.assertNotIn("GPA.3378-7082-8144-22255", pdf_text)
 
     def test_consistency_between_summary_and_rows(self):
         """D. Detail rows render order details and amounts accurately."""
@@ -221,23 +215,18 @@ class TestPdfReportSafety(unittest.TestCase):
         # 1. Pure rejected order must NOT appear
         self.assertNotIn("GPA.5555-PURE-REJECTED", pdf_text)
 
-        # 2. Both expired orders MUST remain visible in the PDF
-        self.assertIn("GPA.3333-EXP-VERIFIED", pdf_text)
-        self.assertIn("GPA.4444-EXP-UNVERIFIED", pdf_text)
+        # 2. Both expired orders MUST be excluded from the Verified PDF
+        self.assertNotIn("GPA.3333-EXP-VERIFIED", pdf_text)
+        self.assertNotIn("GPA.4444-EXP-UNVERIFIED", pdf_text)
 
         # 3. Both approved orders must be visible
         self.assertIn("GPA.1111-APPROVED-GPC", pdf_text)
         self.assertIn("GPA.2222-APPROVED-CPN", pdf_text)
 
-        # 4. Verify EXPIRED status appears in PDF
-        self.assertIn("EXPIRED", pdf_text)
+        # 4. EXPIRED status does NOT appear in verified PDF
+        self.assertNotIn("EXPIRED", pdf_text)
 
-        # 5. Verified category expired order displays GPC
-        self.assertIn("GPA.3333-EXP-VERIFIED", pdf_text)
-        # Unverified category expired order displays N/A
-        self.assertIn("N/A", pdf_text)
-
-        # 6. Ensure the 8 summary statistics are absent from the PDF
+        # 5. Ensure the 8 summary statistics are absent from the PDF
         self.assertNotIn("Total Displayed Orders", pdf_text)
         self.assertNotIn("Total Eligible Orders", pdf_text)
         self.assertNotIn("Approved/Eligible GPC Orders", pdf_text)
