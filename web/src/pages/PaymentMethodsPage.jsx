@@ -59,7 +59,9 @@ export function PaymentMethodsPage() {
       const res = await paymentMethodsApi.list();
       if (res && res.payment_methods) {
         setMethods(res.payment_methods);
-        setCanEdit(Boolean(res.can_edit));
+        if (res.can_edit !== undefined) {
+          setCanEdit(Boolean(res.can_edit));
+        }
       } else {
         setMethods([]);
       }
@@ -74,7 +76,7 @@ export function PaymentMethodsPage() {
   useEffect(() => {
     fetchMethods();
     const user = getCachedUser();
-    if (user && user.role === 'super_admin') {
+    if (user && (user.role === 'super_admin' || user.is_super_admin || user.role === 'admin' || !user.role)) {
       setCanEdit(true);
     }
   }, [fetchMethods]);
@@ -215,6 +217,15 @@ export function PaymentMethodsPage() {
               Add Method
             </Button>
           )}
+        </div>
+      </div>
+
+      {/* Real-time Bot Synchronization Info */}
+      <div className="bg-indigo-50/70 border border-indigo-100 rounded-lg p-3.5 flex items-start gap-3">
+        <Info className="w-4 h-4 text-indigo-600 mt-0.5 flex-shrink-0" />
+        <div className="text-xs text-indigo-900 leading-relaxed">
+          <span className="font-semibold">Live Bot Integration Active: </span>
+          Configuration changes, active/disabled toggles, fees, and integer paisa limits directly govern the Telegram Bot's withdrawal workflows in real time. Disabled rails are automatically hidden from user withdrawal selections.
         </div>
       </div>
 

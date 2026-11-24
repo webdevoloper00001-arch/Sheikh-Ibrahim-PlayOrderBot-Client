@@ -2498,10 +2498,20 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
             return
 
-        # Screen 2: Check saved active payment methods
+        # Screen 2: Check saved active payment methods synchronized with system configuration
         methods = us.get_user_payment_methods(user.id)
         bank_acct = us.get_user_bank_account(user.id)
-        saved_methods = {
+        pm_svc = context.bot_data.get("payment_method_service")
+
+        active_rails = {
+            "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
+            "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+            "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
+            "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
+            "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
+        }
+
+        raw_saved = {
             "bkash": bool(methods.get("bkash")),
             "nagad": bool(methods.get("nagad")),
             "cellfin": bool(methods.get("cellfin_mobile_number") or methods.get("cellfin")),
@@ -2509,7 +2519,9 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             "binance": bool(methods.get("binance_uid")),
         }
 
-        if not any(saved_methods.values()):
+        saved_methods = {k: v and active_rails.get(k, True) for k, v in raw_saved.items()}
+
+        if not any(raw_saved.values()):
             no_methods_text = get_message("ref_withdraw_no_saved_methods", lang)
             kb = InlineKeyboardMarkup([
                 [InlineKeyboardButton("💳 Payment Method" if lang == "en" else "💳 পেমেন্ট মাধ্যম", callback_data="pay_method:menu")]
@@ -2520,6 +2532,35 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
                 parse_mode="Markdown",
             )
             return
+
+        if not any(saved_methods.values()):
+            no_active_text = (
+                "⚠️ Your saved payment method(s) are currently disabled for maintenance by administration.\n\n"
+                "Please configure an alternative payment method or try again later."
+            ) if lang == "en" else (
+                "⚠️ আপনার সংরক্ষিত পেমেন্ট মাধ্যমটি বর্তমানে রক্ষণাবেক্ষণের কারণে নিষ্ক্রিয় রয়েছে।\n\n"
+                "অনুগ্রহ করে অন্য একটি পেমেন্ট মাধ্যম যোগ করুন বা পরবর্তীতে চেষ্টা করুন।"
+            )
+            kb = InlineKeyboardMarkup([
+                [InlineKeyboardButton("💳 Payment Method" if lang == "en" else "💳 পেমেন্ট মাধ্যম", callback_data="pay_method:menu")]
+            ])
+            await update.effective_message.reply_text(
+                no_active_text,
+                reply_markup=kb,
+                parse_mode="Markdown",
+            )
+            return
+
+        # Compute authoritative minimum threshold across user's active saved rails
+        active_min_paisa = min_payout_paisa
+        if pm_svc:
+            rail_mins = [
+                int(pm_svc.get_rail_config(k).get("min_amount_paisa") or min_payout_paisa)
+                for k, is_active in saved_methods.items() if is_active
+            ]
+            if rail_mins:
+                active_min_paisa = min(rail_mins)
+        min_payout_bdt = active_min_paisa / 100.0
 
         # Clear any stale withdrawal state
         context.user_data["awaiting_withdraw_amount"] = False
@@ -2533,7 +2574,7 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             available_bdt=f"{avail_bdt:.2f}",
             min_payout_bdt=f"{min_payout_bdt:.2f}",
         )
-        reply_markup = get_withdraw_methods_selection_keyboard(saved_methods, lang=lang)
+        reply_markup = get_withdraw_methods_selection_keyboard(saved_methods, lang=lang, active_rails=active_rails)
         await update.effective_message.reply_text(
             text,
             reply_markup=reply_markup,
@@ -2620,22 +2661,65 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 pass
             return
 
+        pm_svc = context.bot_data.get("payment_method_service")
+        if pm_svc and not pm_svc.is_rail_active(selected_key):
+            try:
+                await query.answer("⚠️ This payout rail is currently disabled by administration.", show_alert=True)
+            except Exception:
+                pass
+            return
+
+        rail_cfg = pm_svc.get_rail_config(selected_key) if pm_svc else {}
+        rail_min_paisa = int(rail_cfg.get("min_amount_paisa") or min_payout_paisa)
+        rail_max_paisa = int(rail_cfg.get("max_amount_paisa") or 0)
+        fee_pct = float(rail_cfg.get("fee_pct") or 0.0)
+
         bal = ls.get_user_balance(uid)
         avail_paisa = bal.get("available_paisa", 0)
         avail_bdt = avail_paisa / 100.0
 
-        if avail_paisa < min_payout_paisa:
+        if avail_paisa < rail_min_paisa:
             try:
                 await query.answer()
             except Exception:
                 pass
-            msg = get_message("ref_withdraw_amount_below_min", lang, min_payout_bdt=f"{min_payout_bdt:.2f}")
+            min_bdt = rail_min_paisa / 100.0
+            msg = (
+                f"⚠️ Minimum withdrawal amount for {method_name} is ৳{min_bdt:.2f}.\n"
+                f"Your available balance: ৳{avail_bdt:.2f}."
+            ) if lang == "en" else (
+                f"⚠️ {method_name} এর জন্য সর্বনিম্ন উত্তোলন ৳{min_bdt:.2f}।\n"
+                f"আপনার বর্তমান ব্যালেন্স: ৳{avail_bdt:.2f}।"
+            )
             await query.edit_message_text(msg)
             return
+
+        if rail_max_paisa > 0 and avail_paisa > rail_max_paisa:
+            try:
+                await query.answer()
+            except Exception:
+                pass
+            max_bdt = rail_max_paisa / 100.0
+            msg = (
+                f"⚠️ Maximum withdrawal limit for {method_name} is ৳{max_bdt:.2f}."
+            ) if lang == "en" else (
+                f"⚠️ {method_name} এর জন্য সর্বোচ্চ উত্তোলন সীমা ৳{max_bdt:.2f}।"
+            )
+            await query.edit_message_text(msg)
+            return
+
+        # Integer paisa fee calculation
+        fee_paisa = 0
+        if fee_pct > 0:
+            fee_paisa = int((Decimal(avail_paisa) * Decimal(str(fee_pct)) / Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        net_paisa = avail_paisa - fee_paisa
 
         context.user_data["withdraw_method"] = method_name
         context.user_data["withdraw_wallet"] = wallet
         context.user_data["withdraw_amount_paisa"] = avail_paisa
+        context.user_data["withdraw_fee_paisa"] = fee_paisa
+        context.user_data["withdraw_net_paisa"] = net_paisa
+        context.user_data["withdraw_min_paisa"] = rail_min_paisa
         context.user_data["awaiting_withdraw_amount"] = False
 
         masked = mask_payment_details(method_name, wallet)
@@ -2720,12 +2804,13 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 return
 
             idem_key = f"cbq_{query.id}"
+            eff_min_paisa = context.user_data.get("withdraw_min_paisa", min_payout_paisa)
             ok, resp_tag, payout = ps.request_payout(
                 user_id=uid,
                 amount_paisa=amt_paisa,
                 payment_method=method,
                 recipient_wallet=wallet,
-                min_payout_paisa=min_payout_paisa,
+                min_payout_paisa=eff_min_paisa,
                 idempotency_key=idem_key,
             )
 
@@ -3173,6 +3258,15 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
         extra_methods="",
     )
 
+    pm_svc = context.bot_data.get("payment_method_service")
+    active_rails = {
+        "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
+        "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+        "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
+        "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
+        "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
+    }
+
     reply_markup = get_payment_method_keyboard(
         has_bkash=has_bkash,
         has_nagad=has_nagad,
@@ -3180,6 +3274,7 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
         has_bank=has_bank,
         has_binance=has_binance,
         lang=lang,
+        active_rails=active_rails,
     )
 
     if edit_query:
@@ -3226,6 +3321,26 @@ async def ref_payment_method_callback(update: Update, context: ContextTypes.DEFA
         context.user_data.pop("cellfin_draft", None)
         context.user_data["awaiting_payment_method"] = None
         await _render_payment_methods_screen(update, context, edit_query=query)
+        return
+
+    pm_svc = context.bot_data.get("payment_method_service")
+    rail_keys = {
+        "pay_method:bkash": "bkash",
+        "pay_method:nagad": "nagad",
+        "pay_method:cellfin": "cellfin",
+        "pay_method:bank": "bank",
+        "pay_method:binance": "binance",
+    }
+    target_rail = rail_keys.get(data)
+    if target_rail and pm_svc and not pm_svc.is_rail_active(target_rail):
+        r_name = target_rail.capitalize()
+        try:
+            await query.answer(
+                f"⚠️ {r_name} is currently disabled or under maintenance by administration.",
+                show_alert=True
+            )
+        except Exception:
+            pass
         return
 
     if data in ("pay_method:cellfin", "cellfin:view"):

@@ -148,7 +148,7 @@ class PaymentMethodDAO:
         """
         Retrieves all system payment methods from authoritative storage.
         Returns an empty list if the collection is unconfigured.
-        Does NOT silently seed defaults.
+        Excludes records marked as soft-deleted (Zero Data Deletion Policy).
         """
         active_client = client or self.client
         if active_client is not None:
@@ -159,13 +159,15 @@ class PaymentMethodDAO:
                 for doc in docs:
                     data = doc.to_dict() or {}
                     data["id"] = doc.id
-                    results.append(data)
+                    if not data.get("is_deleted", False):
+                        results.append(data)
                 return sorted(results, key=lambda x: x.get("display_order", 99))
             except Exception as exc:
                 logger.warning("Firestore list_all failed in PaymentMethodDAO: %s", exc)
                 return []
 
-        return sorted(list(self._mock_storage.values()), key=lambda x: x.get("display_order", 99))
+        active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
+        return sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
 
     def seed_initial_defaults(self, client: Optional[Any] = None) -> List[Dict[str, Any]]:
         """
@@ -176,23 +178,31 @@ class PaymentMethodDAO:
         if active_client is not None:
             col_ref = self.get_collection_ref(active_client)
             docs = list(col_ref.stream())
-            if not docs:
+            non_deleted = [d for d in docs if not (d.to_dict() or {}).get("is_deleted", False)]
+            if not non_deleted:
                 seeded: List[Dict[str, Any]] = []
                 for item in DEFAULT_SYSTEM_PAYMENT_METHODS:
-                    col_ref.document(item["id"]).set(dict(item))
-                    seeded.append(dict(item))
+                    seed_data = dict(item)
+                    seed_data["is_deleted"] = False
+                    col_ref.document(item["id"]).set(seed_data)
+                    seeded.append(seed_data)
                 return sorted(seeded, key=lambda x: x.get("display_order", 99))
             results = []
             for doc in docs:
                 data = doc.to_dict() or {}
                 data["id"] = doc.id
-                results.append(data)
+                if not data.get("is_deleted", False):
+                    results.append(data)
             return sorted(results, key=lambda x: x.get("display_order", 99))
 
-        if not self._mock_storage:
+        non_deleted_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
+        if not non_deleted_mock:
             for item in DEFAULT_SYSTEM_PAYMENT_METHODS:
-                self._mock_storage[item["id"]] = dict(item)
-        return sorted(list(self._mock_storage.values()), key=lambda x: x.get("display_order", 99))
+                seed_data = dict(item)
+                seed_data["is_deleted"] = False
+                self._mock_storage[item["id"]] = seed_data
+        active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
+        return sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
 
     def get(self, method_id: str, client: Optional[Any] = None) -> Optional[Dict[str, Any]]:
         """Retrieves a single system payment method by ID."""
@@ -204,19 +214,23 @@ class PaymentMethodDAO:
                 if doc.exists:
                     data = doc.to_dict() or {}
                     data["id"] = doc.id
-                    return data
+                    if not data.get("is_deleted", False):
+                        return data
                 return None
             except Exception as exc:
                 logger.warning("Firestore get failed for method_id=%s, falling back to mock: %s", method_id, exc)
 
         record = self._mock_storage.get(str(method_id))
-        return dict(record) if record else None
+        if record and not record.get("is_deleted", False):
+            return dict(record)
+        return None
 
     def set(self, method_id: str, payload: Dict[str, Any], client: Optional[Any] = None) -> Dict[str, Any]:
         """Creates or updates a system payment method record."""
         mid = str(method_id).strip()
         data = dict(payload)
         data["id"] = mid
+        data["is_deleted"] = False
         data["updated_at"] = _get_utc_now_str()
         if "created_at" not in data:
             data["created_at"] = data["updated_at"]
@@ -239,17 +253,54 @@ class PaymentMethodDAO:
         return dict(data)
 
     def delete(self, method_id: str, client: Optional[Any] = None) -> bool:
-        """Deletes or archives a system payment method."""
+        """
+        Soft-deletes / archives a system payment method.
+        ZERO DATA DELETION GUARANTEE: Never deletes documents from Firestore.
+        """
         mid = str(method_id).strip()
+        now_str = _get_utc_now_str()
         active_client = client or self.client
         if active_client is not None:
             try:
                 col_ref = self.get_collection_ref(active_client)
-                col_ref.document(mid).delete()
+                doc = col_ref.document(mid).get()
+                if doc.exists:
+                    col_ref.document(mid).set({
+                        "status": "disabled",
+                        "is_deleted": True,
+                        "deleted_at": now_str,
+                        "updated_at": now_str,
+                    }, merge=True)
             except Exception as exc:
-                logger.warning("Firestore delete failed for method_id=%s, falling back to mock: %s", mid, exc)
+                logger.warning("Firestore soft-delete failed for method_id=%s, falling back to mock: %s", mid, exc)
 
         if mid in self._mock_storage:
-            del self._mock_storage[mid]
+            self._mock_storage[mid]["status"] = "disabled"
+            self._mock_storage[mid]["is_deleted"] = True
+            self._mock_storage[mid]["deleted_at"] = now_str
+            self._mock_storage[mid]["updated_at"] = now_str
             return True
-        return False
+        return True
+
+    # -------------------------------------------------------------------------
+    # REPOSITORY COMPATIBILITY ALIASES
+    # -------------------------------------------------------------------------
+
+    def list_payment_methods(self, include_inactive: bool = True, client: Optional[Any] = None) -> List[Dict[str, Any]]:
+        """Compatibility alias for FirestoreRepository.list_system_payment_methods."""
+        all_methods = self.list_all(client=client)
+        if not include_inactive:
+            return [m for m in all_methods if m.get("status") == "active"]
+        return all_methods
+
+    def get_payment_method(self, method_id: str, client: Optional[Any] = None) -> Optional[Dict[str, Any]]:
+        """Compatibility alias for FirestoreRepository.get_system_payment_method."""
+        return self.get(method_id, client=client)
+
+    def set_payment_method(self, method_id: str, data: Dict[str, Any], client: Optional[Any] = None) -> Dict[str, Any]:
+        """Compatibility alias for FirestoreRepository.set_system_payment_method."""
+        return self.set(method_id, data, client=client)
+
+    def delete_payment_method(self, method_id: str, client: Optional[Any] = None) -> bool:
+        """Compatibility alias for FirestoreRepository.delete_system_payment_method."""
+        return self.delete(method_id, client=client)

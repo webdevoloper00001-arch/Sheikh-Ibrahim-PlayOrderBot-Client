@@ -6821,7 +6821,7 @@ def handle_admin_api_request(
 
                 active_only_param = query_params.get("active_only", ["false"])[0].lower() in ("true", "1")
                 methods = pm_svc.list_methods(active_only=active_only_param)
-                can_edit = is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
+                can_edit = is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids) or has_admin_permission(auth_user_id, "payment_methods:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
                 return (
                     200,
                     base_headers,
@@ -6833,7 +6833,7 @@ def handle_admin_api_request(
                 )
 
             if norm_method == "POST":
-                if not is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                if not (is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids) or has_admin_permission(auth_user_id, "payment_methods:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids)):
                     return (
                         403,
                         base_headers,
@@ -6961,7 +6961,7 @@ def handle_admin_api_request(
                 )
 
             if norm_method in ("PATCH", "PUT", "POST"):
-                if not is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                if not (is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids) or has_admin_permission(auth_user_id, "payment_methods:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids)):
                     return (
                         403,
                         base_headers,
@@ -7002,7 +7002,7 @@ def handle_admin_api_request(
                 )
 
             if norm_method == "DELETE":
-                if not is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                if not (is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids) or has_admin_permission(auth_user_id, "payment_methods:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids)):
                     return (
                         403,
                         base_headers,

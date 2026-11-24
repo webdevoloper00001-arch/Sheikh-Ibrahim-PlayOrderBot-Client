@@ -70,6 +70,144 @@ class PaymentMethodService:
         """Gets a single payment method by ID."""
         return self.dao.get(str(method_id))
 
+    # -------------------------------------------------------------------------
+    # TELEGRAM BOT PAYOUT RAILS INTEGRATION
+    # -------------------------------------------------------------------------
+
+    RAIL_ALIASES: Dict[str, List[str]] = {
+        "bkash": ["bkash", "bkash_personal", "bkash_payout"],
+        "nagad": ["nagad", "nagad_personal", "nagad_payout"],
+        "cellfin": ["cellfin", "cellfin_ibbl", "cellfin_payout", "ibbl"],
+        "binance": ["binance", "binance_usdt", "binance_pay", "usdt"],
+        "bank": ["bank", "bank_transfer", "bank_account", "beftn"],
+    }
+
+    def resolve_rail_key(self, method_name_or_id: str) -> str:
+        """Normalizes any method name, id, or callback string to canonical rail key."""
+        raw = str(method_name_or_id or "").strip().lower()
+        if "bkash" in raw:
+            return "bkash"
+        if "nagad" in raw:
+            return "nagad"
+        if "cellfin" in raw or "ibbl" in raw:
+            return "cellfin"
+        if "binance" in raw or "usdt" in raw:
+            return "binance"
+        if "bank" in raw:
+            return "bank"
+        return raw
+
+    def get_method_for_rail(self, rail_key: str) -> Optional[Dict[str, Any]]:
+        """
+        Retrieves authoritative system payment method matching a Telegram bot rail key.
+        Supports direct ID match, configured aliases (e.g. bkash_personal for bkash),
+        or substring matching.
+        """
+        canonical = self.resolve_rail_key(rail_key)
+        # 1. Direct ID check
+        m = self.dao.get(canonical)
+        if m and not m.get("is_deleted"):
+            return m
+
+        # 2. Alias IDs check
+        aliases = self.RAIL_ALIASES.get(canonical, [])
+        for alias in aliases:
+            m = self.dao.get(alias)
+            if m and not m.get("is_deleted"):
+                return m
+
+        # 3. Search in all active/available methods
+        all_methods = self.dao.list_all()
+        for method in all_methods:
+            if method.get("is_deleted"):
+                continue
+            mid = method.get("id", "").lower()
+            mname = method.get("name", "").lower()
+            if mid == canonical or mid in aliases or canonical in mid or canonical in mname:
+                return method
+
+        return None
+
+    def get_rail_config(self, rail_key: str) -> Dict[str, Any]:
+        """
+        Returns full configuration for a rail key, falling back to safe system defaults
+        if unconfigured in storage.
+        """
+        found = self.get_method_for_rail(rail_key)
+        if found:
+            return found
+
+        canonical = self.resolve_rail_key(rail_key)
+        defaults = {
+            "bkash": {
+                "id": "bkash_personal",
+                "name": "bKash Personal Payout",
+                "type": "MANUAL",
+                "status": "active",
+                "min_amount_paisa": 30000,
+                "max_amount_paisa": 2500000,
+                "fee_pct": 0.0,
+            },
+            "nagad": {
+                "id": "nagad_personal",
+                "name": "Nagad Personal Payout",
+                "type": "MANUAL",
+                "status": "active",
+                "min_amount_paisa": 30000,
+                "max_amount_paisa": 2500000,
+                "fee_pct": 0.0,
+            },
+            "cellfin": {
+                "id": "cellfin_ibbl",
+                "name": "Cellfin / Islami Bank (IBBL) Payout",
+                "type": "MANUAL",
+                "status": "active",
+                "min_amount_paisa": 100000,
+                "max_amount_paisa": 5000000,
+                "fee_pct": 0.0,
+            },
+            "binance": {
+                "id": "binance_usdt",
+                "name": "Binance Pay / USDT Payout",
+                "type": "AUTOMATED",
+                "status": "active",
+                "min_amount_paisa": 100000,
+                "max_amount_paisa": 5000000,
+                "fee_pct": 1.0,
+            },
+            "bank": {
+                "id": "bank_transfer",
+                "name": "Bank Transfer Payout",
+                "type": "MANUAL",
+                "status": "active",
+                "min_amount_paisa": 500000,
+                "max_amount_paisa": 5000000,
+                "fee_pct": 0.0,
+            },
+        }
+        return defaults.get(canonical, {
+            "id": canonical,
+            "name": canonical.capitalize(),
+            "type": "MANUAL",
+            "status": "active",
+            "min_amount_paisa": 5000,
+            "max_amount_paisa": 2500000,
+            "fee_pct": 0.0,
+        })
+
+    def is_rail_active(self, rail_key: str) -> bool:
+        """Returns True if the payout rail is configured and active in system storage."""
+        cfg = self.get_rail_config(rail_key)
+        return cfg.get("status") == "active" and not cfg.get("is_deleted", False)
+
+    def get_all_active_rails(self) -> Dict[str, Dict[str, Any]]:
+        """Returns a mapping of all active system payout rails."""
+        active_map: Dict[str, Dict[str, Any]] = {}
+        for rk in ("bkash", "nagad", "cellfin", "binance", "bank"):
+            if self.is_rail_active(rk):
+                active_map[rk] = self.get_rail_config(rk)
+        return active_map
+
     def validate_payload(self, payload: Dict[str, Any], is_update: bool = False) -> Tuple[bool, str, Dict[str, Any]]:
         """Validates payment method input attributes."""
         cleaned: Dict[str, Any] = {}

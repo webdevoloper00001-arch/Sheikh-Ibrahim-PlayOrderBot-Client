@@ -93,16 +93,22 @@ def get_payment_method_keyboard(
     has_bank: bool = False,
     has_binance: bool = False,
     lang: str = "en",
+    active_rails: Optional[Dict[str, bool]] = None,
 ) -> InlineKeyboardMarkup:
-    """Builds inline keyboard for Payment Method management."""
-    cellfin_label = "✏️ Edit CellFin (IBBL)" if has_cellfin else "➕ Add CellFin (IBBL)"
-    if lang == "zh":
-        cellfin_label = "✏️ 修改 CellFin (IBBL)" if has_cellfin else "➕ 添加 CellFin (IBBL)"
+    """Builds inline keyboard for Payment Method management with live active/disabled rail indicators."""
+    def _lbl(base_name: str, key: str, has_val: bool) -> str:
+        is_active = active_rails.get(key, True) if active_rails else True
+        if not is_active:
+            return f"⛔ {base_name} (Disabled)"
+        if lang == "zh":
+            return f"✏️ 修改 {base_name}" if has_val else f"➕ 添加 {base_name}"
+        return f"✏️ Edit {base_name}" if has_val else f"➕ Add {base_name}"
 
-    bkash_label = "✏️ Edit bKash" if has_bkash else "➕ Add bKash"
-    nagad_label = "✏️ Edit Nagad" if has_nagad else "➕ Add Nagad"
-    bank_label = "✏️ Edit Bank" if has_bank else "➕ Add Bank"
-    binance_label = "✏️ Edit Binance" if has_binance else "➕ Add Binance"
+    cellfin_label = _lbl("CellFin (IBBL)", "cellfin", has_cellfin)
+    bkash_label = _lbl("bKash", "bkash", has_bkash)
+    nagad_label = _lbl("Nagad", "nagad", has_nagad)
+    bank_label = _lbl("Bank", "bank", has_bank)
+    binance_label = _lbl("Binance", "binance", has_binance)
 
     buttons = [
         [
@@ -123,9 +129,11 @@ def get_payment_method_keyboard(
 def get_withdraw_methods_selection_keyboard(
     saved_methods: Dict[str, bool],
     lang: str = "en",
+    active_rails: Optional[Dict[str, bool]] = None,
 ) -> InlineKeyboardMarkup:
     """
     Builds keyboard displaying ONLY saved active payment methods for withdrawal.
+    Excludes payout rails that are currently disabled in system configuration.
     """
     buttons = []
     active_methods = [
@@ -137,7 +145,8 @@ def get_withdraw_methods_selection_keyboard(
     ]
     row = []
     for key, label in active_methods:
-        if saved_methods.get(key):
+        is_rail_enabled = active_rails.get(key, True) if active_rails else True
+        if saved_methods.get(key) and is_rail_enabled:
             row.append(InlineKeyboardButton(label, callback_data=f"withdraw_select:{key}"))
             if len(row) == 2:
                 buttons.append(row)

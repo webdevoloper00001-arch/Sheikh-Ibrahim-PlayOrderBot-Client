@@ -37,10 +37,12 @@ class PayoutService:
         db: Optional[Database] = None,
         ledger_service: Optional[LedgerService] = None,
         firestore_repo: Optional[Any] = None,
+        payment_method_service: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.ledger_service = ledger_service
         self.firestore_repo = firestore_repo
+        self.payment_method_service = payment_method_service
 
     @staticmethod
     def validate_wallet_number(wallet: str) -> bool:
@@ -69,6 +71,31 @@ class PayoutService:
                 "ACCOUNT_SUSPENDED: Account is suspended and cannot request withdrawals.",
                 None,
             )
+
+        if self.payment_method_service:
+            r_key = self.payment_method_service.resolve_rail_key(payment_method)
+            if not self.payment_method_service.is_rail_active(r_key):
+                return (
+                    False,
+                    f"PAYMENT_METHOD_DISABLED: Payout rail '{payment_method}' is currently disabled for maintenance.",
+                    None,
+                )
+            cfg = self.payment_method_service.get_rail_config(r_key)
+            if cfg:
+                effective_min = int(cfg.get("min_amount_paisa") or min_payout_paisa)
+                if amount_paisa < effective_min:
+                    return (
+                        False,
+                        f"MIN_PAYOUT_ERROR: Minimum payout for {payment_method} is {effective_min / 100:.2f} BDT.",
+                        None,
+                    )
+                effective_max = int(cfg.get("max_amount_paisa") or 0)
+                if effective_max > 0 and amount_paisa > effective_max:
+                    return (
+                        False,
+                        f"MAX_PAYOUT_ERROR: Maximum payout for {payment_method} is {effective_max / 100:.2f} BDT.",
+                        None,
+                    )
 
         if amount_paisa < min_payout_paisa:
             return (
