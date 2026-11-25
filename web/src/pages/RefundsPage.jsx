@@ -14,6 +14,8 @@ import {
   HelpCircle,
   ShieldCheck,
   FileText,
+  Copy,
+  Check,
 } from 'lucide-react';
 import { Card, CardBody } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -80,6 +82,18 @@ export function RefundsPage() {
   const [targetStatus, setTargetStatus] = useState('RESOLVED');
   const [resolutionReason, setResolutionReason] = useState('');
   const [executeRefund, setExecuteRefund] = useState(false);
+  const [copiedField, setCopiedField] = useState(null);
+
+  const handleCopy = (text, fieldName) => {
+    if (!text) return;
+    try {
+      navigator.clipboard?.writeText(String(text));
+      setCopiedField(fieldName);
+      setTimeout(() => setCopiedField(null), 2000);
+    } catch {
+      // Fallback ignore
+    }
+  };
 
   const fetchDisputes = useCallback(async () => {
     setIsLoading(true);
@@ -487,6 +501,7 @@ export function RefundsPage() {
                   <TableCell isHeader>Order Code</TableCell>
                   <TableCell isHeader>User</TableCell>
                   <TableCell isHeader>Category & Reason</TableCell>
+                  <TableCell isHeader className="text-right">Amount (BDT)</TableCell>
                   <TableCell isHeader>Status</TableCell>
                   <TableCell isHeader>Opened At</TableCell>
                   <TableCell isHeader className="text-right">Actions</TableCell>
@@ -498,8 +513,11 @@ export function RefundsPage() {
                   const orderCode = d.order_code || d.order_id || 'N/A';
                   const gpaId = d.order_id && d.order_id !== orderCode ? d.order_id : null;
                   const uid = d.user_id || d.telegram_id || 'N/A';
+                  const username = d.username ? `@${d.username}` : (d.user_display || null);
                   const createdStr = d.created_at ? d.created_at.slice(0, 16) : 'N/A';
                   const isRefund = Boolean(d.is_order_refund || d.category === 'ORDER_REFUND' || code.startsWith('REF-'));
+                  const amountPaisa = d.reversed_paisa ?? d.amount_paisa ?? d.reward_paisa ?? 0;
+                  const amountBdt = typeof d.amount_bdt === 'number' ? d.amount_bdt : (amountPaisa / 100);
 
                   return (
                     <TableRow key={code} className="hover:bg-slate-50/50">
@@ -526,8 +544,13 @@ export function RefundsPage() {
                       <TableCell className="text-xs text-slate-600">
                         <div className="flex items-center gap-1 font-mono">
                           <User className="w-3 h-3 text-slate-400" />
-                          {uid}
+                          <span>{uid}</span>
                         </div>
+                        {username && (
+                          <span className="block text-[10px] text-brand-600 font-medium truncate max-w-[120px]">
+                            {username}
+                          </span>
+                        )}
                       </TableCell>
                       <TableCell className="text-xs text-slate-700 max-w-xs truncate">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -543,6 +566,15 @@ export function RefundsPage() {
                           )}
                         </div>
                         <span className="text-slate-500 truncate block mt-0.5" title={d.reason}>{d.reason}</span>
+                      </TableCell>
+                      <TableCell className="text-right font-mono text-xs font-bold">
+                        {amountPaisa > 0 ? (
+                          <span className={isRefund ? 'text-rose-600' : 'text-slate-900'}>
+                            ৳{amountBdt.toFixed(2)}
+                          </span>
+                        ) : (
+                          <span className="text-slate-400 font-normal">—</span>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Badge variant={getStatusBadgeVariant(d.status)} dot>
@@ -622,40 +654,80 @@ export function RefundsPage() {
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-medium">Target Order</span>
-                  <strong className="text-slate-900 font-mono text-sm">{selectedDispute.order_code || 'N/A'}</strong>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <strong className="text-slate-900 font-mono text-sm">{selectedDispute.order_code || 'N/A'}</strong>
+                    {selectedDispute.order_code && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(selectedDispute.order_code, 'order')}
+                        className="text-slate-400 hover:text-slate-600 p-0.5 rounded"
+                        title="Copy order code"
+                      >
+                        {copiedField === 'order' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
+                  </div>
                   {selectedDispute.order_id && selectedDispute.order_id !== selectedDispute.order_code && (
-                    <span className="block text-[11px] text-slate-500 font-mono mt-0.5">
-                      GPA: {selectedDispute.order_id}
-                    </span>
+                    <div className="flex items-center gap-1 text-[11px] text-slate-500 font-mono mt-0.5">
+                      <span className="truncate max-w-[180px]">GPA: {selectedDispute.order_id}</span>
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(selectedDispute.order_id, 'gpa')}
+                        className="text-slate-400 hover:text-slate-600 p-0.5 rounded"
+                        title="Copy GPA Order ID"
+                      >
+                        {copiedField === 'gpa' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                      </button>
+                    </div>
                   )}
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-medium">User Identifier</span>
-                  <strong className="text-slate-900 font-mono text-sm">{selectedDispute.user_id || selectedDispute.telegram_id || 'N/A'}</strong>
+                  <div className="flex items-center gap-1.5 mt-0.5">
+                    <strong className="text-slate-900 font-mono text-sm">{selectedDispute.user_id || selectedDispute.telegram_id || 'N/A'}</strong>
+                    {(selectedDispute.user_id || selectedDispute.telegram_id) && (
+                      <button
+                        type="button"
+                        onClick={() => handleCopy(selectedDispute.user_id || selectedDispute.telegram_id, 'user')}
+                        className="text-slate-400 hover:text-slate-600 p-0.5 rounded"
+                        title="Copy user ID"
+                      >
+                        {copiedField === 'user' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                      </button>
+                    )}
+                  </div>
+                  {selectedDispute.username && (
+                    <span className="block text-[11px] text-brand-600 font-medium">
+                      @{selectedDispute.username}
+                    </span>
+                  )}
                 </div>
               </div>
 
-              {(selectedDispute.reversed_paisa != null || selectedDispute.reward_paisa != null || selectedDispute.refund_source) && (
-                <div className="pt-2 border-t border-slate-200/60 grid grid-cols-2 gap-2">
-                  <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-medium">Reversed / Refunded Amount</span>
-                    <strong className="text-rose-600 font-mono text-sm">
-                      ৳{(((selectedDispute.reversed_paisa ?? selectedDispute.reward_paisa ?? selectedDispute.amount_paisa ?? 0) / 100)).toFixed(2)}
-                    </strong>
-                    {selectedDispute.unrecovered_paisa > 0 && (
-                      <span className="block text-[10px] text-amber-600 font-medium">
-                        Unrecovered: ৳{(selectedDispute.unrecovered_paisa / 100).toFixed(2)}
-                      </span>
-                    )}
-                  </div>
-                  <div>
-                    <span className="text-slate-400 block text-[10px] uppercase font-medium">Refund Source / Origin</span>
-                    <span className="text-slate-800 font-mono text-xs">
-                      {selectedDispute.refund_source || 'MANUAL / DISPUTE'}
+              <div className="pt-2 border-t border-slate-200/60 grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Amount in BDT</span>
+                  <strong className="text-rose-600 font-mono text-sm">
+                    ৳{(((selectedDispute.reversed_paisa ?? selectedDispute.reward_paisa ?? selectedDispute.amount_paisa ?? 0) / 100)).toFixed(2)} BDT
+                  </strong>
+                  {(selectedDispute.reversed_paisa != null || selectedDispute.reward_paisa != null) && (
+                    <span className="block text-[10px] text-slate-400 font-mono">
+                      {selectedDispute.reversed_paisa ?? selectedDispute.reward_paisa} paisa
                     </span>
-                  </div>
+                  )}
+                  {selectedDispute.unrecovered_paisa > 0 && (
+                    <span className="block text-[10px] text-amber-600 font-medium mt-0.5">
+                      Unrecovered: ৳{(selectedDispute.unrecovered_paisa / 100).toFixed(2)}
+                    </span>
+                  )}
                 </div>
-              )}
+                <div>
+                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Refund Source / Origin</span>
+                  <span className="text-slate-800 font-mono text-xs block mt-0.5">
+                    {selectedDispute.refund_source || selectedDispute.category || 'MANUAL / DISPUTE'}
+                  </span>
+                </div>
+              </div>
 
               <div className="pt-2 border-t border-slate-200/60 grid grid-cols-2 gap-2">
                 <div>
@@ -672,7 +744,7 @@ export function RefundsPage() {
 
               <div className="pt-2 border-t border-slate-200/60">
                 <span className="text-slate-400 block text-[10px] uppercase font-medium">Claim Reason / Refund Details</span>
-                <p className="text-slate-800 whitespace-pre-wrap mt-0.5">{selectedDispute.reason}</p>
+                <p className="text-slate-800 whitespace-pre-wrap mt-0.5 font-sans">{selectedDispute.reason || selectedDispute.notes || 'No description provided.'}</p>
               </div>
 
               {selectedDispute.resolution_reason && (

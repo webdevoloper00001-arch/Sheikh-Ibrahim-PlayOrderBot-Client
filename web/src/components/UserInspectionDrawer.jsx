@@ -34,6 +34,8 @@ import {
   Share2,
   ChevronRight,
   ExternalLink,
+  RotateCcw,
+  Copy,
 } from 'lucide-react';
 import { Button } from './common/Button';
 import { Badge } from './common/Badge';
@@ -131,6 +133,21 @@ export function UserInspectionDrawer({
   const [adjustmentReference, setAdjustmentReference] = useState('');
   const [balanceSubmitting, setBalanceSubmitting] = useState(false);
   const [balanceError, setBalanceError] = useState(null);
+
+  // Financial Sub-Tab State
+  const [financialSubTab, setFinancialSubTab] = useState('withdrawals');
+  const [copiedId, setCopiedId] = useState(null);
+
+  const handleCopy = (text, key) => {
+    if (!text) return;
+    try {
+      navigator.clipboard?.writeText(String(text));
+      setCopiedId(key);
+      setTimeout(() => setCopiedId(null), 2000);
+    } catch {
+      // ignore clipboard error
+    }
+  };
 
   // Role detection
   const sessionUser = useMemo(() => {
@@ -477,12 +494,37 @@ export function UserInspectionDrawer({
 
   const ordersList = Array.isArray(profile?.orders) ? profile.orders : [];
   const withdrawalsList = Array.isArray(profile?.withdrawals) ? profile.withdrawals : [];
+  const transactionsList = Array.isArray(profile?.transactions) ? profile.transactions : [];
   const paymentMethods = profile?.payment_methods || {};
   const ordersSummary = profile?.orders_summary || {
     total_orders: ordersList.length,
     approved_orders: ordersList.filter((o) => ['APPROVED', 'COMPLETED', 'PROCESSED'].includes(String(o.status || '').toUpperCase())).length,
     pending_orders: ordersList.filter((o) => ['PENDING', 'PENDING_REVIEW', 'PENDING_VERIFICATION', 'PROCESSING', 'SUBMITTED'].includes(String(o.status || '').toUpperCase())).length,
     rejected_orders: ordersList.filter((o) => ['REJECTED', 'EXPIRED'].includes(String(o.status || '').toUpperCase())).length,
+    refunded_orders: ordersList.filter((o) => ['REFUNDED', 'RETURNED', 'REVERSED'].includes(String(o.status || '').toUpperCase())).length,
+    total_reward_earned_bdt: ordersList
+      .filter((o) => ['APPROVED', 'COMPLETED', 'PROCESSED'].includes(String(o.status || '').toUpperCase()))
+      .reduce((sum, o) => sum + (o.reward_amount_bdt || (o.reward_minor || 0) / 100), 0),
+    total_reward_earned_paisa: ordersList
+      .filter((o) => ['APPROVED', 'COMPLETED', 'PROCESSED'].includes(String(o.status || '').toUpperCase()))
+      .reduce((sum, o) => sum + (o.reward_minor || Math.round((o.reward_amount_bdt || 0) * 100)), 0),
+  };
+  const withdrawalsSummary = profile?.withdrawals_summary || {
+    total_withdrawals: withdrawalsList.length,
+    paid_withdrawals: withdrawalsList.filter((w) => String(w.status).toUpperCase() === 'PAID').length,
+    pending_withdrawals: withdrawalsList.filter((w) => ['PENDING', 'PENDING_REVIEW'].includes(String(w.status).toUpperCase())).length,
+    rejected_withdrawals: withdrawalsList.filter((w) => String(w.status).toUpperCase() === 'REJECTED').length,
+    total_paid_bdt: withdrawalsList
+      .filter((w) => String(w.status).toUpperCase() === 'PAID')
+      .reduce((sum, w) => sum + (typeof w.amount_bdt === 'number' ? w.amount_bdt : (w.amount_minor || 0) / 100), 0),
+    total_pending_bdt: withdrawalsList
+      .filter((w) => ['PENDING', 'PENDING_REVIEW'].includes(String(w.status).toUpperCase()))
+      .reduce((sum, w) => sum + (typeof w.amount_bdt === 'number' ? w.amount_bdt : (w.amount_minor || 0) / 100), 0),
+  };
+  const refundsSummary = profile?.refunds_summary || {
+    total_refunds: (profile?.refunds || []).length,
+    total_reversed_bdt: (profile?.refunds || []).reduce((sum, r) => sum + (r.reversed_bdt || (r.reversed_paisa || 0) / 100), 0),
+    total_reversed_paisa: (profile?.refunds || []).reduce((sum, r) => sum + (r.reversed_paisa || Math.round((r.reversed_bdt || 0) * 100)), 0),
   };
 
   const isMaskedView = profile?.privacy_mode === 'masked' || isAuditor || isSupportAgent;
@@ -680,8 +722,8 @@ export function UserInspectionDrawer({
                       <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
                         Financial Standing (Double-Entry Authoritative)
                       </h3>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                        <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
                           <span className="text-[11px] text-slate-500 block font-medium">Available Vault</span>
                           <span className="text-lg font-bold text-slate-900 mt-1 block">
                             ৳{availBdt.toFixed(2)} BDT
@@ -691,7 +733,7 @@ export function UserInspectionDrawer({
                           </span>
                         </div>
 
-                        <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                        <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
                           <span className="text-[11px] text-slate-500 block font-medium">Pending Payouts</span>
                           <span className="text-lg font-bold text-amber-700 mt-1 block">
                             ৳{reservedBdt.toFixed(2)} BDT
@@ -701,7 +743,7 @@ export function UserInspectionDrawer({
                           </span>
                         </div>
 
-                        <div className="bg-slate-50 rounded-xl p-4 border border-slate-200">
+                        <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
                           <span className="text-[11px] text-slate-500 block font-medium">Lifetime Disbursed</span>
                           <span className="text-lg font-bold text-emerald-700 mt-1 block">
                             ৳{lifetimeBdt.toFixed(2)} BDT
@@ -710,6 +752,55 @@ export function UserInspectionDrawer({
                             {finSummary.lifetime_paid_paisa ?? Math.round(lifetimeBdt * 100)} paisa
                           </span>
                         </div>
+
+                        <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
+                          <span className="text-[11px] text-slate-500 block font-medium">Total Rewards Earned</span>
+                          <span className="text-lg font-bold text-indigo-700 mt-1 block">
+                            ৳{(ordersSummary.total_reward_earned_bdt != null ? ordersSummary.total_reward_earned_bdt : ((ordersSummary.total_reward_earned_paisa || 0) / 100)).toFixed(2)} BDT
+                          </span>
+                          <span className="text-[10px] text-slate-400 font-mono">
+                            {ordersSummary.total_reward_earned_paisa || 0} paisa
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Quick Administrative Action Bar */}
+                      <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-slate-200">
+                        {canAdjustBalance && (
+                          <Button
+                            size="xs"
+                            variant="primary"
+                            icon={DollarSign}
+                            onClick={() => {
+                              setActiveTab('actions');
+                              setAdjustmentDirection('CREDIT');
+                            }}
+                          >
+                            Adjust Reward / Balance
+                          </Button>
+                        )}
+                        {canModifyStatus && (
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            icon={Sliders}
+                            onClick={() => {
+                              setActiveTab('actions');
+                            }}
+                          >
+                            Change Standing Status
+                          </Button>
+                        )}
+                        {canManageNotes && (
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            icon={MessageSquare}
+                            onClick={() => setActiveTab('notes')}
+                          >
+                            Add Internal Note
+                          </Button>
+                        )}
                       </div>
                     </div>
 
@@ -734,6 +825,75 @@ export function UserInspectionDrawer({
                         <div className="p-3 bg-rose-50 rounded-xl border border-rose-200">
                           <span className="text-xl font-bold text-rose-700">{ordersSummary.rejected_orders || 0}</span>
                           <span className="text-[11px] text-rose-700 block mt-0.5">Rejected</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Withdrawals Summary Breakdown */}
+                    <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <Wallet className="w-3.5 h-3.5 text-brand-600" />
+                          Withdrawals & Payouts Breakdown
+                        </h4>
+                        <Badge variant="neutral" size="sm">
+                          {withdrawalsSummary.total_withdrawals} Requests
+                        </Badge>
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-center text-xs pt-1">
+                        <div className="p-2.5 bg-emerald-50 rounded-lg border border-emerald-100">
+                          <span className="text-[10px] text-emerald-600 uppercase font-semibold block">Paid Disbursals</span>
+                          <span className="font-bold text-emerald-800 text-sm block mt-0.5">
+                            ৳{(withdrawalsSummary.total_paid_bdt || 0).toFixed(2)}
+                          </span>
+                          <span className="text-[10px] text-emerald-600 block">
+                            {withdrawalsSummary.paid_withdrawals} paid
+                          </span>
+                        </div>
+                        <div className="p-2.5 bg-amber-50 rounded-lg border border-amber-100">
+                          <span className="text-[10px] text-amber-600 uppercase font-semibold block">Pending Queue</span>
+                          <span className="font-bold text-amber-800 text-sm block mt-0.5">
+                            ৳{(withdrawalsSummary.total_pending_bdt || 0).toFixed(2)}
+                          </span>
+                          <span className="text-[10px] text-amber-600 block">
+                            {withdrawalsSummary.pending_withdrawals} pending
+                          </span>
+                        </div>
+                        <div className="p-2.5 bg-rose-50 rounded-lg border border-rose-100">
+                          <span className="text-[10px] text-rose-600 uppercase font-semibold block">Rejected</span>
+                          <span className="font-bold text-rose-800 text-sm block mt-0.5">
+                            {withdrawalsSummary.rejected_withdrawals}
+                          </span>
+                          <span className="text-[10px] text-rose-600 block">
+                            declined
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Refunds & Reversals Breakdown */}
+                    <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <RotateCcw className="w-3.5 h-3.5 text-rose-600" />
+                          Refunds & Reversals Breakdown
+                        </h4>
+                        <Badge variant={refundsSummary.total_refunds > 0 ? 'danger' : 'neutral'} size="sm">
+                          {refundsSummary.total_refunds} Cases
+                        </Badge>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3 text-xs pt-1">
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Total Refund / Returned Cases</span>
+                          <span className="font-mono font-semibold text-slate-800 text-sm">
+                            {refundsSummary.total_refunds} cases
+                          </span>
+                        </div>
+                        <div>
+                          <span className="text-slate-400 block text-[11px]">Total Reversed Rewards</span>
+                          <span className="font-mono font-bold text-rose-600 text-sm">
+                            ৳{(refundsSummary.total_reversed_bdt || 0).toFixed(2)} BDT
+                          </span>
                         </div>
                       </div>
                     </div>
@@ -979,62 +1139,174 @@ export function UserInspectionDrawer({
                 {/* TAB 4: FINANCIAL ACTIVITY */}
                 {activeTab === 'financial' && (
                   <div className="space-y-4">
-                    <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
-                      Withdrawal Disbursals ({withdrawalsList.length})
-                    </h3>
+                    {/* Sub-tab selection */}
+                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setFinancialSubTab('withdrawals')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                            financialSubTab === 'withdrawals'
+                              ? 'bg-slate-900 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          <Wallet className="w-3.5 h-3.5" />
+                          <span>Withdrawals ({withdrawalsList.length})</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setFinancialSubTab('ledger')}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${
+                            financialSubTab === 'ledger'
+                              ? 'bg-slate-900 text-white'
+                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                          }`}
+                        >
+                          <FileText className="w-3.5 h-3.5" />
+                          <span>Double-Entry Ledger ({transactionsList.length})</span>
+                        </button>
+                      </div>
+                    </div>
 
-                    {withdrawalsList.length === 0 ? (
-                      <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
-                        <Wallet className="w-8 h-8 mx-auto text-slate-300 mb-2" />
-                        No payout records found for this account.
-                      </div>
+                    {financialSubTab === 'withdrawals' ? (
+                      <>
+                        <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                          Withdrawal Disbursals ({withdrawalsList.length})
+                        </h3>
+
+                        {withdrawalsList.length === 0 ? (
+                          <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                            <Wallet className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                            No payout records found for this account.
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {withdrawalsList.map((wth) => {
+                              const wthBdt = typeof wth.amount_bdt === 'number'
+                                ? wth.amount_bdt
+                                : (wth.amount_minor || 0) / 100;
+                              return (
+                                <div
+                                  key={wth.payout_code || wth.id}
+                                  className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex justify-between items-center"
+                                >
+                                  <div>
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono font-bold text-slate-900">
+                                        {wth.payout_code}
+                                      </span>
+                                      <Badge
+                                        variant={
+                                          wth.status === 'PAID'
+                                            ? 'success'
+                                            : wth.status === 'REJECTED'
+                                            ? 'danger'
+                                            : 'warning'
+                                        }
+                                        size="sm"
+                                      >
+                                        {wth.status}
+                                      </Badge>
+                                    </div>
+                                    <div className="text-[11px] text-slate-500 mt-0.5">
+                                      Method: <b>{wth.method}</b> ({wth.account_number || 'Masked'})
+                                    </div>
+                                  </div>
+                                  <div className="text-right">
+                                    <span className="font-bold text-slate-900 text-sm">
+                                      ৳{wthBdt.toFixed(2)} BDT
+                                    </span>
+                                    {wth.created_at && (
+                                      <span className="text-[10px] text-slate-400 block">
+                                        {wth.created_at.split('T')[0]}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
                     ) : (
-                      <div className="space-y-2">
-                        {withdrawalsList.map((wth) => {
-                          const wthBdt = typeof wth.amount_bdt === 'number'
-                            ? wth.amount_bdt
-                            : (wth.amount_minor || 0) / 100;
-                          return (
-                            <div
-                              key={wth.payout_code || wth.id}
-                              className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex justify-between items-center"
-                            >
-                              <div>
-                                <div className="flex items-center gap-2">
-                                  <span className="font-mono font-bold text-slate-900">
-                                    {wth.payout_code}
-                                  </span>
-                                  <Badge
-                                    variant={
-                                      wth.status === 'PAID'
-                                        ? 'success'
-                                        : wth.status === 'REJECTED'
-                                        ? 'danger'
-                                        : 'warning'
-                                    }
-                                    size="sm"
-                                  >
-                                    {wth.status}
-                                  </Badge>
+                      <>
+                        <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
+                          Authoritative Ledger Audit Trail ({transactionsList.length})
+                        </h3>
+
+                        {transactionsList.length === 0 ? (
+                          <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                            <FileText className="w-8 h-8 mx-auto text-slate-300 mb-2" />
+                            No double-entry ledger transactions recorded for this user.
+                          </div>
+                        ) : (
+                          <div className="space-y-2">
+                            {transactionsList.map((tx, idx) => {
+                              const isCredit = ['CREDIT', 'REWARD', 'REWARD_EARNED', 'BONUS', 'ADJUSTMENT_CREDIT'].includes(String(tx.type || tx.entry_type || '').toUpperCase()) || ((tx.amount_paisa || 0) > 0 && !String(tx.type || '').toUpperCase().includes('DEBIT') && !String(tx.type || '').toUpperCase().includes('WITHDRAWAL') && !String(tx.type || '').toUpperCase().includes('PAYOUT'));
+                              const txBdt = typeof tx.amount_bdt === 'number'
+                                ? Math.abs(tx.amount_bdt)
+                                : Math.abs(tx.amount_paisa || tx.amount || 0) / 100;
+                              const balBdt = typeof tx.balance_after_bdt === 'number'
+                                ? tx.balance_after_bdt
+                                : (tx.balance_after_paisa != null ? tx.balance_after_paisa / 100 : null);
+                              const entryId = tx.entry_id || tx.transaction_id || tx.id || `tx-${idx}`;
+
+                              return (
+                                <div
+                                  key={entryId}
+                                  className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex flex-col sm:flex-row justify-between sm:items-center gap-2"
+                                >
+                                  <div className="space-y-0.5">
+                                    <div className="flex items-center gap-2">
+                                      <span className="font-mono font-bold text-slate-900">
+                                        {entryId}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleCopy(entryId, entryId)}
+                                        className="text-slate-400 hover:text-slate-600 p-0.5"
+                                        title="Copy Transaction ID"
+                                      >
+                                        {copiedId === entryId ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                      </button>
+                                      <Badge
+                                        variant={isCredit ? 'success' : 'neutral'}
+                                        size="sm"
+                                      >
+                                        {tx.type || tx.entry_type || 'LEDGER'}
+                                      </Badge>
+                                    </div>
+                                    <div className="text-[11px] text-slate-600">
+                                      {tx.description || tx.reason || 'Ledger transaction'}
+                                      {tx.reference_id && (
+                                        <span className="font-mono ml-1 text-slate-400">
+                                          (ref: {tx.reference_id})
+                                        </span>
+                                      )}
+                                    </div>
+                                    {tx.created_at && (
+                                      <div className="text-[10px] text-slate-400">
+                                        {tx.created_at.slice(0, 19).replace('T', ' ')}
+                                      </div>
+                                    )}
+                                  </div>
+                                  <div className="text-right">
+                                    <div className={`font-mono font-bold text-sm ${isCredit ? 'text-emerald-700' : 'text-rose-700'}`}>
+                                      {isCredit ? '+' : '-'}৳{txBdt.toFixed(2)} BDT
+                                    </div>
+                                    {balBdt != null && (
+                                      <div className="text-[10px] text-slate-400 font-mono">
+                                        Balance: ৳{balBdt.toFixed(2)}
+                                      </div>
+                                    )}
+                                  </div>
                                 </div>
-                                <div className="text-[11px] text-slate-500 mt-0.5">
-                                  Method: <b>{wth.method}</b> ({wth.account_number || 'Masked'})
-                                </div>
-                              </div>
-                              <div className="text-right">
-                                <span className="font-bold text-slate-900 text-sm">
-                                  ৳{wthBdt.toFixed(2)} BDT
-                                </span>
-                                {wth.created_at && (
-                                  <span className="text-[10px] text-slate-400 block">
-                                    {wth.created_at.split('T')[0]}
-                                  </span>
-                                )}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 )}

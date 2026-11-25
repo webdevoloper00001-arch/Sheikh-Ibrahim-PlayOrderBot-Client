@@ -4399,6 +4399,8 @@ def handle_admin_api_request(
                                 total_rewards_earned_minor += _safe_int_val(r_minor, 0)
                             elif st in ("REJECTED", "EXPIRED"):
                                 rejected_count += 1
+                            elif st in ("REFUNDED", "REVERSED", "VOIDED"):
+                                pass
                             elif st in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "PROCESSING", "SUBMITTED"):
                                 pending_count += 1
 
@@ -4413,13 +4415,36 @@ def handle_admin_api_request(
                                         o_item[sensitive_field] = mask_payment_account(o_item[sensitive_field])
                             sanitized_orders.append(o_item)
 
+                    # Scan for user refunds / reversals
+                    user_refunds = []
+                    total_refunded_paisa = 0
+                    for o in orders:
+                        if isinstance(o, dict):
+                            st = str(o.get("status") or o.get("submission_status") or "").upper()
+                            f_st = str(o.get("financial_status") or "").upper()
+                            rev_paisa = _safe_int_val(o.get("reversed_paisa") or 0)
+                            if st in ("REFUNDED", "REVERSED") or f_st in ("REVERSED", "REFUNDED", "VOIDED") or o.get("is_refunded") or rev_paisa > 0:
+                                o_ref = dict(o)
+                                eff_rev = rev_paisa if rev_paisa > 0 else _safe_int_val(o.get("reward_amount_minor") or o.get("reward_paisa") or 0)
+                                total_refunded_paisa += eff_rev
+                                o_ref["reversed_paisa"] = eff_rev
+                                o_ref["reversed_bdt"] = _safe_minor_to_bdt(eff_rev)
+                                user_refunds.append(o_ref)
+
                     orders_summary = {
                         "total_orders": len(orders),
                         "approved_orders": approved_count,
                         "rejected_orders": rejected_count,
                         "pending_orders": pending_count,
+                        "refunded_orders": len(user_refunds),
                         "total_reward_earned_paisa": total_rewards_earned_minor,
                         "total_reward_earned_bdt": _safe_minor_to_bdt(total_rewards_earned_minor),
+                    }
+
+                    refunds_summary = {
+                        "total_refunds": len(user_refunds),
+                        "total_refunded_paisa": total_refunded_paisa,
+                        "total_refunded_bdt": _safe_minor_to_bdt(total_refunded_paisa),
                     }
 
                     # 6. Retrieve Withdrawals & Mask Account Details for Non-Super Admin
@@ -4432,9 +4457,27 @@ def handle_admin_api_request(
                         withdrawals = []
 
                     sanitized_withdrawals = []
+                    w_paid_count = 0
+                    w_pending_count = 0
+                    w_rejected_count = 0
+                    w_paid_paisa = 0
+                    w_pending_paisa = 0
+                    active_w_statuses = {"REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"}
+
                     for w in withdrawals:
                         if isinstance(w, dict):
                             w_item = dict(w)
+                            cur_w_st = str(w_item.get("status") or "").upper()
+                            w_amt = _safe_int_val(w_item.get("amount_minor") or w_item.get("amount_paisa") or 0)
+                            if cur_w_st == "PAID":
+                                w_paid_count += 1
+                                w_paid_paisa += w_amt
+                            elif cur_w_st in active_w_statuses:
+                                w_pending_count += 1
+                                w_pending_paisa += w_amt
+                            elif cur_w_st == "REJECTED":
+                                w_rejected_count += 1
+
                             method_val = str(
                                 w_item.get("payment_method")
                                 or w_item.get("method")
@@ -4466,6 +4509,31 @@ def handle_admin_api_request(
                                     if fld in w_item and w_item[fld]:
                                         w_item[fld] = masked_target
                             sanitized_withdrawals.append(w_item)
+
+                    withdrawals_summary = {
+                        "total_withdrawals": len(withdrawals),
+                        "paid_withdrawals": w_paid_count,
+                        "pending_withdrawals": w_pending_count,
+                        "rejected_withdrawals": w_rejected_count,
+                        "total_paid_paisa": w_paid_paisa,
+                        "total_paid_bdt": _safe_minor_to_bdt(w_paid_paisa),
+                        "total_pending_paisa": w_pending_paisa,
+                        "total_pending_bdt": _safe_minor_to_bdt(w_pending_paisa),
+                    }
+
+                    # Retrieve user ledger transactions
+                    user_transactions = []
+                    if hasattr(repo, "list_ledger_transactions_for_user"):
+                        try:
+                            user_transactions = repo.list_ledger_transactions_for_user(target_user_id, limit=50)
+                        except Exception as l_exc:
+                            logger.warning("Error fetching ledger transactions for user %s: %s", target_user_id, l_exc)
+                            user_transactions = []
+                    if not isinstance(user_transactions, list):
+                        user_transactions = []
+                    for t in user_transactions:
+                        if isinstance(t, dict):
+                            t["amount_bdt"] = _safe_minor_to_bdt(t.get("amount_minor") or t.get("amount_paisa") or 0)
 
                     # 7. Referral Information
                     referrals_count = 0
@@ -4523,6 +4591,10 @@ def handle_admin_api_request(
                         "orders": sanitized_orders,
                         "orders_summary": orders_summary,
                         "withdrawals": sanitized_withdrawals,
+                        "withdrawals_summary": withdrawals_summary,
+                        "refunds": user_refunds,
+                        "refunds_summary": refunds_summary,
+                        "transactions": user_transactions,
                         "referrals": referral_info,
                         "privacy_mode": "unmasked" if is_super else "masked",
                         "actor_role": actor_role,

@@ -3462,6 +3462,24 @@ class FirestoreRepository:
             with self._mock_lock:
                 docs = [dict(d) for d in self._mock_data.get("disputes", {}).values() if isinstance(d, dict)]
 
+        # Ensure all existing dispute records have integer paisa and amount_bdt normalized
+        for d in docs:
+            if isinstance(d, dict):
+                amt_p = d.get("reversed_paisa") if d.get("reversed_paisa") is not None else (
+                    d.get("amount_paisa") if d.get("amount_paisa") is not None else (
+                        d.get("reward_paisa") if d.get("reward_paisa") is not None else d.get("amount_minor", 0)
+                    )
+                )
+                try:
+                    amt_int = int(amt_p)
+                except (ValueError, TypeError):
+                    amt_int = 0
+                d["reversed_paisa"] = amt_int
+                d["amount_paisa"] = amt_int
+                d["amount_bdt"] = round(float(amt_int) / 100.0, 2)
+                if not d.get("order_id") and d.get("order_code"):
+                    d["order_id"] = d.get("order_code")
+
         seen_order_codes = {str(d.get("order_code") or "").strip() for d in docs if d.get("order_code")}
         seen_dispute_codes = {str(d.get("dispute_code") or d.get("id") or "").strip() for d in docs}
 
@@ -3520,18 +3538,32 @@ class FirestoreRepository:
             gpa_id = ro.get("order_id_normalized") or ro.get("order_id") or ro.get("developer_reference")
             reason = ro.get("review_note") or ro.get("reversal_reason") or "Order refunded and balance reversed"
             created_ts = ro.get("refunded_at") or ro.get("reviewed_at") or ro.get("updated_at") or ro.get("created_at") or _get_utc_now_str()
+            rev_p = ro.get("reversed_paisa") or ro.get("reward_amount_minor") or ro.get("reward_paisa") or 0
+            try:
+                rev_p_int = int(rev_p)
+            except (ValueError, TypeError):
+                rev_p_int = 0
+            rev_bdt = round(float(rev_p_int) / 100.0, 2)
+            u_name = ro.get("username")
+            f_name = ro.get("first_name")
+            display_user = f"@{u_name}" if u_name else (f_name or f"User {uid_int}")
 
             docs.append({
                 "dispute_code": dsp_code,
                 "order_code": ocode,
-                "order_id": gpa_id,
+                "order_id": gpa_id or ocode,
                 "user_id": uid_int,
                 "telegram_id": uid_int,
+                "username": u_name,
+                "user_display": display_user,
                 "category": "ORDER_REFUND",
                 "reason": reason,
+                "notes": reason,
                 "status": "REVERSED",
                 "refund_source": ro.get("refund_source") or "MANUAL_ADMIN",
-                "reversed_paisa": ro.get("reversed_paisa") or ro.get("reward_amount_minor") or 0,
+                "reversed_paisa": rev_p_int,
+                "amount_paisa": rev_p_int,
+                "amount_bdt": rev_bdt,
                 "unrecovered_paisa": ro.get("unrecovered_paisa", 0),
                 "created_at": created_ts,
                 "refunded_at": ro.get("refunded_at") or created_ts,
