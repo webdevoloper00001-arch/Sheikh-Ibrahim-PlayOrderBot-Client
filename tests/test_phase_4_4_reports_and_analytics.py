@@ -186,7 +186,6 @@ class Phase44ReportsAndAnalyticsTestCase(unittest.TestCase):
         """Verify preset query parameters correctly filter records and provide frontend expected keys."""
         from datetime import datetime, timezone, timedelta
         
-        # Current time in Asia/Dhaka
         dhaka_tz = timezone(timedelta(hours=6))
         now_dhaka = datetime.now(dhaka_tz)
         today_iso = now_dhaka.isoformat()
@@ -203,6 +202,7 @@ class Phase44ReportsAndAnalyticsTestCase(unittest.TestCase):
             "item_type": "GPC", "amount_paisa": 50000, "reward_amount_bdt": 500.00,
             "user_id": 111, "created_at": old_iso, "submitted_at": old_iso,
         }
+        self.reporting_service.clear_cache()
 
         # Query with preset=today
         status, _, body_bytes = self._call_api("GET", "/api/admin/reports?type=daily_summary&preset=today", token=self.super_token)

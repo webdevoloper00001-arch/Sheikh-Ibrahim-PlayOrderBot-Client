@@ -227,6 +227,21 @@ def dispatch_admin_api_request(
             }).encode("utf-8"),
         )
     except Exception as exc:
+        err_msg = str(exc).lower()
+        err_type = type(exc).__name__.lower()
+        if "resourceexhausted" in err_type or "429" in err_msg or "quota" in err_msg or "exhausted" in err_msg:
+            logger.warning("Firestore/API quota or rate limit exceeded (429) on '%s': %s", path, exc)
+            retry_headers = dict(base_headers)
+            retry_headers["Retry-After"] = "5"
+            return (
+                429,
+                retry_headers,
+                json.dumps({
+                    "success": False,
+                    "error": "rate_limited",
+                    "message": "Temporary rate limit or quota exceeded. Please retry in a few moments.",
+                }).encode("utf-8"),
+            )
         logger.exception("Unhandled error processing Admin API request to '%s': %s", path, exc)
         return (
             500,

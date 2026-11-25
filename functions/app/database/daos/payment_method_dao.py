@@ -162,15 +162,13 @@ class PaymentMethodDAO:
                     if not data.get("is_deleted", False):
                         results.append(data)
                 if not results:
-                    return self.seed_initial_defaults(client=active_client)
+                    return []
                 return sorted(results, key=lambda x: x.get("display_order", 99))
             except Exception as exc:
                 logger.warning("Firestore list_all failed in PaymentMethodDAO: %s", exc)
-                return self.seed_initial_defaults(client=active_client)
+                return []
 
         active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
-        if not active_mock:
-            return self.seed_initial_defaults()
         return sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
 
     def seed_initial_defaults(self, client: Optional[Any] = None) -> List[Dict[str, Any]]:
@@ -221,10 +219,6 @@ class PaymentMethodDAO:
                     data["id"] = doc.id
                     if not data.get("is_deleted", False):
                         return data
-                # If document does not exist yet in Firestore, check if it's a known default rail and seed it
-                default_item = next((d for d in DEFAULT_SYSTEM_PAYMENT_METHODS if d.get("id") == mid), None)
-                if default_item:
-                    return self.set(mid, default_item, client=active_client)
                 return None
             except Exception as exc:
                 logger.warning("Firestore get failed for method_id=%s, falling back to mock: %s", mid, exc)
@@ -232,9 +226,6 @@ class PaymentMethodDAO:
         record = self._mock_storage.get(mid)
         if record and not record.get("is_deleted", False):
             return dict(record)
-        default_item = next((d for d in DEFAULT_SYSTEM_PAYMENT_METHODS if d.get("id") == mid), None)
-        if default_item:
-            return self.set(mid, default_item)
         return None
 
     def set(self, method_id: str, payload: Dict[str, Any], client: Optional[Any] = None) -> Dict[str, Any]:

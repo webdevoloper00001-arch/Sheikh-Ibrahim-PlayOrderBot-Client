@@ -337,12 +337,17 @@ class AdminDashboardService:
             status = str(o.get("submission_status") or o.get("status") or "").upper()
             amt_bdt = _extract_order_reward_bdt(o)
 
-            # Per Project Directive: pending orders are treated and auto-converted as approved
+            # Per Project Directive: pending orders are tracked in queue health
             is_pending_status = status in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED")
             if is_pending_status and (o.get("is_refunded") is True or o.get("financial_status") == "REVERSED"):
                 is_pending_status = False
 
-            if is_pending_status or status in ("APPROVED", "COMPLETED"):
+            if is_pending_status:
+                pending_orders += 1
+                if o_created and (oldest_pending_order_dt is None or o_created < oldest_pending_order_dt):
+                    oldest_pending_order_dt = o_created
+
+            if status in ("APPROVED", "COMPLETED"):
                 approved_orders += 1
                 total_confirmed_order_volume_bdt += amt_bdt
                 o_decision_dt = (

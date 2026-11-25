@@ -3426,11 +3426,20 @@ class FirestoreRepository:
 
         # Scan orders for refunded orders not yet registered in disputes
         refunded_orders: List[Dict[str, Any]] = []
+        orders_col = self.get_collection_name("orders") if hasattr(self, "get_collection_name") else "orders"
         if not self.use_mock and self.client is not None:
             try:
-                for q_field, q_val in (("is_refunded", True), ("submission_status", "REFUNDED"), ("financial_status", "REVERSED")):
+                query_pairs = (
+                    ("is_refunded", True),
+                    ("submission_status", "REFUNDED"),
+                    ("status", "REFUNDED"),
+                    ("financial_status", "REVERSED"),
+                    ("financial_status", "REFUNDED"),
+                    ("financial_status", "VOIDED"),
+                )
+                for q_field, q_val in query_pairs:
                     try:
-                        for d in self.client.collection("orders").where(q_field, "==", q_val).stream():
+                        for d in self.client.collection(orders_col).where(q_field, "==", q_val).stream():
                             o_dict = d.to_dict()
                             if isinstance(o_dict, dict):
                                 code = str(o_dict.get("order_code") or "").strip()
@@ -3438,7 +3447,7 @@ class FirestoreRepository:
                                     seen_order_codes.add(code)
                                     refunded_orders.append(dict(o_dict))
                     except Exception as q_exc:
-                        logger.warning("Error querying refunded orders by %s: %s", q_field, q_exc)
+                        logger.warning("Error querying refunded orders by %s=%s: %s", q_field, q_val, q_exc)
             except Exception as exc:
                 logger.warning("Error scanning refunded orders in list_disputes_paginated: %s", exc)
         else:
@@ -3448,7 +3457,10 @@ class FirestoreRepository:
                         if (
                             o_dict.get("is_refunded") is True
                             or str(o_dict.get("submission_status") or "").upper() == "REFUNDED"
-                            or str(o_dict.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED")
+                            or str(o_dict.get("status") or "").upper() == "REFUNDED"
+                            or str(o_dict.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED", "VOIDED")
+                            or int(o_dict.get("reversed_paisa") or 0) > 0
+                            or bool(o_dict.get("refund_source"))
                         ):
                             code = str(o_dict.get("order_code") or "").strip()
                             if code and code not in seen_order_codes:

@@ -2712,6 +2712,8 @@ class OrderService:
                     return False, f"ALREADY_REVIEWED: Current status is {status}"
                 user_id = int(order.get("user_id") or 1)
                 item_type = (order.get("item_type") or "GPC").upper()
+                if (item_type in ("GPC", "COUPON") or status == "PENDING_VERIFICATION") and decision in ("APPROVE", "REJECT", "NEEDS_INFO"):
+                    return False, "GPC_MANUAL_REVIEW_DISABLED: GPC and Coupon orders are verified automatically via Google Play API and cannot be manually reviewed. Use historical reconciliation."
                 if (order.get("verification_status") or "").upper() == "DATE_UNVERIFIABLE" and decision == "APPROVE":
                     return False, "CANNOT_APPROVE_UNVERIFIABLE_DATE: Order with unverifiable Google Play purchase date cannot be approved or credited."
                 if decision == "REFUND":
