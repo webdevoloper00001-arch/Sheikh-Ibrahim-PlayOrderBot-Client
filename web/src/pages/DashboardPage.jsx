@@ -264,11 +264,9 @@ export function DashboardPage({ onNavigate }) {
       bg: 'bg-indigo-50',
     },
     {
-      title: 'Verified Orders Queue',
-      value: (overview.orders_approved || 0) + (overview.pending_orders || 0),
-      subtext: overview.pending_orders > 0
-        ? `${overview.pending_orders} pending • Total: ${(overview.total_orders_approved || overview.total_approved_orders || overview.orders_approved || 0).toLocaleString()} • Auto-approving`
-        : `Total: ${(overview.total_orders_approved || overview.total_approved_orders || overview.orders_approved || 0).toLocaleString()} • 100% verified & credited`,
+      title: 'Approved Verified Orders',
+      value: overview.orders_approved || 0,
+      subtext: `Total: ${(overview.total_orders_approved || overview.total_approved_orders || overview.orders_approved || 0).toLocaleString()} • 100% verified & credited`,
       icon: ShoppingCart,
       color: 'text-emerald-600',
       bg: 'bg-emerald-50',

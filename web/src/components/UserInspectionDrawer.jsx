@@ -138,6 +138,15 @@ export function UserInspectionDrawer({
   const [financialSubTab, setFinancialSubTab] = useState('withdrawals');
   const [copiedId, setCopiedId] = useState(null);
 
+  // Custom Rate Override State ("Users Wise Rate")
+  const [customRateInput, setCustomRateInput] = useState('');
+  const [isSavingRate, setIsSavingRate] = useState(false);
+  const [rateError, setRateError] = useState(null);
+  const [rateSuccess, setRateSuccess] = useState(null);
+
+  // Submitted Orders Item Type Modal ('GPC' | 'COUPON' | null)
+  const [itemTypeModal, setItemTypeModal] = useState(null);
+
   const handleCopy = (text, key) => {
     if (!text) return;
     try {
@@ -300,12 +309,23 @@ export function UserInspectionDrawer({
       setAdjustmentReason('');
       setAdjustmentReference('');
       setStatusReason('');
+      setRateError(null);
+      setRateSuccess(null);
+      setItemTypeModal(null);
 
       if (canonicalUserId) {
         fetchFullProfile(canonicalUserId);
       }
     }
   }, [isOpen, canonicalUserId, fetchFullProfile]);
+
+  useEffect(() => {
+    if (profile) {
+      setCustomRateInput(profile.custom_rate_bdt != null ? String(profile.custom_rate_bdt) : '');
+      setRateError(null);
+      setRateSuccess(null);
+    }
+  }, [profile]);
 
   // 5. Lazy-load secondary resources on tab change
   useEffect(() => {
@@ -461,6 +481,74 @@ export function UserInspectionDrawer({
       setDisputeError(err?.message || 'Network error updating dispute.');
     } finally {
       setDisputeSubmitting(false);
+    }
+  };
+
+  // Handler: Save User-Specific Rate Override ("Users Wise Rate")
+  const handleSaveCustomRate = async () => {
+    if (!canonicalUserId) return;
+    const rateNum = parseFloat(customRateInput);
+    if (isNaN(rateNum) || rateNum <= 0) {
+      setRateError('Please enter a valid positive numeric rate in BDT.');
+      return;
+    }
+    setIsSavingRate(true);
+    setRateError(null);
+    setRateSuccess(null);
+    try {
+      const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
+      const res = await fetch(`/api/admin/users/${canonicalUserId}/custom-rate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-token': token,
+        },
+        body: JSON.stringify({ custom_rate_bdt: rateNum, enabled: true }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setRateSuccess(`Custom rate successfully updated to ৳${rateNum.toFixed(2)} BDT.`);
+        fetchFullProfile(canonicalUserId);
+        onUserUpdated?.();
+      } else {
+        setRateError(data.message || 'Failed to update custom rate.');
+      }
+    } catch (err) {
+      setRateError(err?.message || 'Network error updating custom rate.');
+    } finally {
+      setIsSavingRate(false);
+    }
+  };
+
+  // Handler: Reset User-Specific Rate Override to Default
+  const handleResetCustomRate = async () => {
+    if (!canonicalUserId) return;
+    setIsSavingRate(true);
+    setRateError(null);
+    setRateSuccess(null);
+    try {
+      const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
+      const res = await fetch(`/api/admin/users/${canonicalUserId}/custom-rate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-token': token,
+        },
+        body: JSON.stringify({ custom_rate_bdt: null, enabled: false }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setRateSuccess('Custom rate reset to default. Global rates will apply.');
+        setCustomRateInput('');
+        fetchFullProfile(canonicalUserId);
+        onUserUpdated?.();
+      } else {
+        setRateError(data.message || 'Failed to reset custom rate.');
+      }
+    } catch (err) {
+      setRateError(err?.message || 'Network error resetting custom rate.');
+    } finally {
+      setIsSavingRate(false);
     }
   };
 
@@ -722,7 +810,7 @@ export function UserInspectionDrawer({
                       <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
                         Financial Standing (Double-Entry Authoritative)
                       </h3>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                         <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
                           <span className="text-[11px] text-slate-500 block font-medium">Available Vault</span>
                           <span className="text-lg font-bold text-slate-900 mt-1 block">
@@ -736,10 +824,10 @@ export function UserInspectionDrawer({
                         <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
                           <span className="text-[11px] text-slate-500 block font-medium">Pending Payouts</span>
                           <span className="text-lg font-bold text-amber-700 mt-1 block">
-                            ৳{reservedBdt.toFixed(2)} BDT
+                            ৳{pendingBdt.toFixed(2)} BDT
                           </span>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            {finSummary.reserved_paisa ?? Math.round(reservedBdt * 100)} paisa
+                            {finSummary.pending_paisa ?? Math.round(pendingBdt * 100)} paisa
                           </span>
                         </div>
 
@@ -750,16 +838,6 @@ export function UserInspectionDrawer({
                           </span>
                           <span className="text-[10px] text-slate-400 font-mono">
                             {finSummary.lifetime_paid_paisa ?? Math.round(lifetimeBdt * 100)} paisa
-                          </span>
-                        </div>
-
-                        <div className="bg-slate-50 rounded-xl p-3.5 border border-slate-200">
-                          <span className="text-[11px] text-slate-500 block font-medium">Total Rewards Earned</span>
-                          <span className="text-lg font-bold text-indigo-700 mt-1 block">
-                            ৳{(ordersSummary.total_reward_earned_bdt != null ? ordersSummary.total_reward_earned_bdt : ((ordersSummary.total_reward_earned_paisa || 0) / 100)).toFixed(2)} BDT
-                          </span>
-                          <span className="text-[10px] text-slate-400 font-mono">
-                            {ordersSummary.total_reward_earned_paisa || 0} paisa
                           </span>
                         </div>
                       </div>
@@ -804,12 +882,76 @@ export function UserInspectionDrawer({
                       </div>
                     </div>
 
+                    {/* User-Specific Rate Override Card ("Users Wise Rate") */}
+                    <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                          <Sliders className="w-3.5 h-3.5 text-brand-600" />
+                          User-Specific Rate Override (Users Wise Rate)
+                        </h4>
+                        {profile?.custom_rate_enabled && profile?.custom_rate_bdt ? (
+                          <Badge variant="success" size="sm">
+                            Custom: ৳{Number(profile.custom_rate_bdt).toFixed(2)} BDT
+                          </Badge>
+                        ) : (
+                          <Badge variant="neutral" size="sm">
+                            Global Default Rates
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-slate-500">
+                        Configure a user-specific reward rate in BDT for this user. When configured, this rate will be applied for reward calculations without affecting system defaults or past orders.
+                      </p>
+                      {rateError && (
+                        <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-2 rounded-lg">
+                          {rateError}
+                        </div>
+                      )}
+                      {rateSuccess && (
+                        <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2 rounded-lg">
+                          {rateSuccess}
+                        </div>
+                      )}
+                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
+                        <div className="relative flex-1">
+                          <span className="absolute left-3 top-2 text-xs font-bold text-slate-400">৳</span>
+                          <input
+                            type="number"
+                            step="0.01"
+                            min="0.01"
+                            placeholder="Custom Rate in BDT (e.g. 85.00)"
+                            value={customRateInput}
+                            onChange={(e) => setCustomRateInput(e.target.value)}
+                            className="w-full text-xs pl-7 pr-3 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
+                          />
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={handleSaveCustomRate}
+                          disabled={isSavingRate || !customRateInput}
+                        >
+                          {isSavingRate ? 'Saving...' : 'Save Rate'}
+                        </Button>
+                        {profile?.custom_rate_enabled && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={handleResetCustomRate}
+                            disabled={isSavingRate}
+                          >
+                            Reset to Default
+                          </Button>
+                        )}
+                      </div>
+                    </div>
+
                     {/* Orders Summary Cards */}
                     <div>
                       <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-3">
                         Google Play Orders Activity
                       </h3>
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
+                      <div className="grid grid-cols-3 gap-3 text-center">
                         <div className="p-3 bg-slate-50 rounded-xl border border-slate-200">
                           <span className="text-xl font-bold text-slate-900">{ordersSummary.total_orders || 0}</span>
                           <span className="text-[11px] text-slate-500 block mt-0.5">Total Orders</span>
@@ -818,14 +960,51 @@ export function UserInspectionDrawer({
                           <span className="text-xl font-bold text-emerald-700">{ordersSummary.approved_orders || 0}</span>
                           <span className="text-[11px] text-emerald-700 block mt-0.5">Approved</span>
                         </div>
-                        <div className="p-3 bg-amber-50 rounded-xl border border-amber-200">
-                          <span className="text-xl font-bold text-amber-700">{ordersSummary.pending_orders || 0}</span>
-                          <span className="text-[11px] text-amber-700 block mt-0.5">In Review</span>
-                        </div>
                         <div className="p-3 bg-rose-50 rounded-xl border border-rose-200">
                           <span className="text-xl font-bold text-rose-700">{ordersSummary.rejected_orders || 0}</span>
                           <span className="text-[11px] text-rose-700 block mt-0.5">Rejected</span>
                         </div>
+                      </div>
+
+                      {/* Clickable GPC and Coupon Counts */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-3">
+                        <button
+                          type="button"
+                          onClick={() => setItemTypeModal('GPC')}
+                          className="p-3 bg-gradient-to-r from-blue-50/80 to-indigo-50/80 hover:from-blue-100 hover:to-indigo-100 rounded-xl border border-blue-200 text-left transition-all group flex items-center justify-between cursor-pointer"
+                        >
+                          <div>
+                            <span className="text-[11px] font-semibold text-blue-700 flex items-center gap-1">
+                              🎮 Submitted GPC Orders
+                            </span>
+                            <span className="text-xl font-bold text-slate-900 mt-0.5 block">
+                              {ordersSummary.gpc_count ?? ordersList.filter(o => !String(o.item_type || o.category || '').toUpperCase().includes('COUPON')).length}
+                            </span>
+                            <span className="text-[10px] text-blue-600 font-medium group-hover:underline">
+                              Click to view submitted GPC order IDs →
+                            </span>
+                          </div>
+                          <Badge variant="info" size="sm">GPC</Badge>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => setItemTypeModal('COUPON')}
+                          className="p-3 bg-gradient-to-r from-purple-50/80 to-pink-50/80 hover:from-purple-100 hover:to-pink-100 rounded-xl border border-purple-200 text-left transition-all group flex items-center justify-between cursor-pointer"
+                        >
+                          <div>
+                            <span className="text-[11px] font-semibold text-purple-700 flex items-center gap-1">
+                              🎟️ Submitted Coupon Orders
+                            </span>
+                            <span className="text-xl font-bold text-slate-900 mt-0.5 block">
+                              {ordersSummary.coupon_count ?? ordersList.filter(o => String(o.item_type || o.category || '').toUpperCase().includes('COUPON')).length}
+                            </span>
+                            <span className="text-[10px] text-purple-600 font-medium group-hover:underline">
+                              Click to view submitted Coupon order IDs →
+                            </span>
+                          </div>
+                          <Badge variant="neutral" size="sm">Coupon</Badge>
+                        </button>
                       </div>
                     </div>
 
@@ -1929,6 +2108,114 @@ export function UserInspectionDrawer({
                 onClick={handleUpdateDisputeStatus}
               >
                 Save Dispute Resolution
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Click-to-View Submitted Orders Modal (GPC / Coupon) */}
+      {itemTypeModal && (
+        <Modal
+          isOpen={true}
+          onClose={() => setItemTypeModal(null)}
+          title={`Submitted ${itemTypeModal === 'GPC' ? 'Google Play (GPC)' : 'In-App Coupon'} Orders`}
+          maxWidth="max-w-2xl"
+        >
+          <div className="space-y-4">
+            <p className="text-xs text-slate-500">
+              Listing all submitted orders of category <span className="font-bold text-slate-800">{itemTypeModal}</span> for user <span className="font-bold text-slate-800">{profile?.username ? `@${profile.username}` : (profile?.display_name || canonicalUserId)}</span>. Click copy on any Order ID or Code to copy to clipboard.
+            </p>
+
+            {(() => {
+              const rawList = itemTypeModal === 'GPC'
+                ? (ordersSummary.gpc_orders || ordersList.filter(o => !String(o.item_type || o.category || '').toUpperCase().includes('COUPON')))
+                : (ordersSummary.coupon_orders || ordersList.filter(o => String(o.item_type || o.category || '').toUpperCase().includes('COUPON')));
+
+              if (!rawList || rawList.length === 0) {
+                return (
+                  <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
+                    No submitted {itemTypeModal} orders found for this user.
+                  </div>
+                );
+              }
+
+              return (
+                <div className="max-h-96 overflow-y-auto border border-slate-200 rounded-xl">
+                  <table className="w-full text-left text-xs">
+                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold">
+                      <tr>
+                        <th className="py-2 px-3">#</th>
+                        <th className="py-2 px-3">GPA Order ID</th>
+                        <th className="py-2 px-3">Order Code</th>
+                        <th className="py-2 px-3">Status</th>
+                        <th className="py-2 px-3">Reward</th>
+                        <th className="py-2 px-3">Date</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 font-mono">
+                      {rawList.map((ord, idx) => {
+                        const gpaId = ord.order_id || ord.order_id_normalized || ord.developer_reference || ord.order_code || 'N/A';
+                        const code = ord.order_code || ord.id || 'N/A';
+                        const rew = ord.reward_bdt != null ? `৳${Number(ord.reward_bdt).toFixed(2)}` : (ord.reward_amount_minor ? `৳${(ord.reward_amount_minor / 100).toFixed(2)}` : 'N/A');
+                        const st = String(ord.status || ord.submission_status || 'APPROVED').toUpperCase();
+                        const isCopiedGpa = copiedId === `gpa-${idx}`;
+                        const isCopiedCode = copiedId === `code-${idx}`;
+
+                        return (
+                          <tr key={`item-${idx}`} className="hover:bg-slate-50/60">
+                            <td className="py-2 px-3 text-slate-400 font-sans">{idx + 1}</td>
+                            <td className="py-2 px-3 font-semibold text-slate-800">
+                              <div className="flex items-center gap-1.5">
+                                <span className="truncate max-w-[170px]" title={gpaId}>{gpaId}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopy(gpaId, `gpa-${idx}`)}
+                                  className="text-slate-400 hover:text-brand-600 p-0.5"
+                                  title="Copy GPA Order ID"
+                                >
+                                  {isCopiedGpa ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 text-slate-600">
+                              <div className="flex items-center gap-1.5">
+                                <span>{code}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopy(code, `code-${idx}`)}
+                                  className="text-slate-400 hover:text-brand-600 p-0.5"
+                                  title="Copy Order Code"
+                                >
+                                  {isCopiedCode ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                </button>
+                              </div>
+                            </td>
+                            <td className="py-2 px-3 font-sans">
+                              {renderStatusBadge(st)}
+                            </td>
+                            <td className="py-2 px-3 text-emerald-700 font-sans font-bold">
+                              {rew}
+                            </td>
+                            <td className="py-2 px-3 text-slate-400 font-sans text-[11px]">
+                              {ord.created_at ? String(ord.created_at).split('T')[0] : 'N/A'}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              );
+            })()}
+
+            <div className="flex justify-end pt-2 border-t border-slate-100">
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => setItemTypeModal(null)}
+              >
+                Close
               </Button>
             </div>
           </div>

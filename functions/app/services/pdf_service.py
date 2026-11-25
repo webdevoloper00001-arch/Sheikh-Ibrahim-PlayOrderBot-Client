@@ -753,6 +753,95 @@ class PdfService:
         return builder.build()
 
     @classmethod
+    def generate_refund_history_pdf(
+        cls,
+        records: List[Dict[str, Any]],
+        title: str = "REFUND & DISPUTE HISTORY REPORT",
+        subtitle: Optional[str] = None,
+    ) -> bytes:
+        """
+        Generates comprehensive Refund & Dispute History Report in Landscape orientation:
+        - Columns: #, Order Code, GPA Order ID, User Details, Reversed (BDT), Status, Source / Reason, Date (BST)
+        - Column widths adapted for landscape readability with multi-line text wrapping
+        - Includes summary metadata for total refunded records, total reversed paisa/BDT, and unrecovered debt
+        """
+        now_bd = get_bd_time_str()
+        total_records = len(records)
+        total_reversed_paisa = 0
+        total_unrecovered_paisa = 0
+
+        for r in records:
+            if isinstance(r, dict):
+                p_val = r.get("reversed_paisa") if r.get("reversed_paisa") is not None else (
+                    r.get("amount_paisa") if r.get("amount_paisa") is not None else (
+                        r.get("reward_paisa") if r.get("reward_paisa") is not None else r.get("amount_minor", 0)
+                    )
+                )
+                try:
+                    total_reversed_paisa += int(p_val)
+                except (ValueError, TypeError):
+                    pass
+                try:
+                    total_unrecovered_paisa += int(r.get("unrecovered_paisa") or 0)
+                except (ValueError, TypeError):
+                    pass
+
+        total_reversed_bdt = total_reversed_paisa / 100.0
+        meta = [
+            f"Report Generated: {now_bd}",
+            f"Total Refund Records: {total_records}  |  Total Reversed: {total_reversed_bdt:.2f} BDT ({total_reversed_paisa} paisa)",
+        ]
+        if total_unrecovered_paisa > 0:
+            meta.append(f"Outstanding Recovery Debt: {total_unrecovered_paisa / 100.0:.2f} BDT ({total_unrecovered_paisa} paisa)")
+        if subtitle:
+            meta.append(str(subtitle))
+
+        headers = ["#", "Order Code", "GPA Order ID", "User Details", "Reversed (BDT)", "Status", "Source / Reason", "Date (BST)"]
+        col_widths = [26.0, 96.0, 155.0, 115.0, 85.0, 68.0, 125.0, 90.0]
+
+        rows = []
+        for idx, r in enumerate(records, 1):
+            if not isinstance(r, dict):
+                continue
+            ocode = str(r.get("order_code") or r.get("order_id") or "N/A").strip()
+            gpa_id = str(r.get("order_id") or r.get("order_id_normalized") or r.get("developer_reference") or ocode).strip()
+            uid = r.get("user_id") or r.get("telegram_id")
+            uname = str(r.get("username") or "").strip()
+            udisp = f"@{uname} ({uid})" if uname else (f"User {uid}" if uid else "N/A")
+
+            p_val = r.get("reversed_paisa") if r.get("reversed_paisa") is not None else (
+                r.get("amount_paisa") if r.get("amount_paisa") is not None else (
+                    r.get("reward_paisa") if r.get("reward_paisa") is not None else r.get("amount_minor", 0)
+                )
+            )
+            try:
+                amt_minor = int(p_val)
+            except (ValueError, TypeError):
+                amt_minor = 0
+            rev_str = f"{amt_minor / 100.0:.2f} BDT"
+
+            st = str(r.get("status") or "REVERSED").upper()
+            src = str(r.get("refund_source") or r.get("category") or "MANUAL_ADMIN").strip()
+            reason = str(r.get("reason") or r.get("review_note") or r.get("notes") or "").strip()
+            src_reason = f"{src}: {reason}" if reason and reason != src else src
+
+            dt_raw = r.get("refunded_at") or r.get("updated_at") or r.get("reviewed_at") or r.get("created_at")
+            date_str = get_bd_time_str(dt_raw)
+
+            rows.append([
+                str(idx),
+                ocode,
+                gpa_id,
+                udisp,
+                rev_str,
+                st,
+                src_reason,
+                date_str,
+            ])
+
+        return cls._create_report(title, meta, headers, col_widths, rows, landscape=True, wrap_cells=True)
+
+    @classmethod
     def generate_refunded_orders_pdf(
         cls,
         user_name: str,
@@ -760,30 +849,44 @@ class PdfService:
         orders: List[Dict[str, Any]],
     ) -> bytes:
         """
-        Generates Refunded Orders PDF Report:
-        - Refunded Order IDs, Original category, Original reward amount, Refund date, Refund status
+        Generates Upgraded Refunded Orders PDF Report:
+        - Order Code, GPA Order ID, Category, Reversed Amount (BDT), Refund Date (BD), Status, and Source/Reason
         """
         title = "REFUNDED ORDERS REPORT"
         now_bd = get_bd_time_str()
+        tot_rev_paisa = 0
+        for o in orders:
+            p_val = o.get("reversed_paisa") if o.get("reversed_paisa") is not None else o.get("reward_amount_minor", 0)
+            try:
+                tot_rev_paisa += int(p_val)
+            except (ValueError, TypeError):
+                pass
+
         meta = [
             f"User Name: {user_name}  |  Telegram ID: {telegram_id}",
             f"Report Generated: {now_bd}",
-            f"Total Refunded Orders: {len(orders)}",
+            f"Total Refunded Orders: {len(orders)}  |  Total Reversed: {tot_rev_paisa / 100.0:.2f} BDT",
         ]
-        headers = ["#", "Refunded Order ID", "Category", "Original Reward", "Refund Date (BD)", "Status"]
-        col_widths = [25.0, 175.0, 65.0, 85.0, 100.0, 65.0]
+        headers = ["#", "Order Code", "GPA Order ID", "Category", "Reversed", "Refund Date (BD)", "Status", "Reason"]
+        col_widths = [26.0, 95.0, 160.0, 55.0, 75.0, 105.0, 68.0, 176.0]
 
         rows = []
         for idx, o in enumerate(orders, 1):
-            oid = o.get("order_id_normalized") or o.get("order_code") or "N/A"
-            cat = o.get("item_type") or "GPC"
-            rew_minor = o.get("reward_amount_minor", 0)
+            ocode = str(o.get("order_code") or "N/A").strip()
+            gpa_id = str(o.get("order_id_normalized") or o.get("order_id") or o.get("developer_reference") or ocode).strip()
+            cat = str(o.get("item_type") or "GPC").strip()
+            rew_minor = o.get("reversed_paisa") if o.get("reversed_paisa") is not None else o.get("reward_amount_minor", 0)
+            try:
+                rew_minor = int(rew_minor)
+            except (ValueError, TypeError):
+                rew_minor = 0
             rew_str = f"{rew_minor / 100:.2f} BDT"
-            ref_date = get_bd_time_str(o.get("updated_at") or o.get("reviewed_at"))
-            status = "REFUNDED"
-            rows.append([str(idx), str(oid), str(cat), rew_str, str(ref_date), status])
+            ref_date = get_bd_time_str(o.get("refunded_at") or o.get("updated_at") or o.get("reviewed_at") or o.get("created_at"))
+            status = str(o.get("status") or o.get("submission_status") or "REFUNDED").upper()
+            reason = str(o.get("review_note") or o.get("reversal_reason") or o.get("refund_source") or "Order refunded and balance reversed").strip()
+            rows.append([str(idx), ocode, gpa_id, cat, rew_str, str(ref_date), status, reason])
 
-        return cls._create_report(title, meta, headers, col_widths, rows)
+        return cls._create_report(title, meta, headers, col_widths, rows, landscape=True, wrap_cells=True)
 
     @classmethod
     def generate_rejected_orders_pdf(

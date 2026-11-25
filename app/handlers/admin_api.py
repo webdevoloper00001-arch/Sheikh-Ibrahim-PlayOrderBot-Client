@@ -1723,11 +1723,23 @@ def get_authenticated_admin_session(
 # Phase 6: Service Resolution & Notification Utilities
 # -----------------------------------------------------------------------------
 
-def _safe_send_telegram_notification(chat_id: int, message_text: str) -> None:
-    """Attempts to deliver a Telegram notification safely without failing the calling transaction."""
+def _safe_send_telegram_notification(chat_id: int, message_text: str, photo_base64: Optional[str] = None) -> None:
+    """Attempts to deliver a Telegram notification (photo or text) safely without failing the calling transaction."""
     try:
         from app.webhook import _bot_app, _run_coro
         if _bot_app is not None and hasattr(_bot_app, "bot") and _bot_app.bot:
+            if photo_base64:
+                try:
+                    import base64
+                    import io
+                    clean_b64 = str(photo_base64).split(",", 1)[1] if "," in str(photo_base64) else str(photo_base64)
+                    img_bytes = base64.b64decode(clean_b64)
+                    photo_file = io.BytesIO(img_bytes)
+                    photo_file.name = "payment_receipt.jpg"
+                    _run_coro(_bot_app.bot.send_photo(chat_id=chat_id, photo=photo_file, caption=message_text, parse_mode="Markdown"))
+                    return
+                except Exception as p_exc:
+                    logger.warning("Failed sending payment proof photo to chat_id=%s, falling back to text: %s", chat_id, p_exc)
             _run_coro(_bot_app.bot.send_message(chat_id=chat_id, text=message_text, parse_mode="Markdown"))
     except Exception as exc:
         logger.warning(
@@ -4449,12 +4461,33 @@ def handle_admin_api_request(
                                 o_ref["reversed_bdt"] = _safe_minor_to_bdt(eff_rev)
                                 user_refunds.append(o_ref)
 
+                    gpc_orders_list = []
+                    coupon_orders_list = []
+                    for o in sanitized_orders:
+                        itype = str(o.get("item_type") or o.get("category") or "GPC").strip().upper()
+                        simple_o = {
+                            "order_code": o.get("order_code") or o.get("id") or "N/A",
+                            "order_id": o.get("order_id_normalized") or o.get("order_id") or o.get("developer_reference") or o.get("order_code") or "N/A",
+                            "item_type": "GPC" if "GPC" in itype else "COUPON",
+                            "status": o.get("submission_status") or o.get("status") or "APPROVED",
+                            "reward_bdt": o.get("reward_bdt") or (_safe_minor_to_bdt(o.get("reward_amount_minor", 0))),
+                            "created_at": o.get("created_at") or o.get("submitted_at"),
+                        }
+                        if "COUPON" in itype or "IN_APP" in itype:
+                            coupon_orders_list.append(simple_o)
+                        else:
+                            gpc_orders_list.append(simple_o)
+
                     orders_summary = {
                         "total_orders": len(orders),
                         "approved_orders": approved_count,
                         "rejected_orders": rejected_count,
                         "pending_orders": pending_count,
                         "refunded_orders": len(user_refunds),
+                        "gpc_count": len(gpc_orders_list),
+                        "coupon_count": len(coupon_orders_list),
+                        "gpc_orders": gpc_orders_list,
+                        "coupon_orders": coupon_orders_list,
                         "total_reward_earned_paisa": total_rewards_earned_minor,
                         "total_reward_earned_bdt": _safe_minor_to_bdt(total_rewards_earned_minor),
                     }
@@ -4616,6 +4649,10 @@ def handle_admin_api_request(
                         "referrals": referral_info,
                         "privacy_mode": "unmasked" if is_super else "masked",
                         "actor_role": actor_role,
+                        "custom_rate_bdt": user.get("custom_rate_bdt"),
+                        "custom_rate_enabled": bool(user.get("custom_rate_enabled", False)),
+                        "custom_rate_updated_at": user.get("custom_rate_updated_at"),
+                        "custom_rate_updated_by": user.get("custom_rate_updated_by"),
                     }
 
                     # Strictly scrub any credential, hash, or auth token
@@ -4823,6 +4860,110 @@ def handle_admin_api_request(
                         "status": new_status,
                         "account_status": new_status,
                         "is_blocked": new_status in ("SUSPENDED", "BLOCKED"),
+                    }),
+                )
+
+            # POST / PATCH /api/admin/users/{user_id}/custom-rate — Per-User Rate Override ("Users wise rate")
+            if len(parts) == 5 and parts[4] in ("custom-rate", "custom_rate", "rate-override") and norm_method in ("POST", "PATCH"):
+                if not has_admin_permission(auth_user_id, "users:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                    return (
+                        403,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "forbidden_insufficient_permissions",
+                            "message": "Access denied: Insufficient permissions to modify user custom rate.",
+                        }).encode("utf-8"),
+                    )
+
+                user = None
+                if hasattr(repo, "get_user_by_telegram_id"):
+                    user = repo.get_user_by_telegram_id(target_user_id)
+                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
+                    user = repo.get_user_by_id(target_user_id)
+                if not isinstance(user, dict) and hasattr(repo, "get_user"):
+                    user = repo.get_user(target_user_id)
+
+                if not user or not isinstance(user, dict):
+                    return (
+                        404,
+                        base_headers,
+                        json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
+                    )
+
+                raw_rate = json_payload.get("custom_rate_bdt") if "custom_rate_bdt" in json_payload else json_payload.get("rate_bdt")
+                enabled = bool(json_payload.get("enabled", True))
+
+                rate_float = None
+                if raw_rate is not None and str(raw_rate).strip() != "":
+                    try:
+                        rate_float = float(raw_rate)
+                        if rate_float <= 0 or rate_float > 100000.0:
+                            return (
+                                400,
+                                base_headers,
+                                json.dumps({
+                                    "success": False,
+                                    "error": "invalid_rate",
+                                    "message": "Custom rate must be a positive number up to 100,000 BDT.",
+                                }).encode("utf-8"),
+                            )
+                        rate_float = round(rate_float, 2)
+                    except (ValueError, TypeError):
+                        return (
+                            400,
+                            base_headers,
+                            json.dumps({
+                                "success": False,
+                                "error": "invalid_rate",
+                                "message": "Custom rate must be a valid numeric value.",
+                            }).encode("utf-8"),
+                        )
+                else:
+                    enabled = False
+
+                now_iso = _get_utc_now_str()
+                upd_fields = {
+                    "custom_rate_bdt": rate_float if enabled else None,
+                    "custom_rate_enabled": bool(enabled and rate_float is not None),
+                    "custom_rate_updated_at": now_iso,
+                    "custom_rate_updated_by": auth_user_id,
+                }
+                if hasattr(repo, "update_user"):
+                    repo.update_user(target_user_id, **upd_fields)
+                if hasattr(repo, "invalidate_user_cache"):
+                    repo.invalidate_user_cache(target_user_id)
+
+                if aud_svc and hasattr(aud_svc, "log"):
+                    try:
+                        aud_svc.log(
+                            actor_telegram_id=auth_user_id,
+                            actor_id=f"telegram:{auth_user_id}",
+                            action="USER_CUSTOM_RATE_UPDATED",
+                            category="USER",
+                            entity_type="user",
+                            entity_id=str(target_user_id),
+                            details={
+                                "target_user_id": target_user_id,
+                                "custom_rate_bdt": rate_float if enabled else None,
+                                "enabled": bool(enabled and rate_float is not None),
+                            },
+                            ip_address=headers.get("x-forwarded-for") or headers.get("X-Forwarded-For"),
+                            user_agent=headers.get("user-agent") or headers.get("User-Agent"),
+                            status="SUCCESS",
+                        )
+                    except Exception as a_exc:
+                        logger.warning("Failed to log custom rate audit event: %s", a_exc)
+
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": f"User custom rate successfully {'set to ' + str(rate_float) + ' BDT' if enabled and rate_float else 'reset to global defaults'}.",
+                        "custom_rate_bdt": rate_float if enabled else None,
+                        "custom_rate_enabled": bool(enabled and rate_float is not None),
+                        "custom_rate_updated_at": now_iso,
                     }),
                 )
 
@@ -5610,11 +5751,29 @@ def handle_admin_api_request(
                 details={"payment_reference": ref, "review_note": review_note},
             )
 
+            screenshot_b64 = json_payload.get("screenshot_base64")
+            screenshot_fname = json_payload.get("screenshot_filename") or "payment_proof.jpg"
+            if screenshot_b64:
+                try:
+                    if hasattr(repo, "update_payout"):
+                        repo.update_payout(
+                            payout_code,
+                            proof_screenshot_base64=screenshot_b64,
+                            proof_filename=screenshot_fname,
+                            has_proof_screenshot=True,
+                        )
+                except Exception as up_exc:
+                    logger.warning("Failed storing proof screenshot on payout %s: %s", payout_code, up_exc)
+
             if payout.get("user_id"):
                 amt_bdt = float(Decimal(str(payout.get("amount_minor", 0))) / Decimal("100"))
+                notif_text = f"💸 **Payment Disbursed!**\n\nYour withdrawal request `{payout_code}` for ৳{amt_bdt:.2f} BDT has been sent! Ref: `{ref}`."
+                if screenshot_b64:
+                    notif_text += "\n\n🧾 Payment receipt screenshot attached above."
                 _safe_send_telegram_notification(
                     int(payout["user_id"]),
-                    f"💸 **Payment Disbursed!**\n\nYour withdrawal request `{payout_code}` for ৳{amt_bdt:.2f} BDT has been sent! Ref: `{ref}`.",
+                    notif_text,
+                    photo_base64=screenshot_b64,
                 )
 
             return (
@@ -6324,6 +6483,39 @@ def handle_admin_api_request(
                     "offset": offset,
                 }),
             )
+
+        # GET /api/admin/disputes/export-pdf — Comprehensive Refund & Dispute History PDF Report
+        if len(parts) >= 4 and parts[3] in ("export-pdf", "pdf", "export") and norm_method == "GET":
+            if not has_admin_permission(auth_user_id, "disputes:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "forbidden_insufficient_permissions",
+                        "message": "Access denied: Insufficient permissions to export disputes PDF.",
+                    }).encode("utf-8"),
+                )
+            status_filter = query_params.get("status", ["ALL"])[0]
+            records = repo._gather_all_dispute_and_refund_records() if hasattr(repo, "_gather_all_dispute_and_refund_records") else []
+            if status_filter and status_filter.upper() not in ("ALL", ""):
+                st = status_filter.upper()
+                if st in ("REVERSED", "REFUNDED"):
+                    records = [d for d in records if str(d.get("status") or "").upper() in ("REVERSED", "REFUNDED")]
+                else:
+                    records = [d for d in records if str(d.get("status") or "").upper() == st]
+            records.sort(key=lambda x: str(x.get("created_at") or x.get("refunded_at") or ""), reverse=True)
+
+            from app.services.pdf_service import PdfService
+            pdf_bytes = PdfService.generate_refund_history_pdf(records, title="REFUND & CUSTOMER DISPUTE REPORT")
+            now_tag = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+            pdf_headers = {
+                "Content-Type": "application/pdf",
+                "Content-Disposition": f'attachment; filename="Refund_History_Report_{now_tag}.pdf"',
+                "Content-Length": str(len(pdf_bytes)),
+                "Cache-Control": "no-cache, no-store, must-revalidate",
+            }
+            return (200, pdf_headers, pdf_bytes)
 
         # Dispute-specific endpoints
         if len(parts) >= 4:

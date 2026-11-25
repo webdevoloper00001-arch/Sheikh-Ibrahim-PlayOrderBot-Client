@@ -16,6 +16,7 @@ import {
   FileText,
   Copy,
   Check,
+  Download,
 } from 'lucide-react';
 import { Card, CardBody } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -83,6 +84,39 @@ export function RefundsPage() {
   const [resolutionReason, setResolutionReason] = useState('');
   const [executeRefund, setExecuteRefund] = useState(false);
   const [copiedField, setCopiedField] = useState(null);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
+
+  const handleExportPdf = async () => {
+    try {
+      setIsExportingPdf(true);
+      setActionError(null);
+      const url = `/api/admin/disputes/export-pdf?status=${encodeURIComponent(activeTab || 'ALL')}`;
+      const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
+      const res = await fetch(url, {
+        headers: {
+          'x-admin-token': token,
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`Export request returned HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      const dateTag = new Date().toISOString().slice(0, 10);
+      a.download = `Refund_History_Report_${dateTag}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(downloadUrl);
+      document.body.removeChild(a);
+    } catch (err) {
+      console.error('Failed to export refund history PDF:', err);
+      setActionError('Failed to generate Refund History PDF report. Please try again.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
 
   const handleCopy = (text, fieldName) => {
     if (!text) return;
@@ -294,6 +328,15 @@ export function RefundsPage() {
               {isReconciling ? 'Reconciling...' : 'Reconcile Google Play'}
             </Button>
           )}
+          <Button
+            size="sm"
+            variant="outline"
+            icon={Download}
+            onClick={handleExportPdf}
+            disabled={isExportingPdf || isLoading}
+          >
+            {isExportingPdf ? 'Exporting PDF...' : 'Export PDF'}
+          </Button>
           <Button
             size="sm"
             variant="ghost"

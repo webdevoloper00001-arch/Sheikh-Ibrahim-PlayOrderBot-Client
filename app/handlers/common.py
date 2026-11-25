@@ -407,7 +407,7 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         await ref_withdraw_callback(update, context)
         return
 
-    if data.startswith("pay_history:"):
+    if data.startswith("pay_history:") or data.startswith("payout_proof:"):
         await ref_payment_history_callback(update, context)
         return
 

@@ -3516,6 +3516,7 @@ class FirestoreRepository(BaseRepository):
             else:
                 with self._mock_lock:
                     self._mock_data.setdefault("disputes", {})[dsp_code] = dsp_payload
+            self.invalidate_disputes_cache()
         except Exception as exc:
             logger.warning("Failed to sync refund to dispute for order %s: %s", order_code, exc)
 
@@ -3650,6 +3651,26 @@ class FirestoreRepository(BaseRepository):
 
         # Scan orders for refunded orders not yet registered in disputes
         refunded_orders: List[Dict[str, Any]] = []
+
+        # 1. Scan in-memory cached orders first for instant zero-latency retrieval
+        cached_orders = self._orders_cache.get("docs") if hasattr(self, "_orders_cache") and isinstance(self._orders_cache, dict) else None
+        if cached_orders and isinstance(cached_orders, list):
+            for o_dict in cached_orders:
+                if isinstance(o_dict, dict):
+                    if (
+                        o_dict.get("is_refunded") is True
+                        or str(o_dict.get("submission_status") or "").upper() == "REFUNDED"
+                        or str(o_dict.get("status") or "").upper() in ("REFUNDED", "REVERSED")
+                        or str(o_dict.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED", "VOIDED")
+                        or int(o_dict.get("reversed_paisa") or 0) > 0
+                        or bool(o_dict.get("refund_source"))
+                    ):
+                        code = str(o_dict.get("order_code") or "").strip()
+                        if code and code not in seen_order_codes:
+                            seen_order_codes.add(code)
+                            refunded_orders.append(dict(o_dict))
+
+        # 2. Database collection scan
         orders_col = self.get_collection_name("orders") if hasattr(self, "get_collection_name") else "orders"
         if not self.use_mock and self.client is not None:
             try:
@@ -3681,7 +3702,7 @@ class FirestoreRepository(BaseRepository):
                         if (
                             o_dict.get("is_refunded") is True
                             or str(o_dict.get("submission_status") or "").upper() == "REFUNDED"
-                            or str(o_dict.get("status") or "").upper() == "REFUNDED"
+                            or str(o_dict.get("status") or "").upper() in ("REFUNDED", "REVERSED")
                             or str(o_dict.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED", "VOIDED")
                             or int(o_dict.get("reversed_paisa") or 0) > 0
                             or bool(o_dict.get("refund_source"))

@@ -330,6 +330,8 @@ class ReportingService:
             res = self._build_withdrawals_settlement(s_dt, e_dt)
         elif rtype in ("ledger_reconciliation", "ledger"):
             res = self._build_ledger_reconciliation(s_dt, e_dt)
+        elif rtype in ("refunds", "refund_history", "disputes"):
+            res = self._build_refund_history(s_dt, e_dt)
         else:
             res = {
                 "report_type": rtype,
@@ -818,6 +820,82 @@ class ReportingService:
             "generated_at": get_bd_time_str(),
         }
 
+    def _build_refund_history(self, s_dt: Optional[datetime], e_dt: Optional[datetime]) -> Dict[str, Any]:
+        """Builds comprehensive Refund & Customer Dispute history report data."""
+        all_records = []
+        if hasattr(self.repo, "_gather_all_dispute_and_refund_records"):
+            all_records = self.repo._gather_all_dispute_and_refund_records()
+        elif hasattr(self.repo, "list_disputes_paginated"):
+            all_records, _ = self.repo.list_disputes_paginated(limit=1000)
+
+        # Filter by date range if specified
+        filtered_records = []
+        for r in all_records:
+            if not isinstance(r, dict):
+                continue
+            dt_raw = r.get("refunded_at") or r.get("updated_at") or r.get("reviewed_at") or r.get("created_at")
+            dt_utc = self.parse_iso_or_sql_dt(dt_raw)
+            if s_dt and dt_utc and dt_utc < s_dt:
+                continue
+            if e_dt and dt_utc and dt_utc > e_dt:
+                continue
+            filtered_records.append(r)
+
+        total_rev_paisa = 0
+        total_unrec_paisa = 0
+        rows = []
+
+        for idx, r in enumerate(filtered_records, 1):
+            p_val = r.get("reversed_paisa") if r.get("reversed_paisa") is not None else (
+                r.get("amount_paisa") if r.get("amount_paisa") is not None else (
+                    r.get("reward_paisa") if r.get("reward_paisa") is not None else r.get("amount_minor", 0)
+                )
+            )
+            try:
+                amt_paisa = int(p_val)
+            except (ValueError, TypeError):
+                amt_paisa = 0
+            total_rev_paisa += amt_paisa
+
+            try:
+                unrec_p = int(r.get("unrecovered_paisa") or 0)
+            except (ValueError, TypeError):
+                unrec_p = 0
+            total_unrec_paisa += unrec_p
+
+            dt_raw = r.get("refunded_at") or r.get("updated_at") or r.get("reviewed_at") or r.get("created_at")
+            uname = str(r.get("username") or "").strip()
+            uid = r.get("user_id") or r.get("telegram_id")
+            udisp = f"@{uname} ({uid})" if uname else (f"User {uid}" if uid else "N/A")
+            src = str(r.get("refund_source") or r.get("category") or "MANUAL_ADMIN").strip()
+            reason = str(r.get("reason") or r.get("review_note") or r.get("notes") or "").strip()
+
+            rows.append({
+                "index": str(idx),
+                "order_code": str(r.get("order_code") or r.get("order_id") or "N/A"),
+                "gpa_order_id": str(r.get("order_id") or r.get("order_id_normalized") or r.get("developer_reference") or "N/A"),
+                "user_details": udisp,
+                "reversed_bdt": f"{amt_paisa / 100.0:.2f}",
+                "status": str(r.get("status") or "REVERSED").upper(),
+                "source_reason": f"{src}: {reason}" if reason and reason != src else src,
+                "refunded_date": get_bd_time_str(dt_raw),
+            })
+
+        return {
+            "report_type": "refund_history",
+            "title": "Refund & Customer Dispute History Report",
+            "summary": {
+                "total_refunds": len(filtered_records),
+                "total_reversed_bdt": f"{total_rev_paisa / 100.0:.2f}",
+                "total_reversed_paisa": total_rev_paisa,
+                "unrecovered_debt_bdt": f"{total_unrec_paisa / 100.0:.2f}",
+            },
+            "columns": ["#", "Order Code", "GPA Order ID", "User Details", "Reversed (BDT)", "Status", "Source / Reason", "Date (BST)"],
+            "rows": rows,
+            "raw_records": filtered_records,
+            "generated_at": get_bd_time_str(),
+        }
+
     # -------------------------------------------------------------------------
     # EXPORT GENERATORS
     # -------------------------------------------------------------------------
@@ -867,7 +945,18 @@ class ReportingService:
         preset: Optional[str] = None,
     ) -> bytes:
         """Generates standard PDF 1.4 document using PdfService."""
-        data = self.generate_report(report_type, start_date=start_date, end_date=end_date, preset=preset)
+        rtype = str(report_type or "").strip().lower()
+        data = self.generate_report(rtype, start_date=start_date, end_date=end_date, preset=preset)
+        period = data.get("period", "All Time")
+
+        if rtype in ("refunds", "refund_history", "disputes"):
+            raw_recs = data.get("raw_records") or []
+            return PdfService.generate_refund_history_pdf(
+                raw_recs,
+                title="REFUND & DISPUTE HISTORY REPORT",
+                subtitle=f"Period: {period}",
+            )
+
         title = data.get("title", "SYSTEM REPORT").upper()
         gen_time = data.get("generated_at", get_bd_time_str())
         period = data.get("period", "All Time")

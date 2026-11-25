@@ -266,6 +266,22 @@ class OrderService:
                 return dict(o)
         return None
 
+    def get_effective_user_rate(self, user_id: Any, default_paisa: int = 6000) -> int:
+        """Returns the user-specific custom rate in paisa if configured and enabled, else default_paisa."""
+        if not user_id:
+            return default_paisa
+        try:
+            repo = self.firestore_repo
+            if repo and hasattr(repo, "get_user"):
+                u = repo.get_user(user_id)
+                if isinstance(u, dict) and u.get("custom_rate_enabled") and u.get("custom_rate_bdt"):
+                    c_val = float(u["custom_rate_bdt"])
+                    if c_val > 0:
+                        return int(round(c_val * 100))
+        except Exception as exc:
+            logger.debug("Failed checking user custom rate for user %s: %s", user_id, exc)
+        return default_paisa
+
     def submit_order(
         self,
         user_id: int,
@@ -288,6 +304,7 @@ class OrderService:
         authoritatively verifies with Google Play and atomically credits the user reward upon success.
         Returns: (success: bool, message: str, order_data: dict | None)
         """
+        reward_amount_paisa = self.get_effective_user_rate(user_id, default_paisa=reward_amount_paisa)
         if is_user_suspended(user_id, db=self.db, firestore_repo=self.firestore_repo):
             logger.warning("Blocked order submission for suspended user_id=%s", user_id)
             return False, "ACCOUNT_SUSPENDED: Account is suspended and cannot submit orders.", None
@@ -3168,6 +3185,7 @@ class OrderService:
                     final_paisa = 6000
             if final_paisa <= 0:
                 final_paisa = 6000
+            final_paisa = self.get_effective_user_rate(user_id, default_paisa=final_paisa)
 
             # If already credited, ensure status is marked APPROVED without double-crediting
             if o.get("financial_status") == "CREDITED":

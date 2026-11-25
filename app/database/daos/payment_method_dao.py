@@ -161,14 +161,17 @@ class PaymentMethodDAO:
         Auto-seeds default rails if the collection is unconfigured or empty.
         Excludes records marked as soft-deleted (Zero Data Deletion Policy).
         """
+        active_client = client or self.client
+        if active_client is None:
+            active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
+            return sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
+
         now = time.time()
         if (
             PaymentMethodDAO._cached_methods is not None
             and (now - PaymentMethodDAO._cached_at) < PaymentMethodDAO.CACHE_TTL
         ):
             return [dict(m) for m in PaymentMethodDAO._cached_methods]
-
-        active_client = client or self.client
         if active_client is not None:
             try:
                 col_ref = self.get_collection_ref(active_client)

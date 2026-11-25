@@ -388,8 +388,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "💲 রাউন্ডেড পরিমাণ: `{rounded_amount}` {currency}\n"
             "💰 সম্ভাব্য রিওয়ার্ড: `{reward_bdt}` BDT\n"
             "স্ট্যাটাস: `PENDING_VERIFICATION`\n\n"
-            "সম্ভাব্য আয় আপনার **পেন্ডিং ব্যালেন্সে (Pending Balance)** যোগ করা হয়েছে।\n"
-            "অ্যাডমিন ভেরিফিকেশন সফল হলে এটি উপলব্ধ ব্যালেন্সে (Available Balance) স্থানান্তরিত হবে।"
+            "অ্যাডমিন ভেরিফিকেশন সম্পন্ন হওয়ার পর রিওয়ার্ড সরাসরি আপনার উপলব্ধ ব্যালেন্সে (Available Balance) যোগ হবে।"
         ),
 
         "gpc_receipt_prompt": (
@@ -398,7 +397,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "🧾 অর্ডার আইডি: `{order_id}`\n"
             "📦 টাইপ: **GPC**\n"
             "💲 পরিমাণ: **{amount} {currency}**\n"
-            "💰 সম্ভাব্য আয়: **{reward_bdt} BDT** (জমা দিলে পেন্ডিং ব্যালেন্সে যুক্ত হবে)\n\n"
+            "💰 সম্ভাব্য আয়: **{reward_bdt} BDT** (অনুমোদন সাপেক্ষে উপলব্ধ ব্যালেন্সে যুক্ত হবে)\n\n"
             "📷 অনুগ্রহ করে এখনই আপনার জিমেইলে পাওয়া গুগল প্লে ক্রয়ের রসিদের স্ক্রিনশটটি পাঠান (ছবি হিসেবে)।"
         ),
         "gpc_receipt_added": (
@@ -945,8 +944,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "💲 Rounded Amount: `{rounded_amount}` {currency}\n"
             "💰 Expected Reward: `{reward_bdt}` BDT\n"
             "Status: `PENDING_VERIFICATION`\n\n"
-            "Expected earnings have been credited to your **Pending Balance**.\n"
-            "Funds will move to your Available Balance once approved by an admin."
+            "Once approved by an admin, the reward will be credited directly to your Available Balance."
         ),
 
         "gpc_receipt_prompt": (
@@ -955,7 +953,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "🧾 Order ID: `{order_id}`\n"
             "📦 Type: **GPC**\n"
             "💲 Amount: **{amount} {currency}**\n"
-            "💰 Expected Earning: **{reward_bdt} BDT** (Credited to Pending Balance upon submission)\n\n"
+            "💰 Expected Earning: **{reward_bdt} BDT** (Credited to Available Balance upon approval)\n\n"
             "📷 Please send your screenshot now (as a photo or image file)."
         ),
         "gpc_receipt_added": (
@@ -1443,8 +1441,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "💲 舍入金额：`{rounded_amount}` {currency}\n"
             "💰 预计奖励：`{reward_bdt}` BDT\n"
             "状态：`PENDING_VERIFICATION`\n\n"
-            "预计收益已记录在您的 **待处理余额 (Pending Balance)**。\n"
-            "管理员审核通过后将转入可用余额。"
+            "管理员审核通过后将直接转入您的可用余额。"
         ),
 
         "withdraw_intro": (

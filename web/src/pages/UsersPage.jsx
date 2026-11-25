@@ -350,7 +350,6 @@ export function UsersPage() {
                       <ArrowUpDown className={`w-3 h-3 ${sortBy === 'balance_minor' ? 'text-brand-600 font-bold' : 'text-slate-400'}`} />
                     </button>
                   </TableCell>
-                  <TableCell isHeader>Pending Balance</TableCell>
                   <TableCell isHeader>
                     <button
                       type="button"
@@ -402,9 +401,6 @@ export function UsersPage() {
                       </TableCell>
                       <TableCell className="font-bold text-slate-900">
                         ৳{availBdt.toFixed(2)} BDT
-                      </TableCell>
-                      <TableCell className="text-xs text-slate-500">
-                        {pendBdt > 0 ? `৳${pendBdt.toFixed(2)} BDT` : '৳0.00 BDT'}
                       </TableCell>
                       <TableCell>{getStatusBadge(u.account_status || u.status || 'ACTIVE')}</TableCell>
                       <TableCell className="text-xs text-slate-400">

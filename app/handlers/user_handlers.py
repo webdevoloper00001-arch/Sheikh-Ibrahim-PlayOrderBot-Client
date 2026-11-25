@@ -605,6 +605,11 @@ async def show_balance(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
 async def show_my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     query = update.callback_query
+    if query:
+        try:
+            await query.answer()
+        except Exception:
+            pass
     user = update.effective_user
     lang = get_user_lang(update, context)
     us: UserService = context.bot_data["user_service"]
@@ -3909,6 +3914,42 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
         InlineKeyboardButton("🔙 Back" if lang != "bn" else "🔙 ফিরে যান", callback_data="pay_history:menu")
     ]])
 
+    if data.startswith("payout_proof:"):
+        payout_code = data.split(":", 1)[1]
+        p = None
+        if hasattr(ps, "get_payout"):
+            p = ps.get_payout(payout_code)
+        if not p and context.bot_data.get("firestore_repo") and hasattr(context.bot_data["firestore_repo"], "get_payout_by_code"):
+            p = context.bot_data["firestore_repo"].get_payout_by_code(payout_code)
+
+        proof_b64 = p.get("proof_screenshot_base64") if isinstance(p, dict) else None
+        if proof_b64:
+            try:
+                import base64
+                clean_b64 = str(proof_b64).split(",", 1)[1] if "," in str(proof_b64) else str(proof_b64)
+                img_bytes = base64.b64decode(clean_b64)
+                doc_io = io.BytesIO(img_bytes)
+                doc_io.name = f"Payment_Proof_{payout_code}.jpg"
+                amt = f"{p.get('amount_minor', 0) / 100:.2f}"
+                trx = p.get("payment_reference") or "N/A"
+                meth = p.get("payment_method") or "MFS"
+                cap = (
+                    f"🧾 **পেমেন্ট রসিদের প্রমাণ (Payment Proof Receipt)**\n\n"
+                    f"• Payout Code: `{payout_code}`\n"
+                    f"• Amount: `{amt} BDT`\n"
+                    f"• Method: `{meth}`\n"
+                    f"• TrxID: `{trx}`\n"
+                    f"• Status: ✅ PAID"
+                )
+                if update.effective_message:
+                    await update.effective_message.reply_photo(photo=doc_io, caption=cap, parse_mode="Markdown")
+                return
+            except Exception as e_p:
+                logger.warning("Error rendering payout proof image for %s: %s", payout_code, e_p)
+
+        await query.answer("ℹ️ No payment receipt screenshot image is available for this payout.", show_alert=True)
+        return
+
     if data == "pay_history:menu":
         text = get_message("ref_payment_history_menu", lang)
         reply_markup = get_payment_history_keyboard(lang)
@@ -3955,14 +3996,22 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
             else:
                 amount_str = f"**{amt} BDT**"
             trx = p.get("payment_reference") or ("N/A" if st_raw in ("PAID", "COMPLETED") else "Pending")
+            has_proof = bool(p.get("has_proof_screenshot") or p.get("proof_screenshot_base64") or p.get("proof_screenshot_url"))
             lines.append(
                 f"{idx}. {amount_str} via {meth}\n"
                 f"   • TrxID: `{trx}`\n"
                 f"   • Date: {pdate}\n"
-                f"   • Status: {icon} {st_label}\n"
+                f"   • Status: {icon} {st_label}" + (" (🧾 Receipt Attached)\n" if has_proof else "\n")
             )
 
-        await query.edit_message_text("\n".join(lines), reply_markup=back_button, parse_mode="Markdown")
+        proof_buttons = []
+        for p in payouts:
+            p_code = p.get("payout_code")
+            if p_code and (p.get("has_proof_screenshot") or p.get("proof_screenshot_base64")):
+                proof_buttons.append([InlineKeyboardButton(f"🧾 View Receipt ({p_code})", callback_data=f"payout_proof:{p_code}")])
+
+        kb_rows = proof_buttons + [[InlineKeyboardButton("🔙 Back" if lang != "bn" else "🔙 ফিরে যান", callback_data="pay_history:menu")]]
+        await query.edit_message_text("\n".join(lines), reply_markup=InlineKeyboardMarkup(kb_rows), parse_mode="Markdown")
         return
 
     if data.startswith("pay_history:all"):
@@ -4005,14 +4054,23 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
                 amount_str = f"**{amt} BDT**"
             trx = p.get("payment_reference") or ("N/A" if st_raw in ("PAID", "COMPLETED") else "Pending")
             code = p.get("payout_code") or f"PAY-{idx}"
+            has_proof = bool(p.get("has_proof_screenshot") or p.get("proof_screenshot_base64") or p.get("proof_screenshot_url"))
             lines.append(
                 f"{idx}. `{code}` | {amount_str} via {meth}\n"
                 f"   • TrxID: `{trx}`\n"
                 f"   • Date: {pdate}\n"
-                f"   • Status: {icon} {st_label}\n"
+                f"   • Status: {icon} {st_label}" + (" (🧾 Receipt Attached)\n" if has_proof else "\n")
             )
 
-        reply_markup = get_payment_history_pagination_keyboard(page, total_pages, lang, prefix="pay_history:all")
+        proof_buttons = []
+        for p in page_payouts:
+            p_code = p.get("payout_code")
+            if p_code and (p.get("has_proof_screenshot") or p.get("proof_screenshot_base64")):
+                proof_buttons.append([InlineKeyboardButton(f"🧾 View Receipt ({p_code})", callback_data=f"payout_proof:{p_code}")])
+
+        base_kb = get_payment_history_pagination_keyboard(page, total_pages, lang, prefix="pay_history:all")
+        all_rows = proof_buttons + list(base_kb.inline_keyboard if base_kb else [])
+        reply_markup = InlineKeyboardMarkup(all_rows)
         await query.edit_message_text("\n".join(lines), reply_markup=reply_markup, parse_mode="Markdown")
         return
 
