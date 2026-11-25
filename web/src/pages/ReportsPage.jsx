@@ -296,7 +296,7 @@ export function ReportsPage() {
                 {summary.total_orders?.toLocaleString?.() ?? summary.total_orders ?? 0}
               </span>
               <span className="text-[11px] text-emerald-600 font-medium flex items-center gap-1 mt-0.5">
-                <CheckCircle2 className="w-3 h-3" /> {summary.approved_orders ?? 0} approved
+                <CheckCircle2 className="w-3 h-3" /> {summary.approved_orders ?? summary.verified_orders ?? 0} approved
               </span>
             </CardBody>
           </Card>
@@ -307,7 +307,7 @@ export function ReportsPage() {
                 Total Rewards
               </span>
               <span className="text-lg font-bold text-indigo-700 mt-0.5 block">
-                ৳{summary.total_reward_bdt ?? '0.00'}
+                ৳{summary.total_reward_bdt ?? summary.total_volume_bdt ?? '0.00'}
               </span>
               <span className="text-[11px] text-slate-500 font-medium mt-0.5 block">
                 {summary.pending_orders ?? 0} pending review
@@ -464,7 +464,7 @@ export function ReportsPage() {
           <div>
             <h3 className="text-sm font-semibold text-slate-900">{reportData?.title || currentCategory.title}</h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Generated: {reportData?.generated_at || 'Now (BST)'} • Timezone: Asia/Dhaka (+06:00)
+              Period: {reportData?.period || 'All Time'} • Generated: {reportData?.generated_at || 'Now (BST)'} • Timezone: Asia/Dhaka (+06:00)
             </p>
           </div>
           <div className="flex items-center gap-3">

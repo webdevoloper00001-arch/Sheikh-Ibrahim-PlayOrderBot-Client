@@ -182,6 +182,55 @@ class Phase44ReportsAndAnalyticsTestCase(unittest.TestCase):
         status, _, body_bytes = self._call_api("GET", "/api/admin/reports?type=daily_summary")
         self.assertEqual(status, 401)
 
+    def test_06_period_preset_filtering_and_keys(self) -> None:
+        """Verify preset query parameters correctly filter records and provide frontend expected keys."""
+        from datetime import datetime, timezone, timedelta
+        
+        # Current time in Asia/Dhaka
+        dhaka_tz = timezone(timedelta(hours=6))
+        now_dhaka = datetime.now(dhaka_tz)
+        today_iso = now_dhaka.isoformat()
+        old_iso = (now_dhaka - timedelta(days=10)).isoformat()
+
+        # Add dated orders
+        self.mock_storage["orders"]["ORD-TODAY-1"] = {
+            "id": "ORD-TODAY-1", "order_code": "ORD-TODAY-1", "status": "APPROVED",
+            "item_type": "GPC", "amount_paisa": 16080, "reward_amount_bdt": 160.80,
+            "user_id": 111, "created_at": today_iso, "submitted_at": today_iso,
+        }
+        self.mock_storage["orders"]["ORD-OLD-1"] = {
+            "id": "ORD-OLD-1", "order_code": "ORD-OLD-1", "status": "APPROVED",
+            "item_type": "GPC", "amount_paisa": 50000, "reward_amount_bdt": 500.00,
+            "user_id": 111, "created_at": old_iso, "submitted_at": old_iso,
+        }
+
+        # Query with preset=today
+        status, _, body_bytes = self._call_api("GET", "/api/admin/reports?type=daily_summary&preset=today", token=self.super_token)
+        self.assertEqual(status, 200)
+        data = json.loads(body_bytes.decode("utf-8"))
+        summary = data["report"]["summary"]
+
+        self.assertEqual(summary["total_orders"], 1)
+        self.assertEqual(summary["approved_orders"], 1)
+        self.assertEqual(summary["verified_orders"], 1)
+        self.assertEqual(summary["total_reward_bdt"], "160.80")
+        self.assertIn("Today", data["report"]["period"])
+
+        # Query with preset=last_30_days includes both
+        status, _, body_bytes = self._call_api("GET", "/api/admin/reports?type=daily_summary&preset=last_30_days", token=self.super_token)
+        self.assertEqual(status, 200)
+        data = json.loads(body_bytes.decode("utf-8"))
+        summary = data["report"]["summary"]
+        self.assertEqual(summary["total_orders"], 2)
+        self.assertEqual(summary["approved_orders"], 2)
+
+        # Export with preset=today
+        status, headers, body_bytes = self._call_api("GET", "/api/admin/reports/export?type=daily_summary&format=csv&preset=today", token=self.super_token)
+        self.assertEqual(status, 200)
+        csv_text = body_bytes.decode("utf-8")
+        self.assertIn("160.80", csv_text)
+        self.assertNotIn("500.00", csv_text)
+
 
 if __name__ == "__main__":
     unittest.main()
