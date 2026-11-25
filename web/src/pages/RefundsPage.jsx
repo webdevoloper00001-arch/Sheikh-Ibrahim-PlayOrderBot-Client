@@ -23,6 +23,7 @@ import { Input } from '../components/common/Input';
 import { Modal } from '../components/common/Modal';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
+import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
 import { disputesApi, ordersApi, getCachedUser } from '../api/client';
 
 const STATUS_TABS = [
@@ -419,13 +420,45 @@ export function RefundsPage() {
                 placeholder="Search disputes by Case ID, Order Code, User ID, or Reason..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-1.5 text-xs rounded-md border border-slate-200 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
+                className="w-full pl-9 pr-8 py-1.5 text-xs rounded-md border border-slate-200 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
               />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                  title="Clear search"
+                >
+                  ✕
+                </button>
+              )}
             </div>
             <span className="text-xs text-slate-400 font-medium whitespace-nowrap">
               {filteredDisputes.length} {filteredDisputes.length === 1 ? 'case' : 'cases'}
             </span>
           </div>
+
+          {/* Active Filter Chips */}
+          <ActiveFilterBar
+            filters={[
+              activeTab !== 'ALL' && {
+                label: 'Status',
+                value: STATUS_TABS.find((t) => t.id === activeTab)?.label || activeTab,
+                onClear: () => handleTabChange('ALL'),
+                active: true,
+              },
+              searchQuery && {
+                label: 'Search',
+                value: `"${searchQuery}"`,
+                onClear: () => setSearchQuery(''),
+                active: true,
+              },
+            ].filter(Boolean)}
+            onReset={() => {
+              handleTabChange('ALL');
+              setSearchQuery('');
+            }}
+          />
         </CardBody>
       </Card>
 

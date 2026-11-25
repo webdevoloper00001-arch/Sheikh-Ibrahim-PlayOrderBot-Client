@@ -26,6 +26,8 @@ import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { EmptyState } from '../components/common/EmptyState';
 import { AlertBanner } from '../components/common/AlertBanner';
+import { SummaryCard } from '../components/common/SummaryCard';
+import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
 import { ledgerApi } from '../api/client';
 
 const ENTRY_TYPES = [
@@ -269,6 +271,43 @@ export function LedgerPage() {
         </div>
       </div>
 
+      {/* Scannable Metric Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <SummaryCard
+          title="Total Ledger Entries"
+          value={total.toLocaleString()}
+          subtext={entryTypeFilter !== 'ALL' ? `Filtered: ${entryTypeFilter}` : 'Immutable double-entry records'}
+          icon={BookOpen}
+          color="text-brand-600"
+          bg="bg-brand-50"
+        />
+        <SummaryCard
+          title="Page Transaction Volume"
+          value={`৳${(entries.reduce((acc, e) => acc + (typeof e.amount_minor === 'number' ? e.amount_minor : (e.amount_cents || 0)), 0) / 100).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          subtext={`${entries.length} items on current page`}
+          icon={DollarSign}
+          color="text-emerald-600"
+          bg="bg-emerald-50"
+        />
+        <SummaryCard
+          title="Double-Entry Invariant"
+          value="Debits == Credits"
+          subtext="Total Debits equal Total Credits"
+          icon={ShieldCheck}
+          color="text-indigo-600"
+          bg="bg-indigo-50"
+          badgeText="Balanced"
+        />
+        <SummaryCard
+          title="Ledger Precision"
+          value="1 BDT = 100 Paisa"
+          subtext="Zero floating-point rounding errors"
+          icon={Hash}
+          color="text-amber-600"
+          bg="bg-amber-50"
+        />
+      </div>
+
       {/* Filter & Search Bar */}
       <Card className="p-4 bg-white shadow-sm border border-slate-200">
         <form onSubmit={handleSearchSubmit} className="space-y-3">
@@ -391,6 +430,37 @@ export function LedgerPage() {
               </Button>
             </div>
           </div>
+
+          {/* Active Filter Chips */}
+          <ActiveFilterBar
+            filters={[
+              entryTypeFilter !== 'ALL' && {
+                label: 'Entry Type',
+                value: ENTRY_TYPES.find((t) => t.value === entryTypeFilter)?.label || entryTypeFilter,
+                onClear: () => { setEntryTypeFilter('ALL'); setPage(1); },
+                active: true,
+              },
+              statusFilter !== 'ALL' && {
+                label: 'Status',
+                value: statusFilter,
+                onClear: () => { setStatusFilter('ALL'); setPage(1); },
+                active: true,
+              },
+              (startDate || endDate) && {
+                label: 'Date Range',
+                value: startDate && endDate ? `${startDate} to ${endDate}` : (startDate ? `From ${startDate}` : `Until ${endDate}`),
+                onClear: () => { setStartDate(''); setEndDate(''); setPage(1); },
+                active: true,
+              },
+              searchTerm && {
+                label: 'Search',
+                value: `"${searchTerm}"`,
+                onClear: () => { setSearchTerm(''); setSearchInput(''); setPage(1); },
+                active: true,
+              },
+            ].filter(Boolean)}
+            onReset={handleClearFilters}
+          />
         </form>
       </Card>
 

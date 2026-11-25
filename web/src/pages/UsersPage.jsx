@@ -14,6 +14,7 @@ import {
   FileText,
   ArrowUpDown,
   Users,
+  X,
 } from 'lucide-react';
 import { Card } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -23,6 +24,8 @@ import { Button } from '../components/common/Button';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { EmptyState } from '../components/common/EmptyState';
 import { AlertBanner } from '../components/common/AlertBanner';
+import { SummaryCard } from '../components/common/SummaryCard';
+import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
 import { UserInspectionDrawer } from '../components/UserInspectionDrawer';
 import { usersApi } from '../api/client';
 
@@ -43,6 +46,13 @@ export function UsersPage() {
   const [users, setUsers] = useState([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
+  const [stats, setStats] = useState({
+    total: 0,
+    active: 0,
+    suspended: 0,
+    blocked: 0,
+    total_available_bdt: 0,
+  });
   const limit = 20;
 
   const [loading, setLoading] = useState(true);
@@ -67,8 +77,22 @@ export function UsersPage() {
       });
 
       if (res.ok) {
-        setUsers(Array.isArray(res.users) ? res.users : []);
-        setTotal(typeof res.total === 'number' ? res.total : 0);
+        const rawUsers = Array.isArray(res.users) ? res.users : [];
+        setUsers(rawUsers);
+        const resolvedTotal = typeof res.total === 'number' ? res.total : 0;
+        setTotal(resolvedTotal);
+
+        if (res.stats) {
+          setStats(res.stats);
+        } else {
+          setStats({
+            total: resolvedTotal,
+            active: rawUsers.filter((u) => (u.account_status || u.status || 'ACTIVE') === 'ACTIVE').length,
+            suspended: rawUsers.filter((u) => (u.account_status || u.status) === 'SUSPENDED').length,
+            blocked: rawUsers.filter((u) => (u.account_status || u.status) === 'BLOCKED' || u.is_blocked).length,
+            total_available_bdt: rawUsers.reduce((acc, u) => acc + (typeof u.available_bdt === 'number' ? u.available_bdt : ((u.balance_minor || 0) / 100)), 0),
+          });
+        }
       } else {
         setError(res.message || 'Failed to retrieve users.');
       }
@@ -155,39 +179,130 @@ export function UsersPage() {
         />
       )}
 
+      {/* Scannable Metric Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <SummaryCard
+          title="Total Users"
+          value={total.toLocaleString()}
+          subtext={
+            statusFilter !== 'ALL'
+              ? `Filtered by ${statusFilter}`
+              : 'Registered bot accounts'
+          }
+          icon={Users}
+          color="text-brand-600"
+          bg="bg-brand-50"
+          onClick={() => { setStatusFilter('ALL'); setOffset(0); }}
+          active={statusFilter === 'ALL'}
+        />
+        <SummaryCard
+          title="Active Accounts"
+          value={stats.active || 0}
+          subtext="Good standing & verified"
+          icon={UserCheck}
+          color="text-emerald-600"
+          bg="bg-emerald-50"
+          onClick={() => { setStatusFilter('ACTIVE'); setOffset(0); }}
+          active={statusFilter === 'ACTIVE'}
+        />
+        <SummaryCard
+          title="Suspended / Blocked"
+          value={(stats.suspended || 0) + (stats.blocked || 0)}
+          subtext={`${stats.suspended || 0} suspended • ${stats.blocked || 0} blocked`}
+          icon={Ban}
+          color="text-rose-600"
+          bg="bg-rose-50"
+          badgeText={(stats.suspended || 0) + (stats.blocked || 0) > 0 ? 'Restricted' : undefined}
+          onClick={() => { setStatusFilter('SUSPENDED'); setOffset(0); }}
+          active={statusFilter === 'SUSPENDED' || statusFilter === 'BLOCKED'}
+        />
+        <SummaryCard
+          title="Available Balances"
+          value={`৳${(stats.total_available_bdt || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          subtext="Total user liquid balance volume"
+          icon={Wallet}
+          color="text-indigo-600"
+          bg="bg-indigo-50"
+        />
+      </div>
+
       <Card>
         {/* Filters and Search */}
-        <div className="p-4 border-b border-slate-100 flex flex-col sm:flex-row gap-3 items-center justify-between">
-          <div className="flex gap-1 bg-slate-100 p-1 rounded-lg w-full sm:w-auto">
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setOffset(0);
-                  setStatusFilter(tab.key);
-                }}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${statusFilter === tab.key
-                  ? 'bg-white text-slate-900 shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900'
-                  }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        <div className="p-4 border-b border-slate-100 flex flex-col gap-3">
+          <div className="flex flex-col sm:flex-row gap-3 items-center justify-between">
+            <div className="flex gap-1 bg-slate-100 p-1 rounded-lg w-full sm:w-auto">
+              {STATUS_TABS.map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setOffset(0);
+                    setStatusFilter(tab.key);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${statusFilter === tab.key
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleSearchSubmit} className="w-full sm:w-80 flex gap-2 relative">
+              <div className="relative flex-1">
+                <Input
+                  icon={Search}
+                  placeholder="Search by ID or username..."
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('');
+                      if (searchTerm) {
+                        setSearchTerm('');
+                        setOffset(0);
+                      }
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                    title="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <Button size="sm" type="submit" variant="primary">
+                Filter
+              </Button>
+            </form>
           </div>
 
-          <form onSubmit={handleSearchSubmit} className="w-full sm:w-72 flex gap-2">
-            <Input
-              icon={Search}
-              placeholder="Search by ID or username..."
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
-            <Button size="sm" type="submit" variant="primary">
-              Filter
-            </Button>
-          </form>
+          {/* Active Filter Chips */}
+          <ActiveFilterBar
+            filters={[
+              statusFilter !== 'ALL' && {
+                label: 'Status',
+                value: STATUS_TABS.find((t) => t.key === statusFilter)?.label || statusFilter,
+                onClear: () => { setStatusFilter('ALL'); setOffset(0); },
+                active: true,
+              },
+              searchTerm && {
+                label: 'Search',
+                value: `"${searchTerm}"`,
+                onClear: () => { setSearchTerm(''); setSearchInput(''); setOffset(0); },
+                active: true,
+              },
+            ].filter(Boolean)}
+            onReset={() => {
+              setStatusFilter('ALL');
+              setSearchInput('');
+              setSearchTerm('');
+              setOffset(0);
+            }}
+          />
         </div>
 
         {/* Users Table */}

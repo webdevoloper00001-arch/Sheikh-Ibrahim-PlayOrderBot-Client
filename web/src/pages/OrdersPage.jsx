@@ -14,6 +14,9 @@ import {
   ChevronRight,
   ArrowUpDown,
   History,
+  ShoppingCart,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { Card } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -24,6 +27,8 @@ import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { EmptyState } from '../components/common/EmptyState';
 import { AlertBanner } from '../components/common/AlertBanner';
+import { SummaryCard } from '../components/common/SummaryCard';
+import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
 import { ordersApi } from '../api/client';
 
 const STATUS_TABS = [
@@ -46,6 +51,14 @@ export function OrdersPage() {
   const [orders, setOrders] = useState([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
+  const [stats, setStats] = useState({
+    total: 0,
+    approved: 0,
+    pending: 0,
+    refunded: 0,
+    rejected: 0,
+    reward_sum_bdt: 0,
+  });
   const limit = 20;
 
   const [loading, setLoading] = useState(true);
@@ -80,8 +93,25 @@ export function OrdersPage() {
       const res = await ordersApi.list(params);
 
       if (res.ok) {
-        setOrders(Array.isArray(res.orders) ? res.orders : []);
-        setTotal(typeof res.total === 'number' ? res.total : 0);
+        const rawOrders = Array.isArray(res.orders) ? res.orders : [];
+        setOrders(rawOrders);
+        const resolvedTotal = typeof res.total === 'number' ? res.total : 0;
+        setTotal(resolvedTotal);
+
+        if (res.stats) {
+          setStats(res.stats);
+        } else {
+          setStats({
+            total: resolvedTotal,
+            approved: rawOrders.filter((o) => (o.status || o.submission_status) === 'APPROVED').length,
+            pending: rawOrders.filter((o) => ['PENDING_REVIEW', 'PENDING_VERIFICATION', 'PENDING'].includes(o.status || o.submission_status)).length,
+            refunded: rawOrders.filter((o) => (o.status || o.submission_status) === 'REFUNDED').length,
+            rejected: rawOrders.filter((o) => (o.status || o.submission_status) === 'REJECTED').length,
+            reward_sum_bdt: rawOrders
+              .filter((o) => (o.status || o.submission_status) === 'APPROVED')
+              .reduce((acc, cur) => acc + (Number(cur.reward_amount_bdt) || 0), 0),
+          });
+        }
       } else {
         setError(res.message || 'Failed to retrieve orders from database.');
       }
@@ -100,6 +130,40 @@ export function OrdersPage() {
     e.preventDefault();
     setOffset(0);
     setSearchTerm(searchInput.trim());
+  };
+
+  const setQuickDatePreset = (preset) => {
+    const now = new Date();
+    const toYMD = (d) => {
+      const year = d.getFullYear();
+      const month = String(d.getMonth() + 1).padStart(2, '0');
+      const day = String(d.getDate()).padStart(2, '0');
+      return `${year}-${month}-${day}`;
+    };
+
+    let start = '';
+    let end = '';
+    if (preset === 'today') {
+      start = toYMD(now);
+      end = toYMD(now);
+    } else if (preset === 'yesterday') {
+      const y = new Date(now);
+      y.setDate(y.getDate() - 1);
+      start = toYMD(y);
+      end = toYMD(y);
+    } else if (preset === '7d') {
+      const d7 = new Date(now);
+      d7.setDate(d7.getDate() - 6);
+      start = toYMD(d7);
+      end = toYMD(now);
+    } else if (preset === 'this_month') {
+      const first = new Date(now.getFullYear(), now.getMonth(), 1);
+      start = toYMD(first);
+      end = toYMD(now);
+    }
+    setStartDate(start);
+    setEndDate(end);
+    setOffset(0);
   };
 
   const handleResetFilters = () => {
@@ -275,6 +339,54 @@ export function OrdersPage() {
         />
       )}
 
+      {/* Scannable Metric Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <SummaryCard
+          title="Total Orders"
+          value={total.toLocaleString()}
+          subtext={
+            statusFilter !== 'ALL'
+              ? `Filtered by ${statusFilter}`
+              : 'All recorded customer orders'
+          }
+          icon={ShoppingCart}
+          color="text-brand-600"
+          bg="bg-brand-50"
+          onClick={() => { setStatusFilter('ALL'); setOffset(0); }}
+          active={statusFilter === 'ALL'}
+        />
+        <SummaryCard
+          title="Approved Rewards"
+          value={`৳${(stats.reward_sum_bdt || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          subtext={`${stats.approved || 0} approved orders credited`}
+          icon={CheckCircle2}
+          color="text-emerald-600"
+          bg="bg-emerald-50"
+          onClick={() => { setStatusFilter('APPROVED'); setOffset(0); }}
+          active={statusFilter === 'APPROVED'}
+        />
+        <SummaryCard
+          title="Pending Review"
+          value={stats.pending || 0}
+          subtext={stats.pending > 0 ? 'Requires administrative review' : 'Queue clear'}
+          icon={Clock}
+          color="text-amber-600"
+          bg="bg-amber-50"
+          badgeText={stats.pending > 0 ? 'Needs Action' : undefined}
+          onClick={() => { setStatusFilter('ALL'); setOffset(0); }}
+        />
+        <SummaryCard
+          title="Refunded / Rejected"
+          value={(stats.refunded || 0) + (stats.rejected || 0)}
+          subtext={`${stats.refunded || 0} refunded • ${stats.rejected || 0} rejected`}
+          icon={RotateCcw}
+          color="text-rose-600"
+          bg="bg-rose-50"
+          onClick={() => { setStatusFilter('REFUNDED'); setOffset(0); }}
+          active={statusFilter === 'REFUNDED'}
+        />
+      </div>
+
       <Card>
         {/* Filters and Search Bar */}
         <div className="p-4 border-b border-slate-100 flex flex-col gap-3">
@@ -380,19 +492,97 @@ export function OrdersPage() {
               )}
             </div>
 
-            {/* Search form */}
-            <form onSubmit={handleSearchSubmit} className="w-full md:w-80 flex gap-2">
-              <Input
-                icon={Search}
-                placeholder="Order code, GPA ID, or User ID..."
-                value={searchInput}
-                onChange={(e) => setSearchInput(e.target.value)}
-              />
+            {/* Search form with single-click clear */}
+            <form onSubmit={handleSearchSubmit} className="w-full md:w-80 flex gap-2 relative">
+              <div className="relative flex-1">
+                <Input
+                  icon={Search}
+                  placeholder="Order code, GPA ID, or User ID..."
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('');
+                      if (searchTerm) {
+                        setSearchTerm('');
+                        setOffset(0);
+                      }
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                    title="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
               <Button size="sm" type="submit" variant="primary">
                 Search
               </Button>
             </form>
           </div>
+
+          {/* Quick Date Presets */}
+          <div className="flex flex-wrap items-center gap-1.5 text-xs pt-1">
+            <span className="text-slate-400 font-medium mr-1">Date Presets:</span>
+            {[
+              { id: 'today', label: 'Today' },
+              { id: 'yesterday', label: 'Yesterday' },
+              { id: '7d', label: 'Last 7 Days' },
+              { id: 'this_month', label: 'This Month' },
+            ].map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setQuickDatePreset(p.id)}
+                className="px-2 py-0.5 rounded text-[11px] font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 transition-colors"
+              >
+                {p.label}
+              </button>
+            ))}
+            {(startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => { setStartDate(''); setEndDate(''); setOffset(0); }}
+                className="px-2 py-0.5 rounded text-[11px] font-medium text-rose-600 hover:bg-rose-50 transition-colors"
+              >
+                Clear Dates
+              </button>
+            )}
+          </div>
+
+          {/* Active Filter Chips */}
+          <ActiveFilterBar
+            filters={[
+              statusFilter !== 'ALL' && {
+                label: 'Status',
+                value: STATUS_TABS.find((t) => t.key === statusFilter)?.label || statusFilter,
+                onClear: () => { setStatusFilter('ALL'); setOffset(0); },
+                active: true,
+              },
+              itemTypeFilter !== 'ALL' && {
+                label: 'Item Type',
+                value: itemTypeFilter,
+                onClear: () => { setItemTypeFilter('ALL'); setOffset(0); },
+                active: true,
+              },
+              (startDate || endDate) && {
+                label: 'Date Range',
+                value: startDate && endDate ? `${startDate} to ${endDate}` : (startDate ? `From ${startDate}` : `Until ${endDate}`),
+                onClear: () => { setStartDate(''); setEndDate(''); setOffset(0); },
+                active: true,
+              },
+              searchTerm && {
+                label: 'Search',
+                value: `"${searchTerm}"`,
+                onClear: () => { setSearchTerm(''); setSearchInput(''); setOffset(0); },
+                active: true,
+              },
+            ].filter(Boolean)}
+            onReset={handleResetFilters}
+          />
         </div>
 
         {/* Orders Table */}

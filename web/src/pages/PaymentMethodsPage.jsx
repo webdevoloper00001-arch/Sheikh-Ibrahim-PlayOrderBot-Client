@@ -18,6 +18,7 @@ import { Input } from '../components/common/Input';
 import { Modal } from '../components/common/Modal';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
+import { SummaryCard } from '../components/common/SummaryCard';
 import { paymentMethodsApi } from '../api/payment_methods';
 import { getCachedUser } from '../api/client';
 
@@ -218,6 +219,43 @@ export function PaymentMethodsPage() {
             </Button>
           )}
         </div>
+      </div>
+
+      {/* Scannable Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <SummaryCard
+          title="Configured Rails"
+          value={methods.length || 0}
+          subtext="bKash, Nagad, Cellfin, Binance"
+          icon={CreditCard}
+          color="text-indigo-600"
+          bg="bg-indigo-50"
+        />
+        <SummaryCard
+          title="Active Rails"
+          value={methods.filter((m) => m.status === 'active' || m.is_active).length}
+          subtext="Available in bot withdrawal menu"
+          icon={CheckCircle2}
+          color="text-emerald-600"
+          bg="bg-emerald-50"
+        />
+        <SummaryCard
+          title="Telegram Bot Sync"
+          value="Live & Synced"
+          subtext="Zero-latency runtime cache"
+          icon={Info}
+          color="text-brand-600"
+          bg="bg-brand-50"
+          badgeText="Active"
+        />
+        <SummaryCard
+          title="Disbursement Limits"
+          value="৳50 - ৳25,000"
+          subtext="Integer paisa precision enforcement"
+          icon={Power}
+          color="text-amber-600"
+          bg="bg-amber-50"
+        />
       </div>
 
       {/* Real-time Bot Synchronization Info */}

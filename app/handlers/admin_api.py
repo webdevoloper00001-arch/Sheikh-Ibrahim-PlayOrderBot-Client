@@ -3550,6 +3550,14 @@ def handle_admin_api_request(
                 **extra_kwargs,
             )
             normalized_orders = [_normalize_order_record(o) for o in orders_list]
+            order_stats = {
+                "total": total,
+                "approved": sum(1 for o in normalized_orders if str(o.get("status") or o.get("submission_status") or "").upper() == "APPROVED"),
+                "pending": sum(1 for o in normalized_orders if str(o.get("status") or o.get("submission_status") or "").upper() in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED")),
+                "refunded": sum(1 for o in normalized_orders if str(o.get("status") or o.get("submission_status") or "").upper() == "REFUNDED"),
+                "rejected": sum(1 for o in normalized_orders if str(o.get("status") or o.get("submission_status") or "").upper() == "REJECTED"),
+                "reward_sum_bdt": round(sum(float(o.get("reward_amount_bdt") or 0.0) for o in normalized_orders if str(o.get("status") or o.get("submission_status") or "").upper() == "APPROVED"), 2),
+            }
             return (
                 200,
                 base_headers,
@@ -3557,6 +3565,7 @@ def handle_admin_api_request(
                     "success": True,
                     "orders": normalized_orders,
                     "total": total,
+                    "stats": order_stats,
                     "limit": limit,
                     "offset": offset,
                 }),
@@ -4099,6 +4108,13 @@ def handle_admin_api_request(
                 u_item["is_blocked"] = bool(u_status in ("BLOCKED", "SUSPENDED") or u_item.get("is_blocked"))
                 augmented_users.append(u_item)
 
+            user_stats = {
+                "total": total,
+                "active": sum(1 for u in augmented_users if str(u.get("account_status") or u.get("status") or "").upper() == "ACTIVE"),
+                "suspended": sum(1 for u in augmented_users if str(u.get("account_status") or u.get("status") or "").upper() == "SUSPENDED"),
+                "blocked": sum(1 for u in augmented_users if str(u.get("account_status") or u.get("status") or "").upper() == "BLOCKED" or u.get("is_blocked")),
+                "total_available_bdt": round(sum(float(u.get("available_bdt") or 0.0) for u in augmented_users), 2),
+            }
             return (
                 200,
                 base_headers,
@@ -4106,6 +4122,7 @@ def handle_admin_api_request(
                     "success": True,
                     "users": augmented_users,
                     "total": total,
+                    "stats": user_stats,
                     "limit": limit,
                     "offset": offset,
                 }),
@@ -5152,6 +5169,13 @@ def handle_admin_api_request(
                         w["raw_status"] = cur_status
                         w["status"] = "REQUESTED"
 
+            withdrawal_stats = {
+                "total": total,
+                "pending": sum(1 for w in withdrawals_list if str(w.get("status") or "").upper() in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING")),
+                "paid": sum(1 for w in withdrawals_list if str(w.get("status") or "").upper() == "PAID"),
+                "rejected": sum(1 for w in withdrawals_list if str(w.get("status") or "").upper() == "REJECTED"),
+                "disbursed_sum_bdt": round(sum(float(w.get("amount_bdt") or 0.0) for w in withdrawals_list if str(w.get("status") or "").upper() == "PAID"), 2),
+            }
             return (
                 200,
                 base_headers,
@@ -5159,6 +5183,7 @@ def handle_admin_api_request(
                     "success": True,
                     "withdrawals": withdrawals_list,
                     "total": total,
+                    "stats": withdrawal_stats,
                     "limit": limit,
                     "offset": offset,
                 }),

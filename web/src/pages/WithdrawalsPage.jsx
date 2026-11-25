@@ -17,6 +17,9 @@ import {
   Send,
   Upload,
   Image as ImageIcon,
+  CheckCircle2,
+  RotateCcw,
+  X,
 } from 'lucide-react';
 import { Card } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -27,6 +30,8 @@ import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { EmptyState } from '../components/common/EmptyState';
 import { AlertBanner } from '../components/common/AlertBanner';
+import { SummaryCard } from '../components/common/SummaryCard';
+import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
 import { withdrawalsApi } from '../api/client';
 
 const STATUS_TABS = [
@@ -208,6 +213,13 @@ export function WithdrawalsPage() {
   const [withdrawals, setWithdrawals] = useState([]);
   const [total, setTotal] = useState(0);
   const [offset, setOffset] = useState(0);
+  const [stats, setStats] = useState({
+    total: 0,
+    pending: 0,
+    paid: 0,
+    rejected: 0,
+    disbursed_sum_bdt: 0,
+  });
   const limit = 20;
 
   const [loading, setLoading] = useState(true);
@@ -276,8 +288,24 @@ export function WithdrawalsPage() {
       });
 
       if (res.ok) {
-        setWithdrawals(Array.isArray(res.withdrawals) ? res.withdrawals : []);
-        setTotal(typeof res.total === 'number' ? res.total : 0);
+        const rawList = Array.isArray(res.withdrawals) ? res.withdrawals : [];
+        setWithdrawals(rawList);
+        const resolvedTotal = typeof res.total === 'number' ? res.total : 0;
+        setTotal(resolvedTotal);
+
+        if (res.stats) {
+          setStats(res.stats);
+        } else {
+          setStats({
+            total: resolvedTotal,
+            pending: rawList.filter((w) => ['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PENDING'].includes(w.status)).length,
+            paid: rawList.filter((w) => w.status === 'PAID').length,
+            rejected: rawList.filter((w) => w.status === 'REJECTED').length,
+            disbursed_sum_bdt: rawList
+              .filter((w) => w.status === 'PAID')
+              .reduce((acc, cur) => acc + (Number(cur.amount_bdt) || 0), 0),
+          });
+        }
       } else {
         setError(res.message || 'Failed to retrieve withdrawals.');
       }
@@ -439,40 +467,133 @@ export function WithdrawalsPage() {
         />
       )}
 
+      {/* Scannable Metric Summary Cards */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <SummaryCard
+          title="Total Withdrawals"
+          value={total.toLocaleString()}
+          subtext={
+            statusFilter !== 'ALL'
+              ? `Filtered by ${statusFilter}`
+              : 'All user disbursement requests'
+          }
+          icon={Wallet}
+          color="text-brand-600"
+          bg="bg-brand-50"
+          onClick={() => { setStatusFilter('ALL'); setOffset(0); }}
+          active={statusFilter === 'ALL'}
+        />
+        <SummaryCard
+          title="Pending Review (FIFO)"
+          value={stats.pending || 0}
+          subtext={stats.pending > 0 ? 'Awaiting administrative disbursal' : 'Queue fully processed'}
+          icon={Clock}
+          color="text-amber-600"
+          bg="bg-amber-50"
+          badgeText={stats.pending > 0 ? 'Needs Action' : undefined}
+          onClick={() => { setStatusFilter('REQUESTED'); setOffset(0); }}
+          active={statusFilter === 'REQUESTED'}
+        />
+        <SummaryCard
+          title="Total Disbursed"
+          value={`৳${(stats.disbursed_sum_bdt || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`}
+          subtext={`${stats.paid || 0} completed payouts via MFS/Bank`}
+          icon={CheckCircle2}
+          color="text-emerald-600"
+          bg="bg-emerald-50"
+          onClick={() => { setStatusFilter('PAID'); setOffset(0); }}
+          active={statusFilter === 'PAID'}
+        />
+        <SummaryCard
+          title="Rejected / Voided"
+          value={stats.rejected || 0}
+          subtext="Returned to user balance"
+          icon={RotateCcw}
+          color="text-rose-600"
+          bg="bg-rose-50"
+          onClick={() => { setStatusFilter('REJECTED'); setOffset(0); }}
+          active={statusFilter === 'REJECTED'}
+        />
+      </div>
+
       <Card>
         {/* Filters and Search Bar */}
-        <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row gap-3 items-center justify-between">
-          <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-lg w-full md:w-auto">
-            {STATUS_TABS.map((tab) => (
-              <button
-                key={tab.key}
-                type="button"
-                onClick={() => {
-                  setOffset(0);
-                  setStatusFilter(tab.key);
-                }}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                  statusFilter === tab.key
-                    ? 'bg-white text-slate-900 shadow-xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+        <div className="p-4 border-b border-slate-100 flex flex-col gap-3">
+          <div className="flex flex-col md:flex-row gap-3 items-center justify-between">
+            <div className="flex flex-wrap gap-1 bg-slate-100 p-1 rounded-lg w-full md:w-auto">
+              {STATUS_TABS.map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => {
+                    setOffset(0);
+                    setStatusFilter(tab.key);
+                  }}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
+                    statusFilter === tab.key
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            <form onSubmit={handleSearchSubmit} className="w-full md:w-80 flex gap-2 relative">
+              <div className="relative flex-1">
+                <Input
+                  icon={Search}
+                  placeholder="Payout code, User ID, or Phone..."
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                />
+                {searchInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSearchInput('');
+                      if (searchTerm) {
+                        setSearchTerm('');
+                        setOffset(0);
+                      }
+                    }}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 p-0.5"
+                    title="Clear search"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+              <Button size="sm" type="submit" variant="primary">
+                Filter
+              </Button>
+            </form>
           </div>
 
-          <form onSubmit={handleSearchSubmit} className="w-full md:w-72 flex gap-2">
-            <Input
-              icon={Search}
-              placeholder="Payout Code, User, or Phone..."
-              value={searchInput}
-              onChange={(e) => setSearchInput(e.target.value)}
-            />
-            <Button size="sm" type="submit" variant="primary">
-              Filter
-            </Button>
-          </form>
+          {/* Active Filter Chips */}
+          <ActiveFilterBar
+            filters={[
+              statusFilter !== 'ALL' && {
+                label: 'Status',
+                value: STATUS_TABS.find((t) => t.key === statusFilter)?.label || statusFilter,
+                onClear: () => { setStatusFilter('ALL'); setOffset(0); },
+                active: true,
+              },
+              searchTerm && {
+                label: 'Search',
+                value: `"${searchTerm}"`,
+                onClear: () => { setSearchTerm(''); setSearchInput(''); setOffset(0); },
+                active: true,
+              },
+            ].filter(Boolean)}
+            onReset={() => {
+              setStatusFilter('ALL');
+              setSearchInput('');
+              setSearchTerm('');
+              setOffset(0);
+            }}
+          />
         </div>
 
         {/* Withdrawals Table */}
