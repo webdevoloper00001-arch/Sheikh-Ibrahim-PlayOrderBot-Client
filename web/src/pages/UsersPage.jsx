@@ -262,8 +262,12 @@ export function UsersPage() {
               <TableBody>
                 {users.map((u, idx) => {
                   const resolvedUserId = u.user_id ?? u.telegram_id ?? u.id;
-                  const availBdt = typeof u.available_bdt === 'number' ? u.available_bdt : (u.balance_minor > 1000 && u.balance_minor % 100 === 0 ? u.balance_minor / 100 : (u.balance_minor || 0));
-                  const pendBdt = typeof u.reserved_bdt === 'number' ? u.reserved_bdt : (u.pending_minor > 1000 && u.pending_minor % 100 === 0 ? u.pending_minor / 100 : (u.pending_minor || 0));
+                  const availBdt = typeof u.available_bdt === 'number'
+                    ? u.available_bdt
+                    : (typeof u.balance_minor === 'number' ? u.balance_minor / 100 : 0);
+                  const pendBdt = typeof u.reserved_bdt === 'number'
+                    ? u.reserved_bdt
+                    : (typeof u.pending_minor === 'number' ? u.pending_minor / 100 : 0);
                   return (
                     <TableRow
                       key={resolvedUserId || `user-${idx}`}
@@ -282,10 +286,10 @@ export function UsersPage() {
                         </div>
                       </TableCell>
                       <TableCell className="font-bold text-slate-900">
-                        ৳{availBdt.toLocaleString()} BDT
+                        ৳{availBdt.toFixed(2)} BDT
                       </TableCell>
                       <TableCell className="text-xs text-slate-500">
-                        {pendBdt > 0 ? `৳${pendBdt.toLocaleString()} BDT` : '৳0 BDT'}
+                        {pendBdt > 0 ? `৳${pendBdt.toFixed(2)} BDT` : '৳0.00 BDT'}
                       </TableCell>
                       <TableCell>{getStatusBadge(u.account_status || u.status || 'ACTIVE')}</TableCell>
                       <TableCell className="text-xs text-slate-400">

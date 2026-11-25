@@ -653,14 +653,32 @@ class FirestoreRepository:
         return self.get_user_by_telegram_id(user_id)
 
     def update_user(self, telegram_id: int, **fields: Any) -> None:
-        """Updates arbitrary user attributes."""
+        """Updates arbitrary user attributes non-destructively."""
         doc_id = str(int(telegram_id))
         fields["updated_at"] = _get_utc_now_str()
+        if "is_blocked" not in fields and ("account_status" in fields or "status" in fields):
+            st = str(fields.get("account_status") or fields.get("status") or "").upper()
+            fields["is_blocked"] = st in ("BLOCKED", "SUSPENDED")
         if not self.use_mock and self.client is not None:
-            self.client.collection("users").document(doc_id).update(fields)
+            try:
+                doc_ref = self.client.collection("users").document(doc_id)
+                doc = doc_ref.get()
+                if doc.exists:
+                    doc_ref.set(fields, merge=True)
+                else:
+                    # check if stored under query
+                    q = self.client.collection("users").where("telegram_id", "==", int(telegram_id)).limit(1)
+                    matched = list(q.stream())
+                    if matched:
+                        matched[0].reference.set(fields, merge=True)
+                    else:
+                        doc_ref.set(fields, merge=True)
+            except Exception as exc:
+                logger.error("Firestore update_user error (%s): %s", doc_id, exc)
             return
-        if doc_id in self._mock_data["users"]:
-            self._mock_data["users"][doc_id].update(fields)
+        if doc_id not in self._mock_data["users"]:
+            self._mock_data["users"][doc_id] = {"id": int(telegram_id), "telegram_id": int(telegram_id)}
+        self._mock_data["users"][doc_id].update(fields)
 
     def set_user_display_name(self, telegram_id: int, display_name: str) -> None:
         """Sets user display name."""
@@ -2541,6 +2559,14 @@ class FirestoreRepository:
         limit = max(1, limit)
         if not self.use_mock and self.client is not None:
             results: List[Dict[str, Any]] = []
+            def _extract_doc(d):
+                data = d.to_dict() or {}
+                if "id" not in data or not data.get("id"):
+                    data["id"] = d.id
+                if "order_code" not in data or not data.get("order_code"):
+                    data["order_code"] = d.id
+                return data
+
             try:
                 query = (
                     self.client.collection("orders")
@@ -2548,12 +2574,12 @@ class FirestoreRepository:
                     .order_by("created_at", direction=firestore.Query.DESCENDING)
                     .limit(limit)
                 )
-                results = [d.to_dict() for d in query.stream()]
+                results = [_extract_doc(d) for d in query.stream()]
             except Exception as exc:
                 logger.warning("Firestore list_orders_for_user ordered query failed, trying un-ordered query: %s", exc)
                 try:
                     q_simple = self.client.collection("orders").where("user_id", "==", uid).limit(limit * 2)
-                    results = [d.to_dict() for d in q_simple.stream()]
+                    results = [_extract_doc(d) for d in q_simple.stream()]
                 except Exception as inner_exc:
                     logger.error("Firestore list_orders_for_user fallback failed: %s", inner_exc)
                     results = []
@@ -2561,14 +2587,14 @@ class FirestoreRepository:
             if not results:
                 try:
                     q_str = self.client.collection("orders").where("user_id", "==", str(uid)).limit(limit * 2)
-                    results.extend([d.to_dict() for d in q_str.stream()])
+                    results.extend([_extract_doc(d) for d in q_str.stream()])
                 except Exception:
                     pass
 
             if not results:
                 try:
                     q_tid = self.client.collection("orders").where("telegram_id", "==", uid).limit(limit * 2)
-                    results.extend([d.to_dict() for d in q_tid.stream()])
+                    results.extend([_extract_doc(d) for d in q_tid.stream()])
                 except Exception:
                     pass
 
@@ -2735,6 +2761,14 @@ class FirestoreRepository:
         limit = max(1, limit)
         if not self.use_mock and self.client is not None:
             results: List[Dict[str, Any]] = []
+            def _extract_payout_doc(d):
+                data = d.to_dict() or {}
+                if "id" not in data or not data.get("id"):
+                    data["id"] = d.id
+                if "payout_code" not in data or not data.get("payout_code"):
+                    data["payout_code"] = d.id
+                return data
+
             try:
                 query = (
                     self.client.collection("withdrawals")
@@ -2742,20 +2776,27 @@ class FirestoreRepository:
                     .order_by("created_at", direction=firestore.Query.DESCENDING)
                     .limit(limit)
                 )
-                results = [d.to_dict() for d in query.stream()]
+                results = [_extract_payout_doc(d) for d in query.stream()]
             except Exception as exc:
                 logger.warning("Firestore list_payouts_for_user ordered query failed, trying un-ordered query: %s", exc)
                 try:
                     q_simple = self.client.collection("withdrawals").where("user_id", "==", uid).limit(limit * 2)
-                    results = [d.to_dict() for d in q_simple.stream()]
+                    results = [_extract_payout_doc(d) for d in q_simple.stream()]
                 except Exception as inner_exc:
                     logger.error("Firestore list_payouts_for_user fallback failed: %s", inner_exc)
                     results = []
 
             if not results:
                 try:
+                    q_str = self.client.collection("withdrawals").where("user_id", "==", str(uid)).limit(limit * 2)
+                    results.extend([_extract_payout_doc(d) for d in q_str.stream()])
+                except Exception:
+                    pass
+
+            if not results:
+                try:
                     q_tid = self.client.collection("withdrawals").where("telegram_id", "==", uid).limit(limit * 2)
-                    results = [d.to_dict() for d in q_tid.stream()]
+                    results.extend([_extract_payout_doc(d) for d in q_tid.stream()])
                 except Exception:
                     pass
 
@@ -3750,13 +3791,23 @@ class FirestoreRepository:
             return self.ledger_dao.list_entries(user_id=user_id, limit=limit)
         uid = int(user_id)
         if not self.use_mock and self.client is not None:
-            query = (
-                self.client.collection("ledger_transactions")
-                .where("user_id", "==", uid)
-                .order_by("created_at", direction=firestore.Query.DESCENDING)
-                .limit(limit)
-            )
-            return [d.to_dict() for d in query.stream()]
+            results = []
+            try:
+                query = (
+                    self.client.collection("ledger_transactions")
+                    .where("user_id", "==", uid)
+                    .order_by("created_at", direction=firestore.Query.DESCENDING)
+                    .limit(limit)
+                )
+                results = [d.to_dict() for d in query.stream()]
+            except Exception:
+                try:
+                    q_simple = self.client.collection("ledger_transactions").where("user_id", "==", uid).limit(limit * 2)
+                    results = [d.to_dict() for d in q_simple.stream()]
+                except Exception:
+                    results = []
+            results.sort(key=lambda x: str(x.get("created_at") or x.get("timestamp") or ""), reverse=True)
+            return results[:limit]
         txs = [t for t in self._mock_data["ledger_transactions"].values() if t.get("user_id") == uid]
         txs.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
         return txs[:limit]
@@ -4128,33 +4179,64 @@ class FirestoreRepository:
         offset = max(0, offset)
 
         if not self.use_mock and self.client is not None:
-            coll = self.client.collection("users")
-            query = coll
-            if status and status.upper() not in ("ALL", ""):
-                query = query.where("account_status", "==", status.upper())
+            raw_docs = []
+            try:
+                coll = self.client.collection("users")
+                for d in coll.stream():
+                    u_data = d.to_dict() or {}
+                    doc_id = d.id
+                    if "id" not in u_data or not u_data.get("id"):
+                        u_data["id"] = doc_id
+                    if "user_id" not in u_data or not u_data.get("user_id"):
+                        u_data["user_id"] = doc_id
+                    if "telegram_id" not in u_data or not u_data.get("telegram_id"):
+                        u_data["telegram_id"] = doc_id
+                    raw_docs.append(u_data)
+            except Exception as exc:
+                logger.error("Firestore list_users_paginated stream error: %s", exc)
+                raw_docs = []
 
-            all_docs = [d.to_dict() for d in query.order_by("created_at", direction=firestore.Query.DESCENDING).stream()]
+            # Filter by status across both account_status and status fields
+            if status and status.upper() not in ("ALL", ""):
+                target_st = status.upper()
+                raw_docs = [
+                    u for u in raw_docs
+                    if str(u.get("account_status") or u.get("status") or "ACTIVE").upper() == target_st
+                ]
+
             if search and search.strip():
                 s_term = search.strip().lower()
-                all_docs = [
-                    d for d in all_docs
-                    if s_term in str(d.get("user_id", "")).lower()
-                    or s_term in str(d.get("telegram_id", "")).lower()
-                    or s_term in str(d.get("username", "")).lower()
-                    or s_term in str(d.get("first_name", "")).lower()
-                    or s_term in str(d.get("display_name", "")).lower()
+                raw_docs = [
+                    u for u in raw_docs
+                    if s_term in str(u.get("user_id", "")).lower()
+                    or s_term in str(u.get("telegram_id", "")).lower()
+                    or s_term in str(u.get("id", "")).lower()
+                    or s_term in str(u.get("username", "")).lower()
+                    or s_term in str(u.get("first_name", "")).lower()
+                    or s_term in str(u.get("last_name", "")).lower()
+                    or s_term in str(u.get("display_name", "")).lower()
                 ]
-            total = len(all_docs)
-            paged = all_docs[offset : offset + limit]
+
+            raw_docs.sort(key=lambda x: str(x.get("created_at") or x.get("registered_at") or ""), reverse=True)
+            total = len(raw_docs)
+            paged = raw_docs[offset : offset + limit]
             for u in paged:
-                uid = int(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0)
+                try:
+                    uid = int(str(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0).strip())
+                except (ValueError, TypeError):
+                    uid = 0
                 if uid:
                     u["user_id"] = uid
                     u["telegram_id"] = uid
-                bal = self.get_user_balance(uid)
-                u["available_bdt"] = float(Decimal(str(bal.get("available_paisa", 0))) / Decimal("100"))
-                u["reserved_bdt"] = float(Decimal(str(bal.get("reserved_paisa", 0))) / Decimal("100"))
-                u["total_orders"] = self.count_orders_for_user(uid)
+                    u["id"] = uid
+                bal = self.get_user_balance(uid) if uid else {}
+                avail_paisa = int(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
+                res_paisa = int(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
+                u["balance_minor"] = avail_paisa
+                u["pending_minor"] = res_paisa
+                u["available_bdt"] = float(Decimal(str(avail_paisa)) / Decimal("100"))
+                u["reserved_bdt"] = float(Decimal(str(res_paisa)) / Decimal("100"))
+                u["total_orders"] = self.count_orders_for_user(uid) if uid else 0
                 u_status = str(u.get("account_status") or u.get("status") or "ACTIVE").upper()
                 u["status"] = u_status
                 u["account_status"] = u_status
@@ -4180,14 +4262,22 @@ class FirestoreRepository:
         total = len(users)
         paged = users[offset : offset + limit]
         for u in paged:
-            uid = int(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0)
+            try:
+                uid = int(str(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0).strip())
+            except (ValueError, TypeError):
+                uid = 0
             if uid:
                 u["user_id"] = uid
                 u["telegram_id"] = uid
-            bal = self.get_user_balance(uid)
-            u["available_bdt"] = float(Decimal(str(bal.get("available_paisa", 0))) / Decimal("100"))
-            u["reserved_bdt"] = float(Decimal(str(bal.get("reserved_paisa", 0))) / Decimal("100"))
-            u["total_orders"] = self.count_orders_for_user(uid)
+                u["id"] = uid
+            bal = self.get_user_balance(uid) if uid else {}
+            avail_paisa = int(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
+            res_paisa = int(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
+            u["balance_minor"] = avail_paisa
+            u["pending_minor"] = res_paisa
+            u["available_bdt"] = float(Decimal(str(avail_paisa)) / Decimal("100"))
+            u["reserved_bdt"] = float(Decimal(str(res_paisa)) / Decimal("100"))
+            u["total_orders"] = self.count_orders_for_user(uid) if uid else 0
             u_status = str(u.get("account_status") or u.get("status") or "ACTIVE").upper()
             u["status"] = u_status
             u["account_status"] = u_status

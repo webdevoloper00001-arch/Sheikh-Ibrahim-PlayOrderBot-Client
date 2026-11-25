@@ -4090,6 +4090,13 @@ def handle_admin_api_request(
                     else:
                         u_item["balance_minor"] = 0
                         u_item["pending_minor"] = 0
+                avail_minor = int(u_item.get("balance_minor") or 0)
+                res_minor = int(u_item.get("pending_minor") or 0)
+                u_item["balance_minor"] = avail_minor
+                u_item["pending_minor"] = res_minor
+                u_item["available_bdt"] = float(Decimal(str(avail_minor)) / Decimal("100"))
+                u_item["reserved_bdt"] = float(Decimal(str(res_minor)) / Decimal("100"))
+                u_item["is_blocked"] = bool(u_status in ("BLOCKED", "SUSPENDED") or u_item.get("is_blocked"))
                 augmented_users.append(u_item)
 
             return (
@@ -4144,6 +4151,12 @@ def handle_admin_api_request(
                 masked_methods = {k: mask_wallet_account(v) for k, v in p_methods.items() if v}
 
                 u_dict = dict(user)
+                u_status = str(u_dict.get("account_status") or u_dict.get("status") or "ACTIVE").upper()
+                u_dict["status"] = u_status
+                u_dict["account_status"] = u_status
+                u_dict["is_blocked"] = bool(u_status in ("BLOCKED", "SUSPENDED") or u_dict.get("is_blocked"))
+                u_dict["user_id"] = target_user_id
+                u_dict["telegram_id"] = target_user_id
                 avail_minor = _safe_int_val(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
                 res_minor = _safe_int_val(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
                 life_minor = _safe_int_val(bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0))
@@ -4465,6 +4478,10 @@ def handle_admin_api_request(
                     else:
                         tid_int = target_user_id
 
+                    u_status = str(user.get("account_status") or user.get("status") or "ACTIVE").upper()
+                    if u_status not in ("ACTIVE", "SUSPENDED", "BLOCKED"):
+                        u_status = "ACTIVE"
+
                     profile = {
                         "user_id": target_user_id,
                         "telegram_id": tid_int,
@@ -4472,12 +4489,12 @@ def handle_admin_api_request(
                         "first_name": user.get("first_name"),
                         "last_name": user.get("last_name"),
                         "display_name": user.get("display_name") or (f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or None),
-                        "status": user.get("status", "ACTIVE"),
-                        "account_status": user.get("status", "ACTIVE"),
+                        "status": u_status,
+                        "account_status": u_status,
                         "created_at": user.get("created_at"),
                         "registered_at": user.get("registered_at") or user.get("created_at"),
                         "language": user.get("language") or user.get("lang") or "bn",
-                        "is_blocked": bool(user.get("status") in ("BLOCKED", "SUSPENDED") or user.get("is_blocked")),
+                        "is_blocked": bool(u_status in ("BLOCKED", "SUSPENDED") or user.get("is_blocked")),
                         "financial_summary": financial_summary,
                         "available_bdt": financial_summary["available_bdt"],
                         "reserved_bdt": financial_summary["reserved_bdt"],

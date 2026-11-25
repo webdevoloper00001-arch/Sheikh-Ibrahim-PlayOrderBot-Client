@@ -1126,29 +1126,40 @@ class UserService:
             return bool(new_state)
 
     def set_account_status(self, telegram_id: int, status: str) -> bool:
-        if status not in ("ACTIVE", "SUSPENDED", "TRUSTED"):
+        norm_status = str(status or "").strip().upper()
+        if norm_status not in ("ACTIVE", "SUSPENDED", "BLOCKED", "TRUSTED"):
             return False
         tid = int(telegram_id)
+        is_blk = norm_status in ("SUSPENDED", "BLOCKED")
         updated = False
         if self.firestore_repo is not None:
-            self.firestore_repo.update_user(tid, account_status=status)
+            self.firestore_repo.update_user(
+                tid,
+                account_status=norm_status,
+                status=norm_status,
+                is_blocked=is_blk,
+            )
             updated = True
         if self.db is not None:
             try:
                 with self.db.transaction() as conn:
                     cursor = conn.execute(
                         "UPDATE users SET account_status = ?, updated_at = CURRENT_TIMESTAMP WHERE telegram_id = ?;",
-                        (status, tid),
+                        (norm_status, tid),
                     )
                     updated = updated or (cursor.rowcount > 0)
             except Exception as exc:
                 logger.warning("DB set_account_status fallback to in-memory: %s", exc)
         if tid in self._runtime_users:
-            self._runtime_users[tid]["account_status"] = status
+            self._runtime_users[tid]["account_status"] = norm_status
+            self._runtime_users[tid]["status"] = norm_status
+            self._runtime_users[tid]["is_blocked"] = is_blk
             updated = True
         for u in self._runtime_users_by_id.values():
             if u.get("telegram_id") == tid:
-                u["account_status"] = status
+                u["account_status"] = norm_status
+                u["status"] = norm_status
+                u["is_blocked"] = is_blk
                 updated = True
         return updated
 

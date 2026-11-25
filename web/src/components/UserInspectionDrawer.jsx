@@ -829,11 +829,13 @@ export function UserInspectionDrawer({
                               <div className="flex items-center gap-2">
                                 <span className="font-bold text-pink-700">bKash</span>
                                 <Badge variant="neutral" size="sm">
-                                  {paymentMethods.bkash.account_type || 'Personal'}
+                                  {typeof paymentMethods.bkash === 'object' ? (paymentMethods.bkash.account_type || 'Personal') : 'Personal'}
                                 </Badge>
                               </div>
                               <div className="font-mono text-sm font-bold text-slate-900 mt-1">
-                                {paymentMethods.bkash.account_number || paymentMethods.bkash.number || 'N/A'}
+                                {typeof paymentMethods.bkash === 'string'
+                                  ? paymentMethods.bkash
+                                  : (paymentMethods.bkash?.account_number || paymentMethods.bkash?.number || 'N/A')}
                               </div>
                             </div>
                             <span className="text-[11px] text-slate-400">Mobile Financial</span>
@@ -847,34 +849,18 @@ export function UserInspectionDrawer({
                               <div className="flex items-center gap-2">
                                 <span className="font-bold text-orange-700">Nagad</span>
                                 <Badge variant="neutral" size="sm">
-                                  {paymentMethods.nagad.account_type || 'Personal'}
+                                  {typeof paymentMethods.nagad === 'object' ? (paymentMethods.nagad.account_type || 'Personal') : 'Personal'}
                                 </Badge>
                               </div>
                               <div className="font-mono text-sm font-bold text-slate-900 mt-1">
-                                {paymentMethods.nagad.account_number || paymentMethods.nagad.number || 'N/A'}
+                                {typeof paymentMethods.nagad === 'string'
+                                  ? paymentMethods.nagad
+                                  : (paymentMethods.nagad?.account_number || paymentMethods.nagad?.number || 'N/A')}
                               </div>
                             </div>
                             <span className="text-[11px] text-slate-400">Mobile Financial</span>
                           </div>
                         )}
-
-                  {/* Cellfin */}
-                  {paymentMethods.cellfin && (
-                    <div className="p-3 bg-emerald-50/50 rounded-xl border border-emerald-100 flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-emerald-100 flex items-center justify-center font-bold text-xs text-emerald-700">
-                          CF
-                        </div>
-                        <div>
-                          <span className="font-bold text-emerald-700">Cellfin</span>
-                          <span className="text-[10px] text-slate-400 block">IBBL Digital Wallet</span>
-                        </div>
-                      </div>
-                      <span className="font-mono text-xs font-semibold text-slate-800">
-                        {paymentMethods.cellfin.account_number || paymentMethods.cellfin.number || 'N/A'}
-                      </span>
-                    </div>
-                  )}
 
                         {/* Cellfin */}
                         {paymentMethods.cellfin && (
@@ -885,7 +871,9 @@ export function UserInspectionDrawer({
                                 <Badge variant="neutral" size="sm">IBBL</Badge>
                               </div>
                               <div className="font-mono text-sm font-bold text-slate-900 mt-1">
-                                {paymentMethods.cellfin.account_number || paymentMethods.cellfin.number || 'N/A'}
+                                {typeof paymentMethods.cellfin === 'string'
+                                  ? paymentMethods.cellfin
+                                  : (paymentMethods.cellfin?.account_number || paymentMethods.cellfin?.number || paymentMethods.cellfin_mobile_number || 'N/A')}
                               </div>
                             </div>
                             <span className="text-[11px] text-slate-400">Digital Banking</span>
@@ -893,25 +881,26 @@ export function UserInspectionDrawer({
                         )}
 
                         {/* Bank Account */}
-                        {paymentMethods.bank && (
+                        {(paymentMethods.bank || paymentMethods.bank_account_number) && (
                           <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-1">
                             <div className="flex items-center justify-between">
                               <span className="font-bold text-indigo-700">Commercial Bank Transfer</span>
                               <span className="text-[11px] text-slate-400">EFTN / NPSB</span>
                             </div>
                             <div className="font-mono text-sm font-bold text-slate-900">
-                              {paymentMethods.bank.account_number || 'N/A'}
+                              {typeof paymentMethods.bank === 'string'
+                                ? paymentMethods.bank
+                                : (paymentMethods.bank?.account_number || paymentMethods.bank_account_number || 'N/A')}
                             </div>
                             <div className="text-slate-600 flex gap-3 text-[11px]">
-                              <span>Bank: <b>{paymentMethods.bank.bank_name || 'N/A'}</b></span>
-                              <span>Branch: <b>{paymentMethods.bank.branch_name || 'N/A'}</b></span>
-                              <span>Holder: <b>{paymentMethods.bank.account_holder || 'N/A'}</b></span>
+                              <span>Bank: <b>{paymentMethods.bank?.bank_name || paymentMethods.bank_name || 'N/A'}</b></span>
+                              <span>Holder: <b>{paymentMethods.bank?.account_holder || paymentMethods.bank_account_holder || 'N/A'}</b></span>
                             </div>
                           </div>
                         )}
 
                         {/* Binance Pay */}
-                        {paymentMethods.binance && (
+                        {(paymentMethods.binance || paymentMethods.binance_uid) && (
                           <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
                             <div>
                               <div className="flex items-center gap-2">
@@ -919,7 +908,9 @@ export function UserInspectionDrawer({
                                 <Badge variant="neutral" size="sm">Crypto</Badge>
                               </div>
                               <div className="font-mono text-sm font-bold text-slate-900 mt-1">
-                                {paymentMethods.binance.binance_id || paymentMethods.binance.pay_id || 'N/A'}
+                                {typeof paymentMethods.binance === 'string'
+                                  ? paymentMethods.binance
+                                  : (paymentMethods.binance?.binance_id || paymentMethods.binance?.pay_id || paymentMethods.binance_uid || 'N/A')}
                               </div>
                             </div>
                             <span className="text-[11px] text-slate-400">USDT / Web3</span>
