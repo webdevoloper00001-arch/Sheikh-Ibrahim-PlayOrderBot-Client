@@ -104,6 +104,48 @@ class TestPaymentMethodsSync(unittest.TestCase):
         self.svc.update_method("bkash_personal", {"name": "Updated bKash"}, actor_id="admin_1")
         self.assertIsNone(self.svc._cached_methods)
 
+    def test_unseeded_update_bootstraps_and_persists(self):
+        """Verifies that updating a rail on a completely empty/unseeded DAO automatically bootstraps and persists."""
+        empty_storage = {}
+        empty_dao = PaymentMethodDAO(mock_storage=empty_storage)
+        svc = PaymentMethodService(dao=empty_dao)
+
+        # Storage starts completely empty
+        self.assertEqual(len(empty_storage), 0)
+
+        # Update nagad_personal on empty storage
+        ok, msg, updated = svc.update_method(
+            "nagad_personal",
+            {
+                "name": "Nagad VIP Payout",
+                "fee_pct": 1.5,
+                "min_amount_paisa": 10000,
+                "max_amount_paisa": 5000000,
+                "instructions": "VIP Fast Payout within 2 hours",
+            },
+            actor_id="admin_super",
+            reason="Configure nagad VIP",
+        )
+        self.assertTrue(ok, msg)
+        self.assertIsNotNone(updated)
+        self.assertEqual(updated["name"], "Nagad VIP Payout")
+        self.assertEqual(updated["fee_pct"], 1.5)
+        self.assertEqual(updated["min_amount_paisa"], 10000)
+        self.assertEqual(updated["max_amount_paisa"], 5000000)
+        self.assertNotEqual(updated.get("updated_at"), "2026-01-01 00:00:00")
+
+        # Verify it persisted to storage
+        in_storage = empty_storage.get("nagad_personal")
+        self.assertIsNotNone(in_storage)
+        self.assertEqual(in_storage["name"], "Nagad VIP Payout")
+        self.assertEqual(in_storage["fee_pct"], 1.5)
+
+        # Verify get_method immediately sees the updated config
+        fetched = svc.get_method("nagad_personal")
+        self.assertIsNotNone(fetched)
+        self.assertEqual(fetched["name"], "Nagad VIP Payout")
+        self.assertEqual(fetched["fee_pct"], 1.5)
+
 
 if __name__ == "__main__":
     unittest.main()

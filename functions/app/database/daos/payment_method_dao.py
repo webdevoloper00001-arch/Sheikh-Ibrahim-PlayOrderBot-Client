@@ -147,7 +147,7 @@ class PaymentMethodDAO:
     def list_all(self, client: Optional[Any] = None) -> List[Dict[str, Any]]:
         """
         Retrieves all system payment methods from authoritative storage.
-        Returns an empty list if the collection is unconfigured.
+        Auto-seeds default rails if the collection is unconfigured or empty.
         Excludes records marked as soft-deleted (Zero Data Deletion Policy).
         """
         active_client = client or self.client
@@ -161,12 +161,16 @@ class PaymentMethodDAO:
                     data["id"] = doc.id
                     if not data.get("is_deleted", False):
                         results.append(data)
+                if not results:
+                    return self.seed_initial_defaults(client=active_client)
                 return sorted(results, key=lambda x: x.get("display_order", 99))
             except Exception as exc:
                 logger.warning("Firestore list_all failed in PaymentMethodDAO: %s", exc)
-                return []
+                return self.seed_initial_defaults(client=active_client)
 
         active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
+        if not active_mock:
+            return self.seed_initial_defaults()
         return sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
 
     def seed_initial_defaults(self, client: Optional[Any] = None) -> List[Dict[str, Any]]:
@@ -205,24 +209,32 @@ class PaymentMethodDAO:
         return sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
 
     def get(self, method_id: str, client: Optional[Any] = None) -> Optional[Dict[str, Any]]:
-        """Retrieves a single system payment method by ID."""
+        """Retrieves a single system payment method by ID, auto-seeding standard defaults if unpersisted."""
+        mid = str(method_id).strip()
         active_client = client or self.client
         if active_client is not None:
             try:
                 col_ref = self.get_collection_ref(active_client)
-                doc = col_ref.document(str(method_id)).get()
+                doc = col_ref.document(mid).get()
                 if doc.exists:
                     data = doc.to_dict() or {}
                     data["id"] = doc.id
                     if not data.get("is_deleted", False):
                         return data
+                # If document does not exist yet in Firestore, check if it's a known default rail and seed it
+                default_item = next((d for d in DEFAULT_SYSTEM_PAYMENT_METHODS if d.get("id") == mid), None)
+                if default_item:
+                    return self.set(mid, default_item, client=active_client)
                 return None
             except Exception as exc:
-                logger.warning("Firestore get failed for method_id=%s, falling back to mock: %s", method_id, exc)
+                logger.warning("Firestore get failed for method_id=%s, falling back to mock: %s", mid, exc)
 
-        record = self._mock_storage.get(str(method_id))
+        record = self._mock_storage.get(mid)
         if record and not record.get("is_deleted", False):
             return dict(record)
+        default_item = next((d for d in DEFAULT_SYSTEM_PAYMENT_METHODS if d.get("id") == mid), None)
+        if default_item:
+            return self.set(mid, default_item)
         return None
 
     def set(self, method_id: str, payload: Dict[str, Any], client: Optional[Any] = None) -> Dict[str, Any]:

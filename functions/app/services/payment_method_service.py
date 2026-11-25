@@ -12,7 +12,7 @@ import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
-from app.database.daos.payment_method_dao import PaymentMethodDAO
+from app.database.daos.payment_method_dao import PaymentMethodDAO, DEFAULT_SYSTEM_PAYMENT_METHODS
 
 logger = logging.getLogger("PlayOrderBot.Services.PaymentMethod")
 
@@ -382,11 +382,19 @@ class PaymentMethodService:
         actor_id: str,
         reason: str = "",
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
-        """Updates an existing payment method with audit logging."""
+        """Updates an existing payment method with audit logging and default rail bootstrapping."""
         mid = str(method_id).strip()
         existing = self.dao.get(mid)
         if not existing:
-            return False, f"Payment method '{mid}' not found.", None
+            default_item = next((d for d in DEFAULT_SYSTEM_PAYMENT_METHODS if d.get("id") == mid), None)
+            if not default_item:
+                rail_cfg = self.get_rail_config(mid)
+                if rail_cfg and (rail_cfg.get("id") == mid or self.resolve_rail_key(mid) == self.resolve_rail_key(rail_cfg.get("id", ""))):
+                    default_item = rail_cfg
+            if default_item:
+                existing = dict(default_item)
+            else:
+                return False, f"Payment method '{mid}' not found.", None
 
         valid, err_msg, cleaned = self.validate_payload(payload, is_update=True)
         if not valid:
