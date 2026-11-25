@@ -30,7 +30,7 @@ const STATUS_TABS = [
   { id: 'OPEN', label: 'Open' },
   { id: 'IN_REVIEW', label: 'In Review' },
   { id: 'RESOLVED', label: 'Resolved' },
-  { id: 'REVERSED', label: 'Reversed' },
+  { id: 'REVERSED', label: 'Refunded / Reversed' },
   { id: 'DISMISSED', label: 'Dismissed' },
 ];
 
@@ -135,10 +135,21 @@ export function RefundsPage() {
     const q = searchQuery.toLowerCase().trim();
     return disputes.filter((d) => {
       const code = String(d.dispute_code || d.id || '').toLowerCase();
-      const order = String(d.order_code || d.order_id || '').toLowerCase();
+      const order = String(d.order_code || '').toLowerCase();
+      const orderId = String(d.order_id || '').toLowerCase();
       const user = String(d.user_id || d.telegram_id || d.username || '').toLowerCase();
       const reason = String(d.reason || '').toLowerCase();
-      return code.includes(q) || order.includes(q) || user.includes(q) || reason.includes(q);
+      const cat = String(d.category || '').toLowerCase();
+      const source = String(d.refund_source || '').toLowerCase();
+      return (
+        code.includes(q) ||
+        order.includes(q) ||
+        orderId.includes(q) ||
+        user.includes(q) ||
+        reason.includes(q) ||
+        cat.includes(q) ||
+        source.includes(q)
+      );
     });
   }, [disputes, searchQuery]);
 
@@ -228,18 +239,18 @@ export function RefundsPage() {
     if (s === 'OPEN') return 'warning';
     if (s === 'IN_REVIEW' || s === 'UNDER_REVIEW') return 'primary';
     if (s === 'RESOLVED' || s === 'UPHELD') return 'success';
-    if (s === 'REVERSED') return 'danger';
+    if (s === 'REVERSED' || s === 'REFUNDED') return 'danger';
     if (s === 'DISMISSED') return 'neutral';
     return 'neutral';
   };
 
   const getTabCount = (tabId) => {
     if (tabId === 'ALL') return stats.total || totalCount;
-    if (tabId === 'OPEN') return stats.open;
-    if (tabId === 'IN_REVIEW') return stats.in_review;
-    if (tabId === 'RESOLVED') return stats.resolved;
-    if (tabId === 'REVERSED') return stats.reversed;
-    if (tabId === 'DISMISSED') return stats.dismissed;
+    if (tabId === 'OPEN') return stats.open || 0;
+    if (tabId === 'IN_REVIEW') return stats.in_review || 0;
+    if (tabId === 'RESOLVED') return stats.resolved || 0;
+    if (tabId === 'REVERSED') return (stats.reversed || 0) + (stats.refunded || 0);
+    if (tabId === 'DISMISSED') return stats.dismissed || 0;
     return 0;
   };
 
@@ -452,16 +463,32 @@ export function RefundsPage() {
                 {filteredDisputes.map((d) => {
                   const code = d.dispute_code || d.id || 'DSP-???';
                   const orderCode = d.order_code || d.order_id || 'N/A';
+                  const gpaId = d.order_id && d.order_id !== orderCode ? d.order_id : null;
                   const uid = d.user_id || d.telegram_id || 'N/A';
                   const createdStr = d.created_at ? d.created_at.slice(0, 16) : 'N/A';
+                  const isRefund = Boolean(d.is_order_refund || d.category === 'ORDER_REFUND' || code.startsWith('REF-'));
 
                   return (
                     <TableRow key={code} className="hover:bg-slate-50/50">
                       <TableCell className="font-mono text-xs font-semibold text-slate-900">
-                        {code}
+                        <div className="flex items-center gap-1.5">
+                          {isRefund ? (
+                            <RotateCcw className="w-3.5 h-3.5 text-rose-500 shrink-0" />
+                          ) : (
+                            <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                          )}
+                          <span>{code}</span>
+                        </div>
                       </TableCell>
                       <TableCell className="font-mono text-xs text-indigo-600 font-medium">
-                        {orderCode}
+                        <div>
+                          <span>{orderCode}</span>
+                          {gpaId && (
+                            <span className="block text-[10px] text-slate-400 font-mono truncate max-w-[130px]" title={gpaId}>
+                              {gpaId}
+                            </span>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell className="text-xs text-slate-600">
                         <div className="flex items-center gap-1 font-mono">
@@ -470,10 +497,19 @@ export function RefundsPage() {
                         </div>
                       </TableCell>
                       <TableCell className="text-xs text-slate-700 max-w-xs truncate">
-                        <span className="font-medium text-slate-900 block text-[11px]">
-                          {d.category || 'ORDER_DISPUTE'}
-                        </span>
-                        <span className="text-slate-500 truncate block">{d.reason}</span>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`inline-block font-semibold px-1.5 py-0.5 rounded text-[10px] ${
+                            isRefund ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-800'
+                          }`}>
+                            {d.category || (isRefund ? 'ORDER_REFUND' : 'ORDER_DISPUTE')}
+                          </span>
+                          {d.refund_source && (
+                            <span className="text-[10px] text-slate-500 font-mono">
+                              ({d.refund_source})
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-slate-500 truncate block mt-0.5" title={d.reason}>{d.reason}</span>
                       </TableCell>
                       <TableCell>
                         <Badge variant={getStatusBadgeVariant(d.status)} dot>
@@ -554,12 +590,39 @@ export function RefundsPage() {
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-medium">Target Order</span>
                   <strong className="text-slate-900 font-mono text-sm">{selectedDispute.order_code || 'N/A'}</strong>
+                  {selectedDispute.order_id && selectedDispute.order_id !== selectedDispute.order_code && (
+                    <span className="block text-[11px] text-slate-500 font-mono mt-0.5">
+                      GPA: {selectedDispute.order_id}
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-medium">User Identifier</span>
                   <strong className="text-slate-900 font-mono text-sm">{selectedDispute.user_id || selectedDispute.telegram_id || 'N/A'}</strong>
                 </div>
               </div>
+
+              {(selectedDispute.reversed_paisa != null || selectedDispute.reward_paisa != null || selectedDispute.refund_source) && (
+                <div className="pt-2 border-t border-slate-200/60 grid grid-cols-2 gap-2">
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-medium">Reversed / Refunded Amount</span>
+                    <strong className="text-rose-600 font-mono text-sm">
+                      ৳{(((selectedDispute.reversed_paisa ?? selectedDispute.reward_paisa ?? selectedDispute.amount_paisa ?? 0) / 100)).toFixed(2)}
+                    </strong>
+                    {selectedDispute.unrecovered_paisa > 0 && (
+                      <span className="block text-[10px] text-amber-600 font-medium">
+                        Unrecovered: ৳{(selectedDispute.unrecovered_paisa / 100).toFixed(2)}
+                      </span>
+                    )}
+                  </div>
+                  <div>
+                    <span className="text-slate-400 block text-[10px] uppercase font-medium">Refund Source / Origin</span>
+                    <span className="text-slate-800 font-mono text-xs">
+                      {selectedDispute.refund_source || 'MANUAL / DISPUTE'}
+                    </span>
+                  </div>
+                </div>
+              )}
 
               <div className="pt-2 border-t border-slate-200/60 grid grid-cols-2 gap-2">
                 <div>
@@ -575,7 +638,7 @@ export function RefundsPage() {
               </div>
 
               <div className="pt-2 border-t border-slate-200/60">
-                <span className="text-slate-400 block text-[10px] uppercase font-medium">Claim Reason</span>
+                <span className="text-slate-400 block text-[10px] uppercase font-medium">Claim Reason / Refund Details</span>
                 <p className="text-slate-800 whitespace-pre-wrap mt-0.5">{selectedDispute.reason}</p>
               </div>
 

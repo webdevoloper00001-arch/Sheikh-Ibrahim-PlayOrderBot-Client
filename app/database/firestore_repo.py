@@ -2279,7 +2279,17 @@ class FirestoreRepository:
                 return True, "SUCCESS"
 
             try:
-                return _txn(transaction)
+                res = _txn(transaction)
+                if isinstance(res, tuple) and res[0] is True:
+                    self._sync_refund_to_dispute(
+                        order_code=order_code,
+                        admin_telegram_id=admin_telegram_id,
+                        review_note=review_note,
+                        refund_source=refund_source,
+                        deducted_paisa=deducted_paisa if "deducted_paisa" in locals() else 0,
+                        unrecovered_paisa=unrecovered_paisa if "unrecovered_paisa" in locals() else 0,
+                    )
+                return res
             except Exception as exc:
                 logger.warning("Transaction error in atomic_refund_order (%s): %s", order_code, exc)
                 return False, "TRANSACTION_CONCURRENCY_ERROR"
@@ -2313,6 +2323,14 @@ class FirestoreRepository:
                 o["reviewed_at"] = now_str
                 o["review_note"] = review_note
                 o["updated_at"] = now_str
+                self._sync_refund_to_dispute(
+                    order_code=order_code,
+                    admin_telegram_id=admin_telegram_id,
+                    review_note=review_note,
+                    refund_source=refund_source,
+                    deducted_paisa=0,
+                    unrecovered_paisa=0,
+                )
                 return True, "REFUNDED_UNCREDITED"
 
             uid = int(o["user_id"])
@@ -2367,6 +2385,14 @@ class FirestoreRepository:
                 "reason": f"Order {order_code} refunded ({refund_source}): {review_note}",
                 "created_at": now_str,
             }
+            self._sync_refund_to_dispute(
+                order_code=order_code,
+                admin_telegram_id=admin_telegram_id,
+                review_note=review_note,
+                refund_source=refund_source,
+                deducted_paisa=deducted_paisa,
+                unrecovered_paisa=unrecovered_paisa,
+            )
             return True, "SUCCESS"
 
     # -------------------------------------------------------------------------
@@ -3242,6 +3268,65 @@ class FirestoreRepository:
                 return d
         return None
 
+    def _sync_refund_to_dispute(
+        self,
+        order_code: str,
+        admin_telegram_id: int = 0,
+        review_note: str = "",
+        refund_source: str = "MANUAL_ADMIN",
+        deducted_paisa: int = 0,
+        unrecovered_paisa: int = 0,
+    ) -> None:
+        """Ensures refunded order is synced to the disputes collection for Refunds & Disputes visibility."""
+        try:
+            now_str = _get_utc_now_str()
+            o_data = self.get_order_by_code(order_code) or {}
+            uid = o_data.get("user_id") or o_data.get("telegram_id")
+            uid_int = int(uid) if uid is not None and str(uid).isdigit() else uid
+            gpa_id = o_data.get("order_id_normalized") or o_data.get("order_id") or o_data.get("developer_reference")
+            rev_paisa = deducted_paisa or int(o_data.get("reversed_paisa") or o_data.get("reward_amount_minor") or 0)
+            unrec = unrecovered_paisa or int(o_data.get("unrecovered_paisa") or 0)
+
+            # Check if an existing open dispute exists for this order
+            existing_dsp = self.get_dispute_by_order(order_code)
+            if existing_dsp and existing_dsp.get("dispute_code"):
+                self.update_dispute_status(
+                    dispute_code=existing_dsp["dispute_code"],
+                    new_status="REVERSED",
+                    admin_id=admin_telegram_id,
+                    reason=review_note or f"Order refunded ({refund_source})",
+                )
+                return
+
+            dsp_code = f"REF-{order_code}"
+            dsp_payload = {
+                "dispute_code": dsp_code,
+                "order_code": order_code,
+                "order_id": gpa_id,
+                "user_id": uid_int,
+                "telegram_id": uid_int,
+                "category": "ORDER_REFUND",
+                "reason": review_note or f"Order refunded ({refund_source})",
+                "status": "REVERSED",
+                "refund_source": refund_source,
+                "reversed_paisa": rev_paisa,
+                "unrecovered_paisa": unrec,
+                "created_at": o_data.get("refunded_at") or now_str,
+                "refunded_at": o_data.get("refunded_at") or now_str,
+                "opened_by": int(admin_telegram_id),
+                "opened_by_admin": f"Admin_{admin_telegram_id}" if admin_telegram_id else "System",
+                "actor_id": f"system:{str(refund_source).lower()}",
+                "is_order_refund": True,
+            }
+
+            if not self.use_mock and self.client is not None:
+                self.client.collection("disputes").document(dsp_code).set(dsp_payload, merge=True)
+            else:
+                with self._mock_lock:
+                    self._mock_data.setdefault("disputes", {})[dsp_code] = dsp_payload
+        except Exception as exc:
+            logger.warning("Failed to sync refund to dispute for order %s: %s", order_code, exc)
+
     def resolve_dispute(self, dispute_code: str, admin_id: int, decision: str, notes: str) -> bool:
         """Resolves an open dispute."""
         status = "REVERSED" if decision == "REVERSE" else "UPHELD"
@@ -3262,7 +3347,7 @@ class FirestoreRepository:
         return False
 
     def get_dispute(self, dispute_code: str) -> Optional[Dict[str, Any]]:
-        """Retrieves a single dispute by its dispute_code or ID."""
+        """Retrieves a single dispute by its dispute_code or ID, falling back to refunded order."""
         if not dispute_code or not str(dispute_code).strip():
             return None
         code = str(dispute_code).strip()
@@ -3278,12 +3363,132 @@ class FirestoreRepository:
                     return docs[0].to_dict()
             except Exception as exc:
                 logger.warning("Error fetching dispute %s: %s", code, exc)
-            return None
-        for d in self._mock_data.get("disputes", {}).values():
-            if str(d.get("dispute_code") or "") == code or str(d.get("id") or "") == code:
-                return dict(d)
-        raw = self._mock_data.get("disputes", {}).get(code)
-        return dict(raw) if raw is not None else None
+        else:
+            with self._mock_lock:
+                for d in self._mock_data.get("disputes", {}).values():
+                    if str(d.get("dispute_code") or "") == code or str(d.get("id") or "") == code:
+                        return dict(d)
+                raw = self._mock_data.get("disputes", {}).get(code)
+                if raw is not None:
+                    return dict(raw)
+
+        # Fallback for REF-{order_code} or refunded order
+        target_ocode = code[4:] if code.startswith("REF-") else code
+        o = self.get_order_by_code(target_ocode)
+        if o and (
+            o.get("is_refunded") is True
+            or str(o.get("submission_status") or "").upper() == "REFUNDED"
+            or str(o.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED")
+        ):
+            uid = o.get("user_id") or o.get("telegram_id")
+            uid_int = int(uid) if uid is not None and str(uid).isdigit() else uid
+            gpa_id = o.get("order_id_normalized") or o.get("order_id") or o.get("developer_reference")
+            return {
+                "dispute_code": f"REF-{target_ocode}",
+                "order_code": target_ocode,
+                "order_id": gpa_id,
+                "user_id": uid_int,
+                "telegram_id": uid_int,
+                "category": "ORDER_REFUND",
+                "reason": o.get("review_note") or o.get("reversal_reason") or "Order refunded and balance reversed",
+                "status": "REVERSED",
+                "refund_source": o.get("refund_source") or "MANUAL_ADMIN",
+                "reversed_paisa": o.get("reversed_paisa") or o.get("reward_amount_minor") or 0,
+                "unrecovered_paisa": o.get("unrecovered_paisa", 0),
+                "created_at": o.get("refunded_at") or o.get("reviewed_at") or o.get("updated_at") or o.get("created_at"),
+                "refunded_at": o.get("refunded_at") or o.get("reviewed_at") or o.get("updated_at"),
+                "opened_by": o.get("reviewed_by") or 0,
+                "opened_by_admin": f"Admin_{o.get('reviewed_by')}" if o.get("reviewed_by") else "System",
+                "actor_id": f"system:{str(o.get('refund_source') or 'refund').lower()}",
+                "is_order_refund": True,
+            }
+        return None
+
+    def _gather_all_dispute_and_refund_records(self) -> List[Dict[str, Any]]:
+        """Gathers all disputes and refunded orders, deduplicating so each order appears once."""
+        col = self.get_collection_name("disputes")
+        docs: List[Dict[str, Any]] = []
+
+        if not self.use_mock and self.client is not None:
+            try:
+                for d in self.client.collection(col).stream():
+                    data = d.to_dict()
+                    if isinstance(data, dict):
+                        docs.append(dict(data))
+            except Exception as exc:
+                logger.warning("Error fetching disputes collection: %s", exc)
+        else:
+            with self._mock_lock:
+                docs = [dict(d) for d in self._mock_data.get("disputes", {}).values() if isinstance(d, dict)]
+
+        seen_order_codes = {str(d.get("order_code") or "").strip() for d in docs if d.get("order_code")}
+        seen_dispute_codes = {str(d.get("dispute_code") or d.get("id") or "").strip() for d in docs}
+
+        # Scan orders for refunded orders not yet registered in disputes
+        refunded_orders: List[Dict[str, Any]] = []
+        if not self.use_mock and self.client is not None:
+            try:
+                for q_field, q_val in (("is_refunded", True), ("submission_status", "REFUNDED"), ("financial_status", "REVERSED")):
+                    try:
+                        for d in self.client.collection("orders").where(q_field, "==", q_val).stream():
+                            o_dict = d.to_dict()
+                            if isinstance(o_dict, dict):
+                                code = str(o_dict.get("order_code") or "").strip()
+                                if code and code not in seen_order_codes:
+                                    seen_order_codes.add(code)
+                                    refunded_orders.append(dict(o_dict))
+                    except Exception as q_exc:
+                        logger.warning("Error querying refunded orders by %s: %s", q_field, q_exc)
+            except Exception as exc:
+                logger.warning("Error scanning refunded orders in list_disputes_paginated: %s", exc)
+        else:
+            with self._mock_lock:
+                for o_dict in self._mock_data.get("orders", {}).values():
+                    if isinstance(o_dict, dict):
+                        if (
+                            o_dict.get("is_refunded") is True
+                            or str(o_dict.get("submission_status") or "").upper() == "REFUNDED"
+                            or str(o_dict.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED")
+                        ):
+                            code = str(o_dict.get("order_code") or "").strip()
+                            if code and code not in seen_order_codes:
+                                seen_order_codes.add(code)
+                                refunded_orders.append(dict(o_dict))
+
+        # Convert missing refunded orders into unified dispute records
+        for ro in refunded_orders:
+            ocode = ro.get("order_code")
+            dsp_code = f"REF-{ocode}"
+            if dsp_code in seen_dispute_codes:
+                continue
+            seen_dispute_codes.add(dsp_code)
+            uid = ro.get("user_id") or ro.get("telegram_id")
+            uid_int = int(uid) if uid is not None and str(uid).isdigit() else uid
+            gpa_id = ro.get("order_id_normalized") or ro.get("order_id") or ro.get("developer_reference")
+            reason = ro.get("review_note") or ro.get("reversal_reason") or "Order refunded and balance reversed"
+            created_ts = ro.get("refunded_at") or ro.get("reviewed_at") or ro.get("updated_at") or ro.get("created_at") or _get_utc_now_str()
+
+            docs.append({
+                "dispute_code": dsp_code,
+                "order_code": ocode,
+                "order_id": gpa_id,
+                "user_id": uid_int,
+                "telegram_id": uid_int,
+                "category": "ORDER_REFUND",
+                "reason": reason,
+                "status": "REVERSED",
+                "refund_source": ro.get("refund_source") or "MANUAL_ADMIN",
+                "reversed_paisa": ro.get("reversed_paisa") or ro.get("reward_amount_minor") or 0,
+                "unrecovered_paisa": ro.get("unrecovered_paisa", 0),
+                "created_at": created_ts,
+                "refunded_at": ro.get("refunded_at") or created_ts,
+                "opened_by": ro.get("reviewed_by") or 0,
+                "opened_by_admin": f"Admin_{ro.get('reviewed_by')}" if ro.get("reviewed_by") else "System",
+                "actor_id": f"system:{str(ro.get('refund_source') or 'refund').lower()}",
+                "is_order_refund": True,
+            })
+
+        return docs
 
     def list_disputes_paginated(
         self,
@@ -3291,27 +3496,47 @@ class FirestoreRepository:
         limit: int = 20,
         offset: int = 0,
     ) -> Tuple[List[Dict[str, Any]], int]:
-        """Lists disputes with optional status filtering and pagination."""
-        col = self.get_collection_name("disputes")
-        if not self.use_mock and self.client is not None:
-            try:
-                query = self.client.collection(col)
-                if status and status.upper() != "ALL":
-                    query = query.where("status", "==", status.upper())
-                docs = [d.to_dict() for d in query.stream()]
-                docs.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
-                total = len(docs)
-                return docs[offset : offset + limit], total
-            except Exception as exc:
-                logger.warning("Error listing disputes paginated: %s", exc)
-                return [], 0
+        """Lists disputes and refunded orders with optional status filtering and pagination."""
+        all_docs = self._gather_all_dispute_and_refund_records()
 
-        disputes = list(self._mock_data.get("disputes", {}).values())
-        if status and status.upper() != "ALL":
-            disputes = [d for d in disputes if str(d.get("status") or "").upper() == status.upper()]
-        disputes.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
-        total = len(disputes)
-        return [dict(d) for d in disputes[offset : offset + limit]], total
+        docs = all_docs
+        if status and status.upper() not in ("ALL", ""):
+            st = status.upper()
+            if st in ("REVERSED", "REFUNDED"):
+                docs = [d for d in docs if str(d.get("status") or "").upper() in ("REVERSED", "REFUNDED")]
+            else:
+                docs = [d for d in docs if str(d.get("status") or "").upper() == st]
+
+        docs.sort(key=lambda x: str(x.get("created_at") or x.get("refunded_at") or ""), reverse=True)
+        total = len(docs)
+        return [dict(d) for d in docs[offset : offset + limit]], total
+
+    def get_dispute_stats(self) -> Dict[str, int]:
+        """Returns aggregate statistics across all disputes and refunded orders."""
+        all_docs = self._gather_all_dispute_and_refund_records()
+        counts = {
+            "total": len(all_docs),
+            "open": 0,
+            "in_review": 0,
+            "resolved": 0,
+            "reversed": 0,
+            "refunded": 0,
+            "dismissed": 0,
+        }
+        for d in all_docs:
+            s = str(d.get("status") or "OPEN").upper()
+            if s == "OPEN":
+                counts["open"] += 1
+            elif s in ("IN_REVIEW", "UNDER_REVIEW"):
+                counts["in_review"] += 1
+            elif s in ("RESOLVED", "UPHELD"):
+                counts["resolved"] += 1
+            elif s in ("REVERSED", "REFUNDED"):
+                counts["reversed"] += 1
+                counts["refunded"] += 1
+            elif s == "DISMISSED":
+                counts["dismissed"] += 1
+        return counts
 
     def update_dispute_status(
         self,

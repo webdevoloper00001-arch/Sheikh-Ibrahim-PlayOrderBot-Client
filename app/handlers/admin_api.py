@@ -6179,6 +6179,7 @@ def handle_admin_api_request(
                 limit, offset = 20, 0
 
             disputes_list, total = repo.list_disputes_paginated(status=status_filter, limit=limit, offset=offset)
+            stats = repo.get_dispute_stats() if hasattr(repo, "get_dispute_stats") else None
             return (
                 200,
                 base_headers,
@@ -6186,6 +6187,7 @@ def handle_admin_api_request(
                     "success": True,
                     "disputes": disputes_list,
                     "total": total,
+                    "stats": stats,
                     "limit": limit,
                     "offset": offset,
                 }),
@@ -6269,6 +6271,20 @@ def handle_admin_api_request(
                             "message": "A meaningful resolution reason (minimum 3 characters) is required.",
                         }).encode("utf-8"),
                     )
+
+                # If resolving dispute as REVERSED with refund_order requested, execute order refund and debt recovery
+                if target_status == "REVERSED" and json_payload.get("refund_order") and ord_svc and hasattr(ord_svc, "process_order_refund"):
+                    target_order_code = dispute.get("order_code")
+                    if target_order_code:
+                        try:
+                            ord_svc.process_order_refund(
+                                order_code=target_order_code,
+                                admin_telegram_id=auth_user_id,
+                                reason=f"Dispute {dispute_code} resolved as REVERSED: {reason}",
+                                refund_source="DISPUTE_RESOLUTION",
+                            )
+                        except Exception as ref_exc:
+                            logger.warning("Error processing order refund for dispute %s: %s", dispute_code, ref_exc)
 
                 ok, err_msg, updated_dispute = repo.update_dispute_status(
                     dispute_code=dispute_code,
