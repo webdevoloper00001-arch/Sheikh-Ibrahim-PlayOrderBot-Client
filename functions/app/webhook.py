@@ -227,9 +227,10 @@ def dispatch_admin_api_request(
             }).encode("utf-8"),
         )
     except Exception as exc:
+        from app.database.base_repository import is_quota_exceeded_error
         err_msg = str(exc).lower()
         err_type = type(exc).__name__.lower()
-        if "resourceexhausted" in err_type or "429" in err_msg or "quota" in err_msg or "exhausted" in err_msg:
+        if is_quota_exceeded_error(exc) or "resourceexhausted" in err_type or "429" in err_msg or "quota" in err_msg or "exhausted" in err_msg:
             logger.warning("Firestore/API quota or rate limit exceeded (429) on '%s': %s", path, exc)
             retry_headers = dict(base_headers)
             retry_headers["Retry-After"] = "5"

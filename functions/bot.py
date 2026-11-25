@@ -103,8 +103,13 @@ async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> N
             lang = "en"
             if context.user_data and "lang" in context.user_data:
                 lang = str(context.user_data["lang"])
+            from app.database.base_repository import is_quota_exceeded_error
+            if context.error and is_quota_exceeded_error(context.error):
+                msg_key = "error_quota_exceeded"
+            else:
+                msg_key = "error_generic"
             await update.effective_message.reply_text(
-                get_message("error_generic", lang)
+                get_message(msg_key, lang)
             )
         except Exception:
             pass

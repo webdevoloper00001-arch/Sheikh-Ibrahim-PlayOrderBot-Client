@@ -574,6 +574,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "empty_list": "📭 এখানে প্রদর্শনের মতো কোনো তথ্য নেই।",
         "action_cancelled": "❌ আপনার চলমান কাজটি বাতিল করা হয়েছে।",
         "error_generic": "⚠️ একটি অপ্রত্যাশিত ত্রুটি ঘটেছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।",
+        "error_quota_exceeded": "⚠️ সার্ভার কোটা বা সিস্টেম সাময়িকভাবে ব্যস্ত আছে। অনুগ্রহ করে কয়েক মুহূর্ত পর আবার চেষ্টা করুন।",
     },
 
     # =========================================================================
@@ -1130,6 +1131,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "empty_list": "📭 No records found.",
         "action_cancelled": "❌ The active action has been cancelled.",
         "error_generic": "⚠️ An unexpected error occurred. Please try again shortly.",
+        "error_quota_exceeded": "⚠️ System is temporarily busy due to database rate limits. Please try again in a few moments.",
     },
 
     # =========================================================================
@@ -1525,6 +1527,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "empty_list": "📭 暂无记录。",
         "action_cancelled": "❌ 当前操作已取消。",
         "error_generic": "⚠️ 发生意外错误，请稍后重试。",
+        "error_quota_exceeded": "⚠️ 系统当前繁忙或达到速率限制，请稍后重试。",
     },
 
     # =========================================================================

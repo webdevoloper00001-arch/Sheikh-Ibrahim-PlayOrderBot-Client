@@ -13,6 +13,7 @@ Architecture Principle:
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
 
@@ -103,10 +104,19 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
 class PaymentMethodDAO:
     """
     Data Access Object for `system_payment_methods` collection in Firestore.
-    Provides storage-layer CRUD, active filtering, and in-memory fallback.
+    Provides storage-layer CRUD, active filtering, in-memory caching, and fallback.
     """
 
     BASE_COLLECTION = "system_payment_methods"
+    _cached_methods: Optional[List[Dict[str, Any]]] = None
+    _cached_at: float = 0.0
+    CACHE_TTL: float = 60.0  # 60s safe in-memory cache to reduce redundant Firestore reads
+
+    @classmethod
+    def invalidate_cache(cls) -> None:
+        """Invalidates in-memory payment method cache across threads."""
+        cls._cached_methods = None
+        cls._cached_at = 0.0
 
     def __init__(
         self,
@@ -147,9 +157,17 @@ class PaymentMethodDAO:
     def list_all(self, client: Optional[Any] = None) -> List[Dict[str, Any]]:
         """
         Retrieves all system payment methods from authoritative storage.
+        Uses in-memory TTL cache to eliminate redundant Firestore reads.
         Auto-seeds default rails if the collection is unconfigured or empty.
         Excludes records marked as soft-deleted (Zero Data Deletion Policy).
         """
+        now = time.time()
+        if (
+            PaymentMethodDAO._cached_methods is not None
+            and (now - PaymentMethodDAO._cached_at) < PaymentMethodDAO.CACHE_TTL
+        ):
+            return [dict(m) for m in PaymentMethodDAO._cached_methods]
+
         active_client = client or self.client
         if active_client is not None:
             try:
@@ -163,19 +181,29 @@ class PaymentMethodDAO:
                         results.append(data)
                 if not results:
                     return []
-                return sorted(results, key=lambda x: x.get("display_order", 99))
+                sorted_results = sorted(results, key=lambda x: x.get("display_order", 99))
+                PaymentMethodDAO._cached_methods = [dict(m) for m in sorted_results]
+                PaymentMethodDAO._cached_at = time.time()
+                return sorted_results
             except Exception as exc:
                 logger.warning("Firestore list_all failed in PaymentMethodDAO: %s", exc)
-                return []
+                if PaymentMethodDAO._cached_methods:
+                    logger.info("Serving stale cached payment methods due to storage/quota error.")
+                    return [dict(m) for m in PaymentMethodDAO._cached_methods]
+                return [dict(m) for m in DEFAULT_SYSTEM_PAYMENT_METHODS]
 
         active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
-        return sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
+        sorted_mock = sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
+        PaymentMethodDAO._cached_methods = [dict(m) for m in sorted_mock]
+        PaymentMethodDAO._cached_at = time.time()
+        return sorted_mock
 
     def seed_initial_defaults(self, client: Optional[Any] = None) -> List[Dict[str, Any]]:
         """
         Explicitly initializes standard payout rails into storage if empty.
         Must be invoked explicitly via Super Admin setup action, never silently.
         """
+        PaymentMethodDAO.invalidate_cache()
         active_client = client or self.client
         if active_client is not None:
             col_ref = self.get_collection_ref(active_client)
@@ -230,6 +258,7 @@ class PaymentMethodDAO:
 
     def set(self, method_id: str, payload: Dict[str, Any], client: Optional[Any] = None) -> Dict[str, Any]:
         """Creates or updates a system payment method record."""
+        PaymentMethodDAO.invalidate_cache()
         mid = str(method_id).strip()
         data = dict(payload)
         data["id"] = mid
@@ -260,6 +289,7 @@ class PaymentMethodDAO:
         Soft-deletes / archives a system payment method.
         ZERO DATA DELETION GUARANTEE: Never deletes documents from Firestore.
         """
+        PaymentMethodDAO.invalidate_cache()
         mid = str(method_id).strip()
         now_str = _get_utc_now_str()
         active_client = client or self.client

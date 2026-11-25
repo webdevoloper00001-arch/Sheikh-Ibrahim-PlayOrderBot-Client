@@ -13,6 +13,7 @@ Architecture Principle:
 from __future__ import annotations
 
 import logging
+import time
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
 
@@ -34,10 +35,19 @@ def _get_utc_now_str() -> str:
 class SettingsDAO:
     """
     Data Access Object for `settings` collection in Firestore.
-    Provides storage-layer CRUD, version tracking, and batch retrieval.
+    Provides storage-layer CRUD, version tracking, in-memory caching, and batch retrieval.
     """
 
     BASE_COLLECTION = "settings"
+    _cached_settings: Optional[Dict[str, Dict[str, Any]]] = None
+    _cached_at: float = 0.0
+    CACHE_TTL: float = 60.0  # 60s in-memory cache to eliminate redundant full collection reads
+
+    @classmethod
+    def invalidate_cache(cls) -> None:
+        """Invalidates in-memory settings cache."""
+        cls._cached_settings = None
+        cls._cached_at = 0.0
 
     def __init__(
         self,
@@ -126,6 +136,7 @@ class SettingsDAO:
         Sets a system setting value with versioning and audit metadata.
         Returns the updated document payload.
         """
+        SettingsDAO.invalidate_cache()
         clean_key = str(key).strip()
         if not clean_key:
             raise ValueError("Setting key cannot be empty.")
@@ -159,7 +170,15 @@ class SettingsDAO:
     def get_all(self, client: Optional[Any] = None) -> Dict[str, Dict[str, Any]]:
         """
         Returns all stored settings documents keyed by setting key.
+        Uses in-memory TTL caching to avoid repeated full-collection scans.
         """
+        now = time.time()
+        if (
+            SettingsDAO._cached_settings is not None
+            and (now - SettingsDAO._cached_at) < SettingsDAO.CACHE_TTL
+        ):
+            return {k: dict(v) for k, v in SettingsDAO._cached_settings.items()}
+
         res: Dict[str, Dict[str, Any]] = {}
         active_client = client or self.client
         if active_client is not None:
@@ -169,15 +188,22 @@ class SettingsDAO:
                     data = d.to_dict() or {}
                     data.setdefault("key", d.id)
                     res[d.id] = data
+                SettingsDAO._cached_settings = {k: dict(v) for k, v in res.items()}
+                SettingsDAO._cached_at = time.time()
                 return res
             except Exception as exc:
                 logger.warning("SettingsDAO.get_all error: %s", exc)
+                if SettingsDAO._cached_settings is not None:
+                    logger.info("Serving stale cached settings as fallback.")
+                    return {k: dict(v) for k, v in SettingsDAO._cached_settings.items()}
                 return res
 
         for k, v in self._mock_storage.items():
             data = dict(v)
             data.setdefault("key", k)
             res[k] = data
+        SettingsDAO._cached_settings = {k: dict(v) for k, v in res.items()}
+        SettingsDAO._cached_at = time.time()
         return res
 
     def get_all_values(self, client: Optional[Any] = None) -> Dict[str, str]:

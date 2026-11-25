@@ -35,6 +35,7 @@ from app.database.daos.settings_dao import SettingsDAO
 from app.database.daos.payment_method_dao import PaymentMethodDAO
 from app.database.daos.broadcast_dao import BroadcastDAO
 from app.database.daos.admin_dao import AdminDAO
+from app.database.base_repository import BaseRepository, is_quota_exceeded_error
 
 logger = logging.getLogger("PlayOrderBot.Firestore")
 
@@ -284,11 +285,89 @@ class _PrefixedFirestoreClient:
         setattr(self._real_client, key, value)
 
 
-class FirestoreRepository:
+class FirestoreRepository(BaseRepository):
     """
     Production Firestore repository with atomic transactions,
-    idempotency protection, and offline/emulator resilience.
+    idempotency protection, in-memory TTL caching, and offline/emulator resilience.
     """
+
+    # -------------------------------------------------------------------------
+    # HIGH-PERFORMANCE IN-MEMORY TTL READ CACHE
+    # Eliminates redundant Firestore reads and provides 429 quota graceful fallback
+    # -------------------------------------------------------------------------
+    ORDERS_CACHE_TTL: float = 30.0
+    WITHDRAWALS_CACHE_TTL: float = 30.0
+    USERS_CACHE_TTL: float = 30.0
+    DISPUTES_CACHE_TTL: float = 30.0
+    USER_PROFILE_CACHE_TTL: float = 30.0
+
+    _orders_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
+    _withdrawals_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
+    _users_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
+    _disputes_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
+    _user_profile_cache: Dict[int, Dict[str, Any]] = {}
+    _repo_cache_lock = threading.Lock()
+
+    @classmethod
+    def invalidate_orders_cache(cls) -> None:
+        with cls._repo_cache_lock:
+            cls._orders_cache["docs"] = None
+            cls._orders_cache["timestamp"] = 0.0
+            cls._disputes_cache["docs"] = None
+            cls._disputes_cache["timestamp"] = 0.0
+
+    @classmethod
+    def invalidate_withdrawals_cache(cls) -> None:
+        with cls._repo_cache_lock:
+            cls._withdrawals_cache["docs"] = None
+            cls._withdrawals_cache["timestamp"] = 0.0
+
+    @classmethod
+    def invalidate_users_cache(cls, telegram_id: Optional[int] = None) -> None:
+        with cls._repo_cache_lock:
+            cls._users_cache["docs"] = None
+            cls._users_cache["timestamp"] = 0.0
+            if telegram_id is not None:
+                try:
+                    cls._user_profile_cache.pop(int(telegram_id), None)
+                except Exception:
+                    pass
+            else:
+                cls._user_profile_cache.clear()
+
+    @classmethod
+    def invalidate_disputes_cache(cls) -> None:
+        with cls._repo_cache_lock:
+            cls._disputes_cache["docs"] = None
+            cls._disputes_cache["timestamp"] = 0.0
+
+    @classmethod
+    def invalidate_all_caches(cls) -> None:
+        with cls._repo_cache_lock:
+            cls._orders_cache["docs"] = None
+            cls._orders_cache["timestamp"] = 0.0
+            cls._withdrawals_cache["docs"] = None
+            cls._withdrawals_cache["timestamp"] = 0.0
+            cls._users_cache["docs"] = None
+            cls._users_cache["timestamp"] = 0.0
+            cls._disputes_cache["docs"] = None
+            cls._disputes_cache["timestamp"] = 0.0
+            cls._user_profile_cache.clear()
+            PaymentMethodDAO.invalidate_cache()
+            SettingsDAO.invalidate_cache()
+
+    def invalidate_cache(self, entity: Optional[str] = None) -> None:
+        """Instance alias for targeted or universal cache invalidation."""
+        if entity == "orders":
+            self.invalidate_orders_cache()
+        elif entity == "withdrawals":
+            self.invalidate_withdrawals_cache()
+        elif entity == "users":
+            self.invalidate_users_cache()
+        elif entity == "disputes":
+            self.invalidate_disputes_cache()
+        else:
+            self.invalidate_all_caches()
 
     def __init__(
         self,
@@ -622,8 +701,15 @@ class FirestoreRepository:
         return res
 
     def get_user_by_telegram_id(self, telegram_id: int) -> Optional[Dict[str, Any]]:
-        """Retrieves user profile by Telegram ID."""
+        """Retrieves user profile by Telegram ID with safe short TTL in-memory caching."""
         doc_id = str(int(telegram_id))
+        tid = int(telegram_id)
+        now = time.time()
+        with self._repo_cache_lock:
+            cached = self._user_profile_cache.get(tid)
+            if cached and (now - cached.get("timestamp", 0.0)) < self.USER_PROFILE_CACHE_TTL:
+                return dict(cached["data"])
+
         if not self.use_mock and self.client is not None:
             try:
                 doc = self.client.collection("users").document(doc_id).get()
@@ -631,6 +717,8 @@ class FirestoreRepository:
                     data = doc.to_dict() or {}
                     if "id" not in data:
                         data["id"] = int(data.get("telegram_id") or doc_id)
+                    with self._repo_cache_lock:
+                        self._user_profile_cache[tid] = {"data": dict(data), "timestamp": time.time()}
                     return data
                 # Query fallback if document ID is not numeric string
                 q = self.client.collection("users").where("telegram_id", "==", int(telegram_id)).limit(1)
@@ -638,14 +726,25 @@ class FirestoreRepository:
                     data = d.to_dict() or {}
                     if "id" not in data:
                         data["id"] = int(data.get("telegram_id") or doc_id)
+                    with self._repo_cache_lock:
+                        self._user_profile_cache[tid] = {"data": dict(data), "timestamp": time.time()}
                     return data
                 return None
             except Exception as exc:
+                if is_quota_exceeded_error(exc):
+                    logger.warning("Firestore get_user_by_telegram_id hit quota (429) for %s: %s", doc_id, exc)
+                    with self._repo_cache_lock:
+                        stale = self._user_profile_cache.get(tid)
+                        if stale:
+                            return dict(stale["data"])
                 logger.error("Firestore get_user_by_telegram_id error (%s): %s", doc_id, exc)
                 return None
         res = self._mock_data["users"].get(doc_id)
         if res and isinstance(res, dict) and "id" not in res:
             res["id"] = int(res.get("telegram_id") or doc_id)
+        if res and isinstance(res, dict):
+            with self._repo_cache_lock:
+                self._user_profile_cache[tid] = {"data": dict(res), "timestamp": time.time()}
         return res
 
     def get_user_by_id(self, user_id: int) -> Optional[Dict[str, Any]]:
@@ -654,6 +753,7 @@ class FirestoreRepository:
 
     def update_user(self, telegram_id: int, **fields: Any) -> None:
         """Updates arbitrary user attributes non-destructively."""
+        self.invalidate_users_cache(telegram_id=int(telegram_id))
         doc_id = str(int(telegram_id))
         fields["updated_at"] = _get_utc_now_str()
         if "is_blocked" not in fields and ("account_status" in fields or "status" in fields):
@@ -1103,7 +1203,11 @@ class FirestoreRepository:
                 return True
 
             try:
-                return _txn(transaction)
+                res = _txn(transaction)
+                if res:
+                    self.invalidate_orders_cache()
+                    self.invalidate_users_cache(uid)
+                return res
             except Exception as exc:
                 logger.warning("Transaction error in atomic_credit_order (%s): %s", order_code, exc)
                 return False
@@ -1225,6 +1329,8 @@ class FirestoreRepository:
                     "reason": f"Automatic deduction for outstanding refund liability from order {order_code}",
                     "created_at": now_str,
                 }
+            self.invalidate_orders_cache()
+            self.invalidate_users_cache(uid)
             return True
 
     def atomic_add_pending_balance(
@@ -1286,7 +1392,11 @@ class FirestoreRepository:
                 return True
 
             try:
-                return _txn(transaction)
+                res = _txn(transaction)
+                if res:
+                    self.invalidate_orders_cache()
+                    self.invalidate_users_cache(uid)
+                return res
             except Exception as exc:
                 logger.error("Firestore atomic_add_pending_balance error: %s", exc)
                 return False
@@ -1323,6 +1433,8 @@ class FirestoreRepository:
         o_payload["reward_amount_minor"] = amount_minor
         o_payload["updated_at"] = now_str
         self._mock_data["orders"][order_code] = o_payload
+        self.invalidate_orders_cache()
+        self.invalidate_users_cache(uid)
         return True
 
     def atomic_approve_gpc_order(
@@ -1430,7 +1542,11 @@ class FirestoreRepository:
                 return True
 
             try:
-                return _txn(transaction)
+                res = _txn(transaction)
+                if res:
+                    self.invalidate_orders_cache()
+                    self.invalidate_users_cache(uid)
+                return res
             except Exception as exc:
                 logger.error("Firestore atomic_approve_gpc_order error: %s", exc)
                 return False
@@ -1473,6 +1589,8 @@ class FirestoreRepository:
         o["reviewed_at"] = now_str
         o["review_note"] = review_note
         o["updated_at"] = now_str
+        self.invalidate_orders_cache()
+        self.invalidate_users_cache(uid)
         return True
 
     def atomic_reject_gpc_order(
@@ -1546,7 +1664,11 @@ class FirestoreRepository:
                 return True
 
             try:
-                return _txn(transaction)
+                res = _txn(transaction)
+                if res:
+                    self.invalidate_orders_cache()
+                    self.invalidate_users_cache(uid)
+                return res
             except Exception as exc:
                 logger.error("Firestore atomic_reject_gpc_order error: %s", exc)
                 return False
@@ -1582,6 +1704,8 @@ class FirestoreRepository:
         o["reviewed_at"] = now_str
         o["review_note"] = review_note
         o["updated_at"] = now_str
+        self.invalidate_orders_cache()
+        self.invalidate_users_cache(uid)
         return True
 
     def atomic_reserve_payout(
@@ -1741,7 +1865,11 @@ class FirestoreRepository:
             for attempt in range(1, max_attempts + 1):
                 try:
                     transaction = self.client.transaction()
-                    return _txn(transaction)
+                    res = _txn(transaction)
+                    if isinstance(res, tuple) and res[0] is True:
+                        self.invalidate_withdrawals_cache()
+                        self.invalidate_users_cache(uid)
+                    return res
                 except Exception as exc:
                     exc_str = str(exc).lower()
                     is_concurrency = (
@@ -1876,6 +2004,8 @@ class FirestoreRepository:
                 "reason": f"Funds reserved for withdrawal {payout_code}",
                 "created_at": now_str,
             }
+            self.invalidate_withdrawals_cache()
+            self.invalidate_users_cache(uid)
             return True, "SUCCESS"
 
     def atomic_complete_payout(
@@ -1957,7 +2087,11 @@ class FirestoreRepository:
                 return True, "SUCCESS"
 
             try:
-                return _txn(transaction)
+                res = _txn(transaction)
+                if res:
+                    self.invalidate_orders_cache()
+                    self.invalidate_users_cache(uid)
+                return res
             except Exception as exc:
                 exc_str = str(exc).lower()
                 is_concurrency = (
@@ -2018,6 +2152,8 @@ class FirestoreRepository:
             "reason": f"Payout {payout_code} approved and transferred (ref: {payment_reference})",
             "created_at": now_str,
         }
+        self.invalidate_withdrawals_cache()
+        self.invalidate_users_cache(uid)
         return True, "SUCCESS"
 
     def atomic_reject_payout(
@@ -2103,7 +2239,11 @@ class FirestoreRepository:
                 return True, "SUCCESS"
 
             try:
-                return _txn(transaction)
+                res = _txn(transaction)
+                if res:
+                    self.invalidate_orders_cache()
+                    self.invalidate_users_cache(uid)
+                return res
             except Exception as exc:
                 exc_str = str(exc).lower()
                 is_concurrency = (
@@ -2169,6 +2309,8 @@ class FirestoreRepository:
             "reason": f"Payout {payout_code} rejected: {review_note}",
             "created_at": now_str,
         }
+        self.invalidate_withdrawals_cache()
+        self.invalidate_users_cache(uid)
         return True, "SUCCESS"
 
     def atomic_refund_order(
@@ -2299,6 +2441,9 @@ class FirestoreRepository:
             try:
                 res = _txn(transaction)
                 if isinstance(res, tuple) and res[0] is True:
+                    self.invalidate_orders_cache()
+                    self.invalidate_disputes_cache()
+                    self.invalidate_users_cache()
                     self._sync_refund_to_dispute(
                         order_code=order_code,
                         admin_telegram_id=admin_telegram_id,
@@ -2411,6 +2556,9 @@ class FirestoreRepository:
                 deducted_paisa=deducted_paisa,
                 unrecovered_paisa=unrecovered_paisa,
             )
+            self.invalidate_orders_cache()
+            self.invalidate_disputes_cache()
+            self.invalidate_users_cache(uid)
             return True, "SUCCESS"
 
     # -------------------------------------------------------------------------
@@ -2426,6 +2574,7 @@ class FirestoreRepository:
         order_dict.setdefault("created_at", now_str)
         order_dict.setdefault("updated_at", now_str)
 
+        self.invalidate_orders_cache()
         if not self.use_mock and self.client is not None:
             fs_doc = dict(order_dict)
             if fs_doc.get("expire_at") is not None:
@@ -2699,6 +2848,7 @@ class FirestoreRepository:
                     batch.delete(doc.reference)
                     count += 1
                 batch.commit()
+                self.invalidate_orders_cache()
                 logger.info("Firestore TTL cleanup: purged %d expired orders.", count)
                 return count
             except Exception as exc:
@@ -3270,6 +3420,7 @@ class FirestoreRepository:
         d = dict(dispute_data)
         d["dispute_code"] = code
         d.setdefault("created_at", _get_utc_now_str())
+        self.invalidate_disputes_cache()
         if not self.use_mock and self.client is not None:
             self.client.collection("disputes").document(code).set(d)
             return d
@@ -3379,6 +3530,7 @@ class FirestoreRepository:
             "resolved_at": now_str,
             "updated_at": now_str,
         }
+        self.invalidate_disputes_cache()
         if not self.use_mock and self.client is not None:
             self.client.collection("disputes").document(dispute_code).update(updates)
             return True
@@ -3446,7 +3598,13 @@ class FirestoreRepository:
         return None
 
     def _gather_all_dispute_and_refund_records(self) -> List[Dict[str, Any]]:
-        """Gathers all disputes and refunded orders, deduplicating so each order appears once."""
+        """Gathers all disputes and refunded orders with TTL caching, deduplicating so each order appears once."""
+        now = time.time()
+        with self._repo_cache_lock:
+            cached_entry = self._disputes_cache
+            if cached_entry.get("docs") is not None and (now - cached_entry.get("timestamp", 0.0)) < self.DISPUTES_CACHE_TTL:
+                return [dict(d) for d in cached_entry["docs"]]
+
         col = self.get_collection_name("disputes")
         docs: List[Dict[str, Any]] = []
 
@@ -3457,7 +3615,14 @@ class FirestoreRepository:
                     if isinstance(data, dict):
                         docs.append(dict(data))
             except Exception as exc:
-                logger.warning("Error fetching disputes collection: %s", exc)
+                if is_quota_exceeded_error(exc):
+                    logger.warning("Firestore disputes stream hit quota (429): %s", exc)
+                    with self._repo_cache_lock:
+                        if self._disputes_cache.get("docs"):
+                            logger.info("Serving stale cached disputes as 429 quota fallback.")
+                            return [dict(d) for d in self._disputes_cache["docs"]]
+                else:
+                    logger.warning("Error fetching disputes collection: %s", exc)
         else:
             with self._mock_lock:
                 docs = [dict(d) for d in self._mock_data.get("disputes", {}).values() if isinstance(d, dict)]
@@ -3573,6 +3738,9 @@ class FirestoreRepository:
                 "is_order_refund": True,
             })
 
+        with self._repo_cache_lock:
+            self.__class__._disputes_cache["docs"] = [dict(d) for d in docs if isinstance(d, dict)]
+            self.__class__._disputes_cache["timestamp"] = time.time()
         return docs
 
     def list_disputes_paginated(
@@ -3673,6 +3841,7 @@ class FirestoreRepository:
 
         col = self.get_collection_name("disputes")
         code = str(d.get("dispute_code") or dispute_code)
+        self.invalidate_disputes_cache()
         if not self.use_mock and self.client is not None:
             self.client.collection(col).document(code).update(updates)
         if code in self._mock_data.get("disputes", {}):
@@ -3802,6 +3971,7 @@ class FirestoreRepository:
     def update_order(self, order_code: str, **fields: Any) -> None:
         """Updates order fields."""
         fields["updated_at"] = _get_utc_now_str()
+        self.invalidate_orders_cache()
         if not self.use_mock and self.client is not None:
             self.client.collection("orders").document(order_code).update(fields)
             return
@@ -3811,6 +3981,7 @@ class FirestoreRepository:
     def update_payout(self, payout_code: str, **fields: Any) -> None:
         """Updates payout fields."""
         fields["updated_at"] = _get_utc_now_str()
+        self.invalidate_withdrawals_cache()
         if not self.use_mock and self.client is not None:
             self.client.collection("withdrawals").document(payout_code).update(fields)
             return
@@ -4017,17 +4188,48 @@ class FirestoreRepository:
         limit = max(1, min(limit, 100))
         offset = max(0, offset)
 
+        now = time.time()
+        all_docs = None
+
         if not self.use_mock and self.client is not None:
-            coll = self.client.collection("orders")
-            try:
-                all_docs = [d.to_dict() for d in coll.order_by("created_at", direction=firestore.Query.DESCENDING).stream()]
-            except Exception as exc:
-                logger.warning("Firestore order_by('created_at') query fallback to unindexed stream: %s", exc)
+            with self._repo_cache_lock:
+                cached = self._orders_cache
+                if cached.get("docs") is not None and (now - cached.get("timestamp", 0.0)) < self.ORDERS_CACHE_TTL:
+                    all_docs = [dict(d) for d in cached["docs"]]
+
+            if all_docs is None:
+                coll = self.client.collection("orders")
                 try:
-                    all_docs = [d.to_dict() for d in coll.stream()]
-                except Exception as exc2:
-                    logger.error("Firestore stream failed in list_orders_paginated: %s", exc2)
-                    all_docs = []
+                    all_docs = [d.to_dict() for d in coll.order_by("created_at", direction=firestore.Query.DESCENDING).stream()]
+                except Exception as exc:
+                    if is_quota_exceeded_error(exc):
+                        logger.warning("Firestore list_orders_paginated hit quota (429): %s", exc)
+                        with self._repo_cache_lock:
+                            if self._orders_cache.get("docs"):
+                                logger.info("Serving stale cached orders as 429 quota fallback.")
+                                all_docs = [dict(d) for d in self._orders_cache["docs"]]
+                            else:
+                                raise
+                    else:
+                        logger.warning("Firestore order_by('created_at') query fallback to unindexed stream: %s", exc)
+                        try:
+                            all_docs = [d.to_dict() for d in coll.stream()]
+                        except Exception as exc2:
+                            if is_quota_exceeded_error(exc2):
+                                logger.warning("Firestore list_orders_paginated stream hit quota (429): %s", exc2)
+                                with self._repo_cache_lock:
+                                    if self._orders_cache.get("docs"):
+                                        all_docs = [dict(d) for d in self._orders_cache["docs"]]
+                                    else:
+                                        raise
+                            else:
+                                logger.error("Firestore stream failed in list_orders_paginated: %s", exc2)
+                                all_docs = []
+
+                if all_docs is not None:
+                    with self._repo_cache_lock:
+                        self.__class__._orders_cache["docs"] = [dict(d) for d in all_docs if isinstance(d, dict)]
+                        self.__class__._orders_cache["timestamp"] = time.time()
         else:
             with self._mock_lock:
                 all_docs = [dict(o) for o in self._mock_data.get("orders", {}).values()]
@@ -4142,46 +4344,63 @@ class FirestoreRepository:
         offset = max(0, offset)
         active_statuses = {"REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"}
 
+        now = time.time()
+        all_docs = None
+
         if not self.use_mock and self.client is not None:
-            coll = self.client.collection("withdrawals")
-            query = coll
-            is_pending_filter = status and status.upper() in ("PENDING", "REQUESTED")
-            if is_pending_filter:
-                query = query.where("status", "in", list(active_statuses))
-            elif status and status.upper() not in ("ALL", ""):
-                query = query.where("status", "==", status.upper())
+            with self._repo_cache_lock:
+                cached = self._withdrawals_cache
+                if cached.get("docs") is not None and (now - cached.get("timestamp", 0.0)) < self.WITHDRAWALS_CACHE_TTL:
+                    all_docs = [dict(d) for d in cached["docs"]]
 
-            if is_pending_filter:
-                all_docs = [d.to_dict() for d in query.order_by("created_at", direction=firestore.Query.ASCENDING).stream()]
-            else:
-                all_docs = [d.to_dict() for d in query.order_by("created_at", direction=firestore.Query.DESCENDING).stream()]
+            if all_docs is None:
+                coll = self.client.collection("withdrawals")
+                try:
+                    all_docs = [d.to_dict() for d in coll.order_by("created_at", direction=firestore.Query.DESCENDING).stream()]
+                except Exception as exc:
+                    if is_quota_exceeded_error(exc):
+                        logger.warning("Firestore list_withdrawals_paginated hit quota (429): %s", exc)
+                        with self._repo_cache_lock:
+                            if self._withdrawals_cache.get("docs"):
+                                logger.info("Serving stale cached withdrawals as 429 quota fallback.")
+                                all_docs = [dict(d) for d in self._withdrawals_cache["docs"]]
+                            else:
+                                raise
+                    else:
+                        logger.warning("Firestore withdrawals stream fallback: %s", exc)
+                        try:
+                            all_docs = [d.to_dict() for d in coll.stream()]
+                        except Exception as exc2:
+                            if is_quota_exceeded_error(exc2):
+                                logger.warning("Firestore withdrawals stream hit quota (429): %s", exc2)
+                                with self._repo_cache_lock:
+                                    if self._withdrawals_cache.get("docs"):
+                                        all_docs = [dict(d) for d in self._withdrawals_cache["docs"]]
+                                    else:
+                                        raise
+                            else:
+                                logger.error("Firestore stream failed in list_withdrawals_paginated: %s", exc2)
+                                all_docs = []
 
-            if search and search.strip():
-                s_term = search.strip().lower()
-                all_docs = [
-                    d for d in all_docs
-                    if s_term in str(d.get("payout_code", "")).lower()
-                    or s_term in str(d.get("user_id", "")).lower()
-                    or s_term in str(d.get("payment_method", "")).lower()
-                    or s_term in str(d.get("method", "")).lower()
-                    or s_term in str(d.get("recipient_wallet", "")).lower()
-                    or s_term in str(d.get("account_number", "")).lower()
-                    or s_term in str(d.get("wallet_details", "")).lower()
-                ]
-            total = len(all_docs)
-            return all_docs[offset : offset + limit], total
+                if all_docs is not None:
+                    with self._repo_cache_lock:
+                        self.__class__._withdrawals_cache["docs"] = [dict(d) for d in all_docs if isinstance(d, dict)]
+                        self.__class__._withdrawals_cache["timestamp"] = time.time()
+        else:
+            with self._mock_lock:
+                all_docs = [dict(w) for w in self._mock_data.get("withdrawals", {}).values()]
 
-        withdrawals = list(self._mock_data["withdrawals"].values())
+        all_docs = [dict(d) for d in all_docs if isinstance(d, dict)]
         is_pending_filter = status and status.upper() in ("PENDING", "REQUESTED")
         if is_pending_filter:
-            withdrawals = [w for w in withdrawals if str(w.get("status", "")).upper() in active_statuses]
+            all_docs = [w for w in all_docs if str(w.get("status", "")).upper() in active_statuses]
         elif status and status.upper() not in ("ALL", ""):
-            withdrawals = [w for w in withdrawals if str(w.get("status", "")).upper() == status.upper()]
+            all_docs = [w for w in all_docs if str(w.get("status", "")).upper() == status.upper()]
 
         if search and search.strip():
             s_term = search.strip().lower()
-            withdrawals = [
-                w for w in withdrawals
+            all_docs = [
+                w for w in all_docs
                 if s_term in str(w.get("payout_code", "")).lower()
                 or s_term in str(w.get("user_id", "")).lower()
                 or s_term in str(w.get("payment_method", "")).lower()
@@ -4192,12 +4411,12 @@ class FirestoreRepository:
             ]
 
         if is_pending_filter:
-            withdrawals.sort(key=lambda x: str(x.get("created_at", "")))
+            all_docs.sort(key=lambda x: str(x.get("created_at", "")))
         else:
-            withdrawals.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+            all_docs.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
 
-        total = len(withdrawals)
-        return withdrawals[offset : offset + limit], total
+        total = len(all_docs)
+        return all_docs[offset : offset + limit], total
 
     def list_users_paginated(
         self,
@@ -4210,23 +4429,56 @@ class FirestoreRepository:
         limit = max(1, min(limit, 100))
         offset = max(0, offset)
 
+        now = time.time()
+        raw_docs = None
+
         if not self.use_mock and self.client is not None:
-            raw_docs = []
-            try:
-                coll = self.client.collection("users")
-                for d in coll.stream():
-                    u_data = d.to_dict() or {}
-                    doc_id = d.id
-                    if "id" not in u_data or not u_data.get("id"):
-                        u_data["id"] = doc_id
-                    if "user_id" not in u_data or not u_data.get("user_id"):
-                        u_data["user_id"] = doc_id
-                    if "telegram_id" not in u_data or not u_data.get("telegram_id"):
-                        u_data["telegram_id"] = doc_id
-                    raw_docs.append(u_data)
-            except Exception as exc:
-                logger.error("Firestore list_users_paginated stream error: %s", exc)
+            with self._repo_cache_lock:
+                cached = self._users_cache
+                if cached.get("docs") is not None and (now - cached.get("timestamp", 0.0)) < self.USERS_CACHE_TTL:
+                    raw_docs = [dict(d) for d in cached["docs"]]
+
+            if raw_docs is None:
                 raw_docs = []
+                try:
+                    coll = self.client.collection("users")
+                    for d in coll.stream():
+                        u_data = d.to_dict() or {}
+                        doc_id = d.id
+                        if "id" not in u_data or not u_data.get("id"):
+                            u_data["id"] = doc_id
+                        if "user_id" not in u_data or not u_data.get("user_id"):
+                            u_data["user_id"] = doc_id
+                        if "telegram_id" not in u_data or not u_data.get("telegram_id"):
+                            u_data["telegram_id"] = doc_id
+                        raw_docs.append(u_data)
+                    with self._repo_cache_lock:
+                        self.__class__._users_cache["docs"] = [dict(d) for d in raw_docs if isinstance(d, dict)]
+                        self.__class__._users_cache["timestamp"] = time.time()
+                except Exception as exc:
+                    if is_quota_exceeded_error(exc):
+                        logger.warning("Firestore list_users_paginated stream hit quota (429): %s", exc)
+                        with self._repo_cache_lock:
+                            if self._users_cache.get("docs"):
+                                logger.info("Serving stale cached users as 429 quota fallback.")
+                                raw_docs = [dict(d) for d in self._users_cache["docs"]]
+                            else:
+                                raise
+                    else:
+                        logger.error("Firestore list_users_paginated stream error: %s", exc)
+                        raw_docs = []
+        else:
+            with self._mock_lock:
+                raw_docs = []
+                for doc_id, u_data in self._mock_data.get("users", {}).items():
+                    ud = dict(u_data)
+                    if "id" not in ud or not ud.get("id"):
+                        ud["id"] = doc_id
+                    if "user_id" not in ud or not ud.get("user_id"):
+                        ud["user_id"] = doc_id
+                    if "telegram_id" not in ud or not ud.get("telegram_id"):
+                        ud["telegram_id"] = doc_id
+                    raw_docs.append(ud)
 
             # Filter by status across both account_status and status fields
             if status and status.upper() not in ("ALL", ""):
@@ -4367,12 +4619,33 @@ class FirestoreRepository:
 
     def get_all_orders(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Lists all orders across platform. Queries live Firestore or fallback mock."""
+        now = time.time()
+        with self._repo_cache_lock:
+            cached = self._orders_cache
+            if cached.get("docs") is not None and (now - cached.get("timestamp", 0.0)) < self.ORDERS_CACHE_TTL:
+                docs = [dict(d) for d in cached["docs"]]
+                return docs[:limit] if limit is not None and limit > 0 else docs
+
         if not self.use_mock and self.client is not None:
             col = self.get_collection_name("orders") if hasattr(self, "get_collection_name") else "orders"
-            query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
-            if limit is not None and limit > 0:
-                query = query.limit(limit)
-            return [d.to_dict() for d in query.stream()]
+            try:
+                query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
+                if limit is not None and limit > 0:
+                    query = query.limit(limit)
+                docs = [d.to_dict() for d in query.stream()]
+                if limit is None or limit <= 0:
+                    with self._repo_cache_lock:
+                        self.__class__._orders_cache["docs"] = [dict(d) for d in docs if isinstance(d, dict)]
+                        self.__class__._orders_cache["timestamp"] = time.time()
+                return docs
+            except Exception as exc:
+                if is_quota_exceeded_error(exc):
+                    logger.warning("Firestore get_all_orders hit quota (429): %s", exc)
+                    with self._repo_cache_lock:
+                        if self._orders_cache.get("docs"):
+                            docs = [dict(d) for d in self._orders_cache["docs"]]
+                            return docs[:limit] if limit is not None and limit > 0 else docs
+                raise
         orders = list(self._mock_data.get("orders", {}).values())
         orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
         return orders[:limit] if limit is not None else orders
@@ -4383,12 +4656,33 @@ class FirestoreRepository:
 
     def get_all_withdrawals(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Lists all withdrawals across platform. Queries live Firestore or fallback mock."""
+        now = time.time()
+        with self._repo_cache_lock:
+            cached = self._withdrawals_cache
+            if cached.get("docs") is not None and (now - cached.get("timestamp", 0.0)) < self.WITHDRAWALS_CACHE_TTL:
+                docs = [dict(d) for d in cached["docs"]]
+                return docs[:limit] if limit is not None and limit > 0 else docs
+
         if not self.use_mock and self.client is not None:
             col = self.get_collection_name("withdrawals") if hasattr(self, "get_collection_name") else "withdrawals"
-            query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
-            if limit is not None and limit > 0:
-                query = query.limit(limit)
-            return [d.to_dict() for d in query.stream()]
+            try:
+                query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
+                if limit is not None and limit > 0:
+                    query = query.limit(limit)
+                docs = [d.to_dict() for d in query.stream()]
+                if limit is None or limit <= 0:
+                    with self._repo_cache_lock:
+                        self.__class__._withdrawals_cache["docs"] = [dict(d) for d in docs if isinstance(d, dict)]
+                        self.__class__._withdrawals_cache["timestamp"] = time.time()
+                return docs
+            except Exception as exc:
+                if is_quota_exceeded_error(exc):
+                    logger.warning("Firestore get_all_withdrawals hit quota (429): %s", exc)
+                    with self._repo_cache_lock:
+                        if self._withdrawals_cache.get("docs"):
+                            docs = [dict(d) for d in self._withdrawals_cache["docs"]]
+                            return docs[:limit] if limit is not None and limit > 0 else docs
+                raise
         withdrawals = list(self._mock_data.get("withdrawals", {}).values())
         withdrawals.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
         return withdrawals[:limit] if limit is not None else withdrawals
@@ -4399,12 +4693,33 @@ class FirestoreRepository:
 
     def get_all_users(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Lists all users across platform. Queries live Firestore or fallback mock."""
+        now = time.time()
+        with self._repo_cache_lock:
+            cached = self._users_cache
+            if cached.get("docs") is not None and (now - cached.get("timestamp", 0.0)) < self.USERS_CACHE_TTL:
+                docs = [dict(d) for d in cached["docs"]]
+                return docs[:limit] if limit is not None and limit > 0 else docs
+
         if not self.use_mock and self.client is not None:
             col = self.get_collection_name("users") if hasattr(self, "get_collection_name") else "users"
-            query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
-            if limit is not None and limit > 0:
-                query = query.limit(limit)
-            return [d.to_dict() for d in query.stream()]
+            try:
+                query = self.client.collection(col).order_by("created_at", direction=firestore.Query.DESCENDING)
+                if limit is not None and limit > 0:
+                    query = query.limit(limit)
+                docs = [d.to_dict() for d in query.stream()]
+                if limit is None or limit <= 0:
+                    with self._repo_cache_lock:
+                        self.__class__._users_cache["docs"] = [dict(d) for d in docs if isinstance(d, dict)]
+                        self.__class__._users_cache["timestamp"] = time.time()
+                return docs
+            except Exception as exc:
+                if is_quota_exceeded_error(exc):
+                    logger.warning("Firestore get_all_users hit quota (429): %s", exc)
+                    with self._repo_cache_lock:
+                        if self._users_cache.get("docs"):
+                            docs = [dict(d) for d in self._users_cache["docs"]]
+                            return docs[:limit] if limit is not None and limit > 0 else docs
+                raise
         users = list(self._mock_data.get("users", {}).values())
         users.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
         return users[:limit] if limit is not None else users

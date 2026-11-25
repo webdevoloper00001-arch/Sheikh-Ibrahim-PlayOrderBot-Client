@@ -57,8 +57,26 @@ from app.services.admin_dashboard_service import get_dashboard_service, mask_wal
 from app.common.pii_sanitizer import mask_payment_account, sanitize_audit_data
 from app.services.order_service import parse_purchase_datetime, check_order_expiration
 from app.services.order_summary_service import generate_order_summary
+from app.database.base_repository import is_quota_exceeded_error
 
 logger = logging.getLogger("PlayOrderBot.AdminAPI")
+
+def _format_quota_exceeded_response(
+    base_headers: Mapping[str, str],
+    message: str = "Database rate limit or quota exceeded. Please retry in a few moments."
+) -> Tuple[int, Dict[str, str], bytes]:
+    """Returns a standardized HTTP 429 response with Retry-After header."""
+    resp_headers = dict(base_headers)
+    resp_headers["Retry-After"] = "5"
+    return (
+        429,
+        resp_headers,
+        json.dumps({
+            "success": False,
+            "error": "rate_limited",
+            "message": message,
+        }).encode("utf-8"),
+    )
 
 def _safe_json_dumps(obj: Any) -> bytes:
     """Safe JSON encoder that serializes datetime, Firestore timestamps, and Decimals cleanly."""
