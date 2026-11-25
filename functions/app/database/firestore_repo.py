@@ -15,7 +15,7 @@ Provides transactional and idempotent data access for:
 """
 
 import base64
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 import hashlib
 import json
@@ -94,7 +94,29 @@ def _add_price(cur_val: Any, add_val: Any) -> Any:
             return int(res)
         return float(res)
     except Exception:
-        return cur_val
+        return 0
+
+
+def _to_safe_float(val: Any, default: float = 0.0) -> float:
+    """Safely converts arbitrary values (str, int, float, dict with price/micros) to float."""
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        cleaned = val.strip().replace("$", "").replace("৳", "").replace(",", "").strip()
+        try:
+            return float(cleaned)
+        except (ValueError, TypeError):
+            return default
+    if isinstance(val, dict):
+        for subk in ("amount", "value", "price", "micros", "priceAmountMicros"):
+            if subk in val:
+                sub_val = _to_safe_float(val[subk], default)
+                if "micros" in subk.lower():
+                    return sub_val / 1_000_000.0
+                return sub_val
+    return default
 
 
 def _sub_price(cur_val: Any, sub_val: Any) -> Any:
@@ -3690,6 +3712,9 @@ class FirestoreRepository:
             with self._mock_lock:
                 all_docs = [dict(o) for o in self._mock_data.get("orders", {}).values()]
 
+        # Ensure all records are non-None dicts
+        all_docs = [dict(d) for d in all_docs if isinstance(d, dict)]
+
         # Filter by status (case-insensitive across submission_status and status fields)
         if status and status.upper() not in ("ALL", ""):
             target_status = status.upper()
@@ -3744,23 +3769,42 @@ class FirestoreRepository:
         reverse = (sort_dir or "desc").strip().lower() == "desc"
 
         def _sort_key(doc: Dict[str, Any]) -> Any:
+            if not isinstance(doc, dict):
+                return ""
             if sort_field in ("created_at", "updated_at", "purchase_date"):
-                return str(doc.get(sort_field) or "")
+                val = doc.get(sort_field)
+                if isinstance(val, (datetime, date)):
+                    return val.isoformat()
+                return str(val or "")
             if sort_field in ("order_value_usd", "total_price", "list_price"):
-                try:
-                    val = doc.get("total_price") or doc.get("list_price") or doc.get("rounded_amount") or doc.get("order_value_usd") or 0
-                    return float(val)
-                except Exception:
-                    return 0.0
+                for k in ("order_value_usd", "total_price", "list_price", "rounded_amount", "amount_usd"):
+                    v = doc.get(k)
+                    if v is not None:
+                        val = _to_safe_float(v)
+                        if val > 0:
+                            return val
+                return 0.0
             if sort_field in ("reward_amount_bdt", "reward_amount_minor", "amount_minor"):
-                try:
-                    val = doc.get("reward_amount_minor") or doc.get("reward_amount_paisa") or 0
-                    return int(val)
-                except Exception:
-                    return 0
+                for k in ("reward_amount_minor", "reward_amount_paisa", "amount_minor"):
+                    v = doc.get(k)
+                    if v is not None:
+                        try:
+                            return int(v)
+                        except Exception:
+                            pass
+                v = doc.get("reward_amount_bdt") or doc.get("amount_bdt")
+                if v is not None:
+                    try:
+                        return int(_to_safe_float(v) * 100)
+                    except Exception:
+                        pass
+                return 0
             if sort_field == "order_code":
                 return str(doc.get("order_code") or "")
-            return str(doc.get("created_at") or "")
+            val = doc.get("created_at")
+            if isinstance(val, (datetime, date)):
+                return val.isoformat()
+            return str(val or "")
 
         all_docs.sort(key=_sort_key, reverse=reverse)
         total = len(all_docs)

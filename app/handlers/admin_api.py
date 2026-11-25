@@ -94,6 +94,121 @@ def _safe_minor_to_bdt(minor_val: Any) -> float:
     val_int = _safe_int_val(minor_val, 0)
     return float(Decimal(str(val_int)) / Decimal("100"))
 
+
+def _safe_float_val(val: Any, default: float = 0.0) -> float:
+    """Safely converts arbitrary values (str, int, float, dict with price/micros) to float."""
+    if val is None:
+        return default
+    if isinstance(val, (int, float)):
+        return float(val)
+    if isinstance(val, str):
+        cleaned = val.strip().replace("$", "").replace("৳", "").replace(",", "").strip()
+        try:
+            return float(cleaned)
+        except (ValueError, TypeError):
+            return default
+    if isinstance(val, dict):
+        for subk in ("amount", "value", "price", "micros", "priceAmountMicros"):
+            if subk in val:
+                sub_val = _safe_float_val(val[subk], default)
+                if "micros" in subk.lower():
+                    return sub_val / 1_000_000.0
+                return sub_val
+    return default
+
+
+def _normalize_order_record(o: Any, ord_svc: Any = None) -> Any:
+    """Ensures consistent status, submission_status, reward_amount_bdt, order_value_usd, and expiration for order records."""
+    if not isinstance(o, dict):
+        return o
+    try:
+        doc = dict(o)
+        raw_status = doc.get("submission_status") or doc.get("status")
+        if not raw_status:
+            raw_status = "APPROVED" if doc.get("financial_status") == "CREDITED" else "APPROVED"
+        elif str(raw_status).upper() in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED"):
+            if not doc.get("is_refunded") and doc.get("financial_status") != "REVERSED":
+                raw_status = "APPROVED"
+        doc["submission_status"] = raw_status
+        doc["status"] = raw_status
+
+        # Item type normalization (uppercase GPC or COUPON)
+        raw_type = str(doc.get("item_type") or "").strip().upper()
+        if not raw_type:
+            try:
+                lp = _safe_float_val(doc.get("list_price"))
+                tp = _safe_float_val(doc.get("total_price"))
+                if lp > 0 or tp > 0:
+                    raw_type = "GPC" if abs(lp - tp) <= 0.20 else "COUPON"
+                else:
+                    raw_type = "GPC"
+            except Exception:
+                raw_type = "GPC"
+        doc["item_type"] = raw_type
+
+        # Order value USD normalization
+        if doc.get("order_value_usd") is None:
+            val_num = _safe_float_val(doc.get("total_price"))
+            if val_num <= 0.0:
+                val_num = _safe_float_val(doc.get("list_price"))
+            if val_num <= 0.0:
+                val_num = _safe_float_val(doc.get("rounded_amount"))
+            if val_num <= 0.0:
+                val_num = _safe_float_val(doc.get("amount_usd"))
+            doc["order_value_usd"] = val_num
+        else:
+            doc["order_value_usd"] = _safe_float_val(doc.get("order_value_usd"))
+
+        # Reward amount BDT normalization
+        if doc.get("reward_amount_bdt") is None:
+            amt_minor = doc.get("reward_amount_minor")
+            if amt_minor is None:
+                amt_minor = doc.get("reward_amount_paisa")
+            if amt_minor is None:
+                amt_minor = doc.get("amount_minor")
+            if amt_minor is not None:
+                try:
+                    doc["reward_amount_bdt"] = float(Decimal(str(amt_minor)) / Decimal("100"))
+                except Exception:
+                    doc["reward_amount_bdt"] = 0.0
+            elif doc.get("amount_bdt") is not None:
+                doc["reward_amount_bdt"] = _safe_float_val(doc.get("amount_bdt"))
+            else:
+                doc["reward_amount_bdt"] = 0.0
+        else:
+            doc["reward_amount_bdt"] = _safe_float_val(doc.get("reward_amount_bdt"))
+
+        # 30-day purchase eligibility & expiration check
+        p_date_raw = doc.get("purchase_date")
+        if p_date_raw:
+            try:
+                p_dt = parse_purchase_datetime(p_date_raw)
+                if p_dt:
+                    ref_now = datetime.now(timezone.utc)
+                    if ord_svc is not None and hasattr(ord_svc, "get_now") and callable(ord_svc.get_now):
+                        try:
+                            cand = ord_svc.get_now()
+                            if isinstance(cand, datetime):
+                                ref_now = cand
+                        except Exception:
+                            pass
+                    is_exp, exp_dt = check_order_expiration(p_dt, ref_now, days=30)
+                    doc["is_expired"] = is_exp
+                    if exp_dt:
+                        doc["expiration_date"] = exp_dt.strftime("%Y-%m-%d %H:%M:%S")
+                else:
+                    doc["is_expired"] = False
+            except Exception:
+                doc["is_expired"] = False
+        else:
+            doc["is_expired"] = False
+            doc["missing_purchase_date"] = True
+
+        return doc
+    except Exception as exc:
+        logger.warning("Error normalizing order record: %s", exc)
+        return dict(o) if isinstance(o, dict) else o
+
 # Freshness window constraints (in seconds)
 MAX_INIT_DATA_AGE_SECONDS = 300       # 5 minutes
 MAX_FUTURE_CLOCK_SKEW_SECONDS = 30    # 30 seconds NTP tolerance
@@ -3389,91 +3504,7 @@ def handle_admin_api_request(
     # 6. ORDER MANAGEMENT MODULE
     # -------------------------------------------------------------------------
     def _normalize_order_record(o: Any) -> Any:
-        """Ensures consistent status, submission_status, reward_amount_bdt, order_value_usd, and expiration for order records."""
-        if not isinstance(o, dict):
-            return o
-        doc = dict(o)
-        raw_status = doc.get("submission_status") or doc.get("status")
-        if not raw_status:
-            raw_status = "APPROVED" if doc.get("financial_status") == "CREDITED" else "APPROVED"
-        elif str(raw_status).upper() in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED"):
-            if not doc.get("is_refunded") and doc.get("financial_status") != "REVERSED":
-                raw_status = "APPROVED"
-        doc["submission_status"] = raw_status
-        doc["status"] = raw_status
-
-        # Item type normalization (uppercase GPC or COUPON)
-        raw_type = str(doc.get("item_type") or "").strip().upper()
-        if not raw_type:
-            try:
-                lp = float(doc.get("list_price") or 0.0)
-                tp = float(doc.get("total_price") or 0.0)
-                if lp > 0 or tp > 0:
-                    raw_type = "GPC" if abs(lp - tp) <= 0.20 else "COUPON"
-                else:
-                    raw_type = "GPC"
-            except Exception:
-                raw_type = "GPC"
-        doc["item_type"] = raw_type
-
-        # Order value USD normalization
-        if doc.get("order_value_usd") is None:
-            val = doc.get("total_price")
-            if val is None or float(val) == 0.0:
-                val = doc.get("list_price")
-            if val is None or float(val) == 0.0:
-                val = doc.get("rounded_amount")
-            if val is None or float(val) == 0.0:
-                val = doc.get("amount_usd")
-            try:
-                doc["order_value_usd"] = float(val) if val is not None else 0.0
-            except Exception:
-                doc["order_value_usd"] = 0.0
-
-        # Reward amount BDT normalization
-        if doc.get("reward_amount_bdt") is None:
-            amt_minor = doc.get("reward_amount_minor")
-            if amt_minor is None:
-                amt_minor = doc.get("reward_amount_paisa")
-            if amt_minor is None:
-                amt_minor = doc.get("amount_minor")
-            if amt_minor is not None:
-                try:
-                    doc["reward_amount_bdt"] = float(Decimal(str(amt_minor)) / Decimal("100"))
-                except Exception:
-                    doc["reward_amount_bdt"] = 0.0
-            elif doc.get("amount_bdt") is not None:
-                try:
-                    doc["reward_amount_bdt"] = float(doc["amount_bdt"])
-                except Exception:
-                    doc["reward_amount_bdt"] = 0.0
-            else:
-                doc["reward_amount_bdt"] = 0.0
-
-        # 30-day purchase eligibility & expiration check
-        p_date_raw = doc.get("purchase_date")
-        if p_date_raw:
-            p_dt = parse_purchase_datetime(p_date_raw)
-            if p_dt:
-                ref_now = datetime.now(timezone.utc)
-                if hasattr(ord_svc, "get_now") and callable(ord_svc.get_now):
-                    try:
-                        cand = ord_svc.get_now()
-                        if isinstance(cand, datetime):
-                            ref_now = cand
-                    except Exception:
-                        pass
-                is_exp, exp_dt = check_order_expiration(p_dt, ref_now, days=30)
-                doc["is_expired"] = is_exp
-                if exp_dt:
-                    doc["expiration_date"] = exp_dt.strftime("%Y-%m-%d %H:%M:%S")
-            else:
-                doc["is_expired"] = False
-        else:
-            doc["is_expired"] = False
-            doc["missing_purchase_date"] = True
-
-        return doc
+        return globals()["_normalize_order_record"](o, ord_svc=ord_svc)
 
     if section == "orders":
         # GET /api/admin/orders — Paginated order list
@@ -3557,11 +3588,15 @@ def handle_admin_api_request(
             uid = order.get("user_id")
             user_profile = None
             if uid:
-                u_cand = repo.get_user_by_telegram_id(int(uid)) if hasattr(repo, "get_user_by_telegram_id") else None
-                if not isinstance(u_cand, dict):
-                    u_cand = repo.get_user(int(uid)) if hasattr(repo, "get_user") else None
-                if isinstance(u_cand, dict):
-                    user_profile = u_cand
+                try:
+                    uid_int = int(str(uid).strip())
+                    u_cand = repo.get_user_by_telegram_id(uid_int) if hasattr(repo, "get_user_by_telegram_id") else None
+                    if not isinstance(u_cand, dict):
+                        u_cand = repo.get_user(uid_int) if hasattr(repo, "get_user") else None
+                    if isinstance(u_cand, dict):
+                        user_profile = u_cand
+                except Exception:
+                    pass
 
             order_history = []
             if aud_svc and hasattr(aud_svc, "list_logs_paginated"):
@@ -3574,12 +3609,12 @@ def handle_admin_api_request(
             return (
                 200,
                 base_headers,
-                json.dumps({
+                _safe_json_dumps({
                     "success": True,
                     "order": order,
                     "user": user_profile,
                     "history": order_history,
-                }).encode("utf-8"),
+                }),
             )
 
         # GET /api/admin/orders/{order_code}/screenshots — Order receipt screenshots
@@ -3845,11 +3880,11 @@ def handle_admin_api_request(
             return (
                 200,
                 base_headers,
-                json.dumps({
+                _safe_json_dumps({
                     "success": True,
                     "order": updated,
                     "message": "Order approved successfully.",
-                }).encode("utf-8"),
+                }),
             )
 
         # POST /api/admin/orders/{order_code}/reject — Order rejection
@@ -3948,11 +3983,11 @@ def handle_admin_api_request(
             return (
                 200,
                 base_headers,
-                json.dumps({
+                _safe_json_dumps({
                     "success": True,
                     "order": updated,
                     "message": "Order rejected successfully.",
-                }).encode("utf-8"),
+                }),
             )
 
         # POST /api/admin/orders/{order_code}/refund — Order refund reversal
@@ -4002,11 +4037,11 @@ def handle_admin_api_request(
             return (
                 200,
                 base_headers,
-                json.dumps({
+                _safe_json_dumps({
                     "success": True,
                     "message": f"Order {order_code} was successfully refunded and balance reversed.",
                     "order": updated_order,
-                }).encode("utf-8"),
+                }),
             )
 
     # -------------------------------------------------------------------------

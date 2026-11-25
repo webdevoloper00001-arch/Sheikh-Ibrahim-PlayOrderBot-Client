@@ -318,7 +318,10 @@ export function OrdersPage() {
             <select
               value={`${sortBy}_${sortDir}`}
               onChange={(e) => {
-                const [by, dir] = e.target.value.split('_');
+                const val = e.target.value;
+                const lastIdx = val.lastIndexOf('_');
+                const by = lastIdx > -1 ? val.substring(0, lastIdx) : val;
+                const dir = lastIdx > -1 ? val.substring(lastIdx + 1) : 'desc';
                 setSortBy(by);
                 setSortDir(dir);
                 setOffset(0);
