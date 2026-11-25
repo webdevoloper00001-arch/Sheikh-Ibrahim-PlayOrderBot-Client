@@ -48,7 +48,7 @@ const PRESETS = [
 
 export function ReportsPage() {
   const [selectedType, setSelectedType] = useState('daily_summary');
-  const [selectedPreset, setSelectedPreset] = useState('last_30_days');
+  const [selectedPreset, setSelectedPreset] = useState('today');
   const [startDate, setStartDate] = useState('');
   const [endDate, setEndDate] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
@@ -285,7 +285,7 @@ export function ReportsPage() {
       </div>
 
       {/* Executive Overview KPI Summary */}
-      {selectedType === 'daily_summary' && summary && (
+      {summary && Object.keys(summary).length > 0 && (
         <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
           <Card className="bg-white border-slate-200">
             <CardBody className="p-3">
@@ -374,26 +374,37 @@ export function ReportsPage() {
       )}
 
       {/* Non-Executive Summary Metrics Cards */}
-      {selectedType !== 'daily_summary' && reportData && reportData.summary && Object.keys(reportData.summary).length > 0 && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          {Object.entries(reportData.summary).map(([key, val]) => (
-            <Card key={key} className="bg-slate-50/50">
-              <CardBody className="p-4">
-                <span className="text-[10px] uppercase font-semibold text-slate-400 block tracking-wider">
-                  {key.replace(/_/g, ' ')}
-                </span>
-                <span className="text-lg font-bold text-slate-900 mt-1 block">
-                  {typeof val === 'number' && key.includes('paisa')
-                    ? `৳${(val / 100).toLocaleString()}`
-                    : typeof val === 'number'
-                    ? val.toLocaleString()
-                    : String(val)}
-                </span>
-              </CardBody>
-            </Card>
-          ))}
-        </div>
-      )}
+      {selectedType !== 'daily_summary' && reportData && reportData.summary && (() => {
+        const globalKeys = new Set([
+          'total_orders', 'approved_orders', 'verified_orders', 'pending_orders',
+          'rejected_orders', 'total_reward_bdt', 'total_volume_paisa', 'total_volume_bdt',
+          'total_withdrawals', 'completed_withdrawals', 'pending_withdrawals',
+          'total_payout_paisa', 'total_payout_bdt', 'active_users', 'new_users',
+          'total_refund_paisa', 'total_refund_bdt', 'refunded_orders'
+        ]);
+        const specificEntries = Object.entries(reportData.summary).filter(([k]) => !globalKeys.has(k));
+        if (specificEntries.length === 0) return null;
+        return (
+          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
+            {specificEntries.map(([key, val]) => (
+              <Card key={key} className="bg-slate-50/50">
+                <CardBody className="p-4">
+                  <span className="text-[10px] uppercase font-semibold text-slate-400 block tracking-wider">
+                    {key.replace(/_/g, ' ')}
+                  </span>
+                  <span className="text-lg font-bold text-slate-900 mt-1 block">
+                    {typeof val === 'number' && key.includes('paisa')
+                      ? `৳${(val / 100).toLocaleString()}`
+                      : typeof val === 'number'
+                      ? val.toLocaleString()
+                      : String(val)}
+                  </span>
+                </CardBody>
+              </Card>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* Visual Analytics Banner */}
       {selectedType === 'gpc_vs_coupon' && summary.total_orders > 0 && (
@@ -464,7 +475,7 @@ export function ReportsPage() {
           <div>
             <h3 className="text-sm font-semibold text-slate-900">{reportData?.title || currentCategory.title}</h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Generated: {reportData?.generated_at || 'Now (BST)'} • Timezone: Asia/Dhaka (+06:00)
+              Period: <span className="font-semibold text-indigo-600">{reportData?.period || 'Today'}</span> • Generated: {reportData?.generated_at || 'Now (BST)'} • Timezone: Asia/Dhaka (+06:00)
             </p>
           </div>
           <div className="flex items-center gap-3">
