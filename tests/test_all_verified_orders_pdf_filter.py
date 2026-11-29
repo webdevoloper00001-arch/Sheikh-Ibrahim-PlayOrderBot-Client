@@ -201,8 +201,8 @@ class TestAllVerifiedOrdersPdfFilter(unittest.TestCase):
         self.assertIn("5 Coupon", pdf_str)
         self.assertIn("GPA.3333-4444-5555-33333", pdf_str)
         self.assertIn("2 GPC", pdf_str)
-        # Status column displays Verified or Paid
-        self.assertIn("Verified", pdf_str)
+        # Status column displays Available or Paid
+        self.assertIn("Available", pdf_str)
         self.assertIn("Paid", pdf_str)
         # Summary footer accurately totals ONLY verified orders (5 Coupon + 3 GPC)
         self.assertIn(r"Total credited \(refunded orders not counted\): 5 Coupon + 3 GPC", pdf_str)

@@ -675,6 +675,37 @@ class PayoutService:
                             (payment_reference.strip(), admin_telegram_id, review_note, payout_id),
                         )
 
+                        # Update verified orders to PAID via FIFO in SQLite
+                        try:
+                            ord_cursor = conn.execute(
+                                """
+                                SELECT id, reward_amount_minor FROM orders
+                                WHERE user_id = ?
+                                  AND submission_status = 'APPROVED'
+                                  AND (financial_status != 'PAID' OR financial_status IS NULL)
+                                ORDER BY created_at ASC, id ASC;
+                                """,
+                                (user_id,),
+                            )
+                            ord_rows = ord_cursor.fetchall()
+                            rem_paisa = amount_paisa
+                            for orow in ord_rows:
+                                if rem_paisa <= 0:
+                                    break
+                                oid_pk = orow["id"]
+                                r_min = int(orow["reward_amount_minor"] or 0)
+                                conn.execute(
+                                    """
+                                    UPDATE orders
+                                    SET financial_status = 'PAID', updated_at = CURRENT_TIMESTAMP
+                                    WHERE id = ?;
+                                    """,
+                                    (oid_pk,),
+                                )
+                                rem_paisa -= r_min
+                        except Exception as ord_up_exc:
+                            logger.warning("Error updating orders to PAID in SQLite: %s", ord_up_exc)
+
                         if self.ledger_service:
                             self.ledger_service.append_entry(
                                 user_id=user_id,

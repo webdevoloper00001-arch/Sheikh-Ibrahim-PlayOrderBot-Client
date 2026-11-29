@@ -2322,7 +2322,32 @@ class SQLiteRepository(BaseRepository):
 
             try:
                 res = _txn(transaction)
-                if res:
+                if res and (res[0] if isinstance(res, tuple) else res):
+                    try:
+                        col_orders = self.get_collection_name("orders")
+                        q = self.client.collection(col_orders).where("user_id", "in", [uid, str(uid)]).where("submission_status", "==", "APPROVED")
+                        fs_user_orders = [d.to_dict() for d in q.stream()]
+                        fs_user_orders.sort(key=lambda x: str(x.get("created_at") or x.get("id") or ""))
+                        rem_fs = amount_minor
+                        for fo in fs_user_orders:
+                            if rem_fs <= 0:
+                                break
+                            if fo.get("is_paid") or str(fo.get("financial_status")).upper() == "PAID":
+                                continue
+                            f_code = fo.get("order_code") or fo.get("id")
+                            f_rew = int(fo.get("reward_amount_minor") or fo.get("reward_amount_paisa") or 0)
+                            if f_code:
+                                self.client.collection(col_orders).document(f_code).update({
+                                    "financial_status": "PAID",
+                                    "is_paid": True,
+                                    "paid_at": now_str,
+                                    "payout_code": payout_code,
+                                    "status": "Paid",
+                                    "updated_at": now_str,
+                                })
+                            rem_fs -= f_rew
+                    except Exception as fs_exc:
+                        logger.warning("Error attributing paid status to Firestore orders: %s", fs_exc)
                     self.invalidate_orders_cache()
                     self.invalidate_users_cache(uid)
                 return res
@@ -2386,6 +2411,63 @@ class SQLiteRepository(BaseRepository):
             "reason": f"Payout {payout_code} approved and transferred (ref: {payment_reference})",
             "created_at": now_str,
         }
+
+        # Update user's verified orders to PAID via FIFO
+        rem_payout = amount_minor
+        user_orders = [
+            o for o in self._mock_data.get("orders", {}).values()
+            if (
+                (o.get("user_id") == uid or str(o.get("user_id")) == str(uid) or o.get("telegram_id") == uid or str(o.get("telegram_id")) == str(uid))
+                and o.get("submission_status") == "APPROVED"
+                and (not o.get("is_paid") and str(o.get("financial_status")).upper() != "PAID")
+            )
+        ]
+        user_orders.sort(key=lambda x: str(x.get("created_at") or x.get("id") or ""))
+        for ord_item in user_orders:
+            if rem_payout <= 0:
+                break
+            rew_minor = int(ord_item.get("reward_amount_minor") or ord_item.get("reward_amount_paisa") or 0)
+            ord_item["financial_status"] = "PAID"
+            ord_item["is_paid"] = True
+            ord_item["paid_at"] = now_str
+            ord_item["payout_code"] = payout_code
+            ord_item["status"] = "Paid"
+            rem_payout -= rew_minor
+
+        # If SQLite database connection available, update persistent orders table too
+        if self.db is not None:
+            try:
+                with self.db.transaction() as conn:
+                    cursor = conn.execute(
+                        """
+                        SELECT id, reward_amount_minor FROM orders
+                        WHERE user_id = ?
+                          AND submission_status = 'APPROVED'
+                          AND (financial_status != 'PAID' OR financial_status IS NULL)
+                        ORDER BY created_at ASC, id ASC;
+                        """,
+                        (uid,),
+                    )
+                    rows = cursor.fetchall()
+                    rem_db = amount_minor
+                    for r in rows:
+                        if rem_db <= 0:
+                            break
+                        oid_val = r["id"]
+                        r_minor = int(r["reward_amount_minor"] or 0)
+                        conn.execute(
+                            """
+                            UPDATE orders
+                            SET financial_status = 'PAID', updated_at = ?
+                            WHERE id = ?;
+                            """,
+                            (now_str, oid_val),
+                        )
+                        rem_db -= r_minor
+            except Exception as exc:
+                logger.warning("Error updating orders to PAID in SQLite: %s", exc)
+
+        self.invalidate_orders_cache()
         self.invalidate_withdrawals_cache()
         self.invalidate_users_cache(uid)
         return True, "SUCCESS"

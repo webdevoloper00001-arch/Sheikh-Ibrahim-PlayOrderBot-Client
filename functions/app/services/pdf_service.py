@@ -613,6 +613,40 @@ class PdfService:
 
         total_credited_str = f"Total credited (refunded orders not counted): {format_units(total_coupon)} Coupon + {format_units(total_gpc)} GPC"
 
+        # FIFO Paid allocation tracking
+        total_paid_paisa = int(kwargs.get("lifetime_paid_paisa") or 0)
+        if not total_paid_paisa and kwargs.get("lifetime_stats"):
+            total_paid_paisa = int(
+                kwargs["lifetime_stats"].get("lifetime_paid_paisa")
+                or kwargs["lifetime_stats"].get("paid_paisa")
+                or 0
+            )
+
+        paid_order_keys = set()
+        if total_paid_paisa > 0:
+            sorted_by_date = sorted(
+                displayed_orders,
+                key=lambda x: str(x.get("created_at") or x.get("purchase_date") or x.get("id") or ""),
+            )
+            rem_paid = total_paid_paisa
+            for ord_item in sorted_by_date:
+                if rem_paid <= 0:
+                    break
+                fs_val = str(ord_item.get("financial_status") or "").upper()
+                if fs_val == "REVERSED" or str(ord_item.get("status")).upper() == "REFUNDED":
+                    continue
+                rew = int(ord_item.get("reward_amount_minor") or ord_item.get("reward_amount_paisa") or 0)
+                if rew <= 0 and (ord_item.get("rounded_amount") is not None or ord_item.get("amount") is not None):
+                    try:
+                        u_cnt = float(ord_item.get("rounded_amount") or ord_item.get("amount") or 1)
+                        rew = int(u_cnt * 100)
+                    except Exception:
+                        rew = 100
+                k = (ord_item.get("order_id_normalized") or ord_item.get("order_code") or ord_item.get("id") or "").strip()
+                if k:
+                    paid_order_keys.add(k)
+                rem_paid -= rew
+
         col_widths = [28.0, 165.0, 135.0, 105.0, 102.28]
         headers = ["#", "Order ID", "Submitted (BD)", "Amount", "Status"]
 
@@ -695,23 +729,32 @@ class PdfService:
             cat_clean = "Coupon" if cat_raw.lower() == "coupon" else "GPC"
             amt_str = f"{amt_clean} {cat_clean}"
 
-            # Actual status display for verified orders
+            # Actual status display for verified orders: Available vs Paid
+            oid_key = (o.get("order_id_normalized") or o.get("order_code") or o.get("id") or "").strip()
             st = str(o.get("submission_status") or "").strip()
             vs = str(o.get("verification_status") or "").strip()
             fs = str(o.get("financial_status") or "").strip()
+            raw_s = str(o.get("status") or "").strip()
+            payout_s = str(o.get("payout_status") or "").strip()
 
-            if o.get("is_paid") or o.get("paid_at") or fs.upper() == "PAID" or str(o.get("payout_status")).upper() == "PAID" or str(o.get("status")).upper() == "PAID":
+            is_order_paid = (
+                bool(o.get("is_paid"))
+                or bool(o.get("paid_at"))
+                or fs.upper() == "PAID"
+                or raw_s.upper() == "PAID"
+                or payout_s.upper() == "PAID"
+                or st.upper() in ("PAID", "COMPLETED")
+                or oid_key in paid_order_keys
+            )
+
+            if is_order_paid:
                 status_display = "Paid"
-            elif o.get("status") and str(o.get("status")).capitalize() in ("Paid", "Available", "Verified", "Approved"):
-                status_display = str(o["status"])
-            elif st.upper() == "APPROVED":
-                status_display = "Paid" if (o.get("is_paid") or o.get("paid_at") or fs.upper() == "PAID") else "Verified"
-            elif st.upper() in ("PAID", "COMPLETED"):
-                status_display = "Paid"
-            elif vs.upper() in ("GOOGLE_API_CONFIRMED", "VERIFIED") or st.upper() == "VERIFIED":
-                status_display = "Verified"
+            elif raw_s.capitalize() == "Available":
+                status_display = "Available"
+            elif fs.upper() == "REVERSED" or raw_s.upper() == "REFUNDED":
+                status_display = "Refunded"
             else:
-                status_display = "Verified"
+                status_display = "Available"
 
             # White background
             page_ops.append(f"1 1 1 rg {start_x:.2f} {row_bottom:.2f} {usable_w:.2f} {row_height:.2f} re f")

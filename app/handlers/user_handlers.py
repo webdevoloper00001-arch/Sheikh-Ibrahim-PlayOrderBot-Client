@@ -3072,20 +3072,29 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                 )
                 return
             lifetime_stats = os.get_lifetime_order_stats(user_id=uid, telegram_id=tid)
+            repo = context.bot_data.get("repository")
+            ls = context.bot_data.get("ledger_service")
+            paid_paisa = 0
+            if repo and hasattr(repo, "get_user_balance"):
+                bal = repo.get_user_balance(uid)
+                paid_paisa = int((bal or {}).get("lifetime_paid_paisa", 0))
+            elif ls and hasattr(ls, "get_user_balance"):
+                bal = ls.get_user_balance(uid)
+                paid_paisa = int((bal or {}).get("lifetime_paid_paisa", 0))
+            if not paid_paisa and lifetime_stats:
+                paid_paisa = int(lifetime_stats.get("lifetime_paid_paisa") or lifetime_stats.get("paid_paisa") or 0)
+
             pdf_bytes = PdfService.generate_all_orders_pdf(
                 user_name,
                 user.id,
                 displayed_orders,
                 lifetime_stats=lifetime_stats,
+                lifetime_paid_paisa=paid_paisa,
                 username=user.username or profile.get("username"),
             )
             doc_io = io.BytesIO(pdf_bytes)
             doc_io.name = f"All_Orders_{user.id}.pdf"
-            caption = (
-                f"📄 সমস্ত যাচাইকৃত অর্ডার ({len(displayed_orders)}টি মোট)"
-                if lang == "bn"
-                else f"📄 All Verified Orders ({len(displayed_orders)} total)"
-            )
+            caption = f"📄 All Verified Orders ({len(displayed_orders)} total)"
             if update.effective_message:
                 await update.effective_message.reply_document(
                     document=doc_io,
