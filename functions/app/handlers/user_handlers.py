@@ -3963,7 +3963,7 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
                 trx = p.get("payment_reference") or "N/A"
                 meth = p.get("payment_method") or "MFS"
                 cap = (
-                    f"🧾 **পেমেন্ট রসিদের প্রমাণ (Payment Proof Receipt)**\n\n"
+                    f"🧾 **Payment Proof Receipt**\n\n"
                     f"• Payout Code: `{payout_code}`\n"
                     f"• Amount: `{amt} BDT`\n"
                     f"• Method: `{meth}`\n"

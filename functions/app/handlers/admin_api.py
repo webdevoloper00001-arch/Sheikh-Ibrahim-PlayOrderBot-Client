@@ -1727,20 +1727,29 @@ def _safe_send_telegram_notification(chat_id: int, message_text: str, photo_base
     """Attempts to deliver a Telegram notification (photo or text) safely without failing the calling transaction."""
     try:
         from app.webhook import _bot_app, _run_coro
+        caption = (message_text or "")[:1024]
         if _bot_app is not None and hasattr(_bot_app, "bot") and _bot_app.bot:
             if photo_base64:
                 try:
                     import base64
                     import io
                     clean_b64 = str(photo_base64).split(",", 1)[1] if "," in str(photo_base64) else str(photo_base64)
-                    img_bytes = base64.b64decode(clean_b64)
+                    img_bytes = base64.b64decode(clean_b64.strip())
                     photo_file = io.BytesIO(img_bytes)
                     photo_file.name = "payment_receipt.jpg"
-                    _run_coro(_bot_app.bot.send_photo(chat_id=chat_id, photo=photo_file, caption=message_text, parse_mode="Markdown"))
-                    return
+                    try:
+                        _run_coro(_bot_app.bot.send_photo(chat_id=chat_id, photo=photo_file, caption=caption, parse_mode="Markdown"))
+                        return
+                    except Exception as m_exc:
+                        photo_file.seek(0)
+                        _run_coro(_bot_app.bot.send_photo(chat_id=chat_id, photo=photo_file, caption=caption, parse_mode=None))
+                        return
                 except Exception as p_exc:
                     logger.warning("Failed sending payment proof photo to chat_id=%s, falling back to text: %s", chat_id, p_exc)
-            _run_coro(_bot_app.bot.send_message(chat_id=chat_id, text=message_text, parse_mode="Markdown"))
+            try:
+                _run_coro(_bot_app.bot.send_message(chat_id=chat_id, text=message_text, parse_mode="Markdown"))
+            except Exception:
+                _run_coro(_bot_app.bot.send_message(chat_id=chat_id, text=message_text, parse_mode=None))
             return
 
         bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
@@ -1751,19 +1760,28 @@ def _safe_send_telegram_notification(chat_id: int, message_text: str, photo_base
             if photo_base64:
                 try:
                     clean_b64 = str(photo_base64).split(",", 1)[1] if "," in str(photo_base64) else str(photo_base64)
-                    img_bytes = base64.b64decode(clean_b64)
+                    img_bytes = base64.b64decode(clean_b64.strip())
                     files = {"photo": ("payment_receipt.jpg", img_bytes, "image/jpeg")}
-                    data = {"chat_id": str(chat_id), "caption": message_text, "parse_mode": "Markdown"}
+                    data = {"chat_id": str(chat_id), "caption": caption, "parse_mode": "Markdown"}
                     with httpx.Client(timeout=10.0) as client:
                         resp = client.post(f"{url_base}/sendPhoto", data=data, files=files)
                         if resp.status_code == 200:
+                            return
+                        # Fallback without Markdown parse mode if syntax error
+                        files = {"photo": ("payment_receipt.jpg", img_bytes, "image/jpeg")}
+                        data_plain = {"chat_id": str(chat_id), "caption": caption}
+                        resp2 = client.post(f"{url_base}/sendPhoto", data=data_plain, files=files)
+                        if resp2.status_code == 200:
                             return
                 except Exception as p_err:
                     logger.warning("HTTP fallback failed sending photo to chat_id=%s: %s", chat_id, p_err)
             try:
                 data = {"chat_id": str(chat_id), "text": message_text, "parse_mode": "Markdown"}
                 with httpx.Client(timeout=10.0) as client:
-                    client.post(f"{url_base}/sendMessage", json=data)
+                    resp = client.post(f"{url_base}/sendMessage", json=data)
+                    if resp.status_code != 200:
+                        data.pop("parse_mode", None)
+                        client.post(f"{url_base}/sendMessage", json=data)
             except Exception as m_err:
                 logger.warning("HTTP fallback failed sending message to chat_id=%s: %s", chat_id, m_err)
     except Exception as exc:
@@ -5785,29 +5803,77 @@ def handle_admin_api_request(
                 details={"payment_reference": ref, "review_note": review_note},
             )
 
-            screenshot_b64 = json_payload.get("screenshot_base64") or json_payload.get("payment_proof_base64")
-            screenshot_fname = json_payload.get("screenshot_filename") or json_payload.get("proof_filename") or "payment_proof.jpg"
+            raw_screenshot = (
+                json_payload.get("screenshot_base64")
+                or json_payload.get("payment_proof_base64")
+                or json_payload.get("proof_screenshot_base64")
+                or json_payload.get("screenshot")
+                or json_payload.get("payment_proof")
+                or json_payload.get("proof_image")
+            )
+            screenshot_b64 = str(raw_screenshot).strip() if raw_screenshot else None
+            screenshot_fname = str(
+                json_payload.get("screenshot_filename")
+                or json_payload.get("proof_filename")
+                or "payment_proof.jpg"
+            ).strip()
+
             if screenshot_b64:
+                # Format both data_url and raw clean base64
+                if screenshot_b64.startswith("data:"):
+                    clean_b64 = screenshot_b64.split(",", 1)[1] if "," in screenshot_b64 else screenshot_b64
+                    data_url = screenshot_b64
+                else:
+                    clean_b64 = screenshot_b64
+                    data_url = f"data:image/jpeg;base64,{screenshot_b64}"
+
                 try:
                     if hasattr(repo, "update_payout"):
                         repo.update_payout(
                             payout_code,
-                            proof_screenshot_base64=screenshot_b64,
-                            screenshot_base64=screenshot_b64,
-                            payment_proof_base64=screenshot_b64,
+                            proof_screenshot_base64=data_url,
+                            screenshot_base64=data_url,
+                            payment_proof_base64=data_url,
+                            proof_screenshot_url=data_url,
                             proof_filename=screenshot_fname,
                             has_proof_screenshot=True,
                         )
                     if hasattr(repo, "invalidate_withdrawals_cache"):
                         repo.invalidate_withdrawals_cache()
+                    if payout.get("user_id") and hasattr(repo, "invalidate_users_cache"):
+                        repo.invalidate_users_cache(int(payout["user_id"]))
                 except Exception as up_exc:
                     logger.warning("Failed storing proof screenshot on payout %s: %s", payout_code, up_exc)
+            else:
+                try:
+                    if hasattr(repo, "invalidate_withdrawals_cache"):
+                        repo.invalidate_withdrawals_cache()
+                    if payout.get("user_id") and hasattr(repo, "invalidate_users_cache"):
+                        repo.invalidate_users_cache(int(payout["user_id"]))
+                except Exception:
+                    pass
 
             if payout.get("user_id"):
+                try:
+                    from config import get_bot_display_name
+                    bot_name = get_bot_display_name()
+                except Exception:
+                    bot_name = os.getenv("BOT_DISPLAY_NAME") or os.getenv("BOT_NAME") or "PlayOrderBot"
+
                 amt_bdt = float(Decimal(str(payout.get("amount_minor", 0))) / Decimal("100"))
-                notif_text = f"💸 **Payment Disbursed!**\n\nYour withdrawal request `{payout_code}` for ৳{amt_bdt:.2f} BDT has been sent! Ref: `{ref}`."
+                method_name = payout.get("payment_method") or payout.get("method") or "MFS"
+                notif_text = (
+                    f"💸 **Payment Disbursed!**\n\n"
+                    f"Your withdrawal request `{payout_code}` for ৳{amt_bdt:.2f} BDT has been sent successfully via {bot_name}!\n\n"
+                    f"• Method: `{method_name}`\n"
+                    f"• Transaction ID / Ref: `{ref}`\n"
+                    f"• Status: ✅ PAID"
+                )
+                if review_note:
+                    notif_text += f"\n• Note: {review_note}"
                 if screenshot_b64:
                     notif_text += "\n\n🧾 Payment receipt screenshot attached above."
+
                 _safe_send_telegram_notification(
                     int(payout["user_id"]),
                     notif_text,

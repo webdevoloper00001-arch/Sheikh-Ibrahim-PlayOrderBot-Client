@@ -664,7 +664,16 @@ export function WithdrawalsPage() {
                       <TableCell className="font-bold text-slate-900">
                         ৳{amtBdt.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                       </TableCell>
-                      <TableCell>{getStatusBadge(w.status)}</TableCell>
+                      <TableCell>
+                        <div className="flex flex-col gap-1 items-start">
+                          {getStatusBadge(w.status)}
+                          {(w.has_proof_screenshot || w.proof_screenshot_base64 || w.screenshot_base64 || w.proof_screenshot_url) && (
+                            <span className="inline-flex items-center text-[10px] text-emerald-700 bg-emerald-50 px-1.5 py-0.5 rounded font-medium">
+                              🧾 Screenshot Proof
+                            </span>
+                          )}
+                        </div>
+                      </TableCell>
                       <TableCell className="text-xs text-slate-500">
                         {w.created_at ? w.created_at.replace('T', ' ').substring(0, 16) : 'N/A'}
                       </TableCell>
@@ -897,18 +906,41 @@ export function WithdrawalsPage() {
                 </div>
               </div>
             ) : (
-              <div className="p-3 bg-slate-50 rounded-xl text-xs text-slate-600 space-y-1">
+              <div className="p-3 bg-slate-50 rounded-xl text-xs text-slate-600 space-y-2">
                 <span className="font-semibold block text-slate-700">Disbursement Record:</span>
                 <div>Status: <strong>{selectedPayout.status}</strong></div>
                 <div>Payment Method: <strong className="font-medium text-slate-900">{selectedPayout.payment_method || selectedPayout.method || 'Method unavailable'}</strong></div>
                 {selectedPayout.payment_reference && (
-                  <div>Transaction Reference: <strong className="font-mono">{selectedPayout.payment_reference}</strong></div>
+                  <div>Transaction Reference: <strong className="font-mono text-slate-900">{selectedPayout.payment_reference}</strong></div>
                 )}
                 {selectedPayout.review_note && (
                   <div>Note: <em>"{selectedPayout.review_note}"</em></div>
                 )}
                 {selectedPayout.reviewed_by && (
                   <div>Processed by: <span className="font-mono">{selectedPayout.reviewed_by}</span></div>
+                )}
+                {(selectedPayout.proof_screenshot_base64 || selectedPayout.screenshot_base64 || selectedPayout.payment_proof_base64 || selectedPayout.proof_screenshot_url) && (
+                  <div className="pt-2 border-t border-slate-200 mt-2">
+                    <span className="font-semibold block text-slate-700 mb-1.5 flex items-center gap-1.5">
+                      <ImageIcon className="w-4 h-4 text-emerald-600" />
+                      Payment Receipt Screenshot (Delivered to User via Telegram):
+                    </span>
+                    <a
+                      href={selectedPayout.proof_screenshot_base64 || selectedPayout.screenshot_base64 || selectedPayout.payment_proof_base64 || selectedPayout.proof_screenshot_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block relative group rounded-lg overflow-hidden border border-slate-300 shadow-sm hover:border-brand-500 transition-colors bg-white p-1"
+                    >
+                      <img
+                        src={selectedPayout.proof_screenshot_base64 || selectedPayout.screenshot_base64 || selectedPayout.payment_proof_base64 || selectedPayout.proof_screenshot_url}
+                        alt="Payment receipt proof"
+                        className="max-h-48 rounded-md object-contain bg-slate-50"
+                      />
+                      <span className="block text-[10px] text-slate-500 group-hover:text-brand-600 mt-1">
+                        Click to view full screenshot in new tab
+                      </span>
+                    </a>
+                  </div>
                 )}
               </div>
             )}

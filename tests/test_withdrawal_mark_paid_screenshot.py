@@ -1,0 +1,204 @@
+# -*- coding: utf-8 -*-
+"""Unit tests verifying optional payment screenshot upload and Telegram delivery for withdrawal mark-paid."""
+
+import base64
+import json
+import os
+import unittest
+from decimal import Decimal
+from unittest.mock import MagicMock, patch
+
+from app.handlers.admin_api import (
+    AdminSessionManager,
+    NonceRegistry,
+    handle_admin_api_request,
+    _safe_send_telegram_notification,
+    reset_session_runtime,
+)
+
+
+class TestWithdrawalMarkPaidScreenshot(unittest.TestCase):
+    """Verifies that payment proof screenshot upload is optional, properly stored, and delivered via Telegram."""
+
+    def setUp(self):
+        reset_session_runtime()
+        self.mock_repo = MagicMock()
+        self.mock_payout_service = MagicMock()
+        self.mock_audit_service = MagicMock()
+        self.admin_id = 99887766
+        self.bot_token = "123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11"
+
+        self.session_mgr = AdminSessionManager()
+        self.nonce_reg = NonceRegistry()
+
+        raw_token, self.admin_session = self.session_mgr.create_session(
+            user_id=self.admin_id,
+            user_data={"id": self.admin_id, "first_name": "SuperAdmin", "username": "admin_boss", "roles": ["super_admin"]},
+            password_verified=True,
+        )
+        self.auth_headers = {
+            "Authorization": f"Bearer {raw_token}",
+            "Content-Type": "application/json",
+        }
+
+        # Sample base64 image (1x1 PNG)
+        self.sample_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+        self.sample_data_url = f"data:image/png;base64,{self.sample_png_b64}"
+
+    def dispatch(self, path: str, body: dict) -> tuple:
+        body_bytes = json.dumps(body).encode("utf-8")
+
+        return handle_admin_api_request(
+            method="POST",
+            path=path,
+            headers=self.auth_headers,
+            body_bytes=body_bytes,
+            bot_token=self.bot_token,
+            admin_ids={self.admin_id},
+            session_manager=self.session_mgr,
+            nonce_registry=self.nonce_reg,
+            firestore_repo=self.mock_repo,
+            payout_service=self.mock_payout_service,
+            audit_service=self.mock_audit_service,
+        )
+
+    @patch("app.handlers.admin_api._safe_send_telegram_notification")
+    def test_mark_paid_with_optional_screenshot_success(self, mock_send_notif):
+        """When an admin attaches a screenshot, it is stored on the payout and delivered with photo_base64."""
+        self.mock_repo.get_payout_by_code.return_value = {
+            "payout_code": "WTH-SS-001",
+            "user_id": 12345678,
+            "status": "APPROVED",
+            "amount_minor": 150000,
+            "payment_method": "bKash",
+        }
+        self.mock_payout_service.admin_process_payout.return_value = (True, "PAID")
+
+        status, _, body = self.dispatch(
+            "/api/admin/withdrawals/WTH-SS-001/mark-paid",
+            body={
+                "payment_reference": "TRX-SS-999111",
+                "review_note": "Paid via bKash Merchant App",
+                "screenshot_base64": self.sample_data_url,
+                "screenshot_filename": "bKash_receipt.png",
+            },
+        )
+
+        self.assertEqual(status, 200)
+        resp_data = json.loads(body.decode("utf-8"))
+        self.assertTrue(resp_data["success"])
+
+        # Payout service called with PAID
+        self.mock_payout_service.admin_process_payout.assert_called_once_with(
+            payout_code="WTH-SS-001",
+            admin_telegram_id=self.admin_id,
+            decision="PAID",
+            payment_reference="TRX-SS-999111",
+            review_note="Paid via bKash Merchant App",
+        )
+
+        # Repository updated with screenshot proof
+        self.mock_repo.update_payout.assert_called_once()
+        update_kwargs = self.mock_repo.update_payout.call_args[1]
+        self.assertEqual(update_kwargs["proof_screenshot_base64"], self.sample_data_url)
+        self.assertEqual(update_kwargs["has_proof_screenshot"], True)
+        self.assertEqual(update_kwargs["proof_filename"], "bKash_receipt.png")
+
+        # Caches invalidated
+        self.mock_repo.invalidate_withdrawals_cache.assert_called_once()
+        self.mock_repo.invalidate_users_cache.assert_called_once_with(12345678)
+
+        # Telegram notification sent with photo_base64
+        mock_send_notif.assert_called_once()
+        notif_chat_id = mock_send_notif.call_args[0][0]
+        notif_text = mock_send_notif.call_args[0][1]
+        notif_photo = mock_send_notif.call_args[1].get("photo_base64")
+
+        self.assertEqual(notif_chat_id, 12345678)
+        self.assertIn("WTH-SS-001", notif_text)
+        self.assertIn("TRX-SS-999111", notif_text)
+        self.assertIn("1500.00 BDT", notif_text)
+        self.assertIn("Payment receipt screenshot attached above", notif_text)
+        self.assertEqual(notif_photo, self.sample_data_url)
+
+    @patch("app.handlers.admin_api._safe_send_telegram_notification")
+    def test_mark_paid_without_screenshot_success(self, mock_send_notif):
+        """When screenshot is omitted, mark paid succeeds smoothly and sends text notification."""
+        self.mock_repo.get_payout_by_code.return_value = {
+            "payout_code": "WTH-NOSS-002",
+            "user_id": 87654321,
+            "status": "APPROVED",
+            "amount_minor": 50000,
+            "payment_method": "Nagad",
+        }
+        self.mock_payout_service.admin_process_payout.return_value = (True, "PAID")
+
+        status, _, body = self.dispatch(
+            "/api/admin/withdrawals/WTH-NOSS-002/mark-paid",
+            body={
+                "payment_reference": "TRX-NOSS-777",
+                "review_note": "Direct bank transfer",
+            },
+        )
+
+        self.assertEqual(status, 200)
+        resp_data = json.loads(body.decode("utf-8"))
+        self.assertTrue(resp_data["success"])
+
+        # Payout service called
+        self.mock_payout_service.admin_process_payout.assert_called_once()
+
+        # update_payout is NOT called to store proof screenshot when omitted
+        self.mock_repo.update_payout.assert_not_called()
+
+        # Caches still invalidated cleanly
+        self.mock_repo.invalidate_withdrawals_cache.assert_called_once()
+        self.mock_repo.invalidate_users_cache.assert_called_once_with(87654321)
+
+        # Telegram notification sent without photo
+        mock_send_notif.assert_called_once()
+        notif_text = mock_send_notif.call_args[0][1]
+        notif_photo = mock_send_notif.call_args[1].get("photo_base64")
+
+        self.assertIn("WTH-NOSS-002", notif_text)
+        self.assertIn("500.00 BDT", notif_text)
+        self.assertNotIn("Payment receipt screenshot attached above", notif_text)
+        self.assertIsNone(notif_photo)
+
+    @patch("app.handlers.admin_api.os.getenv")
+    def test_safe_send_telegram_notification_fallback_handles_photo_cleanly(self, mock_getenv):
+        """_safe_send_telegram_notification falls back cleanly to HTTP sendPhoto or sendMessage."""
+        mock_getenv.return_value = "fake-token:123456"
+
+        with patch("httpx.Client") as mock_client_cls:
+            mock_client = MagicMock()
+            mock_client_cls.return_value.__enter__.return_value = mock_client
+            mock_resp = MagicMock()
+            mock_resp.status_code = 200
+            mock_client.post.return_value = mock_resp
+
+            # With photo
+            _safe_send_telegram_notification(
+                chat_id=11223344,
+                message_text="Test notification text",
+                photo_base64=self.sample_png_b64,
+            )
+
+            mock_client.post.assert_called_once()
+            call_url = mock_client.post.call_args[0][0]
+            self.assertIn("sendPhoto", call_url)
+
+            # Without photo
+            mock_client.reset_mock()
+            _safe_send_telegram_notification(
+                chat_id=11223344,
+                message_text="Plain text notification",
+                photo_base64=None,
+            )
+            mock_client.post.assert_called_once()
+            call_url2 = mock_client.post.call_args[0][0]
+            self.assertIn("sendMessage", call_url2)
+
+
+if __name__ == "__main__":
+    unittest.main()
