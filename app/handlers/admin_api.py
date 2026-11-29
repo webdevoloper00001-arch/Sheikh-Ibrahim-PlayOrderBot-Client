@@ -6701,7 +6701,7 @@ def handle_admin_api_request(
                     )
 
                 # If resolving dispute as REVERSED with refund_order requested, execute order refund and debt recovery
-                if target_status == "REVERSED" and json_payload.get("refund_order") and ord_svc and hasattr(ord_svc, "process_order_refund"):
+                if target_status == "REVERSED" and json_payload.get("refund_order") and not dispute.get("is_order_refund") and str(dispute.get("status") or "").upper() not in ("REVERSED", "REFUNDED") and ord_svc and hasattr(ord_svc, "process_order_refund"):
                     target_order_code = dispute.get("order_code")
                     if target_order_code:
                         try:

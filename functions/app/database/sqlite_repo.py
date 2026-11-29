@@ -981,6 +981,8 @@ class SQLiteRepository(BaseRepository):
         """Retrieves user profile by system ID."""
         return self.get_user_by_telegram_id(user_id)
 
+    get_user = get_user_by_telegram_id
+
     def update_user(self, telegram_id: int, **fields: Any) -> None:
         """Updates arbitrary user attributes non-destructively."""
         self.invalidate_users_cache(telegram_id=int(telegram_id))
@@ -2566,7 +2568,7 @@ class SQLiteRepository(BaseRepository):
         now_str = _get_utc_now_str()
         entry_code = f"TX-REV-{uuid.uuid4().hex[:8].upper()}"
 
-        if not self.use_mock and self.client is not None:
+        if not self.use_mock and self.client is not None and hasattr(self.client, "transaction"):
             transaction = self.client.transaction()
             order_ref = self.client.collection("orders").document(order_code)
             ledger_ref = self.client.collection("ledger_transactions").document(entry_code)
@@ -2732,10 +2734,14 @@ class SQLiteRepository(BaseRepository):
             item_type = (o.get("item_type") or "GPC").strip().upper()
             order_lp = o.get("list_price") or o.get("exact_list_price") or o.get("rounded_amount") or 1
 
-            b = self._mock_data["balances"].setdefault(str(uid), {})
+            b = self.get_user_balance(uid)
             cur_avail = int(b.get("available_paisa", 0))
             cur_debt = int(b.get("outstanding_recovery_paisa", 0))
             cur_refunded_bdt = int(b.get("refunded_balance_paisa", 0))
+            cur_gpc = b.get("available_gpc", 0)
+            cur_coupon = b.get("available_coupon", 0)
+            cur_ref_gpc = b.get("refunded_gpc", 0)
+            cur_ref_coupon = b.get("refunded_coupon", 0)
 
             # Option A: Deduct full original reward amount, allowing balance to become negative
             deducted_paisa = reward_minor
@@ -2743,16 +2749,44 @@ class SQLiteRepository(BaseRepository):
             new_debt = max(0, -new_avail)
             unrecovered_paisa = new_debt
 
-            b["available_paisa"] = new_avail
-            b["outstanding_recovery_paisa"] = new_debt
-            b["refunded_balance_paisa"] = cur_refunded_bdt + reward_minor
+            new_refunded_bdt = cur_refunded_bdt + reward_minor
             if item_type == "GPC":
-                b["available_gpc"] = _sub_price(b.get("available_gpc", 0), order_lp)
-                b["refunded_gpc"] = _add_price(b.get("refunded_gpc", 0), order_lp)
+                new_avail_gpc = _sub_price(cur_gpc, order_lp)
+                new_ref_gpc = _add_price(cur_ref_gpc, order_lp)
+                new_avail_coupon = cur_coupon
+                new_ref_coupon = cur_ref_coupon
             else:
-                b["available_coupon"] = _sub_price(b.get("available_coupon", 0), order_lp)
-                b["refunded_coupon"] = _add_price(b.get("refunded_coupon", 0), order_lp)
-            b["updated_at"] = now_str
+                new_avail_coupon = _sub_price(cur_coupon, order_lp)
+                new_ref_coupon = _add_price(cur_ref_coupon, order_lp)
+                new_avail_gpc = cur_gpc
+                new_ref_gpc = cur_ref_gpc
+
+            # Instantly update balance in BalanceDAO / kv_store
+            self.update_balances(
+                uid,
+                available_paisa=new_avail,
+                outstanding_recovery_paisa=new_debt,
+                refunded_balance_paisa=new_refunded_bdt,
+                available_gpc=new_avail_gpc,
+                refunded_gpc=new_ref_gpc,
+                available_coupon=new_avail_coupon,
+                refunded_coupon=new_ref_coupon,
+                updated_at=now_str,
+            )
+            # Sync to in-memory mock storage
+            b_dict = self._mock_data.setdefault("balances", {})
+            b_dict[str(uid)] = {
+                "user_id": uid,
+                "telegram_id": uid,
+                "available_paisa": new_avail,
+                "outstanding_recovery_paisa": new_debt,
+                "refunded_balance_paisa": new_refunded_bdt,
+                "available_gpc": new_avail_gpc,
+                "refunded_gpc": new_ref_gpc,
+                "available_coupon": new_avail_coupon,
+                "refunded_coupon": new_ref_coupon,
+                "updated_at": now_str,
+            }
 
             o["submission_status"] = "REFUNDED"
             o["financial_status"] = "REVERSED"
@@ -2780,6 +2814,46 @@ class SQLiteRepository(BaseRepository):
                 "reason": f"Order {order_code} refunded ({refund_source}): {review_note}",
                 "created_at": now_str,
             }
+
+            if self.db is not None:
+                try:
+                    with self.db.transaction() as conn:
+                        conn.execute(
+                            """
+                            UPDATE orders
+                            SET submission_status = 'REFUNDED',
+                                financial_status = 'REVERSED',
+                                reviewed_by = ?,
+                                reviewed_at = ?,
+                                review_note = ?,
+                                updated_at = ?
+                            WHERE order_code = ?;
+                            """,
+                            (int(admin_telegram_id), now_str, review_note, now_str, order_code),
+                        )
+                        u_exists = conn.execute("SELECT id FROM users WHERE id = ?;", (uid,)).fetchone()
+                        if u_exists:
+                            conn.execute(
+                                """
+                                INSERT OR IGNORE INTO ledger_entries (
+                                    entry_code, user_id, entry_type, amount_minor, currency,
+                                    related_order_id, idempotency_key, created_by, reason, created_at
+                                ) VALUES (?, ?, 'REVERSAL', ?, 'BDT', ?, ?, ?, ?, ?);
+                                """,
+                                (
+                                    entry_code,
+                                    uid,
+                                    -deducted_paisa,
+                                    order_code,
+                                    f"rev_{order_code}",
+                                    str(admin_telegram_id or refund_source),
+                                    f"Order {order_code} refunded ({refund_source}): {review_note}",
+                                    now_str,
+                                ),
+                            )
+                except Exception as db_exc:
+                    logger.warning("DB sync error in atomic_refund_order (%s): %s", order_code, db_exc)
+
             self._sync_refund_to_dispute(
                 order_code=order_code,
                 admin_telegram_id=admin_telegram_id,
@@ -2894,6 +2968,7 @@ class SQLiteRepository(BaseRepository):
             return None
 
         active_statuses = ["APPROVED", "PENDING_REVIEW", "UNDER_INVESTIGATION"]
+        found_order = None
         if not self.use_mock and self.client is not None:
             query = (
                 self.client.collection("orders")
@@ -2903,12 +2978,44 @@ class SQLiteRepository(BaseRepository):
             )
             docs = list(query.stream())
             if docs:
-                return docs[0].to_dict()
-            return None
+                found_order = docs[0].to_dict()
+        else:
+            for o in self._mock_data["orders"].values():
+                if o.get("order_id_normalized") == norm_id and o.get("submission_status") in active_statuses:
+                    found_order = dict(o)
+                    break
 
-        for o in self._mock_data["orders"].values():
-            if o.get("order_id_normalized") == norm_id and o.get("submission_status") in active_statuses:
-                return dict(o)
+        if not found_order and self.db is not None:
+            try:
+                with self.db.get_connection() as conn:
+                    row = conn.execute(
+                        """
+                        SELECT * FROM orders
+                        WHERE order_id_normalized = ?
+                        AND submission_status IN ('APPROVED', 'PENDING_REVIEW', 'UNDER_INVESTIGATION')
+                        LIMIT 1;
+                        """,
+                        (norm_id,),
+                    ).fetchone()
+                    if row:
+                        found_order = dict(row)
+            except Exception:
+                pass
+
+        if found_order:
+            uid = found_order.get("user_id") or found_order.get("telegram_id")
+            if uid and not found_order.get("username"):
+                try:
+                    u = self.get_user(int(uid))
+                    if isinstance(u, dict):
+                        if u.get("username"):
+                            found_order["username"] = u["username"]
+                        if u.get("first_name"):
+                            found_order["first_name"] = u["first_name"]
+                except Exception:
+                    pass
+            return found_order
+
         return None
 
     def check_token_duplicate(self, token_hash: str) -> Optional[Dict[str, Any]]:
@@ -2917,6 +3024,7 @@ class SQLiteRepository(BaseRepository):
             return None
         active_statuses = ["APPROVED", "PENDING_REVIEW", "UNDER_INVESTIGATION"]
 
+        found_order = None
         if not self.use_mock and self.client is not None:
             query = (
                 self.client.collection("orders")
@@ -2926,12 +3034,44 @@ class SQLiteRepository(BaseRepository):
             )
             docs = list(query.stream())
             if docs:
-                return docs[0].to_dict()
-            return None
+                found_order = docs[0].to_dict()
+        else:
+            for o in self._mock_data["orders"].values():
+                if o.get("purchase_token_hash") == token_hash and o.get("submission_status") in active_statuses:
+                    found_order = dict(o)
+                    break
 
-        for o in self._mock_data["orders"].values():
-            if o.get("purchase_token_hash") == token_hash and o.get("submission_status") in active_statuses:
-                return dict(o)
+        if not found_order and self.db is not None:
+            try:
+                with self.db.get_connection() as conn:
+                    row = conn.execute(
+                        """
+                        SELECT * FROM orders
+                        WHERE purchase_token_hash = ?
+                        AND submission_status IN ('APPROVED', 'PENDING_REVIEW', 'UNDER_INVESTIGATION')
+                        LIMIT 1;
+                        """,
+                        (token_hash,),
+                    ).fetchone()
+                    if row:
+                        found_order = dict(row)
+            except Exception:
+                pass
+
+        if found_order:
+            uid = found_order.get("user_id") or found_order.get("telegram_id")
+            if uid and not found_order.get("username"):
+                try:
+                    u = self.get_user(int(uid))
+                    if isinstance(u, dict):
+                        if u.get("username"):
+                            found_order["username"] = u["username"]
+                        if u.get("first_name"):
+                            found_order["first_name"] = u["first_name"]
+                except Exception:
+                    pass
+            return found_order
+
         return None
 
     def list_orders_for_user(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
@@ -3833,10 +3973,11 @@ class SQLiteRepository(BaseRepository):
     def _gather_all_dispute_and_refund_records(self) -> List[Dict[str, Any]]:
         """Gathers all disputes and refunded orders with TTL caching, deduplicating so each order appears once."""
         now = time.time()
-        with self._repo_cache_lock:
-            cached_entry = self._disputes_cache
-            if cached_entry.get("docs") is not None and (now - cached_entry.get("timestamp", 0.0)) < self.DISPUTES_CACHE_TTL:
-                return [dict(d) for d in cached_entry["docs"]]
+        if not self.use_mock:
+            with self._repo_cache_lock:
+                cached_entry = self._disputes_cache
+                if cached_entry.get("docs") is not None and (now - cached_entry.get("timestamp", 0.0)) < self.DISPUTES_CACHE_TTL:
+                    return [dict(d) for d in cached_entry["docs"]]
 
         col = self.get_collection_name("disputes")
         docs: List[Dict[str, Any]] = []

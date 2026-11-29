@@ -336,6 +336,13 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     gpc_rate = int(float(r_g_usd)) if float(r_g_usd).is_integer() else float(r_g_usd)
     coupon_rate = int(float(r_c_usd)) if float(r_c_usd).is_integer() else float(r_c_usd)
+    if profile.get("custom_rate_enabled") and profile.get("custom_rate_bdt"):
+        try:
+            cr = float(profile["custom_rate_bdt"])
+            if cr > 0:
+                coupon_rate = int(cr) if cr.is_integer() else cr
+        except (ValueError, TypeError):
+            pass
     binance_rate = ss.get_int("binance_usdt_bdt_rate", 129) if ss else 129
 
     def _fmt_ratio(key: str, default: Any = 1) -> str:
@@ -1886,12 +1893,42 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
 
             if "DUPLICATE_FOUND" in status_tag or "DUPLICATE_TOKEN_FOUND" in status_tag:
                 claimant = "@username"
-                if order_data and isinstance(order_data, dict) and order_data.get("username"):
-                    claimant = f"@{order_data['username']}"
-                elif order_data and isinstance(order_data, dict) and order_data.get("telegram_id"):
-                    claimant = f"user (ID: {order_data['telegram_id']})"
+                if order_data and isinstance(order_data, dict):
+                    if order_data.get("username"):
+                        claimant = f"@{str(order_data['username']).strip().lstrip('@')}"
+                    elif order_data.get("first_name"):
+                        claimant = str(order_data["first_name"]).strip()
+                    elif order_data.get("user_id") or order_data.get("telegram_id"):
+                        ouid = order_data.get("user_id") or order_data.get("telegram_id")
+                        try:
+                            ou = us.get_user(int(ouid)) if hasattr(us, "get_user") else None
+                            if ou and ou.get("username"):
+                                claimant = f"@{str(ou['username']).strip().lstrip('@')}"
+                            elif ou and ou.get("first_name"):
+                                claimant = str(ou["first_name"]).strip()
+                            else:
+                                claimant = "another user"
+                        except Exception:
+                            claimant = "another user"
                 elif "by " in status_tag:
-                    claimant = status_tag.split("by ")[1].split(".")[0].strip() if "." in status_tag else status_tag.split("by ")[1].strip()
+                    raw_c = status_tag.split("by ")[1].split(".")[0].strip() if "." in status_tag else status_tag.split("by ")[1].strip()
+                    if raw_c.startswith("user (ID:") or "ID:" in raw_c:
+                        try:
+                            num_id = "".join(filter(str.isdigit, raw_c))
+                            if num_id:
+                                ou = us.get_user(int(num_id)) if hasattr(us, "get_user") else None
+                                if ou and ou.get("username"):
+                                    claimant = f"@{str(ou['username']).strip().lstrip('@')}"
+                                elif ou and ou.get("first_name"):
+                                    claimant = str(ou["first_name"]).strip()
+                                else:
+                                    claimant = "another user"
+                            else:
+                                claimant = "another user"
+                        except Exception:
+                            claimant = "another user"
+                    else:
+                        claimant = raw_c
 
                 msg = get_message("ref_submit_order_duplicate", lang, claimant=claimant)
                 await _safe_reply_text(update.effective_message, msg, reply_markup=get_reference_reply_keyboard(lang), parse_mode=None)

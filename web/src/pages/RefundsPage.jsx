@@ -30,12 +30,12 @@ import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
 import { disputesApi, ordersApi, getCachedUser } from '../api/client';
 
 const STATUS_TABS = [
-  { id: 'ALL', label: 'All Cases' },
   { id: 'OPEN', label: 'Open' },
   { id: 'IN_REVIEW', label: 'In Review' },
   { id: 'RESOLVED', label: 'Resolved' },
   { id: 'REVERSED', label: 'Refunded / Reversed' },
   { id: 'DISMISSED', label: 'Dismissed' },
+  { id: 'ALL', label: 'All Cases' },
 ];
 
 export function RefundsPage() {
@@ -49,7 +49,7 @@ export function RefundsPage() {
     reversed: 0,
     dismissed: 0,
   });
-  const [activeTab, setActiveTab] = useState('ALL');
+  const [activeTab, setActiveTab] = useState('OPEN');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isReconciling, setIsReconciling] = useState(false);
@@ -798,8 +798,8 @@ export function RefundsPage() {
               )}
             </div>
 
-            {/* Resolution Form (Support Agent & Super Admin only) */}
-            {canWrite ? (
+            {/* Resolution Form (Support Agent & Super Admin only for non-finalized cases) */}
+            {canWrite && !selectedDispute.is_order_refund && !['REVERSED', 'REFUNDED', 'DISMISSED'].includes((selectedDispute.status || '').toUpperCase()) ? (
               <form onSubmit={handleUpdateStatus} className="space-y-3 pt-2 border-t border-slate-100">
                 <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wide">
                   Transition Dispute Status

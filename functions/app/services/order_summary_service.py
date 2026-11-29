@@ -217,12 +217,25 @@ def generate_order_summary(
                 if coupon_bal is None:
                     coupon_bal = ub.get("available_coupon", ub.get("coupon_balance", 0))
                 if total_bdt is None:
-                    try:
-                        g_val = float(gpc_bal or 0)
-                        c_val = float(coupon_bal or 0)
-                        total_bdt = (g_val * 80.0) + (c_val * 60.0)
-                    except Exception:
-                        total_bdt = ub.get("available_paisa", 0) / 100.0
+                    if ub.get("available_paisa") is not None:
+                        total_bdt = Decimal(str(ub.get("available_paisa", 0))) / Decimal("100")
+                    else:
+                        c_rate = 60.0
+                        g_rate = 80.0
+                        uid_val = order_data.get("user_id") or order_data.get("telegram_id")
+                        if repo and hasattr(repo, "get_user") and uid_val:
+                            try:
+                                u_rec = repo.get_user(int(uid_val))
+                                if isinstance(u_rec, dict) and u_rec.get("custom_rate_enabled") and u_rec.get("custom_rate_bdt"):
+                                    c_rate = float(u_rec["custom_rate_bdt"])
+                            except Exception:
+                                pass
+                        try:
+                            g_val = float(gpc_bal or 0)
+                            c_val = float(coupon_bal or 0)
+                            total_bdt = (g_val * g_rate) + (c_val * c_rate)
+                        except Exception:
+                            total_bdt = Decimal("0")
 
         # Fallback if no user_balance provided (e.g. isolated unit test)
         if gpc_bal is None:
@@ -230,10 +243,20 @@ def generate_order_summary(
         if coupon_bal is None:
             coupon_bal = quantity_dec if cat_norm == "Coupon" else Decimal("0")
         if total_bdt is None:
+            c_rate = 60.0
+            g_rate = 80.0
+            uid_val = order_data.get("user_id") or order_data.get("telegram_id")
+            if repo and hasattr(repo, "get_user") and uid_val:
+                try:
+                    u_rec = repo.get_user(int(uid_val))
+                    if isinstance(u_rec, dict) and u_rec.get("custom_rate_enabled") and u_rec.get("custom_rate_bdt"):
+                        c_rate = float(u_rec["custom_rate_bdt"])
+                except Exception:
+                    pass
             try:
                 g_val = float(gpc_bal or 0)
                 c_val = float(coupon_bal or 0)
-                total_bdt = (g_val * 80.0) + (c_val * 60.0)
+                total_bdt = (g_val * g_rate) + (c_val * c_rate)
             except Exception:
                 total_bdt = Decimal("0")
 

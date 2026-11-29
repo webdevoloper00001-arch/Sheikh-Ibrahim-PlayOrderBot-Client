@@ -266,6 +266,49 @@ class OrderService:
                 return dict(o)
         return None
 
+    def _resolve_claimant_username(self, order_doc: Optional[Dict[str, Any]]) -> str:
+        """Resolves claimant to @username or clean display name, never raw numeric user ID."""
+        if not order_doc or not isinstance(order_doc, dict):
+            return "another user"
+        uname = order_doc.get("username")
+        if uname and str(uname).strip():
+            return f"@{str(uname).strip().lstrip('@')}"
+        uid = order_doc.get("user_id") or order_doc.get("telegram_id")
+        if uid:
+            try:
+                repo = self.firestore_repo
+                if repo:
+                    lookup_fn = getattr(repo, "get_user", None) or getattr(repo, "get_user_by_telegram_id", None) or getattr(repo, "get_user_by_id", None)
+                    if callable(lookup_fn):
+                        u = lookup_fn(int(uid))
+                        if isinstance(u, dict):
+                            u_uname = u.get("username")
+                            if u_uname and str(u_uname).strip():
+                                return f"@{str(u_uname).strip().lstrip('@')}"
+                            fn = u.get("first_name") or u.get("name")
+                            if fn and str(fn).strip():
+                                return str(fn).strip()
+            except Exception:
+                pass
+            if self.db is not None:
+                try:
+                    with self.db.get_connection() as conn:
+                        row = conn.execute(
+                            "SELECT username, first_name FROM users WHERE id = ? OR telegram_id = ? LIMIT 1;",
+                            (int(uid), int(uid)),
+                        ).fetchone()
+                        if row:
+                            if row["username"] and str(row["username"]).strip():
+                                return f"@{str(row['username']).strip().lstrip('@')}"
+                            if row["first_name"] and str(row["first_name"]).strip():
+                                return str(row["first_name"]).strip()
+                except Exception:
+                    pass
+        fn = order_doc.get("first_name")
+        if fn and str(fn).strip():
+            return str(fn).strip()
+        return "another user"
+
     def get_effective_user_rate(self, user_id: Any, default_paisa: int = 6000) -> int:
         """Returns the user-specific custom rate in paisa if configured and enabled, else default_paisa."""
         if not user_id:
@@ -864,7 +907,7 @@ class OrderService:
         # 1. Order ID Duplicate Detection Check
         dup = self.check_duplicate(normalized_id)
         if dup:
-            claimant = f"@{dup['username']}" if dup.get("username") else (f"user (ID: {dup.get('telegram_id')})" if dup.get("telegram_id") else f"order {dup['order_code']}")
+            claimant = self._resolve_claimant_username(dup)
             return (
                 False,
                 f"DUPLICATE_FOUND: This order ID was already submitted by {claimant}. Each order can only be claimed once.",
@@ -968,7 +1011,7 @@ class OrderService:
             tok_hash = hash_token(verify_res.purchase_token)
             dup_token = self.check_token_duplicate(tok_hash)
             if dup_token:
-                claimant_tok = f"@{dup_token['username']}" if dup_token.get("username") else (f"user (ID: {dup_token.get('telegram_id')})" if dup_token.get("telegram_id") else f"order {dup_token['order_code']}")
+                claimant_tok = self._resolve_claimant_username(dup_token)
                 logger.warning(
                     "Replay token detected for order %s via token %s. Matched order: %s",
                     normalized_id, mask_token(verify_res.purchase_token), dup_token["order_code"],
