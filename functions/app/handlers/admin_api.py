@@ -1677,7 +1677,11 @@ def get_authenticated_admin_session(
 def _safe_send_telegram_notification(chat_id: int, message_text: str, photo_base64: Optional[str] = None) -> None:
     """Attempts to deliver a Telegram notification (photo or text) safely without failing the calling transaction."""
     try:
-        from app.webhook import _bot_app, _run_coro
+        try:
+            from app.webhook import _bot_app, _run_coro
+        except (ImportError, Exception):
+            _bot_app = None
+            _run_coro = None
         caption = (message_text or "")[:1024]
         if _bot_app is not None and hasattr(_bot_app, "bot") and _bot_app.bot:
             if photo_base64:
@@ -1799,25 +1803,25 @@ def _resolve_admin_services(
     from app.services.settings_service import AuditService, SettingsService
     from app.services.ledger_service import LedgerService
 
-    if ord_svc is None:
-        ord_svc = OrderService(firestore_repo=repo)
-    if pay_svc is None:
-        pay_svc = PayoutService(firestore_repo=repo)
-    if usr_svc is None:
-        usr_svc = UserService(firestore_repo=repo)
     if aud_svc is None:
         aud_svc = AuditService(firestore_repo=repo)
     if set_svc is None:
         set_svc = SettingsService(firestore_repo=repo)
     if led_svc is None:
         led_svc = LedgerService(firestore_repo=repo)
-
     if pm_svc is None:
         try:
             from app.services.payment_method_service import PaymentMethodService
             pm_svc = PaymentMethodService(firestore_repo=repo, audit_service=aud_svc)
         except Exception:
             pm_svc = None
+
+    if ord_svc is None:
+        ord_svc = OrderService(firestore_repo=repo)
+    if pay_svc is None:
+        pay_svc = PayoutService(firestore_repo=repo, payment_method_service=pm_svc, ledger_service=led_svc)
+    if usr_svc is None:
+        usr_svc = UserService(firestore_repo=repo)
 
     if rep_svc is None:
         try:

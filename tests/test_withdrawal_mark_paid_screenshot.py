@@ -4,9 +4,23 @@
 import base64
 import json
 import os
+import sys
+import types
 import unittest
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
+
+# Mock external optional dependencies if not installed
+for pkg_name in ["google", "google.oauth2", "googleapiclient", "httpx"]:
+    if pkg_name not in sys.modules:
+        mod = types.ModuleType(pkg_name)
+        mod.__path__ = []
+        sys.modules[pkg_name] = mod
+if not hasattr(sys.modules["httpx"], "Client"):
+    sys.modules["httpx"].Client = MagicMock()
+for submod in ["google.oauth2.service_account", "googleapiclient.discovery", "googleapiclient.errors"]:
+    if submod not in sys.modules:
+        sys.modules[submod] = MagicMock()
 
 from app.handlers.admin_api import (
     AdminSessionManager,

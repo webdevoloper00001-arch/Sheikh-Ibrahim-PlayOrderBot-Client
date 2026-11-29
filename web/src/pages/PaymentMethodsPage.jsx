@@ -98,6 +98,11 @@ export function PaymentMethodsPage() {
 
   const openEditModal = (method) => {
     setEditingMethod(method);
+    const dailyCount = method.daily_limit_count !== undefined && method.daily_limit_count !== null
+      ? method.daily_limit_count
+      : (method.daily_withdrawal_limit !== undefined && method.daily_withdrawal_limit !== null
+        ? method.daily_withdrawal_limit
+        : (method.max_daily_withdrawals ?? 0));
     setFormData({
       id: method.id,
       name: method.name || '',
@@ -106,7 +111,7 @@ export function PaymentMethodsPage() {
       fee_pct: method.fee_pct !== undefined ? method.fee_pct : 0.0,
       min_amount_bdt: method.min_amount_paisa !== undefined && method.min_amount_paisa !== null ? Math.round(method.min_amount_paisa / 100) : 0,
       max_amount_bdt: method.max_amount_paisa !== undefined && method.max_amount_paisa !== null ? Math.round(method.max_amount_paisa / 100) : 25000,
-      daily_limit_count: method.daily_limit_count !== undefined ? method.daily_limit_count : 0,
+      daily_limit_count: dailyCount,
       instructions: method.instructions || '',
       reason: '',
     });
@@ -126,6 +131,7 @@ export function PaymentMethodsPage() {
         throw new Error('Minimum payout amount cannot exceed maximum payout amount.');
       }
 
+      const dailyLimitVal = parseInt(formData.daily_limit_count, 10) || 0;
       const payload = {
         name: formData.name.trim(),
         type: formData.type,
@@ -133,7 +139,9 @@ export function PaymentMethodsPage() {
         fee_pct: parseFloat(formData.fee_pct) || 0.0,
         min_amount_paisa: minPaisa,
         max_amount_paisa: maxPaisa,
-        daily_limit_count: parseInt(formData.daily_limit_count, 10) || 0,
+        daily_limit_count: dailyLimitVal,
+        daily_withdrawal_limit: dailyLimitVal,
+        max_daily_withdrawals: dailyLimitVal,
         instructions: formData.instructions.trim(),
         reason: formData.reason.trim() || (editingMethod ? 'Updated method' : 'Created method'),
       };
@@ -389,7 +397,7 @@ export function PaymentMethodsPage() {
                       </div>
                       <div>
                         <span className="text-slate-400 block text-[10px] uppercase font-medium">Daily Limit</span>
-                        <strong className="text-slate-700">{m.daily_limit_count ? `${m.daily_limit_count} / day` : 'Unlimited'}</strong>
+                        <strong className="text-slate-700">{(m.daily_limit_count || m.daily_withdrawal_limit || m.max_daily_withdrawals) ? `${m.daily_limit_count || m.daily_withdrawal_limit || m.max_daily_withdrawals} / day` : 'Unlimited'}</strong>
                       </div>
                     </div>
                   </div>

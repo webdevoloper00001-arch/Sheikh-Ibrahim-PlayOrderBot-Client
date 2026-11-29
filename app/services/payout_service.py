@@ -119,24 +119,34 @@ class PayoutService:
         if isinstance(user, dict):
             u_limits = user.get("daily_method_limits") or user.get("method_daily_limits")
             if isinstance(u_limits, dict):
-                if r_key in u_limits and u_limits[r_key] is not None:
+                val = u_limits.get(r_key)
+                if val is None or str(val).strip() == "":
+                    for k, v in u_limits.items():
+                        if k:
+                            norm_k = self.payment_method_service.resolve_rail_key(k) if self.payment_method_service else str(k).strip().lower()
+                            if norm_k == r_key:
+                                val = v
+                                break
+                if val is not None and str(val).strip() != "":
                     try:
-                        return max(0, int(u_limits[r_key]))
+                        return max(0, int(val))
                     except (ValueError, TypeError):
                         pass
-                for k, v in u_limits.items():
-                    if k and str(k).strip().lower() == r_key:
-                        try:
-                            return max(0, int(v))
-                        except (ValueError, TypeError):
-                            pass
 
         # 2. Check global payment method configuration
         if self.payment_method_service:
             cfg = self.payment_method_service.get_rail_config(r_key)
             if cfg:
-                dl = cfg.get("daily_limit_count") or cfg.get("daily_withdrawal_limit_count")
-                if dl is not None:
+                dl = (
+                    cfg.get("daily_limit_count")
+                    if cfg.get("daily_limit_count") is not None
+                    else (
+                        cfg.get("daily_withdrawal_limit")
+                        if cfg.get("daily_withdrawal_limit") is not None
+                        else cfg.get("max_daily_withdrawals")
+                    )
+                )
+                if dl is not None and str(dl).strip() != "":
                     try:
                         return max(0, int(dl))
                     except (ValueError, TypeError):
@@ -174,6 +184,24 @@ class PayoutService:
                     f"PAYMENT_METHOD_DISABLED: Payout rail '{payment_method}' is currently disabled for maintenance.",
                     None,
                 )
+
+        # Check daily withdrawal count limit (Global + User-wise override)
+        effective_limit = self.get_effective_daily_method_limit(user_id, payment_method)
+        if effective_limit > 0:
+            today_count = self.count_user_payouts_today(user_id, payment_method)
+            if today_count >= effective_limit:
+                logger.warning(
+                    "User %s exceeded daily withdrawal limit for %s: count=%d, limit=%d",
+                    user_id, payment_method, today_count, effective_limit,
+                )
+                return (
+                    False,
+                    f"DAILY_LIMIT_REACHED: Daily withdrawal limit reached for {payment_method}. You can submit up to {effective_limit} withdrawal(s) per day. Please try again tomorrow.",
+                    None,
+                )
+
+        if self.payment_method_service:
+            r_key = self.payment_method_service.resolve_rail_key(payment_method)
             cfg = self.payment_method_service.get_rail_config(r_key)
             if cfg:
                 effective_min = int(cfg.get("min_amount_paisa") or min_payout_paisa)
@@ -190,21 +218,6 @@ class PayoutService:
                         f"MAX_PAYOUT_ERROR: Maximum payout for {payment_method} is {effective_max / 100:.2f} BDT.",
                         None,
                     )
-
-        # Check daily withdrawal count limit (Global + User-wise override)
-        effective_limit = self.get_effective_daily_method_limit(user_id, payment_method)
-        if effective_limit > 0:
-            today_count = self.count_user_payouts_today(user_id, payment_method)
-            if today_count >= effective_limit:
-                logger.warning(
-                    "User %s exceeded daily withdrawal limit for %s: count=%d, limit=%d",
-                    user_id, payment_method, today_count, effective_limit,
-                )
-                return (
-                    False,
-                    f"DAILY_LIMIT_REACHED: Daily withdrawal limit reached for {payment_method}. You can submit up to {effective_limit} withdrawal(s) per day. Please try again tomorrow.",
-                    None,
-                )
 
         if amount_paisa < min_payout_paisa:
             return (

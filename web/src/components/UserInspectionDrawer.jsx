@@ -44,7 +44,7 @@ import { Input } from './common/Input';
 import { LoadingSpinner } from './common/LoadingSpinner';
 import { AlertBanner } from './common/AlertBanner';
 import { Modal } from './common/Modal';
-import { usersApi, disputesApi, getCachedUser } from '../api/client';
+import { usersApi, disputesApi, getCachedUser, apiClient } from '../api/client';
 
 const DRAWER_TABS = [
   { key: 'overview', label: 'Overview', icon: User },
@@ -581,30 +581,22 @@ export function UserInspectionDrawer({
     setLimitsError(null);
     setLimitsSuccess(null);
     try {
-      const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
       const payloadLimits = {};
       for (const [k, v] of Object.entries(userDailyLimits)) {
         if (v !== '' && v !== null && v !== undefined) {
           payloadLimits[k] = Math.max(0, parseInt(v, 10) || 0);
-        } else {
-          payloadLimits[k] = 0;
         }
       }
-      const res = await fetch(`/api/admin/users/${canonicalUserId}/daily-limits`, {
+      const data = await apiClient(`/api/admin/users/${canonicalUserId}/daily-limits`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-token': token,
-        },
         body: JSON.stringify({ limits: payloadLimits }),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
+      if (data && (data.success || data.ok)) {
         setLimitsSuccess('User-wise daily withdrawal limits updated successfully.');
         fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {
-        setLimitsError(data.message || 'Failed to update daily limits.');
+        setLimitsError(data?.message || data?.error || 'Failed to update daily limits.');
       }
     } catch (err) {
       setLimitsError(err?.message || 'Network error updating daily limits.');

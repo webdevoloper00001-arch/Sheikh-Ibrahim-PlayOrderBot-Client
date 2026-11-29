@@ -145,7 +145,7 @@ class TestPaymentMethodsAndDailyLimits(unittest.TestCase):
         # Second payout today should be rejected by daily limit
         ok, msg, payout = self.payout_svc.request_payout(
             user_id=user_id,
-            amount_paisa=5000,
+            amount_paisa=10000,
             payment_method="bKash",
             recipient_wallet="01712345678",
         )
@@ -194,6 +194,137 @@ class TestPaymentMethodsAndDailyLimits(unittest.TestCase):
         profile_data = json.loads(body_get.decode("utf-8")).get("profile", {})
         self.assertEqual(profile_data.get("daily_method_limits", {}).get("bkash"), 5)
         self.assertEqual(profile_data.get("daily_method_limits", {}).get("nagad"), 2)
+
+    def test_payment_method_persistence_and_live_cache_invalidation(self):
+        """Updating a payment method via Admin API persists in storage and updates bot rail config in real time."""
+        patch_payload = {
+            "name": "bKash Super Gateway",
+            "fee_pct": 2.5,
+            "min_amount_paisa": 10000,
+            "max_amount_paisa": 1000000,
+            "daily_limit_count": 5,
+            "status": "active",
+            "instructions": "Updated instructions for testing persistence.",
+        }
+        status, _, body = handle_admin_api_request(
+            method="PATCH",
+            path="/api/admin/payment-methods/bkash_personal",
+            headers=self.headers,
+            body_bytes=json.dumps(patch_payload).encode("utf-8"),
+            session_manager=self.session_mgr,
+            firestore_repo=self.repo,
+            payment_method_service=self.pm_svc,
+            payout_service=self.payout_svc,
+            admin_ids={self.admin_id},
+        )
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        self.assertTrue(data.get("success"))
+        updated_method = data.get("payment_method", {})
+        self.assertEqual(updated_method.get("fee_pct"), 2.5)
+        self.assertEqual(updated_method.get("min_amount_paisa"), 10000)
+        self.assertEqual(updated_method.get("daily_limit_count"), 5)
+
+        # Verify GET /api/admin/payment-methods returns the updated record
+        status_get, _, body_get = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/payment-methods",
+            headers=self.headers,
+            body_bytes=b"",
+            session_manager=self.session_mgr,
+            firestore_repo=self.repo,
+            payment_method_service=self.pm_svc,
+            payout_service=self.payout_svc,
+            admin_ids={self.admin_id},
+        )
+        self.assertEqual(status_get, 200)
+        methods_list = json.loads(body_get.decode("utf-8")).get("payment_methods", [])
+        bkash_item = next((m for m in methods_list if m.get("id") == "bkash_personal"), None)
+        self.assertIsNotNone(bkash_item)
+        self.assertEqual(bkash_item.get("fee_pct"), 2.5)
+        self.assertEqual(bkash_item.get("min_amount_paisa"), 10000)
+        self.assertEqual(bkash_item.get("daily_limit_count"), 5)
+
+        # Real-time Telegram bot synchronization: get_rail_config immediately reflects updates
+        rail_cfg = self.pm_svc.get_rail_config("bkash")
+        self.assertEqual(rail_cfg.get("fee_pct"), 2.5)
+        self.assertEqual(rail_cfg.get("min_amount_paisa"), 10000)
+        self.assertEqual(rail_cfg.get("daily_limit_count"), 5)
+
+    def test_auto_seed_default_payment_methods(self):
+        """Unconfigured or empty storage automatically seeds 5 standard payout rails."""
+        fresh_repo = FirestoreRepository(use_mock=True)
+        fresh_pm_svc = PaymentMethodService(firestore_repo=fresh_repo)
+        methods = fresh_pm_svc.list_methods()
+        self.assertEqual(len(methods), 5)
+        method_ids = {m.get("id") for m in methods}
+        self.assertIn("bkash_personal", method_ids)
+        self.assertIn("nagad_personal", method_ids)
+        self.assertIn("cellfin_ibbl", method_ids)
+        self.assertIn("binance_usdt", method_ids)
+        self.assertIn("bank_transfer", method_ids)
+
+    def test_disabled_rail_blocks_bot_withdrawal(self):
+        """Disabling a payment method marks it inactive and blocks bot withdrawal immediately."""
+        self.pm_svc.update_method(
+            "nagad_personal",
+            {"status": "disabled"},
+            actor_id="admin",
+        )
+        self.assertFalse(self.pm_svc.is_rail_active("nagad"))
+
+        user_id = 888404
+        self.repo.get_or_create_user(user_id)
+        self.repo._mock_data["balances"][str(user_id)] = {"available_paisa": 500000, "pending_paisa": 0}
+
+        ok, msg, _ = self.payout_svc.request_payout(
+            user_id=user_id,
+            amount_paisa=5000,
+            payment_method="Nagad",
+            recipient_wallet="01812345678",
+        )
+        self.assertFalse(ok)
+        self.assertIn("PAYMENT_METHOD_DISABLED", msg)
+
+    def test_global_daily_withdrawal_limit_enforced(self):
+        """Global daily withdrawal limit on a method blocks when limit count is exceeded."""
+        # Set global limit of 2 for Cellfin
+        self.pm_svc.update_method(
+            "cellfin_ibbl",
+            {"daily_limit_count": 2},
+            actor_id="admin",
+        )
+        user_id = 888505
+        self.repo.get_or_create_user(user_id)
+        self.repo._mock_data["balances"][str(user_id)] = {"available_paisa": 500000, "pending_paisa": 0}
+
+        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        # 2 existing payouts today
+        self.repo._mock_data["withdrawals"]["PAY-CF-1"] = {
+            "payout_code": "PAY-CF-1",
+            "user_id": user_id,
+            "payment_method": "Cellfin",
+            "status": "APPROVED",
+            "created_at": today_str,
+        }
+        self.repo._mock_data["withdrawals"]["PAY-CF-2"] = {
+            "payout_code": "PAY-CF-2",
+            "user_id": user_id,
+            "payment_method": "Cellfin",
+            "status": "APPROVED",
+            "created_at": today_str,
+        }
+
+        # 3rd payout should exceed global limit of 2
+        ok, msg, _ = self.payout_svc.request_payout(
+            user_id=user_id,
+            amount_paisa=5000,
+            payment_method="Cellfin",
+            recipient_wallet="01912345678",
+        )
+        self.assertFalse(ok)
+        self.assertIn("DAILY_LIMIT_REACHED", msg)
+        self.assertIn("2 withdrawal(s) per day", msg)
 
     def test_admin_permissions_unrestricted(self):
         """All authorized admins hold full super admin privileges after RBAC removal."""

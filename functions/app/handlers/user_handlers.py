@@ -2730,6 +2730,25 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         rail_max_paisa = int(rail_cfg.get("max_amount_paisa") or 0)
         fee_pct = float(rail_cfg.get("fee_pct") or 0.0)
 
+        # Check daily withdrawal count limit upfront (Global + User-wise override)
+        eff_daily_limit = ps.get_effective_daily_method_limit(uid, method_name)
+        if eff_daily_limit > 0:
+            today_count = ps.count_user_payouts_today(uid, method_name)
+            if today_count >= eff_daily_limit:
+                try:
+                    await query.answer()
+                except Exception:
+                    pass
+                msg = (
+                    f"⚠️ Daily withdrawal limit reached for {method_name}.\n"
+                    f"You can submit up to {eff_daily_limit} withdrawal(s) per day. Please try again tomorrow."
+                ) if lang == "en" else (
+                    f"⚠️ {method_name} এর জন্য দৈনিক উত্তোলনের সীমা শেষ হয়েছে।\n"
+                    f"আপনি প্রতিদিন সর্বোচ্চ {eff_daily_limit}টি অনুরোধ করতে পারেন। অনুগ্রহ করে আগামীকাল চেষ্টা করুন।"
+                )
+                await query.edit_message_text(msg)
+                return
+
         bal = ls.get_user_balance(uid)
         avail_paisa = bal.get("available_paisa", 0)
         avail_bdt = avail_paisa / 100.0

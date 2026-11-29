@@ -111,13 +111,18 @@ class PaymentMethodDAO:
     BASE_COLLECTION = "system_payment_methods"
     _cached_methods: Optional[List[Dict[str, Any]]] = None
     _cached_at: float = 0.0
-    CACHE_TTL: float = 60.0  # 60s safe in-memory cache to reduce redundant Firestore reads
+    CACHE_TTL: float = 5.0  # 5s safe in-memory cache for fast bot lookups while keeping admin edits live
 
     @classmethod
     def invalidate_cache(cls) -> None:
-        """Invalidates in-memory payment method cache across threads."""
+        """Invalidates in-memory payment method cache across threads and service layers."""
         cls._cached_methods = None
         cls._cached_at = 0.0
+        try:
+            from app.services.payment_method_service import PaymentMethodService
+            PaymentMethodService.invalidate_all_caches()
+        except Exception:
+            pass
 
     def __init__(
         self,
@@ -165,6 +170,12 @@ class PaymentMethodDAO:
         active_client = client or self.client
         if active_client is None:
             active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
+            if not active_mock:
+                for item in DEFAULT_SYSTEM_PAYMENT_METHODS:
+                    seed_data = dict(item)
+                    seed_data["is_deleted"] = False
+                    self._mock_storage[item["id"]] = seed_data
+                active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
             return sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
 
         now = time.time()
@@ -184,7 +195,10 @@ class PaymentMethodDAO:
                     if not data.get("is_deleted", False):
                         results.append(data)
                 if not results:
-                    return []
+                    seeded = self.seed_initial_defaults(active_client)
+                    PaymentMethodDAO._cached_methods = [dict(m) for m in seeded]
+                    PaymentMethodDAO._cached_at = time.time()
+                    return seeded
                 sorted_results = sorted(results, key=lambda x: x.get("display_order", 99))
                 PaymentMethodDAO._cached_methods = [dict(m) for m in sorted_results]
                 PaymentMethodDAO._cached_at = time.time()
@@ -197,6 +211,12 @@ class PaymentMethodDAO:
                 return [dict(m) for m in DEFAULT_SYSTEM_PAYMENT_METHODS]
 
         active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
+        if not active_mock:
+            for item in DEFAULT_SYSTEM_PAYMENT_METHODS:
+                seed_data = dict(item)
+                seed_data["is_deleted"] = False
+                self._mock_storage[item["id"]] = seed_data
+            active_mock = [m for m in self._mock_storage.values() if not m.get("is_deleted", False)]
         sorted_mock = sorted(list(active_mock), key=lambda x: x.get("display_order", 99))
         PaymentMethodDAO._cached_methods = [dict(m) for m in sorted_mock]
         PaymentMethodDAO._cached_at = time.time()
@@ -258,6 +278,15 @@ class PaymentMethodDAO:
         record = self._mock_storage.get(mid)
         if record and not record.get("is_deleted", False):
             return dict(record)
+
+        # Check default system methods fallback
+        for default_item in DEFAULT_SYSTEM_PAYMENT_METHODS:
+            if default_item.get("id") == mid:
+                seeded_data = dict(default_item)
+                seeded_data["is_deleted"] = False
+                self.set(mid, seeded_data, client=active_client)
+                return seeded_data
+
         return None
 
     def set(self, method_id: str, payload: Dict[str, Any], client: Optional[Any] = None) -> Dict[str, Any]:
@@ -270,6 +299,23 @@ class PaymentMethodDAO:
         data["updated_at"] = _get_utc_now_str()
         if "created_at" not in data:
             data["created_at"] = data["updated_at"]
+
+        # Normalize daily withdrawal limits across aliases
+        raw_dl = data.get("daily_limit_count")
+        if raw_dl is None or str(raw_dl).strip() == "":
+            raw_dl = data.get("daily_withdrawal_limit")
+        if raw_dl is None or str(raw_dl).strip() == "":
+            raw_dl = data.get("max_daily_withdrawals")
+        if raw_dl is not None and str(raw_dl).strip() != "":
+            try:
+                dl_int = max(0, int(raw_dl))
+            except (ValueError, TypeError):
+                dl_int = 0
+        else:
+            dl_int = 0
+        data["daily_limit_count"] = dl_int
+        data["daily_withdrawal_limit"] = dl_int
+        data["max_daily_withdrawals"] = dl_int
 
         active_client = client or self.client
         if active_client is not None:

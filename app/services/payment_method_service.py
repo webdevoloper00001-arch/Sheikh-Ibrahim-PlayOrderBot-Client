@@ -28,12 +28,21 @@ class PaymentMethodService:
     evaluations in Telegram bot handlers without saturating webhook event loops.
     """
 
+    _cache_version: int = 1
+    _cache_epoch: float = 0.0
+
+    @classmethod
+    def invalidate_all_caches(cls) -> None:
+        """Global cache invalidation across all instances and threads."""
+        cls._cache_version += 1
+        cls._cache_epoch = time.time()
+
     def __init__(
         self,
         dao: Optional[PaymentMethodDAO] = None,
         audit_service: Optional[Any] = None,
         firestore_repo: Optional[Any] = None,
-        cache_ttl_seconds: float = 60.0,
+        cache_ttl_seconds: float = 5.0,
     ) -> None:
         self.dao = dao or (
             getattr(firestore_repo, "payment_method_dao", None)
@@ -47,9 +56,11 @@ class PaymentMethodService:
         self._cached_by_id: Dict[str, Dict[str, Any]] = {}
         self._cached_rails: Dict[str, Dict[str, Any]] = {}
         self._last_cache_time: float = 0.0
+        self._last_cache_version: int = 0
 
     def clear_cache(self) -> None:
-        """Invalidates in-memory payment method cache."""
+        """Invalidates in-memory payment method cache across all instances."""
+        PaymentMethodService.invalidate_all_caches()
         self._cached_methods = None
         self._cached_by_id.clear()
         self._cached_rails.clear()
@@ -58,7 +69,13 @@ class PaymentMethodService:
     def _ensure_cache(self, force: bool = False) -> List[Dict[str, Any]]:
         """Ensures active system payment methods are loaded into memory."""
         now = time.time()
-        if not force and self._cached_methods is not None and (now - self._last_cache_time) < self.cache_ttl:
+        is_stale = (
+            self._cached_methods is None
+            or (now - self._last_cache_time) >= self.cache_ttl
+            or self._last_cache_time < PaymentMethodService._cache_epoch
+            or self._last_cache_version != PaymentMethodService._cache_version
+        )
+        if not force and not is_stale:
             return self._cached_methods
 
         try:
@@ -82,6 +99,7 @@ class PaymentMethodService:
         self._cached_by_id = by_id
         self._cached_rails.clear()
         self._last_cache_time = now
+        self._last_cache_version = PaymentMethodService._cache_version
         return self._cached_methods
 
     def list_methods(self, active_only: bool = False) -> List[Dict[str, Any]]:
@@ -157,10 +175,9 @@ class PaymentMethodService:
         Uses in-memory cache for O(1) speed without network round-trips.
         """
         canonical = self.resolve_rail_key(rail_key)
+        self._ensure_cache()
         if canonical in self._cached_rails:
             return self._cached_rails[canonical]
-
-        self._ensure_cache()
 
         # 1. Direct ID check
         if canonical in self._cached_by_id:
@@ -212,50 +229,60 @@ class PaymentMethodService:
                 "name": "bKash Personal Payout",
                 "type": "MANUAL",
                 "status": "active",
-                "min_amount_paisa": 30000,
+                "min_amount_paisa": 5000,
                 "max_amount_paisa": 2500000,
                 "fee_pct": 0.0,
                 "daily_limit_count": 0,
+                "daily_withdrawal_limit": 0,
+                "max_daily_withdrawals": 0,
             },
             "nagad": {
                 "id": "nagad_personal",
                 "name": "Nagad Personal Payout",
                 "type": "MANUAL",
                 "status": "active",
-                "min_amount_paisa": 30000,
+                "min_amount_paisa": 5000,
                 "max_amount_paisa": 2500000,
                 "fee_pct": 0.0,
                 "daily_limit_count": 0,
+                "daily_withdrawal_limit": 0,
+                "max_daily_withdrawals": 0,
             },
             "cellfin": {
                 "id": "cellfin_ibbl",
                 "name": "Cellfin / Islami Bank (IBBL) Payout",
                 "type": "MANUAL",
                 "status": "active",
-                "min_amount_paisa": 100000,
+                "min_amount_paisa": 5000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 0.0,
                 "daily_limit_count": 0,
+                "daily_withdrawal_limit": 0,
+                "max_daily_withdrawals": 0,
             },
             "binance": {
                 "id": "binance_usdt",
                 "name": "Binance Pay / USDT Payout",
                 "type": "AUTOMATED",
                 "status": "active",
-                "min_amount_paisa": 100000,
+                "min_amount_paisa": 5000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 1.0,
                 "daily_limit_count": 0,
+                "daily_withdrawal_limit": 0,
+                "max_daily_withdrawals": 0,
             },
             "bank": {
                 "id": "bank_transfer",
                 "name": "Bank Transfer Payout",
                 "type": "MANUAL",
                 "status": "active",
-                "min_amount_paisa": 500000,
+                "min_amount_paisa": 5000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 0.0,
                 "daily_limit_count": 0,
+                "daily_withdrawal_limit": 0,
+                "max_daily_withdrawals": 0,
             },
         }
         return defaults.get(canonical, {
@@ -267,6 +294,8 @@ class PaymentMethodService:
             "max_amount_paisa": 2500000,
             "fee_pct": 0.0,
             "daily_limit_count": 0,
+            "daily_withdrawal_limit": 0,
+            "max_daily_withdrawals": 0,
         })
 
     def is_rail_active(self, rail_key: str) -> bool:
@@ -340,18 +369,27 @@ class PaymentMethodService:
             if cleaned["min_amount_paisa"] > cleaned["max_amount_paisa"]:
                 return False, "min_amount_paisa cannot exceed max_amount_paisa.", {}
 
-        if "daily_limit_count" in payload or "daily_withdrawal_limit_count" in payload:
-            raw_dl = payload.get("daily_limit_count") if "daily_limit_count" in payload else payload.get("daily_withdrawal_limit_count")
+        daily_keys = ("daily_limit_count", "daily_withdrawal_limit", "max_daily_withdrawals", "daily_withdrawal_limit_count")
+        if any(k in payload for k in daily_keys):
+            raw_dl = None
+            for k in daily_keys:
+                if k in payload and payload.get(k) is not None and str(payload.get(k)).strip() != "":
+                    raw_dl = payload.get(k)
+                    break
             if raw_dl is not None and str(raw_dl).strip() != "":
                 try:
                     dl_val = int(raw_dl)
                     if dl_val < 0:
                         return False, "daily_limit_count cannot be negative.", {}
                     cleaned["daily_limit_count"] = dl_val
+                    cleaned["daily_withdrawal_limit"] = dl_val
+                    cleaned["max_daily_withdrawals"] = dl_val
                 except (ValueError, TypeError):
                     return False, "daily_limit_count must be an integer.", {}
             else:
                 cleaned["daily_limit_count"] = 0
+                cleaned["daily_withdrawal_limit"] = 0
+                cleaned["max_daily_withdrawals"] = 0
 
         if "display_order" in payload:
             try:
