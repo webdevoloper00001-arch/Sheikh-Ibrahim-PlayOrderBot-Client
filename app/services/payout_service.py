@@ -3,7 +3,7 @@ Payout and withdrawal management service for bKash and Nagad.
 Enforces transactional balance reservation, double-spend prevention, and auditable releases.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import logging
@@ -51,6 +51,99 @@ class PayoutService:
         cleaned = re.sub(r"[\s\-]", "", wallet.strip())
         return bool(re.match(r"^01[3-9]\d{8}$", cleaned))
 
+    def count_user_payouts_today(self, user_id: int, payment_method: str) -> int:
+        """
+        Counts the number of withdrawal payouts requested by a user today (UTC date)
+        for a specific payment method / rail.
+        Excludes rejected and cancelled payouts.
+        """
+        r_key = payment_method.strip().lower()
+        if self.payment_method_service:
+            r_key = self.payment_method_service.resolve_rail_key(payment_method)
+
+        payouts = self.list_user_payouts(user_id, limit=100)
+        today_prefix = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
+        count = 0
+        for p in payouts:
+            if not isinstance(p, dict):
+                continue
+            st = str(p.get("status") or "").upper()
+            if st in ("REJECTED", "CANCELLED", "FAILED"):
+                continue
+
+            created = str(p.get("created_at") or p.get("requested_at") or "")
+            if not created.startswith(today_prefix):
+                if "T" in created:
+                    date_part = created.split("T")[0]
+                    if date_part != today_prefix:
+                        continue
+                else:
+                    date_part = created.split(" ")[0] if " " in created else created
+                    if date_part != today_prefix:
+                        continue
+
+            m_val = str(p.get("payment_method") or p.get("method") or p.get("payout_method") or "").strip().lower()
+            if self.payment_method_service:
+                m_key = self.payment_method_service.resolve_rail_key(m_val)
+            else:
+                m_key = m_val
+
+            if m_key == r_key or r_key in m_val:
+                count += 1
+
+        return count
+
+    def get_effective_daily_method_limit(self, user_id: int, payment_method: str) -> int:
+        """
+        Resolves effective daily withdrawal limit (count) for a specific user and method.
+        Hierarchy:
+        1. User-wise method override (daily_method_limits[rail_key]).
+           If configured (int >= 0), it takes precedence (0 means unlimited).
+        2. Global payment method configuration (daily_limit_count).
+           If configured (int > 0), it applies.
+        3. Default: 0 (unlimited).
+        """
+        r_key = payment_method.strip().lower()
+        if self.payment_method_service:
+            r_key = self.payment_method_service.resolve_rail_key(payment_method)
+
+        # 1. Check user profile for override
+        user = None
+        if self.firestore_repo is not None:
+            if hasattr(self.firestore_repo, "get_user_by_telegram_id"):
+                user = self.firestore_repo.get_user_by_telegram_id(user_id)
+            if not isinstance(user, dict) and hasattr(self.firestore_repo, "get_user"):
+                user = self.firestore_repo.get_user(user_id)
+
+        if isinstance(user, dict):
+            u_limits = user.get("daily_method_limits") or user.get("method_daily_limits")
+            if isinstance(u_limits, dict):
+                if r_key in u_limits and u_limits[r_key] is not None:
+                    try:
+                        return max(0, int(u_limits[r_key]))
+                    except (ValueError, TypeError):
+                        pass
+                for k, v in u_limits.items():
+                    if k and str(k).strip().lower() == r_key:
+                        try:
+                            return max(0, int(v))
+                        except (ValueError, TypeError):
+                            pass
+
+        # 2. Check global payment method configuration
+        if self.payment_method_service:
+            cfg = self.payment_method_service.get_rail_config(r_key)
+            if cfg:
+                dl = cfg.get("daily_limit_count") or cfg.get("daily_withdrawal_limit_count")
+                if dl is not None:
+                    try:
+                        return max(0, int(dl))
+                    except (ValueError, TypeError):
+                        pass
+
+        return 0
+
     def request_payout(
         self,
         user_id: int,
@@ -97,6 +190,21 @@ class PayoutService:
                         f"MAX_PAYOUT_ERROR: Maximum payout for {payment_method} is {effective_max / 100:.2f} BDT.",
                         None,
                     )
+
+        # Check daily withdrawal count limit (Global + User-wise override)
+        effective_limit = self.get_effective_daily_method_limit(user_id, payment_method)
+        if effective_limit > 0:
+            today_count = self.count_user_payouts_today(user_id, payment_method)
+            if today_count >= effective_limit:
+                logger.warning(
+                    "User %s exceeded daily withdrawal limit for %s: count=%d, limit=%d",
+                    user_id, payment_method, today_count, effective_limit,
+                )
+                return (
+                    False,
+                    f"DAILY_LIMIT_REACHED: Daily withdrawal limit reached for {payment_method}. You can submit up to {effective_limit} withdrawal(s) per day. Please try again tomorrow.",
+                    None,
+                )
 
         if amount_paisa < min_payout_paisa:
             return (

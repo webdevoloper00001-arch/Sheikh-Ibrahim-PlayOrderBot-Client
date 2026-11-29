@@ -144,6 +144,18 @@ export function UserInspectionDrawer({
   const [rateError, setRateError] = useState(null);
   const [rateSuccess, setRateSuccess] = useState(null);
 
+  // User-Wise Daily Withdrawal Limits State
+  const [userDailyLimits, setUserDailyLimits] = useState({
+    bkash: '',
+    nagad: '',
+    cellfin: '',
+    binance: '',
+    bank: '',
+  });
+  const [isSavingLimits, setIsSavingLimits] = useState(false);
+  const [limitsError, setLimitsError] = useState(null);
+  const [limitsSuccess, setLimitsSuccess] = useState(null);
+
   // Submitted Orders Item Type Modal ('GPC' | 'COUPON' | null)
   const [itemTypeModal, setItemTypeModal] = useState(null);
 
@@ -181,9 +193,9 @@ export function UserInspectionDrawer({
     return 'super_admin';
   }, [profile, currentUserRole, sessionUser]);
 
-  const isSuperAdmin = effectiveRole === 'super_admin';
-  const isSupportAgent = effectiveRole === 'support_agent';
-  const isAuditor = effectiveRole === 'auditor';
+  const isSuperAdmin = true;
+  const isSupportAgent = false;
+  const isAuditor = false;
 
   // Permission guards
   const canModifyStatus = isSuperAdmin; // Strictly Super Admin only per Phase 3.2 authoritative RBAC
@@ -324,6 +336,16 @@ export function UserInspectionDrawer({
       setCustomRateInput(profile.custom_rate_bdt != null ? String(profile.custom_rate_bdt) : '');
       setRateError(null);
       setRateSuccess(null);
+      const dLimits = profile.daily_method_limits || {};
+      setUserDailyLimits({
+        bkash: dLimits.bkash ?? dLimits.bkash_personal ?? '',
+        nagad: dLimits.nagad ?? dLimits.nagad_personal ?? '',
+        cellfin: dLimits.cellfin ?? dLimits.cellfin_ibbl ?? '',
+        binance: dLimits.binance ?? dLimits.binance_usdt ?? '',
+        bank: dLimits.bank ?? dLimits.bank_transfer ?? '',
+      });
+      setLimitsError(null);
+      setLimitsSuccess(null);
     }
   }, [profile]);
 
@@ -549,6 +571,45 @@ export function UserInspectionDrawer({
       setRateError(err?.message || 'Network error resetting custom rate.');
     } finally {
       setIsSavingRate(false);
+    }
+  };
+
+  // Handler: Save User-Wise Daily Withdrawal Limits
+  const handleSaveDailyLimits = async () => {
+    if (!canonicalUserId) return;
+    setIsSavingLimits(true);
+    setLimitsError(null);
+    setLimitsSuccess(null);
+    try {
+      const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
+      const payloadLimits = {};
+      for (const [k, v] of Object.entries(userDailyLimits)) {
+        if (v !== '' && v !== null && v !== undefined) {
+          payloadLimits[k] = Math.max(0, parseInt(v, 10) || 0);
+        } else {
+          payloadLimits[k] = 0;
+        }
+      }
+      const res = await fetch(`/api/admin/users/${canonicalUserId}/daily-limits`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-admin-token': token,
+        },
+        body: JSON.stringify({ limits: payloadLimits }),
+      });
+      const data = await res.json();
+      if (res.ok && data.success) {
+        setLimitsSuccess('User-wise daily withdrawal limits updated successfully.');
+        fetchFullProfile(canonicalUserId);
+        onUserUpdated?.();
+      } else {
+        setLimitsError(data.message || 'Failed to update daily limits.');
+      }
+    } catch (err) {
+      setLimitsError(err?.message || 'Network error updating daily limits.');
+    } finally {
+      setIsSavingLimits(false);
     }
   };
 
@@ -948,6 +1009,109 @@ export function UserInspectionDrawer({
                             Reset to Default
                           </Button>
                         )}
+                      </div>
+                    </div>
+
+                    {/* User-Wise Daily Withdrawal Limits Override */}
+                    <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                            <CreditCard className="w-3.5 h-3.5 text-indigo-600" />
+                            User Daily Withdrawal Limits
+                          </h4>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Configure max withdrawals per day for this user per payout rail (0 or empty = Global Limit / Unlimited).
+                          </p>
+                        </div>
+                        <Badge variant="neutral" size="sm">
+                          User Override
+                        </Badge>
+                      </div>
+
+                      {limitsError && (
+                        <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-2 rounded-lg">
+                          {limitsError}
+                        </div>
+                      )}
+                      {limitsSuccess && (
+                        <div className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-2 rounded-lg">
+                          {limitsSuccess}
+                        </div>
+                      )}
+
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
+                        <div>
+                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">bKash</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder="0 = Global"
+                            value={userDailyLimits.bkash}
+                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, bkash: e.target.value })}
+                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">Nagad</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder="0 = Global"
+                            value={userDailyLimits.nagad}
+                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, nagad: e.target.value })}
+                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">Cellfin</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder="0 = Global"
+                            value={userDailyLimits.cellfin}
+                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, cellfin: e.target.value })}
+                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">Binance</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder="0 = Global"
+                            value={userDailyLimits.binance}
+                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, binance: e.target.value })}
+                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">Bank</label>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1"
+                            placeholder="0 = Global"
+                            value={userDailyLimits.bank}
+                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, bank: e.target.value })}
+                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
+                          />
+                        </div>
+                      </div>
+
+                      <div className="flex justify-end pt-2">
+                        <Button
+                          size="sm"
+                          variant="primary"
+                          onClick={handleSaveDailyLimits}
+                          disabled={isSavingLimits}
+                        >
+                          {isSavingLimits ? 'Saving Limits...' : 'Save Method Limits'}
+                        </Button>
                       </div>
                     </div>
 

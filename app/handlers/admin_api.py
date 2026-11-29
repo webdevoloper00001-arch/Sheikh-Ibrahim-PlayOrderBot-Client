@@ -61,6 +61,11 @@ from app.database.base_repository import is_quota_exceeded_error
 
 logger = logging.getLogger("PlayOrderBot.AdminAPI")
 
+
+def _get_utc_now_str() -> str:
+    """Returns current UTC timestamp formatted as ISO-8601 string."""
+    return datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+
 def _format_quota_exceeded_response(
     base_headers: Mapping[str, str],
     message: str = "Database rate limit or quota exceeded. Please retry in a few moments."
@@ -480,38 +485,11 @@ def is_super_admin(
 ) -> bool:
     """
     Checks if telegram_id is an authorized Super Admin.
-    1. Must first be an authorized administrator (is_authorized_admin).
-    2. If SUPER_ADMIN_IDS environment variable is configured, telegram_id must be in that set.
-    3. If user_data specifies a role, restricted non-super roles (e.g. 'support', 'operator',
-       'agent', 'support_agent', 'viewer', 'auditor') are rejected.
-    4. By default, authorized administrators in TELEGRAM_ADMIN_IDS without restricted roles
-       are recognized as Super Admins with full operational privileges.
+    RBAC module removed: all authorized administrators hold full Super Admin operational privileges.
     """
     if telegram_id <= 0:
         return False
-
-    if not is_authorized_admin(telegram_id, admin_ids=admin_ids):
-        return False
-
-    raw_super = (os.getenv("SUPER_ADMIN_IDS") or "").strip()
-    if raw_super:
-        try:
-            from config import parse_admin_ids
-            super_ids = parse_admin_ids(raw_super)
-            if telegram_id not in super_ids:
-                return False
-        except Exception:
-            return False
-
-    if user_data and isinstance(user_data, dict):
-        role = str(user_data.get("role") or "").strip().lower().replace(" ", "_").replace("-", "_")
-        if role:
-            if role in ("support", "operator", "agent", "support_agent", "viewer", "auditor", "moderator", "guest", "user"):
-                return False
-            if role not in ("super_admin", "superadmin", "owner", "admin"):
-                return False
-
-    return True
+    return is_authorized_admin(telegram_id, admin_ids=admin_ids)
 
 
 def resolve_admin_role_display(
@@ -521,34 +499,7 @@ def resolve_admin_role_display(
     user_data: Optional[Dict[str, Any]] = None,
 ) -> str:
     """Resolves authoritative role display name for an administrator."""
-    if user_data and isinstance(user_data, dict) and user_data.get("role"):
-        r = str(user_data["role"]).strip()
-        r_norm = r.lower().replace(" ", "_").replace("-", "_")
-        if r_norm in ("super_admin", "superadmin", "owner"):
-            return "Super Admin"
-        if r_norm in ("support_agent", "support", "operator"):
-            return "Support Agent"
-        if r_norm in ("auditor", "compliance"):
-            return "Auditor"
-        return r
-
-    # Check AdminDAO if available
-    if repo and hasattr(repo, "admin_dao") and repo.admin_dao:
-        try:
-            acc = repo.admin_dao.get(telegram_id)
-            if acc and acc.get("status") == "active":
-                r_norm = str(acc.get("role") or "").lower().replace(" ", "_").replace("-", "_")
-                if r_norm in ("super_admin", "superadmin", "owner"):
-                    return "Super Admin"
-                if r_norm in ("support_agent", "support", "operator"):
-                    return "Support Agent"
-                if r_norm in ("auditor", "compliance"):
-                    return "Auditor"
-                return acc.get("role") or "Admin"
-        except Exception:
-            pass
-
-    return "Super Admin" if is_super_admin(telegram_id, admin_ids=admin_ids) else "Support Agent"
+    return "Super Admin" if is_authorized_admin(telegram_id, admin_ids=admin_ids) else "Support Agent"
 
 
 def has_admin_permission(
@@ -559,64 +510,9 @@ def has_admin_permission(
 ) -> bool:
     """
     Evaluates whether an authenticated administrator holds a specific permission.
-    Adheres strictly to the project's RBAC hierarchy:
-    - Super Admins (owners, unconfigured admins) have full system permissions.
-    - Specialized roles ('auditor', 'compliance') have read-only audit/ledger permissions.
-    - Restricted operational roles ('support', 'support_agent', 'operator') have orders & disputes access only.
+    RBAC module removed: all authorized administrators hold all operational permissions.
     """
-    if not is_authorized_admin(admin_id, admin_ids=admin_ids):
-        return False
-
-    # Super admin holds all permissions
-    if is_super_admin(admin_id, user_data=user_data, admin_ids=admin_ids):
-        return True
-
-    role = ""
-    if user_data and isinstance(user_data, dict):
-        role = str(user_data.get("role") or "").strip().lower().replace(" ", "_").replace("-", "_")
-
-    # Auditor / compliance role has strictly read-only access across all modules
-    if role in ("auditor", "compliance", "compliance_officer"):
-        return permission in (
-            "audit:read", "ledger:read", "reports:read", "users:read", "notes:read",
-            "disputes:read", "settings:read", "payment_methods:read", "broadcast:read",
-            "roles:read", "pricing:read", "orders:read", "withdrawals:read", "dashboard:read"
-        )
-
-    # Operator role can review/approve orders and process withdrawals, but cannot modify settings, pricing, or roles
-    if role == "operator":
-        return permission in (
-            "orders:read", "orders:write",
-            "withdrawals:read", "withdrawals:write",
-            "disputes:read", "disputes:write",
-            "notes:read", "notes:write",
-            "users:read",
-            "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read",
-            "reports:read", "ledger:read", "audit:read", "dashboard:read"
-        )
-
-    # Support / Support Agent: read-only access to orders, users, withdrawals; notes & disputes write;
-    # CANNOT approve orders/payouts, adjust balances, modify pricing, or alter roles
-    if role in ("support", "support_agent", "agent"):
-        return permission in (
-            "orders:read",
-            "withdrawals:read",
-            "users:read",
-            "disputes:read", "disputes:write",
-            "notes:read", "notes:write",
-            "settings:read", "payment_methods:read", "pricing:read", "broadcast:read", "roles:read"
-        )
-
-    # Viewer role has read-only access
-    if role in ("viewer", "readonly", "observer"):
-        return permission in (
-            "users:read", "orders:read", "withdrawals:read", "disputes:read", "notes:read",
-            "reports:read", "settings:read", "payment_methods:read", "broadcast:read", "roles:read", "pricing:read",
-            "dashboard:read"
-        )
-
-    # Other non-super roles lack operational permissions
-    return False
+    return is_authorized_admin(admin_id, admin_ids=admin_ids)
 
 
 def _parse_query_date(val: Optional[str], is_end_of_day: bool = False) -> Tuple[bool, Optional[str], Optional[str]]:
@@ -4753,6 +4649,9 @@ def handle_admin_api_request(
                         "custom_rate_enabled": bool(user.get("custom_rate_enabled", False)),
                         "custom_rate_updated_at": user.get("custom_rate_updated_at"),
                         "custom_rate_updated_by": user.get("custom_rate_updated_by"),
+                        "daily_method_limits": user.get("daily_method_limits") or {},
+                        "daily_method_limits_updated_at": user.get("daily_method_limits_updated_at"),
+                        "daily_method_limits_updated_by": user.get("daily_method_limits_updated_by"),
                     }
 
                     # Strictly scrub any credential, hash, or auth token
@@ -5068,6 +4967,80 @@ def handle_admin_api_request(
                         "custom_rate_bdt": rate_float if enabled else None,
                         "custom_rate_enabled": bool(enabled and rate_float is not None),
                         "custom_rate_updated_at": now_iso,
+                    }),
+                )
+
+            # POST / PATCH /api/admin/users/{user_id}/daily-limits — Per-User Method Daily Withdrawal Limits
+            if len(parts) == 5 and parts[4] in ("daily-limits", "daily_limits", "method-limits", "daily-method-limits") and norm_method in ("POST", "PATCH"):
+                user = None
+                if hasattr(repo, "get_user_by_telegram_id"):
+                    user = repo.get_user_by_telegram_id(target_user_id)
+                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
+                    user = repo.get_user_by_id(target_user_id)
+                if not isinstance(user, dict) and hasattr(repo, "get_user"):
+                    user = repo.get_user(target_user_id)
+
+                if not user or not isinstance(user, dict):
+                    return (
+                        404,
+                        base_headers,
+                        json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
+                    )
+
+                limits_payload = json_payload.get("limits") or json_payload.get("daily_method_limits") or {}
+                if not isinstance(limits_payload, dict):
+                    limits_payload = {}
+
+                # Clean limits: {method_key: int_limit}
+                cleaned_limits = {}
+                for m_k, lim in limits_payload.items():
+                    k_str = str(m_k).strip().lower()
+                    if k_str:
+                        try:
+                            val = int(lim)
+                            cleaned_limits[k_str] = max(0, val)
+                        except (ValueError, TypeError):
+                            cleaned_limits[k_str] = 0
+
+                now_iso = _get_utc_now_str()
+                upd_fields = {
+                    "daily_method_limits": cleaned_limits,
+                    "daily_method_limits_updated_at": now_iso,
+                    "daily_method_limits_updated_by": auth_user_id,
+                }
+                if hasattr(repo, "update_user"):
+                    repo.update_user(target_user_id, **upd_fields)
+                if hasattr(repo, "invalidate_user_cache"):
+                    repo.invalidate_user_cache(target_user_id)
+
+                if aud_svc and hasattr(aud_svc, "log"):
+                    try:
+                        aud_svc.log(
+                            actor_telegram_id=auth_user_id,
+                            actor_id=f"telegram:{auth_user_id}",
+                            action="USER_DAILY_LIMITS_UPDATED",
+                            category="USER",
+                            entity_type="user",
+                            entity_id=str(target_user_id),
+                            details={
+                                "target_user_id": target_user_id,
+                                "daily_method_limits": cleaned_limits,
+                            },
+                            ip_address=headers.get("x-forwarded-for") or headers.get("X-Forwarded-For"),
+                            user_agent=headers.get("user-agent") or headers.get("User-Agent"),
+                            status="SUCCESS",
+                        )
+                    except Exception as a_exc:
+                        logger.warning("Failed to log daily limits audit event: %s", a_exc)
+
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": "User daily withdrawal method limits updated successfully.",
+                        "daily_method_limits": cleaned_limits,
+                        "daily_method_limits_updated_at": now_iso,
                     }),
                 )
 

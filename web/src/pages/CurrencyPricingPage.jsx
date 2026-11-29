@@ -88,9 +88,9 @@ export function CurrencyPricingPage() {
   const [historyLogs, setHistoryLogs] = useState([]);
   const [historyFilter, setHistoryFilter] = useState('ALL');
 
-  // RBAC resolution
+  // RBAC removed: all admins have full editing rights
   const user = getCachedUser();
-  const isSuperAdmin = user?.role === 'super_admin' || user?.is_super_admin;
+  const isSuperAdmin = true;
 
   const loadData = useCallback(async () => {
     setIsLoading(true);

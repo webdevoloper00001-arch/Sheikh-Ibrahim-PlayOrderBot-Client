@@ -95,16 +95,8 @@ export function BroadcastPage({ adminUser: propAdminUser }) {
   const [successMsg, setSuccessMsg] = useState(null);
   const [serverCanDispatch, setServerCanDispatch] = useState(false);
 
-  // RBAC
-  const isSuperAdmin = useMemo(() => {
-    if (serverCanDispatch === true) return true;
-    const user = propAdminUser || getCachedUser();
-    if (!user) return false;
-    if (user.is_super_admin === true) return true;
-    const r = String(user.role || '').toLowerCase().replace(/[\s-]/g, '_');
-    const rd = String(user.role_display || '').toLowerCase().replace(/[\s-]/g, '_');
-    return ['super_admin', 'superadmin', 'owner'].includes(r) || ['super_admin', 'superadmin', 'owner'].includes(rd);
-  }, [propAdminUser, serverCanDispatch]);
+  // RBAC removed: all admins have full broadcast rights
+  const isSuperAdmin = true;
 
   const fetchAudience = useCallback(async () => {
     setIsLoadingAudience(true);

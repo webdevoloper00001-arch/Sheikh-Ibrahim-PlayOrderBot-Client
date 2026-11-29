@@ -215,6 +215,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 30000,
                 "max_amount_paisa": 2500000,
                 "fee_pct": 0.0,
+                "daily_limit_count": 0,
             },
             "nagad": {
                 "id": "nagad_personal",
@@ -224,6 +225,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 30000,
                 "max_amount_paisa": 2500000,
                 "fee_pct": 0.0,
+                "daily_limit_count": 0,
             },
             "cellfin": {
                 "id": "cellfin_ibbl",
@@ -233,6 +235,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 100000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 0.0,
+                "daily_limit_count": 0,
             },
             "binance": {
                 "id": "binance_usdt",
@@ -242,6 +245,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 100000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 1.0,
+                "daily_limit_count": 0,
             },
             "bank": {
                 "id": "bank_transfer",
@@ -251,6 +255,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 500000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 0.0,
+                "daily_limit_count": 0,
             },
         }
         return defaults.get(canonical, {
@@ -261,6 +266,7 @@ class PaymentMethodService:
             "min_amount_paisa": 5000,
             "max_amount_paisa": 2500000,
             "fee_pct": 0.0,
+            "daily_limit_count": 0,
         })
 
     def is_rail_active(self, rail_key: str) -> bool:
@@ -333,6 +339,19 @@ class PaymentMethodService:
         if "min_amount_paisa" in cleaned and "max_amount_paisa" in cleaned:
             if cleaned["min_amount_paisa"] > cleaned["max_amount_paisa"]:
                 return False, "min_amount_paisa cannot exceed max_amount_paisa.", {}
+
+        if "daily_limit_count" in payload or "daily_withdrawal_limit_count" in payload:
+            raw_dl = payload.get("daily_limit_count") if "daily_limit_count" in payload else payload.get("daily_withdrawal_limit_count")
+            if raw_dl is not None and str(raw_dl).strip() != "":
+                try:
+                    dl_val = int(raw_dl)
+                    if dl_val < 0:
+                        return False, "daily_limit_count cannot be negative.", {}
+                    cleaned["daily_limit_count"] = dl_val
+                except (ValueError, TypeError):
+                    return False, "daily_limit_count must be an integer.", {}
+            else:
+                cleaned["daily_limit_count"] = 0
 
         if "display_order" in payload:
             try:

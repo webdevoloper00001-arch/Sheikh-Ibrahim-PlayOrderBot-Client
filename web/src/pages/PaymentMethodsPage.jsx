@@ -27,7 +27,7 @@ export function PaymentMethodsPage() {
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
-  const [canEdit, setCanEdit] = useState(false);
+  const [canEdit, setCanEdit] = useState(true);
 
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -44,6 +44,7 @@ export function PaymentMethodsPage() {
     fee_pct: 0.0,
     min_amount_bdt: 50,
     max_amount_bdt: 25000,
+    daily_limit_count: 0,
     instructions: '',
     reason: '',
   });
@@ -60,12 +61,10 @@ export function PaymentMethodsPage() {
       const res = await paymentMethodsApi.list();
       if (res && res.payment_methods) {
         setMethods(res.payment_methods);
-        if (res.can_edit !== undefined) {
-          setCanEdit(Boolean(res.can_edit));
-        }
       } else {
         setMethods([]);
       }
+      setCanEdit(true);
     } catch (err) {
       console.error('Failed to load payment methods:', err);
       setError(err.message || 'Failed to load payment methods.');
@@ -76,10 +75,7 @@ export function PaymentMethodsPage() {
 
   useEffect(() => {
     fetchMethods();
-    const user = getCachedUser();
-    if (user && (user.role === 'super_admin' || user.is_super_admin || user.role === 'admin' || !user.role)) {
-      setCanEdit(true);
-    }
+    setCanEdit(true);
   }, [fetchMethods]);
 
   const openAddModal = () => {
@@ -92,6 +88,7 @@ export function PaymentMethodsPage() {
       fee_pct: 0.0,
       min_amount_bdt: 50,
       max_amount_bdt: 25000,
+      daily_limit_count: 0,
       instructions: '',
       reason: '',
     });
@@ -109,6 +106,7 @@ export function PaymentMethodsPage() {
       fee_pct: method.fee_pct !== undefined ? method.fee_pct : 0.0,
       min_amount_bdt: method.min_amount_paisa !== undefined && method.min_amount_paisa !== null ? Math.round(method.min_amount_paisa / 100) : 0,
       max_amount_bdt: method.max_amount_paisa !== undefined && method.max_amount_paisa !== null ? Math.round(method.max_amount_paisa / 100) : 25000,
+      daily_limit_count: method.daily_limit_count !== undefined ? method.daily_limit_count : 0,
       instructions: method.instructions || '',
       reason: '',
     });
@@ -135,6 +133,7 @@ export function PaymentMethodsPage() {
         fee_pct: parseFloat(formData.fee_pct) || 0.0,
         min_amount_paisa: minPaisa,
         max_amount_paisa: maxPaisa,
+        daily_limit_count: parseInt(formData.daily_limit_count, 10) || 0,
         instructions: formData.instructions.trim(),
         reason: formData.reason.trim() || (editingMethod ? 'Updated method' : 'Created method'),
       };
@@ -379,7 +378,7 @@ export function PaymentMethodsPage() {
                       </p>
                     )}
 
-                    <div className="grid grid-cols-2 gap-2 mt-4 text-xs text-slate-500 bg-slate-50/50 p-2.5 rounded border border-slate-100">
+                    <div className="grid grid-cols-3 gap-2 mt-4 text-xs text-slate-500 bg-slate-50/50 p-2.5 rounded border border-slate-100">
                       <div>
                         <span className="text-slate-400 block text-[10px] uppercase font-medium">Processing Fee</span>
                         <strong className="text-slate-700">{m.fee_pct || 0}%</strong>
@@ -387,6 +386,10 @@ export function PaymentMethodsPage() {
                       <div>
                         <span className="text-slate-400 block text-[10px] uppercase font-medium">Limits</span>
                         <strong className="text-slate-700">৳{minBdt} – ৳{maxBdt}</strong>
+                      </div>
+                      <div>
+                        <span className="text-slate-400 block text-[10px] uppercase font-medium">Daily Limit</span>
+                        <strong className="text-slate-700">{m.daily_limit_count ? `${m.daily_limit_count} / day` : 'Unlimited'}</strong>
                       </div>
                     </div>
                   </div>
@@ -545,6 +548,19 @@ export function PaymentMethodsPage() {
               disabled={!canEdit || isSubmitting}
             />
           </div>
+
+          <Input
+            label="Daily Withdrawal Count Limit (All Users)"
+            id="method-daily-limit"
+            type="number"
+            step="1"
+            min="0"
+            value={formData.daily_limit_count}
+            onChange={(e) => setFormData({ ...formData, daily_limit_count: e.target.value })}
+            placeholder="0 = Unlimited"
+            helperText="Max withdrawals per day for this method. Enter 0 or leave empty for unlimited."
+            disabled={!canEdit || isSubmitting}
+          />
 
           <div>
             <label htmlFor="method-instructions" className="block text-xs font-medium text-slate-700 mb-1">

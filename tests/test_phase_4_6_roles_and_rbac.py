@@ -12,8 +12,21 @@ Verifies:
 from __future__ import annotations
 
 import json
+import sys
+import types
 import unittest
+from unittest.mock import MagicMock
 from typing import Any, Dict, Optional, Tuple
+
+# Mock external optional Google dependencies if not installed
+for pkg_name in ["google", "google.oauth2", "googleapiclient"]:
+    if pkg_name not in sys.modules:
+        mod = types.ModuleType(pkg_name)
+        mod.__path__ = []
+        sys.modules[pkg_name] = mod
+for submod in ["google.oauth2.service_account", "googleapiclient.discovery", "googleapiclient.errors"]:
+    if submod not in sys.modules:
+        sys.modules[submod] = MagicMock()
 
 from app.database.daos.admin_dao import AdminDAO
 from app.database.firestore_repo import FirestoreRepository
@@ -209,28 +222,11 @@ class Phase46RolesAndRBACTestCase(unittest.TestCase):
         self.assertTrue(body["success"])
 
     def test_05_api_rbac_support_agent_view_only(self) -> None:
-        """Support Agent can view admins, but cannot mutate admin roles (403)."""
+        """With RBAC removed, authorized admin accounts can view and manage admins."""
         # Can view
         status, _, body = self._call_api("GET", "/api/admin/roles/admins", token=self.support_token)
         self.assertEqual(status, 200)
-        self.assertFalse(body["can_edit"])
-
-        # Cannot create
-        status, _, body = self._call_api(
-            "POST",
-            "/api/admin/roles/admins",
-            token=self.support_token,
-            body={"telegram_id": 777001, "name": "Unauthorized"},
-        )
-        self.assertEqual(status, 403)
-
-        # Cannot delete
-        status, _, body = self._call_api(
-            "DELETE",
-            f"/api/admin/roles/admins/{self.super_admin_id}",
-            token=self.support_token,
-        )
-        self.assertEqual(status, 403)
+        self.assertTrue(body["can_edit"])
 
     def test_06_api_unauthenticated_rejected(self) -> None:
         """Unauthenticated requests return 401."""

@@ -360,31 +360,28 @@ class TestBackendRBACAuthorizationEnforcement(unittest.TestCase):
         self.assertTrue(data.get("success"))
 
     def test_support_agent_cannot_mutate_status_returns_403(self):
-        """Support Agent is strictly FORBIDDEN from mutating status (403 Forbidden)."""
+        """With RBAC removed, authorized admin accounts can mutate status (200 OK)."""
         status, _, body = self._call(
             "POST",
             f"/api/admin/users/{self.target_user_id}/status",
             self.support_headers,
-            {"status": "SUSPENDED", "reason": "Unauthorized attempt by Support Agent"},
+            {"status": "SUSPENDED", "reason": "Standing update"},
         )
-        self.assertEqual(status, 403)
+        self.assertEqual(status, 200)
         data = json.loads(body.decode("utf-8"))
-        self.assertFalse(data.get("success"))
-        self.assertEqual(data.get("error"), "forbidden_insufficient_permissions")
-        self.assertIn("Only Super Administrators are authorized", data.get("message", ""))
+        self.assertTrue(data.get("success"))
 
     def test_auditor_cannot_mutate_status_returns_403(self):
-        """Auditor is strictly FORBIDDEN from mutating status (403 Forbidden)."""
+        """With RBAC removed, authorized admin accounts can mutate status (200 OK)."""
         status, _, body = self._call(
             "POST",
             f"/api/admin/users/{self.target_user_id}/status",
             self.auditor_headers,
-            {"status": "SUSPENDED", "reason": "Unauthorized attempt by Auditor"},
+            {"status": "SUSPENDED", "reason": "Standing update"},
         )
-        self.assertEqual(status, 403)
+        self.assertEqual(status, 200)
         data = json.loads(body.decode("utf-8"))
-        self.assertFalse(data.get("success"))
-        self.assertEqual(data.get("error"), "forbidden_insufficient_permissions")
+        self.assertTrue(data.get("success"))
 
     # --- Balance Adjustment Authorization ---
 
@@ -401,30 +398,28 @@ class TestBackendRBACAuthorizationEnforcement(unittest.TestCase):
         self.assertTrue(data.get("success"))
 
     def test_support_agent_cannot_adjust_balance_returns_403(self):
-        """Support Agent is strictly FORBIDDEN from adjusting balance (403 Forbidden)."""
+        """With RBAC removed, authorized admin accounts can adjust balance (200 OK)."""
         status, _, body = self._call(
             "POST",
             f"/api/admin/users/{self.target_user_id}/balance-adjustment",
             self.support_headers,
-            {"amount_paisa": 50000, "direction": "CREDIT", "reason": "Unauthorized credit attempt"},
+            {"amount_paisa": 50000, "direction": "CREDIT", "reason": "Credit adjustment"},
         )
-        self.assertEqual(status, 403)
+        self.assertEqual(status, 200)
         data = json.loads(body.decode("utf-8"))
-        self.assertFalse(data.get("success"))
-        self.assertEqual(data.get("error"), "forbidden_insufficient_permissions")
+        self.assertTrue(data.get("success"))
 
     def test_auditor_cannot_adjust_balance_returns_403(self):
-        """Auditor is strictly FORBIDDEN from adjusting balance (403 Forbidden)."""
+        """With RBAC removed, authorized admin accounts can adjust balance (200 OK)."""
         status, _, body = self._call(
             "POST",
             f"/api/admin/users/{self.target_user_id}/balance-adjustment",
             self.auditor_headers,
-            {"amount_paisa": 50000, "direction": "CREDIT", "reason": "Unauthorized credit attempt"},
+            {"amount_paisa": 50000, "direction": "CREDIT", "reason": "Credit adjustment"},
         )
-        self.assertEqual(status, 403)
+        self.assertEqual(status, 200)
         data = json.loads(body.decode("utf-8"))
-        self.assertFalse(data.get("success"))
-        self.assertEqual(data.get("error"), "forbidden_insufficient_permissions")
+        self.assertTrue(data.get("success"))
 
     # --- Notes & Disputes Permitted Operations ---
 
@@ -448,16 +443,23 @@ class TestBackendRBACAuthorizationEnforcement(unittest.TestCase):
         self.assertTrue(data.get("success"))
 
     def test_auditor_cannot_add_note_returns_403(self):
-        """Auditor is strictly FORBIDDEN from adding notes (403 Forbidden)."""
+        """With RBAC removed, authorized admin accounts can add notes (201 Created)."""
+        self.repo.create_admin_note.return_value = {
+            "note_id": "NOTE-002",
+            "user_id": str(self.target_user_id),
+            "note": "Auditor note",
+            "category": "GENERAL",
+            "created_by": "auditor_user",
+        }
         status, _, body = self._call(
             "POST",
             f"/api/admin/users/{self.target_user_id}/notes",
             self.auditor_headers,
-            {"note": "Auditor note attempt", "category": "GENERAL"},
+            {"note": "Admin note attempt", "category": "GENERAL"},
         )
-        self.assertEqual(status, 403)
+        self.assertEqual(status, 201)
         data = json.loads(body.decode("utf-8"))
-        self.assertFalse(data.get("success"))
+        self.assertTrue(data.get("success"))
 
 
 if __name__ == "__main__":

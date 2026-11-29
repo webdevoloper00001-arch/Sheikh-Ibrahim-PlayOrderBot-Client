@@ -29,7 +29,6 @@ export const MODULES = [
   { id: 'broadcast', name: 'Broadcast', icon: Megaphone },
   { id: 'reports', name: 'Reports & Analytics', icon: BarChart3 },
   { id: 'settings', name: 'Bot Settings', icon: Sliders },
-  { id: 'roles', name: 'Admin Roles & RBAC', icon: ShieldCheck },
   { id: 'audit-trail', name: 'Audit Trail', icon: History },
 ];
 
