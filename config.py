@@ -47,8 +47,8 @@ class AppConfig:
     default_usd_bdt_rate: float = 60.0    # 1 USD = 60 BDT
     binance_usdt_bdt_rate: float = 129.0  # 1 USDT = 129 BDT
     default_language: str = "en"          # Default UI language: 'en' or 'bn'
-    official_channel_username: str = "@saimbot556"
-    official_channel_url: str = "https://t.me/saimbot556"
+    official_channel_username: str = "@popshotchannel"
+    official_channel_url: str = "https://t.me/popshotchannel"
     official_channel_id: Optional[str] = None
     enable_admin_panel: bool = True
     enable_admin_api: bool = True
@@ -192,8 +192,8 @@ def parse_admin_ids(raw_admin_ids: str) -> Set[int]:
 
 
 
-DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/saimbot556"
-DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@saimbot556"
+DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/popshotchannel"
+DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@popshotchannel"
 
 VALID_TELEGRAM_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
 RESERVED_TELEGRAM_ROUTES = {

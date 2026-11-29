@@ -982,7 +982,12 @@ def _handle_webhook_status_request(
     channel_info = {}
     if bot and hasattr(bot, "get_chat") and not hasattr(bot, "_mock_name"):
         try:
-            target_chan = "@saimbot556"
+            from config import DEFAULT_OFFICIAL_CHANNEL_USERNAME
+            target_chan = (
+                getattr(getattr(app, "bot_data", {}).get("config", None), "official_channel_username", None)
+                if app and hasattr(app, "bot_data")
+                else None
+            ) or DEFAULT_OFFICIAL_CHANNEL_USERNAME
             chat_obj = _run_coro(bot.get_chat(chat_id=target_chan), timeout=10.0)
             channel_info["channel_title"] = getattr(chat_obj, "title", None)
             channel_info["channel_username"] = getattr(chat_obj, "username", None)

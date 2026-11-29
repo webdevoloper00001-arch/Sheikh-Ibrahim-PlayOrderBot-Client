@@ -289,8 +289,8 @@ class TestMainAdminPanelToClientSync(unittest.TestCase):
         self.assertTrue(cfg.enable_admin_panel)
         self.assertTrue(cfg.enable_admin_api)
         self.assertEqual(cfg.firebase_project_id, "sheikh-ibrahim-playorderbot")
-        self.assertEqual(cfg.official_channel_username, "@saimbot556")
-        self.assertEqual(cfg.official_channel_url, "https://t.me/saimbot556")
+        self.assertEqual(cfg.official_channel_username, "@popshotchannel")
+        self.assertEqual(cfg.official_channel_url, "https://t.me/popshotchannel")
 
     # ==========================================
     # 8. 30-Day Purchase Eligibility Enforcement

@@ -59,8 +59,8 @@ class TestMandatoryChannelJoinSystem(unittest.TestCase):
 
     def setUp(self):
         os.environ["TELEGRAM_BOT_TOKEN"] = "123456:TEST_BOT_TOKEN"
-        self.channel_username = "@saimbot556"
-        self.channel_url = "https://t.me/saimbot556"
+        self.channel_username = "@popshotchannel"
+        self.channel_url = "https://t.me/popshotchannel"
         self.channel_service = ChannelService(
             channel_username=self.channel_username,
             channel_url=self.channel_url,
@@ -674,15 +674,15 @@ class TestMandatoryChannelJoinSystem(unittest.TestCase):
         from config import parse_telegram_channel_url
 
         cases = [
-            ("https://t.me/saimbot556", "https://t.me/saimbot556", "@saimbot556"),
-            ("https://t.me/saimbot556/", "https://t.me/saimbot556", "@saimbot556"),
-            ("http://t.me/saimbot556", "https://t.me/saimbot556", "@saimbot556"),
-            ("https://telegram.me/saimbot556", "https://t.me/saimbot556", "@saimbot556"),
-            ("t.me/saimbot556", "https://t.me/saimbot556", "@saimbot556"),
-            ("  https://t.me/saimbot556  ", "https://t.me/saimbot556", "@saimbot556"),
-            ('"https://t.me/saimbot556"', "https://t.me/saimbot556", "@saimbot556"),
-            ("https://t.me/saimbot556?utm_source=tg", "https://t.me/saimbot556", "@saimbot556"),
-            ("@saimbot556", "https://t.me/saimbot556", "@saimbot556"),
+            ("https://t.me/popshotchannel", "https://t.me/popshotchannel", "@popshotchannel"),
+            ("https://t.me/popshotchannel/", "https://t.me/popshotchannel", "@popshotchannel"),
+            ("http://t.me/popshotchannel", "https://t.me/popshotchannel", "@popshotchannel"),
+            ("https://telegram.me/popshotchannel", "https://t.me/popshotchannel", "@popshotchannel"),
+            ("t.me/popshotchannel", "https://t.me/popshotchannel", "@popshotchannel"),
+            ("  https://t.me/popshotchannel  ", "https://t.me/popshotchannel", "@popshotchannel"),
+            ('"https://t.me/popshotchannel"', "https://t.me/popshotchannel", "@popshotchannel"),
+            ("https://t.me/popshotchannel?utm_source=tg", "https://t.me/popshotchannel", "@popshotchannel"),
+            ("@popshotchannel", "https://t.me/popshotchannel", "@popshotchannel"),
         ]
         for raw, expected_url, expected_user in cases:
             with self.subTest(raw=raw):
@@ -695,14 +695,14 @@ class TestMandatoryChannelJoinSystem(unittest.TestCase):
         from config import parse_telegram_channel_url
 
         invalid_cases = [
-            "https://evil.com/saimbot556",
+            "https://evil.com/popshotchannel",
             "https://t.me/",
             "https://t.me",
             "https://t.me/joinchat/AAAAAE...",
             "https://t.me/+AbCdEfGhIj",
-            "https://user:pass@t.me/saimbot556",
+            "https://user:pass@t.me/popshotchannel",
             "https://t.me/invalid*character!",
-            "https://t.me/saimbot556/extra_path",
+            "https://t.me/popshotchannel/extra_path",
             "https://t.me/share",
             "javascript:alert(1)",
         ]
@@ -716,12 +716,12 @@ class TestMandatoryChannelJoinSystem(unittest.TestCase):
         from config import load_config
 
         with patch.dict(os.environ, {
-            "OFFICIAL_CHANNEL_URL": "https://t.me/saimbot556",
+            "OFFICIAL_CHANNEL_URL": "https://t.me/popshotchannel",
             "OFFICIAL_CHANNEL_USERNAME": "",
         }, clear=False):
             cfg = load_config()
-            self.assertEqual(cfg.official_channel_url, "https://t.me/saimbot556")
-            self.assertEqual(cfg.official_channel_username, "@saimbot556")
+            self.assertEqual(cfg.official_channel_url, "https://t.me/popshotchannel")
+            self.assertEqual(cfg.official_channel_username, "@popshotchannel")
 
     def test_23_config_default_when_env_omitted(self):
         """Verify load_config uses safe documented default when env var is absent."""
@@ -736,6 +736,8 @@ class TestMandatoryChannelJoinSystem(unittest.TestCase):
             self.assertEqual(cfg.official_channel_username, DEFAULT_OFFICIAL_CHANNEL_USERNAME)
             self.assertNotIn("udayvaiok", cfg.official_channel_url)
             self.assertNotIn("udayvaiok", cfg.official_channel_username)
+            self.assertNotIn("saimbot556", cfg.official_channel_url)
+            self.assertNotIn("saimbot556", cfg.official_channel_username)
 
     def test_24_config_invalid_channel_url_raises_error(self):
         """Verify load_config fails fast with ValueError if OFFICIAL_CHANNEL_URL is invalid."""
@@ -751,41 +753,44 @@ class TestMandatoryChannelJoinSystem(unittest.TestCase):
 
     def test_25_channel_service_auto_derives_username(self):
         """Verify ChannelService derives username when only channel_url is provided."""
-        svc = ChannelService(channel_url="https://t.me/saimbot556")
-        self.assertEqual(svc.channel_url, "https://t.me/saimbot556")
-        self.assertEqual(svc.channel_username, "@saimbot556")
-        self.assertEqual(svc.target_chat_id, "@saimbot556")
+        svc = ChannelService(channel_url="https://t.me/popshotchannel")
+        self.assertEqual(svc.channel_url, "https://t.me/popshotchannel")
+        self.assertEqual(svc.channel_username, "@popshotchannel")
+        self.assertEqual(svc.target_chat_id, "@popshotchannel")
 
     def test_26_channel_join_keyboard_uses_configured_url(self):
         """Verify channel join keyboard creates URL button pointing to target channel."""
         from app.handlers.keyboards import get_channel_join_keyboard
 
-        kb = get_channel_join_keyboard(channel_url="https://t.me/saimbot556", lang="en")
+        kb = get_channel_join_keyboard(channel_url="https://t.me/popshotchannel", lang="en")
         join_btn = kb.inline_keyboard[0][0]
-        self.assertEqual(join_btn.url, "https://t.me/saimbot556")
+        self.assertEqual(join_btn.url, "https://t.me/popshotchannel")
         self.assertIn("Join Official Channel", join_btn.text)
 
         verify_btn = kb.inline_keyboard[1][0]
         self.assertEqual(verify_btn.callback_data, "verify_channel_join")
 
     def test_27_no_udayvaiok_references_in_runtime_and_config(self):
-        """Verify that the old channel @about_udayvaiok is nowhere in active defaults."""
+        """Verify that old channels @about_udayvaiok and @saimbot556 are nowhere in active defaults."""
         from config import (
             DEFAULT_OFFICIAL_CHANNEL_URL,
             DEFAULT_OFFICIAL_CHANNEL_USERNAME,
             load_config,
         )
 
-        self.assertNotIn("udayvaiok", DEFAULT_OFFICIAL_CHANNEL_URL)
-        self.assertNotIn("udayvaiok", DEFAULT_OFFICIAL_CHANNEL_USERNAME)
+        for old_id in ("udayvaiok", "saimbot556"):
+            self.assertNotIn(old_id, DEFAULT_OFFICIAL_CHANNEL_URL)
+            self.assertNotIn(old_id, DEFAULT_OFFICIAL_CHANNEL_USERNAME)
 
         default_app_cfg = load_config()
-        self.assertNotIn("udayvaiok", default_app_cfg.official_channel_url)
-        self.assertNotIn("udayvaiok", default_app_cfg.official_channel_username)
+        for old_id in ("udayvaiok", "saimbot556"):
+            self.assertNotIn(old_id, default_app_cfg.official_channel_url)
+            self.assertNotIn(old_id, default_app_cfg.official_channel_username)
 
         svc = ChannelService()
-        self.assertNotIn("udayvaiok", svc.channel_url)
-        self.assertNotIn("udayvaiok", svc.channel_username)
+        for old_id in ("udayvaiok", "saimbot556"):
+            self.assertNotIn(old_id, svc.channel_url)
+            self.assertNotIn(old_id, svc.channel_username)
 
 
 if __name__ == "__main__":

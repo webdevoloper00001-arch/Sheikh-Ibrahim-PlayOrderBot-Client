@@ -118,7 +118,7 @@ class TestVideoTutorialSystem(unittest.TestCase):
 
         mock_channel_service = MagicMock(spec=ChannelService)
         mock_channel_service.check_membership = AsyncMock(return_value=(True, "member"))
-        mock_channel_service.channel_username = "@saimbot556"
+        mock_channel_service.channel_username = "@popshotchannel"
 
         mock_user_service = UserService()
 
@@ -167,7 +167,7 @@ class TestVideoTutorialSystem(unittest.TestCase):
         """Verify tutorial video is NOT sent if user fails channel verification."""
         mock_channel_service = MagicMock(spec=ChannelService)
         mock_channel_service.check_membership = AsyncMock(return_value=(False, "left"))
-        mock_channel_service.channel_username = "@saimbot556"
+        mock_channel_service.channel_username = "@popshotchannel"
 
         context = MagicMock()
         context.bot = self.mock_bot

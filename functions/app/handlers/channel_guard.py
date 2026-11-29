@@ -50,7 +50,7 @@ async def send_channel_join_prompt(
 ) -> object:
     """
     Safely delivers the mandatory official channel join prompt and its two inline buttons:
-    1. 📢 Join Official Channel (URL: https://t.me/saimbot556)
+    1. 📢 Join Official Channel (URL: https://t.me/popshotchannel)
     2. ✅ I've Joined (Callback: verify_channel_join)
 
     Uses Markdown formatting first; if any entity parsing or Telegram API error occurs,
