@@ -1338,6 +1338,15 @@ class OrderService:
                     currency=order_currency,
                 )
 
+            # Auto-Only Order Processing: If total_price is missing or unprovided by Google Play API,
+            # auto-fill from list_price (GPC purchase) to eliminate PENDING_REVIEW queueing.
+            if (total_price is None or total_price < Decimal("0")) and list_price is not None and list_price > Decimal("0"):
+                total_price = list_price
+
+            # If list_price is missing, auto-fill from total_price
+            if (list_price is None or list_price <= Decimal("0")) and total_price is not None and total_price > Decimal("0"):
+                list_price = total_price
+
             # Strict Financial Safety Guard 1: Missing or unparseable List Price
             if list_price is None:
                 return self._create_manual_review_order(

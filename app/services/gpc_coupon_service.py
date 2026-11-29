@@ -509,7 +509,12 @@ class GpcCouponService:
         Returns: (None, None) safely if either price is missing, invalid, or negative.
         """
         if list_price is None or total_price is None:
-            return None, None
+            if list_price is not None and total_price is None:
+                total_price = list_price
+            elif total_price is not None and list_price is None:
+                list_price = total_price
+            else:
+                return None, None
 
         if not currency or str(currency).strip().upper() not in self.SUPPORTED_CURRENCIES:
             logger.warning("Missing or unsupported currency '%s' in detect_order_category", currency)

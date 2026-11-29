@@ -159,6 +159,38 @@ class RefundBacklogBalanceAndDuplicateClaimantTestCase(unittest.TestCase):
         claimant = self.order_service._resolve_claimant_username(dup_order)
         self.assertEqual(claimant, "@original_claimant", "Claimant must be @original_claimant")
 
+    def test_auto_only_order_processing_bypasses_pending_review_queue(self):
+        """Order missing total_price is auto-filled from list_price and approved directly (no PENDING_REVIEW queue)."""
+        from unittest.mock import MagicMock
+        from app.services.google_play_service import VerificationResult, VerificationStatus
+
+        mock_gps = MagicMock()
+        mock_gps.has_credentials.return_value = True
+        mock_gps.verify_order_by_id.return_value = VerificationResult(
+            status=VerificationStatus.VERIFIED,
+            message="Verified",
+            order_id="GPA.7777-8888-9999-00001",
+            purchase_time_millis="1795959530000",
+            package_name="com.test.app",
+            product_id="test_sku",
+            list_price=Decimal("2.50"),
+            total_price=None,  # Missing total price from Google Play
+            currency="USD",
+        )
+        self.order_service.google_play_service = mock_gps
+
+        ok, tag, order = self.order_service.submit_order_by_id(
+            user_id=101,
+            raw_order_id="GPA.7777-8888-9999-00001",
+        )
+        self.assertTrue(ok)
+        self.assertEqual(tag, "VERIFIED", "Status tag must be VERIFIED, not MANUAL_REVIEW_QUEUED")
+        self.assertEqual(order["submission_status"], "APPROVED", "Order must be APPROVED without PENDING_REVIEW queue")
+        self.assertEqual(order["financial_status"], "CREDITED")
+        self.assertEqual(order["item_type"], "GPC")
+        self.assertEqual(order["total_price"], 2.50)
+        self.assertEqual(order["reward_amount_minor"], 17500)  # 2.50 * 70 (user's custom rate) = 175 BDT = 17500 paisa
+
 
 if __name__ == "__main__":
     unittest.main()

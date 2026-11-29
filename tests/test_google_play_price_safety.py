@@ -220,7 +220,7 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
     # -------------------------------------------------------------------------
 
     def test_04_missing_list_price_routes_to_pending_review(self):
-        """4. Order with total but missing listingPrice routes strictly to PENDING_REVIEW with zero credit."""
+        """4. Order with total but missing listingPrice auto-fills list_price and is credited in auto-only mode."""
         payload = {
             "orderId": "GPA.1111-2222-3333-44445",
             "state": "PROCESSED",
@@ -242,12 +242,11 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
             raw_order_id="GPA.1111-2222-3333-44445",
         )
         self.assertTrue(ok)
-        self.assertEqual(tag, "MANUAL_REVIEW_QUEUED")
-        self.assertEqual(order["submission_status"], "PENDING_REVIEW")
-        self.assertEqual(order["financial_status"], "NOT_ELIGIBLE")
-        self.assertEqual(order["reward_amount_minor"], 0)
-        self.assertIn("missing price details", order["review_note"])
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 0)
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order["submission_status"], "APPROVED")
+        self.assertEqual(order["financial_status"], "CREDITED")
+        self.assertEqual(order["reward_amount_minor"], 15920)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 15920)
 
     # -------------------------------------------------------------------------
     # 5. Zero or Invalid List Price
@@ -288,7 +287,7 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
     # -------------------------------------------------------------------------
 
     def test_06_missing_total_price_routes_to_pending_review(self):
-        """6. Order with listingPrice but missing total routes to PENDING_REVIEW with zero credit."""
+        """6. Order with listingPrice but missing total is auto-classified as GPC and credited without manual review queue."""
         payload = {
             "orderId": "GPA.1111-2222-3333-44447",
             "state": "PROCESSED",
@@ -310,12 +309,11 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
             raw_order_id="GPA.1111-2222-3333-44447",
         )
         self.assertTrue(ok)
-        self.assertEqual(tag, "MANUAL_REVIEW_QUEUED")
-        self.assertEqual(order["submission_status"], "PENDING_REVIEW")
-        self.assertEqual(order["financial_status"], "NOT_ELIGIBLE")
-        self.assertEqual(order["reward_amount_minor"], 0)
-        self.assertIn("missing total price", order["review_note"])
-        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 0)
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order["submission_status"], "APPROVED")
+        self.assertEqual(order["financial_status"], "CREDITED")
+        self.assertEqual(order["reward_amount_minor"], 15920)
+        self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 15920)
 
     # -------------------------------------------------------------------------
     # 7. GPC / Coupon Classification and Rate Verification
