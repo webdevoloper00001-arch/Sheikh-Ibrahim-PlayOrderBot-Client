@@ -4365,6 +4365,52 @@ def handle_admin_api_request(
                     life_minor = _safe_int_val(bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0))
                     life_earned_minor = _safe_int_val(bal.get("lifetime_earned_paisa") if bal.get("lifetime_earned_paisa") is not None else bal.get("lifetime_earned_minor", 0))
 
+                    # Product balances (GPC & Coupon counts from Repo)
+                    prod_balances = {}
+                    if hasattr(repo, "get_user_product_balances"):
+                        try:
+                            prod_balances = repo.get_user_product_balances(target_user_id) or {}
+                        except Exception as pb_exc:
+                            logger.warning("Error fetching product balances for user %s: %s", target_user_id, pb_exc)
+                            prod_balances = {}
+                    avail_gpc = int(prod_balances.get("available_gpc", bal.get("available_gpc", 0)) or 0)
+                    avail_coupon = int(prod_balances.get("available_coupon", bal.get("available_coupon", 0)) or 0)
+                    ref_gpc = int(prod_balances.get("refunded_gpc", bal.get("refunded_gpc", 0)) or 0)
+                    ref_coupon = int(prod_balances.get("refunded_coupon", bal.get("refunded_coupon", 0)) or 0)
+
+                    # Effective rates & real-bot formula calculation
+                    from app.services.settings_service import DEFAULT_RATES
+                    default_gpc_usd = float(DEFAULT_RATES.get("rate_usa_gpc_usd", 80.00))
+                    default_coupon_usd = float(DEFAULT_RATES.get("rate_coupon_usd", 60.00))
+                    if hasattr(repo, "get_setting"):
+                        try:
+                            s_gpc = repo.get_setting("rate_usa_gpc_usd")
+                            if s_gpc is not None and str(s_gpc).strip():
+                                default_gpc_usd = float(s_gpc)
+                        except Exception:
+                            pass
+                        try:
+                            s_coup = repo.get_setting("rate_coupon_usd")
+                            if s_coup is not None and str(s_coup).strip():
+                                default_coupon_usd = float(s_coup)
+                        except Exception:
+                            pass
+
+                    custom_rate_enabled = bool(user.get("custom_rate_enabled", False))
+                    custom_rate_bdt_val = user.get("custom_rate_bdt")
+                    cr_float = None
+                    if custom_rate_enabled and custom_rate_bdt_val is not None:
+                        try:
+                            cf = float(custom_rate_bdt_val)
+                            if cf > 0:
+                                cr_float = cf
+                        except (ValueError, TypeError):
+                            cr_float = None
+
+                    effective_gpc_rate = cr_float if cr_float is not None else default_gpc_usd
+                    effective_coupon_rate = cr_float if cr_float is not None else default_coupon_usd
+                    calc_bot_reward_bdt = round((avail_gpc * effective_gpc_rate) + (avail_coupon * effective_coupon_rate), 2)
+
                     financial_summary = {
                         "available_paisa": avail_minor,
                         "available_bdt": _safe_minor_to_bdt(avail_minor),
@@ -4378,6 +4424,13 @@ def handle_admin_api_request(
                         "lifetime_earned_bdt": _safe_minor_to_bdt(life_earned_minor),
                         "balance_minor": avail_minor,
                         "pending_minor": res_minor,
+                        "available_gpc": avail_gpc,
+                        "available_coupon": avail_coupon,
+                        "refunded_gpc": ref_gpc,
+                        "refunded_coupon": ref_coupon,
+                        "effective_gpc_rate": effective_gpc_rate,
+                        "effective_coupon_rate": effective_coupon_rate,
+                        "calculated_product_reward_bdt": calc_bot_reward_bdt,
                     }
 
                     # 4. Retrieve Saved Payment Methods & Apply Role-Based Privacy Masking
@@ -4618,13 +4671,18 @@ def handle_admin_api_request(
                     if u_status not in ("ACTIVE", "SUSPENDED", "BLOCKED"):
                         u_status = "ACTIVE"
 
+                    u_name_clean = str(user.get("username") or "").strip().lstrip("@")
+                    u_display_name = user.get("display_name") or (f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or None)
+
                     profile = {
                         "user_id": target_user_id,
                         "telegram_id": tid_int,
                         "username": user.get("username"),
+                        "username_display": f"@{u_name_clean}" if u_name_clean else "None",
                         "first_name": user.get("first_name"),
                         "last_name": user.get("last_name"),
-                        "display_name": user.get("display_name") or (f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or None),
+                        "display_name": u_display_name,
+                        "full_name": u_display_name or (f"@{u_name_clean}" if u_name_clean else f"User {target_user_id}"),
                         "status": u_status,
                         "account_status": u_status,
                         "created_at": user.get("created_at"),
@@ -4634,9 +4692,29 @@ def handle_admin_api_request(
                         "financial_summary": financial_summary,
                         "available_bdt": financial_summary["available_bdt"],
                         "reserved_bdt": financial_summary["reserved_bdt"],
+                        "pending_bdt": financial_summary["pending_bdt"],
                         "lifetime_paid_bdt": financial_summary["lifetime_paid_bdt"],
                         "balance_minor": financial_summary["available_paisa"],
                         "pending_minor": financial_summary["reserved_paisa"],
+                        "available_gpc": avail_gpc,
+                        "available_coupon": avail_coupon,
+                        "refunded_gpc": ref_gpc,
+                        "refunded_coupon": ref_coupon,
+                        "product_balances": {
+                            "available_gpc": avail_gpc,
+                            "available_coupon": avail_coupon,
+                            "refunded_gpc": ref_gpc,
+                            "refunded_coupon": ref_coupon,
+                        },
+                        "effective_rates": {
+                            "effective_gpc_rate": effective_gpc_rate,
+                            "effective_coupon_rate": effective_coupon_rate,
+                            "custom_rate_enabled": custom_rate_enabled,
+                            "custom_rate_bdt": cr_float,
+                            "default_gpc_usd": default_gpc_usd,
+                            "default_coupon_usd": default_coupon_usd,
+                        },
+                        "calculated_product_reward_bdt": calc_bot_reward_bdt,
                         "payment_methods": active_payment_methods,
                         "payment_methods_masked": {k: mask_payment_account(v) for k, v in raw_methods.items() if v},
                         "orders": sanitized_orders,

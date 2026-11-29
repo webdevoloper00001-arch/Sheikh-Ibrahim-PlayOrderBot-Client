@@ -585,6 +585,8 @@ export function UserInspectionDrawer({
       for (const [k, v] of Object.entries(userDailyLimits)) {
         if (v !== '' && v !== null && v !== undefined) {
           payloadLimits[k] = Math.max(0, parseInt(v, 10) || 0);
+        } else {
+          payloadLimits[k] = 0;
         }
       }
       const data = await apiClient(`/api/admin/users/${canonicalUserId}/daily-limits`, {
@@ -631,8 +633,8 @@ export function UserInspectionDrawer({
     : typeof finSummary.reserved_bdt === 'number'
       ? finSummary.reserved_bdt
       : (finSummary.pending_paisa !== undefined
-          ? finSummary.pending_paisa
-          : (finSummary.reserved_paisa || 0)) / 100;
+        ? finSummary.pending_paisa
+        : (finSummary.reserved_paisa || 0)) / 100;
   const reservedBdt = pendingBdt;
   const lifetimeBdt = typeof finSummary.lifetime_paid_bdt === 'number'
     ? finSummary.lifetime_paid_bdt
@@ -691,7 +693,7 @@ export function UserInspectionDrawer({
       <div className="fixed inset-y-0 right-0 max-w-full flex pl-0 sm:pl-10">
         {/* Sliding Drawer Container */}
         <div className="w-screen max-w-2xl md:max-w-3xl bg-white shadow-2xl flex flex-col h-full border-l border-slate-200 animate-in slide-in-from-right duration-300">
-          
+
           {/* Header */}
           <div className="p-5 sm:p-6 border-b border-slate-200 bg-slate-50/70">
             <div className="flex items-start justify-between gap-4">
@@ -790,10 +792,9 @@ export function UserInspectionDrawer({
                   onClick={() => setActiveTab(tab.key)}
                   className={`
                     flex items-center gap-1.5 py-3 px-3 border-b-2 text-xs font-semibold whitespace-nowrap transition-colors
-                    ${
-                      isActive
-                        ? 'border-brand-600 text-brand-600'
-                        : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
+                    ${isActive
+                      ? 'border-brand-600 text-brand-600'
+                      : 'border-transparent text-slate-600 hover:text-slate-900 hover:border-slate-300'
                     }
                   `}
                 >
@@ -900,6 +901,44 @@ export function UserInspectionDrawer({
                         </div>
                       </div>
 
+                      {/* Real-Bot Live Product Breakdown & Valuation */}
+                      <div className="mt-3 p-3.5 bg-gradient-to-r from-slate-50 via-indigo-50/30 to-blue-50/30 rounded-xl border border-slate-200">
+                        <div className="flex flex-wrap items-center justify-between gap-2 mb-2.5">
+                          <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                            <span className="text-sm">🤖</span> Real-Bot Live Product Breakdown
+                          </span>
+                          <span className="text-xs font-bold text-brand-700 font-mono bg-white/90 px-2 py-0.5 rounded-md border border-slate-200">
+                            Bot Valuation: ৳{(profile?.calculated_product_reward_bdt ?? finSummary?.calculated_product_reward_bdt ?? ((profile?.available_gpc || 0) * (profile?.effective_rates?.effective_gpc_rate || 160.8) + (profile?.available_coupon || 0) * (profile?.effective_rates?.effective_coupon_rate || 140.0))).toFixed(2)} BDT
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
+                          <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
+                            <span className="text-[10px] text-slate-500 block font-medium">Available GPC</span>
+                            <span className="font-bold text-blue-700 text-sm mt-0.5 block">
+                              {profile?.available_gpc ?? finSummary?.available_gpc ?? 0} <span className="text-[10px] font-normal text-slate-500">units</span>
+                            </span>
+                          </div>
+                          <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
+                            <span className="text-[10px] text-slate-500 block font-medium">Available Coupon</span>
+                            <span className="font-bold text-purple-700 text-sm mt-0.5 block">
+                              {profile?.available_coupon ?? finSummary?.available_coupon ?? 0} <span className="text-[10px] font-normal text-slate-500">units</span>
+                            </span>
+                          </div>
+                          <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
+                            <span className="text-[10px] text-slate-500 block font-medium">Refunded GPC</span>
+                            <span className="font-bold text-rose-600 text-sm mt-0.5 block">
+                              {profile?.refunded_gpc ?? finSummary?.refunded_gpc ?? 0} <span className="text-[10px] font-normal text-slate-500">units</span>
+                            </span>
+                          </div>
+                          <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
+                            <span className="text-[10px] text-slate-500 block font-medium">Refunded Coupon</span>
+                            <span className="font-bold text-rose-600 text-sm mt-0.5 block">
+                              {profile?.refunded_coupon ?? finSummary?.refunded_coupon ?? 0} <span className="text-[10px] font-normal text-slate-500">units</span>
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+
                       {/* Quick Administrative Action Bar */}
                       <div className="flex flex-wrap items-center gap-2 mt-3 pt-3 border-t border-slate-200">
                         {canAdjustBalance && (
@@ -949,16 +988,17 @@ export function UserInspectionDrawer({
                         </h4>
                         {profile?.custom_rate_enabled && profile?.custom_rate_bdt ? (
                           <Badge variant="success" size="sm">
-                            Custom: ৳{Number(profile.custom_rate_bdt).toFixed(2)} BDT
+                            Custom Rate: ৳{Number(profile.custom_rate_bdt).toFixed(2)} BDT
                           </Badge>
                         ) : (
                           <Badge variant="neutral" size="sm">
-                            Global Default Rates
+                            Global Default Rates (৳{(profile?.effective_rates?.default_gpc_usd ?? 160.80).toFixed(2)} GPC / ৳{(profile?.effective_rates?.default_coupon_usd ?? 140.00).toFixed(2)} Coupon)
                           </Badge>
                         )}
                       </div>
                       <p className="text-[11px] text-slate-500">
-                        Configure a user-specific reward rate in BDT for this user. When configured, this rate will be applied for reward calculations without affecting system defaults or past orders.
+                        Current effective rates: <span className="font-semibold text-slate-700">৳{(profile?.effective_rates?.effective_gpc_rate ?? 160.80).toFixed(2)} / GPC</span> and <span className="font-semibold text-slate-700">৳{(profile?.effective_rates?.effective_coupon_rate ?? 140.00).toFixed(2)} / Coupon</span>.
+                        Configure a user-specific reward rate in BDT for this user to override defaults without affecting past orders.
                       </p>
                       {rateError && (
                         <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-2 rounded-lg">
@@ -1290,11 +1330,10 @@ export function UserInspectionDrawer({
                 {activeTab === 'payment_methods' && (
                   <div className="space-y-4">
                     {/* Privacy Policy Banner */}
-                    <div className={`p-4 rounded-xl border flex items-start gap-3 ${
-                      isMaskedView
-                        ? 'bg-amber-50/70 border-amber-200 text-amber-900'
-                        : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
-                    }`}>
+                    <div className={`p-4 rounded-xl border flex items-start gap-3 ${isMaskedView
+                      ? 'bg-amber-50/70 border-amber-200 text-amber-900'
+                      : 'bg-emerald-50/70 border-emerald-200 text-emerald-900'
+                      }`}>
                       {isMaskedView ? (
                         <ShieldAlert className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                       ) : (
@@ -1485,11 +1524,10 @@ export function UserInspectionDrawer({
                         <button
                           type="button"
                           onClick={() => setFinancialSubTab('withdrawals')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${
-                            financialSubTab === 'withdrawals'
-                              ? 'bg-slate-900 text-white'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                          }`}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${financialSubTab === 'withdrawals'
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
                         >
                           <Wallet className="w-3.5 h-3.5" />
                           <span>Withdrawals ({withdrawalsList.length})</span>
@@ -1497,11 +1535,10 @@ export function UserInspectionDrawer({
                         <button
                           type="button"
                           onClick={() => setFinancialSubTab('ledger')}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${
-                            financialSubTab === 'ledger'
-                              ? 'bg-slate-900 text-white'
-                              : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                          }`}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors flex items-center gap-1.5 ${financialSubTab === 'ledger'
+                            ? 'bg-slate-900 text-white'
+                            : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
+                            }`}
                         >
                           <FileText className="w-3.5 h-3.5" />
                           <span>Double-Entry Ledger ({transactionsList.length})</span>
@@ -1541,8 +1578,8 @@ export function UserInspectionDrawer({
                                           wth.status === 'PAID'
                                             ? 'success'
                                             : wth.status === 'REJECTED'
-                                            ? 'danger'
-                                            : 'warning'
+                                              ? 'danger'
+                                              : 'warning'
                                         }
                                         size="sm"
                                       >
@@ -1742,8 +1779,8 @@ export function UserInspectionDrawer({
                                     note.category === 'RISK_ALERT'
                                       ? 'danger'
                                       : note.category === 'DISPUTE'
-                                      ? 'warning'
-                                      : 'neutral'
+                                        ? 'warning'
+                                        : 'neutral'
                                   }
                                   size="sm"
                                 >
@@ -1800,8 +1837,8 @@ export function UserInspectionDrawer({
                                     disp.status === 'RESOLVED'
                                       ? 'success'
                                       : disp.status === 'REJECTED'
-                                      ? 'danger'
-                                      : 'warning'
+                                        ? 'danger'
+                                        : 'warning'
                                   }
                                   size="sm"
                                 >
@@ -1960,11 +1997,10 @@ export function UserInspectionDrawer({
                                 <button
                                   type="button"
                                   onClick={() => setAdjustmentDirection('CREDIT')}
-                                  className={`p-2 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-1 ${
-                                    adjustmentDirection === 'CREDIT'
-                                      ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
-                                      : 'bg-white border-slate-200 text-slate-600'
-                                  }`}
+                                  className={`p-2 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-1 ${adjustmentDirection === 'CREDIT'
+                                    ? 'bg-emerald-50 border-emerald-300 text-emerald-700'
+                                    : 'bg-white border-slate-200 text-slate-600'
+                                    }`}
                                 >
                                   <ArrowDownLeft className="w-3.5 h-3.5" />
                                   CREDIT (+)
@@ -1972,11 +2008,10 @@ export function UserInspectionDrawer({
                                 <button
                                   type="button"
                                   onClick={() => setAdjustmentDirection('DEBIT')}
-                                  className={`p-2 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-1 ${
-                                    adjustmentDirection === 'DEBIT'
-                                      ? 'bg-rose-50 border-rose-300 text-rose-700'
-                                      : 'bg-white border-slate-200 text-slate-600'
-                                  }`}
+                                  className={`p-2 rounded-xl text-xs font-bold border transition-colors flex items-center justify-center gap-1 ${adjustmentDirection === 'DEBIT'
+                                    ? 'bg-rose-50 border-rose-300 text-rose-700'
+                                    : 'bg-white border-slate-200 text-slate-600'
+                                    }`}
                                 >
                                   <ArrowUpRight className="w-3.5 h-3.5" />
                                   DEBIT (-)
@@ -2156,9 +2191,8 @@ export function UserInspectionDrawer({
               </div>
               <div className="flex justify-between items-center">
                 <span className="text-slate-500">Adjustment:</span>
-                <span className={`font-bold font-mono ${
-                  adjustmentDirection === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'
-                }`}>
+                <span className={`font-bold font-mono ${adjustmentDirection === 'CREDIT' ? 'text-emerald-700' : 'text-rose-700'
+                  }`}>
                   {adjustmentDirection === 'CREDIT' ? '+' : '-'}৳{parseFloat(adjustmentBdt || '0').toFixed(2)} BDT
                 </span>
               </div>
