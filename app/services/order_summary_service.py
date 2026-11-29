@@ -252,11 +252,21 @@ def generate_order_summary(
             f"• Total: {total_str} BDT"
         )
 
+    def _format_friendly_reason(raw_r: str) -> str:
+        if not raw_r:
+            return "Verification criteria not met."
+        if "PURCHASE_BEFORE_SYSTEM_START" in raw_r or "PURCHASE_BEFORE_COMMON_START" in raw_r:
+            return "This purchase was completed before our system eligibility start date and cannot be accepted for rewards."
+        if "ORDER_EXPIRED" in raw_r:
+            return "This order has exceeded the maximum submission timeframe (30 days) and has expired."
+        return raw_r
+
     # -------------------------------------------------------------------------
     # B. REJECTED MESSAGE
     # -------------------------------------------------------------------------
     if is_rejected:
-        reason = rejection_reason or order_data.get("review_note") or "Verification criteria not met."
+        raw_reason = rejection_reason or order_data.get("review_note") or "Verification criteria not met."
+        reason = _format_friendly_reason(raw_reason)
         if norm_lang == "bn":
             return (
                 "❌ অর্ডার যাচাইকরণ ব্যর্থ হয়েছে\n\n"
@@ -292,7 +302,7 @@ def generate_order_summary(
                 "🔄 订单已退款\n\n"
                 f"订单编号：{oid}\n"
                 "状态：REFUNDED\n\n"
-                "该订单已在 Google Play 退款。"
+                "该订单已在 Google Play 退款।"
             )
         else:
             return (
@@ -305,7 +315,8 @@ def generate_order_summary(
     # -------------------------------------------------------------------------
     # D. PENDING REVIEW MESSAGE
     # -------------------------------------------------------------------------
-    reason = rejection_reason or order_data.get("review_note") or "Order queued for verification."
+    raw_reason = rejection_reason or order_data.get("review_note") or "Order queued for verification."
+    reason = _format_friendly_reason(raw_reason)
     if norm_lang == "bn":
         return (
             "⏳ অর্ডার পর্যালোচনার জন্য অপেক্ষারত\n\n"

@@ -47,15 +47,17 @@ logger = logging.getLogger("PlayOrderBot.Handlers.Common")
 
 
 def get_user_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
-    user = update.effective_user
-    if user and context.bot_data and "user_service" in context.bot_data:
+    cfg = context.bot_data.get("config") if context and context.bot_data else None
+    if cfg and getattr(cfg, "enforce_english", False) is True and type(cfg).__name__ == "AppConfig":
+        return "en"
+    user = update.effective_user if update else None
+    if user and context and context.bot_data and "user_service" in context.bot_data:
         us: UserService = context.bot_data["user_service"]
         u = us.get_user_by_telegram_id(user.id)
         if u and u.get("language"):
             return str(u["language"])
-    if context.user_data and "lang" in context.user_data:
+    if context and context.user_data and "lang" in context.user_data:
         return str(context.user_data["lang"])
-    cfg = context.bot_data.get("config") if context and context.bot_data else None
     if cfg and getattr(cfg, "default_language", None):
         return str(cfg.default_language)
     return "en"

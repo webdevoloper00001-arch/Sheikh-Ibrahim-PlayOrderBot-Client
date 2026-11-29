@@ -72,6 +72,34 @@ class TestBotDisplayNameConfiguration(unittest.TestCase):
             self.assertEqual(data.get("status"), "ok")
             self.assertEqual(data.get("service"), "Sheikh Ibrahim Bot")
 
+    def test_purchase_before_system_start_message_is_clean_english(self):
+        """User-facing message for purchase before system start is polite English."""
+        msg = get_message("order_purchase_before_system_start", "en")
+        self.assertIn("Order Not Eligible", msg)
+        self.assertIn("before our system eligibility start date", msg)
+        self.assertNotIn("PURCHASE_BEFORE_SYSTEM_START:", msg)
+
+    def test_invalid_order_id_prompt_is_clean_english(self):
+        """Invalid Google Play Order ID error message is clear English."""
+        for lang in ("en", "bn"):
+            msg = get_message("ref_submit_order_invalid", lang)
+            self.assertIn("Invalid Google Play Order ID format", msg)
+            self.assertNotIn("ভুল", msg)
+
+    def test_reference_buttons_are_clean_english(self):
+        """Reference keyboard buttons are translated into clean English."""
+        for lang in ("en", "bn"):
+            btn_order = get_message("btn_ref_submit_order", lang)
+            self.assertEqual(btn_order, "🧾 Submit Order ID")
+            self.assertNotIn("জমা দিন", btn_order)
+
+    def test_enforce_english_configuration(self):
+        """Config defaults to enforcing English copy."""
+        with patch.dict(os.environ, {"TELEGRAM_BOT_TOKEN": "mock_token_123:ABC"}):
+            cfg = load_config()
+            self.assertTrue(cfg.enforce_english)
+            self.assertEqual(cfg.default_language, "en")
+
 
 if __name__ == "__main__":
     unittest.main()

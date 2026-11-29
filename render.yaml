@@ -17,7 +17,7 @@ services:
       - key: GOOGLE_PLAY_OWNED_PACKAGES
         value: "com.imagefiletoolkit.image_file_toolkit"
       - key: DEFAULT_LANGUAGE
-        value: "bn"
+        value: "en"
       - key: BOT_DISPLAY_NAME
         value: "PlayOrderBot"
       - key: WEBHOOK_URL

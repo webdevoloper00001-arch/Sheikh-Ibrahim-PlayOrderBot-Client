@@ -66,15 +66,20 @@ WALLET_METHOD, WALLET_INPUT = range(20, 22)
 
 
 def get_user_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
-    user = update.effective_user
-    if user and "user_service" in context.bot_data:
+    cfg = context.bot_data.get("config") if context and context.bot_data else None
+    if cfg and getattr(cfg, "enforce_english", False) is True and type(cfg).__name__ == "AppConfig":
+        return "en"
+    user = update.effective_user if update else None
+    if user and context and context.bot_data and "user_service" in context.bot_data:
         us: UserService = context.bot_data["user_service"]
         u = us.get_user_by_telegram_id(user.id)
         if u and u.get("language"):
             return str(u["language"])
-    if context.user_data and "lang" in context.user_data:
+    if context and context.user_data and "lang" in context.user_data:
         return str(context.user_data["lang"])
-    return "bn"
+    if cfg and getattr(cfg, "default_language", None):
+        return str(cfg.default_language)
+    return "en"
 
 
 async def _safe_reply_text(
@@ -189,12 +194,7 @@ def mask_payment_details(method: str, wallet: str) -> str:
 
 
 def _get_suspended_notice(lang: str) -> str:
-    """Returns localized suspended-account notice matching PlayOrderBot style."""
-    if lang == "bn":
-        return (
-            "🚫 **একাউন্ট স্থগিত (Account Suspended)**\n\n"
-            "আপনার একাউন্ট বর্তমানে স্থগিত করা হয়েছে। আপনি নতুন অর্ডার জমা দিতে বা টাকা উত্তোলন করতে পারবেন না।"
-        )
+    """Returns suspended-account notice matching PlayOrderBot style."""
     return (
         "🚫 **Account Suspended**\n\n"
         "Your account is currently SUSPENDED. You cannot submit new orders or request withdrawals."
@@ -661,10 +661,10 @@ async def show_my_orders(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
         nav_buttons = []
         if page > 0:
-            prev_label = "⬅️ Previous" if lang != "bn" else "⬅️ পূর্ববর্তী"
+            prev_label = "⬅️ Previous"
             nav_buttons.append(InlineKeyboardButton(prev_label, callback_data=f"menu:my_orders:page:{page - 1}"))
         if page + 1 < total_pages:
-            next_label = "Next ➡️" if lang != "bn" else "পরবর্তী ➡️"
+            next_label = "Next ➡️"
             nav_buttons.append(InlineKeyboardButton(next_label, callback_data=f"menu:my_orders:page:{page + 1}"))
 
         if nav_buttons:
@@ -759,18 +759,6 @@ async def show_payment_history(update: Update, context: ContextTypes.DEFAULT_TYP
             "REJECTED": "Rejected",
             "CANCELLED": "Cancelled",
         }
-        status_labels_bn = {
-            "REQUESTED": "অপেক্ষমান",
-            "PENDING": "অপেক্ষমান",
-            "UNDER_REVIEW": "পর্যালোচনাধীন",
-            "APPROVED": "অনুমোদিত",
-            "PROCESSING": "প্রক্রিয়াধীন",
-            "PAID": "পরিশোধিত",
-            "COMPLETED": "পরিশোধিত",
-            "REJECTED": "প্রত্যাখ্যাত",
-            "CANCELLED": "বাতিল",
-        }
-
         header = f"💳 **{get_message('btn_payment_history', lang)} ({total})**"
         if total_pages > 1:
             header += f" — Page {page + 1}/{total_pages}"
@@ -779,7 +767,7 @@ async def show_payment_history(update: Update, context: ContextTypes.DEFAULT_TYP
         for idx, p in enumerate(page_payouts, (page * PAGE_SIZE) + 1):
             st_raw = str(p.get("status") or "REQUESTED").upper()
             icon = status_icons.get(st_raw, "•")
-            st_label = (status_labels_bn if lang == "bn" else status_labels_en).get(st_raw, st_raw)
+            st_label = status_labels_en.get(st_raw, st_raw)
             amt = p.get("amount_minor", 0) / 100.0
             meth = p.get("payment_method") or "bKash"
             trx = p.get("payment_reference") or "N/A"
@@ -796,10 +784,10 @@ async def show_payment_history(update: Update, context: ContextTypes.DEFAULT_TYP
 
         nav_buttons = []
         if page > 0:
-            prev_label = "⬅️ Previous" if lang != "bn" else "⬅️ পূর্ববর্তী"
+            prev_label = "⬅️ Previous"
             nav_buttons.append(InlineKeyboardButton(prev_label, callback_data=f"menu:payment_history:page:{page - 1}"))
         if page + 1 < total_pages:
-            next_label = "Next ➡️" if lang != "bn" else "পরবর্তী ➡️"
+            next_label = "Next ➡️"
             nav_buttons.append(InlineKeyboardButton(next_label, callback_data=f"menu:payment_history:page:{page + 1}"))
 
         back_buttons = [
@@ -920,7 +908,7 @@ async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE)
                 if isinstance(u, dict) and u.get("custom_rate_enabled") and u.get("custom_rate_bdt"):
                     c_rate = float(u["custom_rate_bdt"])
                     if c_rate > 0:
-                        lbl = "⭐️ *আপনার স্পেশাল কাস্টম রেট:* " if lang == "bn" else "⭐️ *Your Exclusive Custom Rate:* "
+                        lbl = "⭐️ *Your Exclusive Custom Rate:* "
                         text += f"\n\n{lbl}`{c_rate:.2f} BDT`"
             except Exception:
                 pass
@@ -1300,6 +1288,8 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 p_date = order_row.get("purchase_date") if (order_row and isinstance(order_row, dict)) else "N/A"
                 e_date = (order_row.get("expiration_date") or order_row.get("expire_at")) if (order_row and isinstance(order_row, dict)) else "N/A"
                 err_text = get_message("order_expired", lang, purchase_date=p_date, expiration_date=e_date)
+            elif "PURCHASE_BEFORE_SYSTEM_START" in msg or "PURCHASE_BEFORE_COMMON_START" in msg:
+                err_text = get_message("order_purchase_before_system_start", lang)
             elif "DUPLICATE_TOKEN" in msg:
                 err_text = get_message("order_duplicate_token_error", lang)
             elif "GPC_RECEIPT_REQUIRED" in msg:
@@ -1896,6 +1886,13 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                 await _safe_reply_text(update.effective_message, expired_msg, reply_markup=reply_markup, parse_mode=None)
                 return
 
+            if "PURCHASE_BEFORE_SYSTEM_START" in status_tag or "PURCHASE_BEFORE_COMMON_START" in status_tag:
+                before_start_msg = get_message("order_purchase_before_system_start", lang)
+                order_code = order_data.get("order_code") if order_data else None
+                reply_markup = get_file_dispute_keyboard(order_code, lang) if order_code else get_reference_reply_keyboard(lang)
+                await _safe_reply_text(update.effective_message, before_start_msg, reply_markup=reply_markup, parse_mode="Markdown")
+                return
+
             if "DUPLICATE_FOUND" in status_tag or "DUPLICATE_TOKEN_FOUND" in status_tag:
                 claimant = "@username"
                 if order_data and isinstance(order_data, dict) and order_data.get("username"):
@@ -2231,7 +2228,15 @@ async def gpc_screenshot_action_callback(update: Update, context: ContextTypes.D
                 parse_mode="Markdown",
             )
         else:
-            await query.edit_message_text(f"❌ Submission failed: {status_tag}", reply_markup=None)
+            if "PURCHASE_BEFORE_SYSTEM_START" in status_tag or "PURCHASE_BEFORE_COMMON_START" in status_tag:
+                fail_msg = get_message("order_purchase_before_system_start", lang)
+            elif "ORDER_EXPIRED" in status_tag:
+                p_date = order_data.get("purchase_date") if (order_data and isinstance(order_data, dict)) else "N/A"
+                e_date = (order_data.get("expiration_date") or order_data.get("expire_at")) if (order_data and isinstance(order_data, dict)) else "N/A"
+                fail_msg = get_message("order_expired", lang, purchase_date=p_date, expiration_date=e_date)
+            else:
+                fail_msg = f"❌ Submission failed: {status_tag}"
+            await query.edit_message_text(fail_msg, reply_markup=None)
             await query.message.reply_text(
                 get_message("menu_header", lang),
                 reply_markup=get_reference_reply_keyboard(lang),
@@ -4210,9 +4215,6 @@ async def ref_help_tutorial_callback(update: Update, context: ContextTypes.DEFAU
             missing_msg = (
                 f"🎥 **How to Use {b_name} — Video Tutorial**\n\n"
                 "The video tutorial will be available shortly. In the meantime, please review Tutorial #1 and Tutorial #11 below for complete step-by-step instructions."
-                if lang != "bn" else
-                f"🎥 **How to Use {b_name} — ভিডিও টিউটোরিয়াল**\n\n"
-                "ভিডিও টিউটোরিয়ালটি শীঘ্রই যুক্ত করা হবে। অনুগ্রহ করে নিচে দেওয়া টিউটোরিয়াল #১ এবং টিউটোরিয়াল #১১ থেকে বিস্তারিত নিয়মাবলী দেখে নিন।"
             )
             await query.edit_message_text(missing_msg, reply_markup=back_markup, parse_mode="Markdown")
         return

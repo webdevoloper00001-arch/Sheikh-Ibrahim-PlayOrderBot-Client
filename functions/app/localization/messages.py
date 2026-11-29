@@ -61,11 +61,11 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Please join our official Telegram channel to use this bot.\n\n"
             "(বটটি ব্যবহার করতে অনুগ্রহ করে আমাদের অফিসিয়াল টেলিগ্রাম চ্যানেলে যুক্ত হোন।)"
         ),
-        "channel_not_joined_alert": "❌ আপনি এখনো {channel_username} চ্যানেলে যুক্ত হননি!\n\nদয়া করে প্রথমে অফিশিয়াল চ্যানেলে জয়েন করুন, তারপর '✅ I\'ve Joined' চাপুন।",
-        "channel_joined_success_alert": "✅ চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে! {bot_name}-এ স্বাগতম।",
-        "channel_joined_success": "✅ **চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে!**\n\n{bot_name}-এ আপনাকে স্বাগতম।",
-        "channel_verify_error": "⚠️ নেটওয়ার্ক সমস্যার কারণে যাচাই করা যায়নি। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন।",
-        "channel_config_error": "⚠️ চ্যানেল কনফিগারেশন সমস্যা। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।",
+        "channel_not_joined_alert": "❌ You have not joined {channel_username} yet!\n\nPlease join the official channel first, then tap '✅ I\'ve Joined'.",
+        "channel_joined_success_alert": "✅ Channel membership verified! Welcome to {bot_name}.",
+        "channel_joined_success": "✅ **Channel Membership Verified!**\n\nWelcome to {bot_name}. You now have full access.",
+        "channel_verify_error": "⚠️ Network error while verifying membership. Please try again shortly.",
+        "channel_config_error": "⚠️ Channel configuration error. Please contact the administrator.",
 
         "onboarding_welcome": (
             "👋 **{bot_name}-এ আপনাকে স্বাগতম!**\n\n"
@@ -252,8 +252,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "দয়া করে টার্গেট অ্যাপ্লিকেশনের নাম অথবা প্যাকেজ নাম লিখুন (যেমন: `com.example.app`):"
         ),
         "submit_order_prompt_id": (
-            "📝 **গুগল প্লে অর্ডার আইডি প্রদান করুন**\n\n"
-            "আপনার গুগল প্লে অর্ডার আইডিটি লিখুন (যেমন: `GPA.1234-5678-9012-34567`):"
+            "📝 **Submit Google Play Order ID**\n\n"
+            "Please enter your Google Play Order ID (e.g. `GPA.1234-5678-9012-34567`):"
         ),
         "submit_order_invalid_id": (
             "❌ **অকার্যকর অর্ডার আইডি ফরম্যাট!**\n\n"
@@ -303,6 +303,11 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Purchase Date: {purchase_date}\n"
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
+        ),
+        "order_purchase_before_system_start": (
+            "❌ **Order Not Eligible**\n\n"
+            "This purchase was completed before our system eligibility start date and cannot be accepted. "
+            "Only purchases made after the official system start date are eligible for rewards."
         ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
@@ -355,20 +360,20 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "maintenance_notice": "🚧 **সিস্টেম রক্ষণাবেক্ষণ চলছে**\n\nসাময়িক সময়ের জন্য নতুন অর্ডার জমা ও উত্তোলন বন্ধ রয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।",
 
         # Reference UI Clone Strings (Noman006Bot) - Bengali
-        "btn_ref_submit_order": "🧾 অর্ডার আইডি জমা দিন",
-        "btn_ref_withdraw": "💰 ব্যালেন্স উত্তোলন",
-        "btn_ref_my_all_orders": "📄 আমার সমস্ত অর্ডার",
-        "btn_ref_search_order": "🔎 অর্ডার আইডি অনুসন্ধান",
-        "btn_ref_my_profile": "👤 আমার প্রোফাইল",
-        "btn_ref_payment_method": "💳 পেমেন্ট মাধ্যম",
-        "btn_ref_payment_history": "💸 পেমেন্ট ইতিহাস",
-        "btn_ref_change_name": "✏️ নাম পরিবর্তন",
+        "btn_ref_submit_order": "🧾 Submit Order ID",
+        "btn_ref_withdraw": "💰 Withdraw Balance",
+        "btn_ref_my_all_orders": "📄 My All Orders",
+        "btn_ref_search_order": "🔎 Search Order ID",
+        "btn_ref_my_profile": "👤 My Profile",
+        "btn_ref_payment_method": "💳 Payment Method",
+        "btn_ref_payment_history": "💸 Payment History",
+        "btn_ref_change_name": "✏️ Change Name",
         "btn_ref_contact_admin": "📞 অ্যাডমিন যোগাযোগ",
         "btn_ref_help": "ℹ️ সাহায্য",
 
-        "ref_submit_order_prompt": "🧾 অনুগ্রহ করে আপনার গুগল প্লে অর্ডার আইডি লিখুন।\n\nউদাহরণ:\nGPA.1234-1234-1234-12345",
-        "ref_submit_order_duplicate": "❌ এই অর্ডার আইডিটি ইতিমধ্যে {claimant} দ্বারা জমা দেওয়া হয়েছে। প্রতিটি অর্ডার কেবল একবারই দাবি করা যাবে।",
-        "ref_submit_order_invalid": "❌ ভুল গুগল প্লে অর্ডার আইডি ফরম্যাট।\n\nদয়া করে সঠিক অর্ডার আইডি লিখুন (যেমন: GPA.1234-1234-1234-12345):",
+        "ref_submit_order_prompt": "🧾 Please enter your Google Play Order ID.\n\nExample:\nGPA.1234-5678-9012-34567",
+        "ref_submit_order_duplicate": "❌ This order ID was already submitted by {claimant}. Each order can only be claimed once.",
+        "ref_submit_order_invalid": "❌ Invalid Google Play Order ID format.\n\nPlease enter a valid order ID (e.g. GPA.1234-5678-9012-34567).",
         "ref_submit_order_success": (
             "✅ Order verified!\n"
             "Order: {google_play_order_id}\n"
@@ -379,50 +384,50 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "• Coupon: {current_coupon_balance}\n"
             "• Total: {current_total_bdt} BDT"
         ),
-        "ref_submit_order_rejected": "❌ **অর্ডার যাচাইকরণ ব্যর্থ হয়েছে**\n\n{reason}\n\nএই অর্ডারটিতে রিওয়ার্ড প্রদান করা সম্ভব নয়।",
-        "ref_submit_order_pending": "⏳ **অর্ডার পর্যালোচনার জন্য জমা রয়েছে**\n\nঅর্ডার আইডি: `{order_id}`\nস্ট্যাটাস: `PENDING_REVIEW`\n\n{reason}",
+        "ref_submit_order_rejected": "❌ **Order Verification Failed**\n\n{reason}\n\nThis order cannot be credited.",
+        "ref_submit_order_pending": "⏳ **Order Queued for Review**\n\nOrder ID: `{order_id}`\nStatus: `PENDING_REVIEW`\n\n{reason}",
         "ref_submit_order_gpc_pending": (
-            "⏳ **GPC অর্ডার ভেরিফিকেশনের জন্য জমা হয়েছে**\n\n"
-            "🧾 অর্ডার আইডি: `{order_id}`\n"
-            "📦 ক্যাটাগরি: **GPC**\n"
-            "💲 রাউন্ডেড পরিমাণ: `{rounded_amount}` {currency}\n"
-            "💰 সম্ভাব্য রিওয়ার্ড: `{reward_bdt}` BDT\n"
-            "স্ট্যাটাস: `PENDING_VERIFICATION`\n\n"
-            "অ্যাডমিন ভেরিফিকেশন সম্পন্ন হওয়ার পর রিওয়ার্ড সরাসরি আপনার উপলব্ধ ব্যালেন্সে (Available Balance) যোগ হবে।"
+            "⏳ **GPC Order Submitted for Verification**\n\n"
+            "🧾 Order ID: `{order_id}`\n"
+            "📦 Category: **GPC**\n"
+            "💲 Rounded Amount: `{rounded_amount}` {currency}\n"
+            "💰 Estimated Reward: `{reward_bdt}` BDT\n"
+            "Status: `PENDING_VERIFICATION`\n\n"
+            "Once admin verification is complete, the reward will be added directly to your Available Balance."
         ),
 
         "gpc_receipt_prompt": (
-            "📧 **Google Play ক্রয়ের রসিদ ইমেলের স্ক্রিনশট প্রয়োজন**\n\n"
+            "📧 **Google Play Purchase Receipt Required**\n\n"
             "Please upload the Google Play purchase receipt email screenshot for this Order ID. Make sure the Order ID, purchase date, product name, and purchase amount/currency are visible.\n\n"
-            "🧾 অর্ডার আইডি: `{order_id}`\n"
-            "📦 টাইপ: **GPC**\n"
-            "💲 পরিমাণ: **{amount} {currency}**\n"
-            "💰 সম্ভাব্য আয়: **{reward_bdt} BDT** (অনুমোদন সাপেক্ষে উপলব্ধ ব্যালেন্সে যুক্ত হবে)\n\n"
-            "📷 অনুগ্রহ করে এখনই আপনার জিমেইলে পাওয়া গুগল প্লে ক্রয়ের রসিদের স্ক্রিনশটটি পাঠান (ছবি হিসেবে)।"
+            "🧾 Order ID: `{order_id}`\n"
+            "📦 Type: **GPC**\n"
+            "💲 Amount: **{amount} {currency}**\n"
+            "💰 Estimated Earnings: **{reward_bdt} BDT** (credited to Available balance upon approval)\n\n"
+            "📷 Please upload the screenshot of the Google Play purchase receipt from your email."
         ),
         "gpc_receipt_added": (
-            "📸 **রসিদের স্ক্রিনশট যুক্ত হয়েছে!** (মোট: {count} টি)\n\n"
+            "📸 **Receipt Screenshot Added!** (Total: {count})\n\n"
             "{screenshots_list}\n\n"
-            "• আরও স্ক্রিনশট দিতে **➕ Add Another Screenshot** চাপুন।\n"
-            "• ভুল স্ক্রিনশট মুছতে **🗑️ Remove Last** চাপুন।\n"
-            "• সমস্ত স্ক্রিনশট দেওয়া হলে **✅ Submit for Verification** চাপুন।"
+            "• Tap **➕ Add Another Screenshot** to attach more.\n"
+            "• Tap **🗑️ Remove Last** to delete the last screenshot.\n"
+            "• Tap **✅ Submit for Verification** when finished."
         ),
-        "gpc_receipt_missing_error": "⚠️ রসিদের স্ক্রিনশট আবশ্যক। জমা দেওয়ার আগে অনুগ্রহ করে কমপক্ষে একটি গুগল প্লে ক্রয়ের রসিদের স্ক্রিনশট আপলোড করুন।",
-        "gpc_receipt_invalid_file": "❌ অসমর্থিত ফাইল ফরম্যাট। অনুগ্রহ করে একটি ইমেজ স্ক্রিনশট (JPG, PNG, WEBP) আপলোড করুন।",
-        "gpc_receipt_file_too_large": "❌ স্ক্রিনশট ফাইলটি অনেক বড় (সর্বোচ্চ ২০ মেগাবাইট অনুমোদিত)।",
-        "gpc_receipt_removed": "🗑️ শেষ স্ক্রিনশটটি মুছে ফেলা হয়েছে। অবশিষ্ট: {count} টি স্ক্রিনশট।",
-        "gpc_receipt_review": "📋 **আপলোডকৃত রসিদ স্ক্রিনশটসমূহ ({count} টি)**:\n\n{screenshots_list}",
+        "gpc_receipt_missing_error": "⚠️ Receipt screenshot required. Please upload at least one Google Play purchase receipt screenshot before submitting.",
+        "gpc_receipt_invalid_file": "❌ Unsupported file format. Please upload an image screenshot (JPG, PNG, WEBP).",
+        "gpc_receipt_file_too_large": "❌ Screenshot file is too large (maximum 20 MB allowed).",
+        "gpc_receipt_removed": "🗑️ Last screenshot removed. Remaining: {count} screenshots.",
+        "gpc_receipt_review": "📋 **Uploaded Receipt Screenshots ({count})**:\n\n{screenshots_list}",
 
-        "ref_withdraw_no_balance": "ℹ️ বর্তমানে আপনার তোলার মতো কোনো ব্যালেন্স নেই।",
+        "ref_withdraw_no_balance": "ℹ️ You currently do not have any available balance to withdraw.",
         "ref_withdraw_min_error": (
-            "⚠️ **ন্যূনতম উত্তোলন সীমা পূরণ হয়নি!**\n\n"
-            "• ন্যূনতম উত্তোলন সীমা: `{min_payout_bdt}` BDT\n"
-            "• আপনার বর্তমান ব্যালেন্স: `{available_bdt}` BDT\n"
-            "• উত্তোলন করতে আরও প্রয়োজন: `{needed_bdt}` BDT\n\n"
-            "অনুগ্রহ করে পর্যাপ্ত অর্ডার জমা দিয়ে ব্যালেন্স বৃদ্ধি করুন।"
+            "⚠️ **Minimum Withdrawal Limit Not Met!**\n\n"
+            "• Minimum withdrawal limit: `{min_payout_bdt}` BDT\n"
+            "• Your current balance: `{available_bdt}` BDT\n"
+            "• Additional amount needed: `{needed_bdt}` BDT\n\n"
+            "Please submit eligible orders to increase your balance."
         ),
-        "ref_withdraw_in_queue": "⏳ আপনি ইতিমধ্যে পেমেন্ট কিউতে রয়েছেন।\n\nআপনার সিরিয়াল অবস্থান: #{position}\n\nদয়া করে অপেক্ষা করুন, অ্যাডমিন এই ক্রমানুসারেই পরিশোধ করছেন।",
-        "ref_withdraw_success": "✅ **উত্তোলনের আবেদন জমা হয়েছে!**\n\n⏳ আপনি পেমেন্ট কিউতে যুক্ত হয়েছেন।\nআপনার অবস্থান: **#{position}**\nপরিমাণ: `{amount}` BDT\nপদ্ধতি: **{method}** ({wallet})\n\nদয়া করে অপেক্ষা করুন, অ্যাডমিন এই ক্রমানুসারেই পরিশোধ করছেন।",
+        "ref_withdraw_in_queue": "⏳ You already have an active payout in the FIFO queue.\n\nYour queue position: #{position}\n\nPlease wait, payouts are processed strictly in FIFO sequence.",
+        "ref_withdraw_success": "✅ **Withdrawal Request Submitted!**\n\n⏳ You have been added to the payment queue.\nYour position: **#{position}**\nAmount: `{amount}` BDT\nMethod: **{method}** ({wallet})\n\nPlease wait, payouts are processed strictly in FIFO sequence.",
         "ref_withdraw_success_binance": (
             "✅ **উত্তোলনের আবেদন জমা হয়েছে!**\n\n"
             "⏳ আপনি পেমেন্ট কিউতে যুক্ত হয়েছেন।\n"
@@ -570,10 +575,10 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "dispute_not_found": "❌ সংশ্লিষ্ট অর্ডারটি খুঁজে পাওয়া যায়নি।",
 
 
-        "empty_list": "📭 এখানে প্রদর্শনের মতো কোনো তথ্য নেই।",
-        "action_cancelled": "❌ আপনার চলমান কাজটি বাতিল করা হয়েছে।",
-        "error_generic": "⚠️ একটি অপ্রত্যাশিত ত্রুটি ঘটেছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।",
-        "error_quota_exceeded": "⚠️ সার্ভার কোটা বা সিস্টেম সাময়িকভাবে ব্যস্ত আছে। অনুগ্রহ করে কয়েক মুহূর্ত পর আবার চেষ্টা করুন।",
+        "empty_list": "📭 Nothing to display here.",
+        "action_cancelled": "❌ The ongoing action was cancelled.",
+        "error_generic": "⚠️ An unexpected error occurred. Please try again shortly.",
+        "error_quota_exceeded": "⚠️ The server is temporarily busy. Please try again in a few moments.",
     },
 
     # =========================================================================
@@ -859,6 +864,11 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Purchase Date: {purchase_date}\n"
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
+        ),
+        "order_purchase_before_system_start": (
+            "❌ **Order Not Eligible**\n\n"
+            "This purchase was completed before our system eligibility start date and cannot be accepted. "
+            "Only purchases made after the official system start date are eligible for rewards."
         ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
@@ -1359,6 +1369,11 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Purchase Date: {purchase_date}\n"
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
+        ),
+        "order_purchase_before_system_start": (
+            "❌ **Order Not Eligible**\n\n"
+            "This purchase was completed before our system eligibility start date and cannot be accepted. "
+            "Only purchases made after the official system start date are eligible for rewards."
         ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"

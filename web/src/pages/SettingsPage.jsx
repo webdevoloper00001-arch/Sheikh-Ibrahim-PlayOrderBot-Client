@@ -518,7 +518,7 @@ export function SettingsPage() {
                               >
                                 {item.allowed_values.map((opt) => (
                                   <option key={opt} value={opt}>
-                                    {opt === 'bn' ? 'Bengali (বাংলা)' : opt === 'en' ? 'English (EN)' : opt}
+                                    {opt === 'bn' ? 'Bengali' : opt === 'en' ? 'English (EN)' : opt}
                                   </option>
                                 ))}
                               </select>

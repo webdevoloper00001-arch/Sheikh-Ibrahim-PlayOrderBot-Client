@@ -154,15 +154,15 @@ def get_withdraw_methods_selection_keyboard(
     if row:
         buttons.append(row)
 
-    cancel_label = "❌ Cancel" if lang == "en" else "❌ বাতিল"
+    cancel_label = "❌ Cancel"
     buttons.append([InlineKeyboardButton(cancel_label, callback_data="withdraw_cancel")])
     return InlineKeyboardMarkup(buttons)
 
 
 def get_withdraw_confirmation_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     """Builds keyboard for final withdrawal confirmation."""
-    confirm_label = "✅ Confirm Withdrawal" if lang == "en" else "✅ উত্তোলন নিশ্চিত করুন"
-    cancel_label = "❌ Cancel" if lang == "en" else "❌ বাতিল"
+    confirm_label = "✅ Confirm Withdrawal"
+    cancel_label = "❌ Cancel"
     return InlineKeyboardMarkup([
         [
             InlineKeyboardButton(confirm_label, callback_data="withdraw_confirm"),
@@ -173,9 +173,9 @@ def get_withdraw_confirmation_keyboard(lang: str = "en") -> InlineKeyboardMarkup
 
 def get_payment_history_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     """Builds inline keyboard for Payment History (Last 5, All History, PDF)."""
-    last5_label = "🕒 Last 5 Payments" if lang != "bn" else "🕒 শেষ ৫টি পেমেন্ট"
-    all_label = "📜 All Payment History" if lang != "bn" else "📜 সম্পূর্ণ পেমেন্ট ইতিহাস"
-    pdf_label = "📄 All Payments (PDF)" if lang != "bn" else "📄 সমস্ত পেমেন্ট (PDF)"
+    last5_label = "🕒 Last 5 Payments"
+    all_label = "📜 All Payment History"
+    pdf_label = "📄 All Payments (PDF)"
     buttons = [
         [
             InlineKeyboardButton(last5_label, callback_data="pay_history:last5"),
@@ -194,13 +194,13 @@ def get_payment_history_pagination_keyboard(
     """Builds pagination keyboard for Payment History."""
     nav_row = []
     if page > 0:
-        prev_label = "⬅️ Previous" if lang != "bn" else "⬅️ পূর্ববর্তী"
+        prev_label = "⬅️ Previous"
         nav_row.append(InlineKeyboardButton(prev_label, callback_data=f"{prefix}:{page - 1}"))
     if page + 1 < total_pages:
-        next_label = "Next ➡️" if lang != "bn" else "পরবর্তী ➡️"
+        next_label = "Next ➡️"
         nav_row.append(InlineKeyboardButton(next_label, callback_data=f"{prefix}:{page + 1}"))
 
-    back_label = "🔙 Back" if lang != "bn" else "🔙 ফিরে যান"
+    back_label = "🔙 Back"
     buttons = []
     if nav_row:
         buttons.append(nav_row)
@@ -759,9 +759,9 @@ def get_bank_cancel_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
 
 def get_cellfin_account_manage_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     """Builds inline keyboard for managing an existing saved CellFin account."""
-    del_label = "🗑️ Delete CellFin (IBBL)" if lang == "en" else ("🗑️ CellFin (IBBL) মুছুন" if lang == "bn" else "🗑️ 删除 CellFin (IBBL)")
-    edit_label = "✏️ Update CellFin (IBBL)" if lang == "en" else ("✏️ CellFin (IBBL) পরিবর্তন" if lang == "bn" else "✏️ 修改 CellFin (IBBL)")
-    back_label = "⬅️ Back to Payment Methods" if lang == "en" else ("⬅️ পেমেন্ট মাধ্যমে ফিরে যান" if lang == "bn" else "⬅️ 返回支付方式")
+    del_label = "🗑️ Delete CellFin (IBBL)"
+    edit_label = "✏️ Update CellFin (IBBL)"
+    back_label = "⬅️ Back to Payment Methods"
     buttons = [
         [
             InlineKeyboardButton(edit_label, callback_data="cellfin:start_add"),
@@ -776,8 +776,8 @@ def get_cellfin_account_manage_keyboard(lang: str = "en") -> InlineKeyboardMarku
 
 def get_cellfin_delete_confirm_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     """Builds confirmation inline keyboard for deleting CellFin account."""
-    yes_label = "🗑️ Yes, Delete" if lang == "en" else ("🗑️ হ্যাঁ, মুছুন" if lang == "bn" else "🗑️ 确定删除")
-    no_label = "❌ No, Cancel" if lang == "en" else ("❌ না, বাতিল" if lang == "bn" else "❌ 取消")
+    yes_label = "🗑️ Yes, Delete"
+    no_label = "❌ No, Cancel"
     buttons = [
         [
             InlineKeyboardButton(yes_label, callback_data="cellfin:confirm_delete"),
@@ -789,7 +789,7 @@ def get_cellfin_delete_confirm_keyboard(lang: str = "en") -> InlineKeyboardMarku
 
 def get_cellfin_cancel_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
     """Builds single Cancel button for CellFin registration."""
-    cancel_label = "❌ Cancel" if lang == "en" else ("❌ বাতিল" if lang == "bn" else "❌ 取消")
+    cancel_label = "❌ Cancel"
     buttons = [
         [
             InlineKeyboardButton(cancel_label, callback_data="cellfin:cancel"),

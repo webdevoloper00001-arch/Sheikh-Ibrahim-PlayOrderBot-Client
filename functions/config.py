@@ -48,6 +48,7 @@ class AppConfig:
     binance_usdt_bdt_rate: float = 129.0  # 1 USDT = 129 BDT
     default_language: str = "en"          # Default UI language: 'en' or 'bn'
     bot_display_name: str = "PlayOrderBot"
+    enforce_english: bool = True
     official_channel_username: str = "@popshotchannel"
     official_channel_url: str = "https://t.me/popshotchannel"
     official_channel_id: Optional[str] = None
@@ -671,6 +672,7 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         binance_usdt_bdt_rate=usdt_rate,
         default_language=default_lang,
         bot_display_name=get_bot_display_name(),
+        enforce_english=os.getenv("ENFORCE_ENGLISH", "true").strip().lower() in ("1", "true", "yes", "on"),
         official_channel_username=raw_channel_user,
         official_channel_url=raw_channel_url,
         official_channel_id=raw_channel_id,
