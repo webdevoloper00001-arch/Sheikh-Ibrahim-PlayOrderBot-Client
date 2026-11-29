@@ -56,6 +56,8 @@ class DummyRequest:
 
 class TestFirebaseMigration(unittest.TestCase):
     def setUp(self):
+        os.environ["REQUIRE_FULL_BALANCE_WITHDRAWAL"] = "false"
+        os.environ["ALLOW_PAYOUT_IDEMPOTENT_REPLAY"] = "true"
         # Use hermetic isolated mock Firestore repository for tests
         self.repo = FirestoreRepository(project_id="playorderbot-a371b", use_mock=True)
         self.user_service = UserService(firestore_repo=self.repo)
@@ -74,6 +76,8 @@ class TestFirebaseMigration(unittest.TestCase):
         self.audit_service = AuditService(firestore_repo=self.repo)
 
     def tearDown(self):
+        os.environ.pop("REQUIRE_FULL_BALANCE_WITHDRAWAL", None)
+        os.environ.pop("ALLOW_PAYOUT_IDEMPOTENT_REPLAY", None)
         from functions.main import reset_webhook_runtime
         reset_webhook_runtime()
 
@@ -995,6 +999,8 @@ class TestPhase4FinancialIdempotencyAndWebhookRecovery(unittest.TestCase):
     """Phase 4 regression tests for withdrawal idempotency, 409 lease retry, and atomic order credit consistency."""
 
     def setUp(self):
+        os.environ["REQUIRE_FULL_BALANCE_WITHDRAWAL"] = "false"
+        os.environ["ALLOW_PAYOUT_IDEMPOTENT_REPLAY"] = "true"
         UserService._runtime_users.clear()
         UserService._runtime_users_by_id.clear()
         UserService._runtime_payment_methods.clear()
@@ -1007,6 +1013,10 @@ class TestPhase4FinancialIdempotencyAndWebhookRecovery(unittest.TestCase):
         self.ledger_service = LedgerService(db=None, firestore_repo=self.repo)
         self.payout_service = PayoutService(db=None, ledger_service=self.ledger_service, firestore_repo=self.repo)
         self.settings_service = SettingsService(db=None, firestore_repo=self.repo)
+
+    def tearDown(self):
+        os.environ.pop("REQUIRE_FULL_BALANCE_WITHDRAWAL", None)
+        os.environ.pop("ALLOW_PAYOUT_IDEMPOTENT_REPLAY", None)
 
     @staticmethod
     def _drive_async_direct(coro):

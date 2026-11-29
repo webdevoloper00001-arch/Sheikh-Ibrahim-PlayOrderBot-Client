@@ -508,10 +508,18 @@ class SQLiteRepository(BaseRepository):
             cls._disputes_cache["timestamp"] = 0.0
 
     @classmethod
+    def invalidate_order_cache(cls) -> None:
+        cls.invalidate_orders_cache()
+
+    @classmethod
     def invalidate_withdrawals_cache(cls) -> None:
         with cls._repo_cache_lock:
             cls._withdrawals_cache["docs"] = None
             cls._withdrawals_cache["timestamp"] = 0.0
+
+    @classmethod
+    def invalidate_withdrawal_cache(cls) -> None:
+        cls.invalidate_withdrawals_cache()
 
     @classmethod
     def invalidate_users_cache(cls, telegram_id: Optional[int] = None) -> None:
@@ -527,10 +535,18 @@ class SQLiteRepository(BaseRepository):
                 cls._user_profile_cache.clear()
 
     @classmethod
+    def invalidate_user_cache(cls, telegram_id: Optional[int] = None) -> None:
+        cls.invalidate_users_cache(telegram_id)
+
+    @classmethod
     def invalidate_disputes_cache(cls) -> None:
         with cls._repo_cache_lock:
             cls._disputes_cache["docs"] = None
             cls._disputes_cache["timestamp"] = 0.0
+
+    @classmethod
+    def invalidate_dispute_cache(cls) -> None:
+        cls.invalidate_disputes_cache()
 
     @classmethod
     def invalidate_all_caches(cls) -> None:

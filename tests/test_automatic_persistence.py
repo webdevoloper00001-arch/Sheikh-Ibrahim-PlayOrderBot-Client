@@ -16,6 +16,7 @@ Verifies:
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import io
+import os
 import time
 import unittest
 from unittest.mock import MagicMock, patch
@@ -34,6 +35,7 @@ from app.services.pdf_service import PdfService
 
 class TestAutomaticFirestorePersistence(unittest.TestCase):
     def setUp(self):
+        os.environ["REQUIRE_FULL_BALANCE_WITHDRAWAL"] = "false"
         # Create pure Firestore repository in hermetic mock mode (authoritative store, db=None)
         self.repo = FirestoreRepository(project_id="playorderbot-a371b", use_mock=True)
         self.user_service = UserService(db=None, firestore_repo=self.repo)
@@ -62,6 +64,9 @@ class TestAutomaticFirestorePersistence(unittest.TestCase):
         )
         self.audit_service = AuditService(db=None, firestore_repo=self.repo)
         self.support_service = SupportService(db=None, firestore_repo=self.repo)
+
+    def tearDown(self):
+        os.environ.pop("REQUIRE_FULL_BALANCE_WITHDRAWAL", None)
 
     # -------------------------------------------------------------------------
     # 1. USER PROFILES & DISPLAY NAMES

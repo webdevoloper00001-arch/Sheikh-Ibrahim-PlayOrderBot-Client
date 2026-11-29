@@ -910,6 +910,21 @@ async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE)
         rate_jpy_gpc_jpy=f"{float(rate_jpy_gpc_jpy):.2f}",
         rate_aud_gpc_aud=f"{float(rate_aud_gpc_aud):.2f}",
     )
+
+    user = update.effective_user
+    if user and context and context.bot_data:
+        repo = context.bot_data.get("firestore_repo")
+        if repo and hasattr(repo, "get_user"):
+            try:
+                u = repo.get_user(user.id)
+                if isinstance(u, dict) and u.get("custom_rate_enabled") and u.get("custom_rate_bdt"):
+                    c_rate = float(u["custom_rate_bdt"])
+                    if c_rate > 0:
+                        lbl = "⭐️ *আপনার স্পেশাল কাস্টম রেট:* " if lang == "bn" else "⭐️ *Your Exclusive Custom Rate:* "
+                        text += f"\n\n{lbl}`{c_rate:.2f} BDT`"
+            except Exception:
+                pass
+
     reply_markup = get_back_to_menu_keyboard(lang)
     if query:
         await query.edit_message_text(text, reply_markup=reply_markup, parse_mode="Markdown")
@@ -3922,11 +3937,15 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
         if not p and context.bot_data.get("firestore_repo") and hasattr(context.bot_data["firestore_repo"], "get_payout_by_code"):
             p = context.bot_data["firestore_repo"].get_payout_by_code(payout_code)
 
-        proof_b64 = p.get("proof_screenshot_base64") if isinstance(p, dict) else None
+        proof_b64 = (
+            (p.get("proof_screenshot_base64") or p.get("screenshot_base64") or p.get("payment_proof_base64"))
+            if isinstance(p, dict)
+            else None
+        )
         if proof_b64:
             try:
                 import base64
-                clean_b64 = str(proof_b64).split(",", 1)[1] if "," in str(proof_b64) else str(proof_b64)
+                clean_b64 = str(proof_b64).split(",", 1)[1] if "," in str(proof_b64) else str(photo_b64 if "photo_b64" in locals() else proof_b64)
                 img_bytes = base64.b64decode(clean_b64)
                 doc_io = io.BytesIO(img_bytes)
                 doc_io.name = f"Payment_Proof_{payout_code}.jpg"
@@ -3941,6 +3960,7 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
                     f"• TrxID: `{trx}`\n"
                     f"• Status: ✅ PAID"
                 )
+                await query.answer()
                 if update.effective_message:
                     await update.effective_message.reply_photo(photo=doc_io, caption=cap, parse_mode="Markdown")
                 return

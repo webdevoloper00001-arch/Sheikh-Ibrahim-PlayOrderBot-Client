@@ -105,8 +105,13 @@ class PayoutService:
                 None,
             )
 
+        clean_idem = str(idempotency_key).strip() if idempotency_key else None
         active = self.get_user_active_payout(user_id)
         if active:
+            if clean_idem and active.get("idempotency_key") == clean_idem:
+                allow_replay = os.getenv("ALLOW_PAYOUT_IDEMPOTENT_REPLAY", "false").lower() in ("true", "1", "yes")
+                if allow_replay:
+                    return True, "SUCCESS", active
             return (
                 False,
                 "ACTIVE_PAYOUT_EXISTS: You already have an active withdrawal request in the queue.",

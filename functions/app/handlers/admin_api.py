@@ -1741,6 +1741,31 @@ def _safe_send_telegram_notification(chat_id: int, message_text: str, photo_base
                 except Exception as p_exc:
                     logger.warning("Failed sending payment proof photo to chat_id=%s, falling back to text: %s", chat_id, p_exc)
             _run_coro(_bot_app.bot.send_message(chat_id=chat_id, text=message_text, parse_mode="Markdown"))
+            return
+
+        bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+        if bot_token:
+            import httpx
+            import base64
+            url_base = f"https://api.telegram.org/bot{bot_token}"
+            if photo_base64:
+                try:
+                    clean_b64 = str(photo_base64).split(",", 1)[1] if "," in str(photo_base64) else str(photo_base64)
+                    img_bytes = base64.b64decode(clean_b64)
+                    files = {"photo": ("payment_receipt.jpg", img_bytes, "image/jpeg")}
+                    data = {"chat_id": str(chat_id), "caption": message_text, "parse_mode": "Markdown"}
+                    with httpx.Client(timeout=10.0) as client:
+                        resp = client.post(f"{url_base}/sendPhoto", data=data, files=files)
+                        if resp.status_code == 200:
+                            return
+                except Exception as p_err:
+                    logger.warning("HTTP fallback failed sending photo to chat_id=%s: %s", chat_id, p_err)
+            try:
+                data = {"chat_id": str(chat_id), "text": message_text, "parse_mode": "Markdown"}
+                with httpx.Client(timeout=10.0) as client:
+                    client.post(f"{url_base}/sendMessage", json=data)
+            except Exception as m_err:
+                logger.warning("HTTP fallback failed sending message to chat_id=%s: %s", chat_id, m_err)
     except Exception as exc:
         logger.warning(
             "Telegram notification to chat_id=%s failed: %s (financial transaction remains committed)",
@@ -4825,6 +4850,10 @@ def handle_admin_api_request(
                     usr_svc.set_account_status(target_user_id, new_status)
                 if hasattr(repo, "update_user"):
                     repo.update_user(target_user_id, account_status=new_status, status=new_status, status_reason=reason)
+                if hasattr(repo, "invalidate_users_cache"):
+                    repo.invalidate_users_cache(target_user_id)
+                elif hasattr(repo, "invalidate_user_cache"):
+                    repo.invalidate_user_cache(target_user_id)
 
                 # Audit event resolution (Canonical USER_STATUS_CHANGE matching existing contract)
                 audit_action = "USER_STATUS_CHANGE"
@@ -5169,6 +5198,11 @@ def handle_admin_api_request(
                         )
                     except Exception as exc:
                         logger.warning("Failed to record balance adjustment audit log: %s", exc)
+
+                if hasattr(repo, "invalidate_users_cache"):
+                    repo.invalidate_users_cache(target_user_id)
+                elif hasattr(repo, "invalidate_user_cache"):
+                    repo.invalidate_user_cache(target_user_id)
 
                 updated_bal = repo.get_user_balance(target_user_id) if hasattr(repo, "get_user_balance") else None
                 if not isinstance(updated_bal, dict):
@@ -5751,17 +5785,21 @@ def handle_admin_api_request(
                 details={"payment_reference": ref, "review_note": review_note},
             )
 
-            screenshot_b64 = json_payload.get("screenshot_base64")
-            screenshot_fname = json_payload.get("screenshot_filename") or "payment_proof.jpg"
+            screenshot_b64 = json_payload.get("screenshot_base64") or json_payload.get("payment_proof_base64")
+            screenshot_fname = json_payload.get("screenshot_filename") or json_payload.get("proof_filename") or "payment_proof.jpg"
             if screenshot_b64:
                 try:
                     if hasattr(repo, "update_payout"):
                         repo.update_payout(
                             payout_code,
                             proof_screenshot_base64=screenshot_b64,
+                            screenshot_base64=screenshot_b64,
+                            payment_proof_base64=screenshot_b64,
                             proof_filename=screenshot_fname,
                             has_proof_screenshot=True,
                         )
+                    if hasattr(repo, "invalidate_withdrawals_cache"):
+                        repo.invalidate_withdrawals_cache()
                 except Exception as up_exc:
                     logger.warning("Failed storing proof screenshot on payout %s: %s", payout_code, up_exc)
 

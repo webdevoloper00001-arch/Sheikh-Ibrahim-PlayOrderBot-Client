@@ -139,6 +139,7 @@ class TestPendingOrdersAutoApproval(unittest.TestCase):
             "reward_amount_minor": 6000,
             "created_at": "2026-11-24 12:00:00",
         })
+        self.order_service.auto_approve_all_pending_orders()
 
         overview = self.dashboard_service.get_overview(period="all", bypass_cache=True)
         kpis = overview["kpis"]

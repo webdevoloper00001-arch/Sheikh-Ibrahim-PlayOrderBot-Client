@@ -1550,9 +1550,12 @@ class OrderService:
                     )
 
             category_rate = self.gpc_coupon_service.get_rate(detected_category, order_currency)
+            user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None)
+            if user_custom_paisa is not None and user_custom_paisa > 0:
+                category_rate = Decimal(str(user_custom_paisa)) / Decimal("100")
             applied_ratio = self.gpc_coupon_service.get_conversion_ratio(order_currency)
             applied_rule_id = None
-            if hasattr(self.gpc_coupon_service, "pricing_service") and self.gpc_coupon_service.pricing_service:
+            if hasattr(self.gpc_coupon_service, "pricing_service") and self.gpc_coupon_service.pricing_service and (user_custom_paisa is None or user_custom_paisa <= 0):
                 reward_bdt, applied_ratio, applied_rule_id = self.gpc_coupon_service.pricing_service.calculate_reward_with_rules(
                     exact_list_price, detected_category, order_currency
                 )
@@ -2785,8 +2788,11 @@ class OrderService:
                         except Exception:
                             pass
 
+                    user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None)
                     if reward_amount_paisa is not None and reward_amount_paisa != 6000:
                         final_paisa = reward_amount_paisa
+                    elif user_custom_paisa is not None and user_custom_paisa > 0:
+                        final_paisa = user_custom_paisa
                     elif authoritative_paisa > 0:
                         final_paisa = authoritative_paisa
                     else:

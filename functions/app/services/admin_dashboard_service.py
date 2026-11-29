@@ -313,6 +313,7 @@ class AdminDashboardService:
         total_orders = len(orders)
         period_orders = 0
         pending_orders = 0
+        raw_pending_orders = 0
         approved_orders = 0
         period_approved_orders = 0
         rejected_orders = 0
@@ -337,12 +338,17 @@ class AdminDashboardService:
             status = str(o.get("submission_status") or o.get("status") or "").upper()
             amt_bdt = _extract_order_reward_bdt(o)
 
-            # Under zero-pending policy: pending orders are treated and auto-converted as approved
+            # Under zero-pending policy: pure "PENDING" orders are auto-credited / auto-approved
             is_pending_status = status in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED")
             if is_pending_status and (o.get("is_refunded") is True or o.get("financial_status") == "REVERSED"):
                 is_pending_status = False
 
             if is_pending_status:
+                raw_pending_orders += 1
+                if o_created and (oldest_pending_order_dt is None or o_created < oldest_pending_order_dt):
+                    oldest_pending_order_dt = o_created
+
+            if status == "PENDING":
                 approved_orders += 1
                 total_confirmed_order_volume_bdt += amt_bdt
                 o_decision_dt = (
@@ -353,6 +359,8 @@ class AdminDashboardService:
                 if o_decision_dt and start_utc <= o_decision_dt <= end_utc:
                     period_confirmed_order_volume_bdt += amt_bdt
                     period_approved_orders += 1
+            elif status in ("PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED"):
+                pending_orders += 1
             elif status in ("APPROVED", "COMPLETED"):
                 approved_orders += 1
                 total_confirmed_order_volume_bdt += amt_bdt
@@ -511,7 +519,7 @@ class AdminDashboardService:
                 "total_user_balance_bdt": total_available_bdt + total_reserved_bdt,
             },
             "queue_health": {
-                "pending_orders": pending_orders,
+                "pending_orders": raw_pending_orders,
                 "pending_payouts": pending_withdrawals,
                 "oldest_order_age_minutes": oldest_order_age_minutes,
                 "oldest_payout_age_minutes": oldest_payout_age_minutes,
