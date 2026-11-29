@@ -24,8 +24,20 @@ import hashlib
 import json
 import os
 import re
+import sys
+import types
 import unittest
 from unittest.mock import MagicMock
+
+# Mock external optional Google dependencies if not installed
+for pkg_name in ["google", "google.oauth2", "googleapiclient"]:
+    if pkg_name not in sys.modules:
+        mod = types.ModuleType(pkg_name)
+        mod.__path__ = []
+        sys.modules[pkg_name] = mod
+for submod in ["google.oauth2.service_account", "googleapiclient.discovery", "googleapiclient.errors"]:
+    if submod not in sys.modules:
+        sys.modules[submod] = MagicMock()
 
 from app.database.firestore_repo import FirestoreRepository
 from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request, reset_session_runtime
@@ -120,6 +132,20 @@ class TestFrontendUserInspectionDrawerContracts(unittest.TestCase):
         self.assertIn("usersApi.adjustBalance(", self.drawer_content)
 
     # --- 4. Role-Based Access Control (RBAC) & Permission Gating ---
+
+    def test_drawer_defines_pending_bdt_and_prevents_reference_error(self):
+        """UserInspectionDrawer.jsx explicitly defines pendingBdt from pending_bdt or reserved_bdt to prevent ReferenceError."""
+        self.assertIn("const pendingBdt =", self.drawer_content)
+        self.assertIn("finSummary.pending_bdt", self.drawer_content)
+        self.assertIn("finSummary.pending_paisa", self.drawer_content)
+
+    def test_admin_api_user_inspection_includes_pending_financials(self):
+        """app/handlers/admin_api.py includes pending_paisa and pending_bdt in financial_summary."""
+        api_path = os.path.join(self.project_root, "app", "handlers", "admin_api.py")
+        with open(api_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn('"pending_paisa": res_minor', content)
+        self.assertIn('"pending_bdt": _safe_minor_to_bdt(res_minor)', content)
 
     def test_role_detection_logic(self):
         """Drawer detects actor role prioritizing profile.actor_role from backend."""

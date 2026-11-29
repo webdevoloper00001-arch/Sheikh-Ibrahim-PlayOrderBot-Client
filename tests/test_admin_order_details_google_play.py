@@ -10,8 +10,21 @@ Verifies:
 """
 
 import os
+import sys
+import types
 import unittest
 import hashlib
+from unittest.mock import MagicMock
+
+# Mock external optional Google dependencies if not installed
+for pkg_name in ["google", "google.oauth2", "googleapiclient"]:
+    if pkg_name not in sys.modules:
+        mod = types.ModuleType(pkg_name)
+        mod.__path__ = []
+        sys.modules[pkg_name] = mod
+for submod in ["google.oauth2.service_account", "googleapiclient.discovery", "googleapiclient.errors"]:
+    if submod not in sys.modules:
+        sys.modules[submod] = MagicMock()
 
 from app.handlers.admin_api import _normalize_order_record
 

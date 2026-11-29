@@ -4470,6 +4470,8 @@ def handle_admin_api_request(
                         "available_bdt": _safe_minor_to_bdt(avail_minor),
                         "reserved_paisa": res_minor,
                         "reserved_bdt": _safe_minor_to_bdt(res_minor),
+                        "pending_paisa": res_minor,
+                        "pending_bdt": _safe_minor_to_bdt(res_minor),
                         "lifetime_paid_paisa": life_minor,
                         "lifetime_paid_bdt": _safe_minor_to_bdt(life_minor),
                         "lifetime_earned_paisa": life_earned_minor,

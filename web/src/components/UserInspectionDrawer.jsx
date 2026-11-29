@@ -573,9 +573,14 @@ export function UserInspectionDrawer({
   const availBdt = typeof finSummary.available_bdt === 'number'
     ? finSummary.available_bdt
     : (finSummary.available_paisa || 0) / 100;
-  const reservedBdt = typeof finSummary.reserved_bdt === 'number'
-    ? finSummary.reserved_bdt
-    : (finSummary.reserved_paisa || 0) / 100;
+  const pendingBdt = typeof finSummary.pending_bdt === 'number'
+    ? finSummary.pending_bdt
+    : typeof finSummary.reserved_bdt === 'number'
+      ? finSummary.reserved_bdt
+      : (finSummary.pending_paisa !== undefined
+          ? finSummary.pending_paisa
+          : (finSummary.reserved_paisa || 0)) / 100;
+  const reservedBdt = pendingBdt;
   const lifetimeBdt = typeof finSummary.lifetime_paid_bdt === 'number'
     ? finSummary.lifetime_paid_bdt
     : (finSummary.lifetime_paid_paisa || 0) / 100;
@@ -827,7 +832,7 @@ export function UserInspectionDrawer({
                             ৳{pendingBdt.toFixed(2)} BDT
                           </span>
                           <span className="text-[10px] text-slate-400 font-mono">
-                            {finSummary.pending_paisa ?? Math.round(pendingBdt * 100)} paisa
+                            {finSummary.pending_paisa ?? finSummary.reserved_paisa ?? Math.round(pendingBdt * 100)} paisa
                           </span>
                         </div>
 
