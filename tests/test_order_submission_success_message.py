@@ -200,7 +200,7 @@ class TestOrderSubmissionSuccessMessage(unittest.TestCase):
             category="GPC",
             currency="USD",
             amount="10.00",
-            status="PURCHASE_BEFORE_SYSTEM_START",
+            status="REJECTED",
             rejection_reason="Purchase date is older than 30 days. Only purchases made within the last 30 days are eligible.",
         )
         self.assertIn("❌ Order Verification Failed", msg)

@@ -492,27 +492,6 @@ class OrderService:
                         return False, f"PERSISTENCE_ERROR: {exc}", None
                 return False, "PURCHASE_BEFORE_COMMON_START", dict(order_dict)
 
-            start_dt = self.get_eligibility_start_timestamp()
-            start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
-            if purchase_utc <= start_utc:
-                order_dict["purchase_date"] = p_date_str
-                order_dict["submission_status"] = "REJECTED"
-                order_dict["verification_status"] = "PURCHASE_BEFORE_SYSTEM_START"
-                order_dict["financial_status"] = "NOT_ELIGIBLE"
-                order_dict["reward_amount_minor"] = 0
-                order_dict["review_note"] = f"Order purchased at or before system eligibility start timestamp (purchased: {p_date_str}, start: {start_utc.strftime('%Y-%m-%d %H:%M:%S')})"
-                order_dict["verification_data"] = v_data
-                order_dict["updated_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
-                if self.firestore_repo is not None:
-                    try:
-                        self.firestore_repo.create_order(order_dict)
-                        self._runtime_orders[order_code] = order_dict
-                    except Exception as exc:
-                        self._runtime_orders.pop(order_code, None)
-                        logger.error("Firestore create_order failed: %s", exc)
-                        return False, f"PERSISTENCE_ERROR: {exc}", None
-                return False, "PURCHASE_BEFORE_SYSTEM_START", dict(order_dict)
-
             now_curr = self.get_now()
             is_future = purchase_utc > (now_curr + timedelta(seconds=60))
             is_expired, expiration_dt = check_order_expiration(purchase_utc, now_curr, days=30)
@@ -1180,85 +1159,6 @@ class OrderService:
                     common_start_utc,
                 )
                 return False, "PURCHASE_BEFORE_COMMON_START", dict(order_dict)
-
-            # Condition 1: Must be purchased AFTER system start timestamp
-            start_dt = self.get_eligibility_start_timestamp()
-            start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
-
-            if purchase_utc <= start_utc:
-                # ORDER PURCHASED BEFORE OR AT SYSTEM START: Reject immediately with 0 credit!
-                order_dict = {
-                    "id": len(self._runtime_orders) + 1,
-                    "order_code": order_code,
-                    "user_id": user_id,
-                    "application_package": verify_res.package_name,
-                    "developer_reference": "GooglePlay",
-                    "order_id_normalized": normalized_id,
-                    "product_id": verify_res.product_id,
-                    "purchase_token_hash": tok_hash,
-                    "product_description": f"Product: {verify_res.product_id or 'Unknown'}",
-                    "purchase_date": purchase_date_str,
-                    "expiration_date": None,
-                    "expire_at": None,
-                    "is_expired": True,
-                    "submission_status": "REJECTED",
-                    "verification_status": "PURCHASE_BEFORE_SYSTEM_START",
-                    "financial_status": "NOT_ELIGIBLE",
-                    "reward_amount_minor": 0,
-                    "review_note": f"Order purchased at or before system eligibility start timestamp (purchased: {purchase_date_str}, start: {start_utc.strftime('%Y-%m-%d %H:%M:%S')})",
-                    "verification_data": v_data,
-                    "verified_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-                    "created_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-                    "updated_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-                }
-                self._runtime_orders[order_code] = order_dict
-
-                if self.firestore_repo is not None:
-                    try:
-                        self.firestore_repo.create_order(order_dict)
-                    except Exception as exc:
-                        logger.error("Firestore create_order failed: %s", exc)
-                        return False, f"PERSISTENCE_ERROR: {exc}", None
-
-                if self.db is not None:
-                    try:
-                        with self.db.transaction() as conn:
-                            cursor = conn.execute(
-                                """
-                                INSERT INTO orders (
-                                    order_code, user_id, application_package, developer_reference,
-                                    order_id_normalized, product_id, purchase_token_hash,
-                                    product_description, purchase_date,
-                                    submission_status, verification_status, financial_status,
-                                    review_note, verification_data, verified_at
-                                ) VALUES (
-                                    ?, ?, ?, 'GooglePlay',
-                                    ?, ?, ?,
-                                    ?, ?,
-                                    'REJECTED', 'PURCHASE_BEFORE_SYSTEM_START', 'NOT_ELIGIBLE',
-                                    ?, ?, CURRENT_TIMESTAMP
-                                );
-                                """,
-                                (
-                                    order_code,
-                                    user_id,
-                                    verify_res.package_name,
-                                    normalized_id,
-                                    verify_res.product_id,
-                                    tok_hash,
-                                    f"Product: {verify_res.product_id or 'Unknown'}",
-                                    purchase_date_str,
-                                    f"Order purchased at or before system eligibility start timestamp",
-                                    v_data,
-                                ),
-                            )
-                            order_db_id = cursor.lastrowid
-                            order_dict["id"] = order_db_id
-                    except Exception as exc:
-                        logger.warning("DB rejected before system start fallback: %s", exc)
-
-                logger.warning("Order %s (%s) rejected: PURCHASE_BEFORE_SYSTEM_START (purchased=%s, start=%s)", order_code, normalized_id, purchase_date_str, start_utc)
-                return False, "PURCHASE_BEFORE_SYSTEM_START", dict(order_dict)
 
             # Condition 2: Must be purchased within 30 days of submission
             now_dt = self.get_now()
@@ -2754,10 +2654,6 @@ class OrderService:
                             p_utc = p_dt.astimezone(timezone.utc) if p_dt.tzinfo else p_dt.replace(tzinfo=timezone.utc)
                             if p_utc <= common_start_utc:
                                 return False, "PURCHASE_BEFORE_COMMON_START: Order was purchased at or before common purchase start date/time and cannot be approved."
-                            start_dt = self.get_eligibility_start_timestamp()
-                            start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
-                            if p_utc <= start_utc:
-                                return False, "PURCHASE_BEFORE_SYSTEM_START: Order was purchased at or before system eligibility start timestamp and cannot be approved."
                             is_exp, _ = check_order_expiration(p_utc, self.get_now(), days=30)
                             if is_exp:
                                 return False, "ORDER_EXPIRED: Order has exceeded the 30-day limit and cannot be approved."
@@ -2921,10 +2817,6 @@ class OrderService:
                                 p_utc = p_dt.astimezone(timezone.utc) if p_dt.tzinfo else p_dt.replace(tzinfo=timezone.utc)
                                 if p_utc <= common_start_utc:
                                     return False, "PURCHASE_BEFORE_COMMON_START: Order was purchased at or before common purchase start date/time and cannot be approved."
-                                start_dt = self.get_eligibility_start_timestamp()
-                                start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
-                                if p_utc <= start_utc:
-                                    return False, "PURCHASE_BEFORE_SYSTEM_START: Order was purchased at or before system eligibility start timestamp and cannot be approved."
                                 is_exp, _ = check_order_expiration(p_utc, self.get_now(), days=30)
                                 if is_exp:
                                     return False, "ORDER_EXPIRED: Order has exceeded the 30-day limit and cannot be approved."
@@ -3077,10 +2969,6 @@ class OrderService:
                     p_utc = p_dt.astimezone(timezone.utc) if p_dt.tzinfo else p_dt.replace(tzinfo=timezone.utc)
                     if p_utc <= common_start_utc:
                         return False, "PURCHASE_BEFORE_COMMON_START: Order was purchased at or before common purchase start date/time and cannot be approved."
-                    start_dt = self.get_eligibility_start_timestamp()
-                    start_utc = start_dt.astimezone(timezone.utc) if start_dt.tzinfo else start_dt.replace(tzinfo=timezone.utc)
-                    if p_utc <= start_utc:
-                        return False, "PURCHASE_BEFORE_SYSTEM_START: Order was purchased at or before system eligibility start timestamp and cannot be approved."
                     is_exp, _ = check_order_expiration(p_utc, self.get_now(), days=30)
                     if is_exp:
                         return False, "ORDER_EXPIRED: Order has exceeded the 30-day limit and cannot be approved."

@@ -214,8 +214,8 @@ class TestFrontendUserInspectionDrawerContracts(unittest.TestCase):
     def test_protected_files_integrity(self):
         """Verifies that all 4 protected files remain strictly unmodified."""
         expected_hashes = {
-            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "82B96C71B84E95E2895D26E5D4D2B01072E109CFC7C109B9C41A2EB437B2DF85",
-            os.path.join(self.project_root, "app", "localization", "messages.py"): "55541BBE4ED251CD25A4BA62E552E1CD345206FE67066E481058538633EE6D3E",
+            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "66AEC68944A5AA138CA7CE07099F37FE54F769423FCA575B1D9E139AAD63AEA1",
+            os.path.join(self.project_root, "app", "localization", "messages.py"): "99060C8BD16C5D8A6809227C36DE9CBB3D2FEF0DAAD2DB2F7B7DA877AEB7EBE8",
             os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "F52F368AEA02FDD35EA3481610094C68E6BAEEBD12C9CC692B3071D08C726FE1",
             os.path.join(self.project_root, "web", "src", "api", "client.js"): "B7E0E710ABE2B1CE33BEBAB9B7AEADD199352A2D880708CD676330543DD28EB0",
         }

@@ -72,12 +72,11 @@ class TestBotDisplayNameConfiguration(unittest.TestCase):
             self.assertEqual(data.get("status"), "ok")
             self.assertEqual(data.get("service"), "Sheikh Ibrahim Bot")
 
-    def test_purchase_before_system_start_message_is_clean_english(self):
-        """User-facing message for purchase before system start is polite English."""
-        msg = get_message("order_purchase_before_system_start", "en")
-        self.assertIn("Order Not Eligible", msg)
-        self.assertIn("before our system eligibility start date", msg)
-        self.assertNotIn("PURCHASE_BEFORE_SYSTEM_START:", msg)
+    def test_purchase_before_system_start_restriction_removed(self):
+        """PURCHASE_BEFORE_SYSTEM_START message is removed from messages dict."""
+        for lang in ("en", "bn", "zh"):
+            msg = get_message("order_purchase_before_system_start", lang)
+            self.assertEqual(msg, "[order_purchase_before_system_start]")
 
     def test_invalid_order_id_prompt_is_clean_english(self):
         """Invalid Google Play Order ID error message is clear English."""

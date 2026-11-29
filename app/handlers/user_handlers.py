@@ -1288,8 +1288,6 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 p_date = order_row.get("purchase_date") if (order_row and isinstance(order_row, dict)) else "N/A"
                 e_date = (order_row.get("expiration_date") or order_row.get("expire_at")) if (order_row and isinstance(order_row, dict)) else "N/A"
                 err_text = get_message("order_expired", lang, purchase_date=p_date, expiration_date=e_date)
-            elif "PURCHASE_BEFORE_SYSTEM_START" in msg or "PURCHASE_BEFORE_COMMON_START" in msg:
-                err_text = get_message("order_purchase_before_system_start", lang)
             elif "DUPLICATE_TOKEN" in msg:
                 err_text = get_message("order_duplicate_token_error", lang)
             elif "GPC_RECEIPT_REQUIRED" in msg:
@@ -1886,13 +1884,6 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                 await _safe_reply_text(update.effective_message, expired_msg, reply_markup=reply_markup, parse_mode=None)
                 return
 
-            if "PURCHASE_BEFORE_SYSTEM_START" in status_tag or "PURCHASE_BEFORE_COMMON_START" in status_tag:
-                before_start_msg = get_message("order_purchase_before_system_start", lang)
-                order_code = order_data.get("order_code") if order_data else None
-                reply_markup = get_file_dispute_keyboard(order_code, lang) if order_code else get_reference_reply_keyboard(lang)
-                await _safe_reply_text(update.effective_message, before_start_msg, reply_markup=reply_markup, parse_mode="Markdown")
-                return
-
             if "DUPLICATE_FOUND" in status_tag or "DUPLICATE_TOKEN_FOUND" in status_tag:
                 claimant = "@username"
                 if order_data and isinstance(order_data, dict) and order_data.get("username"):
@@ -2228,9 +2219,7 @@ async def gpc_screenshot_action_callback(update: Update, context: ContextTypes.D
                 parse_mode="Markdown",
             )
         else:
-            if "PURCHASE_BEFORE_SYSTEM_START" in status_tag or "PURCHASE_BEFORE_COMMON_START" in status_tag:
-                fail_msg = get_message("order_purchase_before_system_start", lang)
-            elif "ORDER_EXPIRED" in status_tag:
+            if "ORDER_EXPIRED" in status_tag:
                 p_date = order_data.get("purchase_date") if (order_data and isinstance(order_data, dict)) else "N/A"
                 e_date = (order_data.get("expiration_date") or order_data.get("expire_at")) if (order_data and isinstance(order_data, dict)) else "N/A"
                 fail_msg = get_message("order_expired", lang, purchase_date=p_date, expiration_date=e_date)

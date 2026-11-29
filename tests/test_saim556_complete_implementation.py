@@ -531,14 +531,14 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
     # =========================================================================
 
     def test_13_dual_eligibility_independent_rejection(self):
-        """Verifies PURCHASE_BEFORE_SYSTEM_START and ORDER_EXPIRED are evaluated independently."""
+        """Verifies PURCHASE_BEFORE_SYSTEM_START restriction is removed and valid purchases are accepted."""
         start_ts = datetime(2026, 5, 1, 0, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_eligibility_start_timestamp(start_ts)
         self.repo.set_setting("eligibility_start_timestamp", start_ts.isoformat())
         now_dt = datetime(2026, 5, 20, 12, 0, 0, tzinfo=timezone.utc)
         self.order_service.set_now(now_dt)
 
-        # Case 1: Purchased BEFORE start timestamp (2026-04-30), even if < 30 days old
+        # Case 1: Purchased BEFORE start timestamp (2026-04-30), but < 30 days old -> Now Accepted (restriction removed)
         p_before = datetime(2026, 4, 30, 12, 0, 0, tzinfo=timezone.utc)
         millis_before = str(int(p_before.timestamp() * 1000))
         self.mock_client.orders().get.return_value.execute.return_value = {
@@ -548,8 +548,8 @@ class TestSaim556CompleteImplementation(unittest.TestCase):
             "lineItems": [{"productId": "c", "listPrice": {"priceMicros": "10000000", "currency": "USD"}, "totalPrice": {"priceMicros": "0", "currency": "USD"}}],
         }
         ok1, tag1, _ = self.order_service.submit_order_by_id(self.user_id, "GPA.BEFORE-START-0001")
-        self.assertFalse(ok1)
-        self.assertEqual(tag1, "PURCHASE_BEFORE_SYSTEM_START")
+        self.assertTrue(ok1)
+        self.assertEqual(tag1, "VERIFIED")
 
         # Case 2: Purchased AFTER start timestamp (2026-05-05) and within 60 days -> Accepted!
         p_valid = datetime(2026, 5, 5, 12, 0, 0, tzinfo=timezone.utc)

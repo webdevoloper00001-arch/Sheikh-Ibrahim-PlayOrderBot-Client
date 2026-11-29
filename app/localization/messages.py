@@ -304,11 +304,6 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
         ),
-        "order_purchase_before_system_start": (
-            "❌ **Order Not Eligible**\n\n"
-            "This purchase was completed before our system eligibility start date and cannot be accepted. "
-            "Only purchases made after the official system start date are eligible for rewards."
-        ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
             "Google Play reported that this purchase payment has not finalized yet. "
@@ -865,11 +860,6 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
         ),
-        "order_purchase_before_system_start": (
-            "❌ **Order Not Eligible**\n\n"
-            "This purchase was completed before our system eligibility start date and cannot be accepted. "
-            "Only purchases made after the official system start date are eligible for rewards."
-        ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
             "Google Play reported that this purchase payment has not finalized yet. "
@@ -1369,11 +1359,6 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Purchase Date: {purchase_date}\n"
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
-        ),
-        "order_purchase_before_system_start": (
-            "❌ **Order Not Eligible**\n\n"
-            "This purchase was completed before our system eligibility start date and cannot be accepted. "
-            "Only purchases made after the official system start date are eligible for rewards."
         ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
