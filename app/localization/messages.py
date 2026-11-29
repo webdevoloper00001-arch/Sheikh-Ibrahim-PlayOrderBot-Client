@@ -373,6 +373,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "✅ Order verified!\n"
             "Order: {google_play_order_id}\n"
             "Amount: {reward_quantity} {reward_type}\n"
+            "Reward: {reward_bdt} BDT\n"
             "Credited to: Available balance\n\n"
             "💰 Your total balance now:\n"
             "• GPC: {current_gpc_balance}\n"
@@ -929,6 +930,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "✅ Order verified!\n"
             "Order: {google_play_order_id}\n"
             "Amount: {reward_quantity} {reward_type}\n"
+            "Reward: {reward_bdt} BDT\n"
             "Credited to: Available balance\n\n"
             "💰 Your total balance now:\n"
             "• GPC: {current_gpc_balance}\n"
@@ -1426,6 +1428,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "✅ Order verified!\n"
             "Order: {google_play_order_id}\n"
             "Amount: {reward_quantity} {reward_type}\n"
+            "Reward: {reward_bdt} BDT\n"
             "Credited to: Available balance\n\n"
             "💰 Your total balance now:\n"
             "• GPC: {current_gpc_balance}\n"
@@ -1943,6 +1946,25 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
         cpn_b = kwargs.get("current_coupon_balance") or kwargs.get("coupon_balance") or kwargs.get("available_coupon") or "0"
         kwargs.setdefault("current_coupon_balance", cpn_b)
         kwargs.setdefault("coupon_balance", cpn_b)
+
+        # reward_bdt
+        rew_bdt = kwargs.get("reward_bdt") or kwargs.get("reward_amount_bdt") or kwargs.get("order_reward_bdt")
+        if rew_bdt is None and kwargs.get("reward_amount_minor"):
+            try:
+                min_val = int(kwargs["reward_amount_minor"])
+                rew_bdt = f"{min_val / 100.0:.2f}" if (min_val % 100) != 0 else str(min_val // 100)
+            except Exception:
+                pass
+        if rew_bdt is None:
+            try:
+                q_val = float(qty)
+                rate = 80.0 if str(rtype).upper() == "GPC" else 60.0
+                calc_rew = q_val * rate
+                rew_bdt = f"{calc_rew:.2f}" if calc_rew % 1 != 0 else str(int(calc_rew))
+            except Exception:
+                rew_bdt = "0"
+        kwargs.setdefault("reward_bdt", rew_bdt)
+        kwargs.setdefault("order_reward_bdt", rew_bdt)
 
         tot_b = kwargs.get("current_total_bdt") or kwargs.get("total_balance") or kwargs.get("total_available_bdt") or kwargs.get("reward_bdt") or "0"
         kwargs.setdefault("current_total_bdt", tot_b)

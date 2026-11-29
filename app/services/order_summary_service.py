@@ -8,6 +8,7 @@ Following production design standards:
     ✅ Order verified!
     Order: {google_play_order_id}
     Amount: {reward_quantity} {reward_type}
+    Reward: {order_reward_bdt} BDT
     Credited to: Available balance
 
     💰 Your total balance now:
@@ -93,6 +94,7 @@ def generate_order_summary(
     ✅ Order verified!
     Order: {google_play_order_id}
     Amount: {reward_quantity} {reward_type}
+    Reward: {order_reward_bdt} BDT
     Credited to: Available balance
 
     💰 Your total balance now:
@@ -264,10 +266,67 @@ def generate_order_summary(
         coupon_str = _clean_num(coupon_bal)
         total_str = _format_bdt(total_bdt)
 
+        # Exact order reward calculation (in BDT, preserving 1 BDT = 100 paisa)
+        order_reward_paisa = None
+        if reward_bdt is not None:
+            try:
+                order_reward_paisa = int(round(Decimal(str(reward_bdt)) * Decimal("100")))
+            except Exception:
+                order_reward_paisa = None
+
+        if order_reward_paisa is None and order_data:
+            raw_paisa = order_data.get("reward_amount_minor")
+            if raw_paisa is None:
+                raw_paisa = order_data.get("reward_amount_paisa")
+            if raw_paisa is not None:
+                try:
+                    order_reward_paisa = int(raw_paisa)
+                except Exception:
+                    order_reward_paisa = None
+
+        if order_reward_paisa is None or order_reward_paisa == 0:
+            # Determine effective rate based on user custom rate or default rates
+            effective_rate = Decimal("80.0") if cat_norm == "GPC" else Decimal("60.0")
+            uid_val = order_data.get("user_id") or order_data.get("telegram_id")
+            user_rec = None
+            if repo and hasattr(repo, "get_user") and uid_val:
+                try:
+                    user_rec = repo.get_user(int(uid_val))
+                except Exception:
+                    user_rec = None
+
+            if isinstance(user_rec, dict) and user_rec.get("custom_rate_enabled") and user_rec.get("custom_rate_bdt"):
+                try:
+                    c_val = Decimal(str(user_rec["custom_rate_bdt"]))
+                    if c_val > Decimal("0"):
+                        effective_rate = c_val
+                except Exception:
+                    pass
+            elif order_data.get("custom_rate_enabled") and order_data.get("custom_rate_bdt"):
+                try:
+                    c_val = Decimal(str(order_data["custom_rate_bdt"]))
+                    if c_val > Decimal("0"):
+                        effective_rate = c_val
+                except Exception:
+                    pass
+            elif user_balance and user_balance.get("custom_rate_enabled") and user_balance.get("custom_rate_bdt"):
+                try:
+                    c_val = Decimal(str(user_balance["custom_rate_bdt"]))
+                    if c_val > Decimal("0"):
+                        effective_rate = c_val
+                except Exception:
+                    pass
+
+            order_reward_paisa = int(round(quantity_dec * effective_rate * Decimal("100")))
+
+        order_reward_bdt = Decimal(order_reward_paisa) / Decimal("100")
+        order_reward_str = _format_bdt(order_reward_bdt)
+
         return (
             "✅ Order verified!\n"
             f"Order: {oid}\n"
             f"Amount: {quantity_str} {reward_type}\n"
+            f"Reward: {order_reward_str} BDT\n"
             "Credited to: Available balance\n\n"
             "💰 Your total balance now:\n"
             f"• GPC: {gpc_str}\n"
