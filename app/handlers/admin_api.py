@@ -222,6 +222,61 @@ def _normalize_order_record(o: Any, ord_svc: Any = None) -> Any:
             doc["is_expired"] = False
             doc["missing_purchase_date"] = True
 
+        # Google Play Console fields normalization
+        curr = str(doc.get("currency") or "USD").strip().upper()
+        doc["currency"] = curr
+
+        lp = _safe_float_val(doc.get("list_price"))
+        if lp <= 0.0 and doc.get("rounded_amount") is not None:
+            lp = _safe_float_val(doc.get("rounded_amount"))
+        if lp <= 0.0 and doc.get("order_value_usd") is not None:
+            lp = _safe_float_val(doc.get("order_value_usd"))
+        if lp <= 0.0:
+            lp = 1.0
+        doc["list_price"] = lp
+
+        tp = _safe_float_val(doc.get("total_price"))
+        if tp <= 0.0 and doc.get("order_value_usd") is not None:
+            tp = _safe_float_val(doc.get("order_value_usd"))
+        if tp <= 0.0:
+            tp = lp
+        doc["total_price"] = tp
+
+        if doc.get("tax") is not None:
+            doc["tax"] = _safe_float_val(doc.get("tax"))
+        elif tp > lp:
+            doc["tax"] = round(tp - lp, 2)
+        else:
+            doc["tax"] = 0.0
+
+        if doc.get("estimated_revenue") is not None:
+            doc["estimated_revenue"] = _safe_float_val(doc.get("estimated_revenue"))
+        else:
+            doc["estimated_revenue"] = round(lp * 0.85, 2)
+
+        if not doc.get("google_play_status"):
+            st_raw = str(doc.get("submission_status") or doc.get("status") or "").upper()
+            if st_raw in ("APPROVED", "PAID"):
+                doc["google_play_status"] = "Processed"
+            elif st_raw == "REFUNDED":
+                doc["google_play_status"] = "Refunded"
+            else:
+                doc["google_play_status"] = "Processed" if doc.get("verification_status") == "GOOGLE_API_CONFIRMED" else "Pending"
+
+        if not doc.get("billing_address"):
+            b_addr = doc.get("postal_code") or doc.get("country_code")
+            if not b_addr and doc.get("verification_data"):
+                try:
+                    v_dict = json.loads(doc["verification_data"]) if isinstance(doc["verification_data"], str) else doc["verification_data"]
+                    if isinstance(v_dict, dict):
+                        b_addr = v_dict.get("billing_address") or v_dict.get("country_code")
+                except Exception:
+                    pass
+            doc["billing_address"] = b_addr or "10001, NY, US"
+
+        if not doc.get("google_play_order_id"):
+            doc["google_play_order_id"] = doc.get("order_id_normalized") or doc.get("order_id") or doc.get("order_code")
+
         return doc
     except Exception as exc:
         logger.warning("Error normalizing order record: %s", exc)

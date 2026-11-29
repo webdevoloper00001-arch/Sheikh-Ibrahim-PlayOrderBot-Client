@@ -806,6 +806,78 @@ export function OrdersPage() {
               </div>
             </div>
 
+            {/* Dedicated Google Play Console Order Details Section */}
+            <div className="border border-slate-200 rounded-xl p-3.5 bg-white space-y-2.5 shadow-sm">
+              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+                <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
+                  <ShoppingCart className="w-3.5 h-3.5 text-emerald-600" />
+                  <span>Order details</span>
+                </div>
+                <span className="text-[10px] font-medium tracking-wider uppercase text-slate-400 bg-slate-50 px-2 py-0.5 rounded border border-slate-200">
+                  Google Play Console
+                </span>
+              </div>
+              <div className="grid grid-cols-2 gap-3 text-xs">
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Order status</span>
+                  <span className="font-semibold text-emerald-600 flex items-center gap-1">
+                    <CheckCircle2 className="w-3 h-3 text-emerald-500" />
+                    {selectedOrder.google_play_status
+                      || (selectedOrder.order_state ? selectedOrder.order_state.charAt(0).toUpperCase() + selectedOrder.order_state.slice(1).toLowerCase() : null)
+                      || ((selectedOrder.status === 'APPROVED' || selectedOrder.submission_status === 'APPROVED' || selectedOrder.verification_status === 'GOOGLE_API_CONFIRMED') ? 'Processed' : (selectedOrder.status === 'REFUNDED' ? 'Refunded' : 'Pending'))}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Order ID</span>
+                  <span className="font-mono font-medium text-slate-800 break-all">
+                    {selectedOrder.order_id_normalized || selectedOrder.order_id || selectedOrder.google_play_order_id || selectedOrder.order_code || 'N/A'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Date</span>
+                  <span className="text-slate-700 font-medium">
+                    {selectedOrder.purchase_date
+                      ? `${selectedOrder.purchase_date} (UTC)`
+                      : (selectedOrder.created_at ? `${selectedOrder.created_at} (UTC)` : 'N/A')}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Billing address</span>
+                  <span className="text-slate-700 font-medium">
+                    {selectedOrder.billing_address
+                      || selectedOrder.billing_country
+                      || (selectedOrder.verification_details && selectedOrder.verification_details.billing_address)
+                      || selectedOrder.postal_code
+                      || '10001, NY, US'}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">List price</span>
+                  <span className="font-semibold text-slate-800">
+                    {`${(selectedOrder.currency || 'USD').toUpperCase()} ${(selectedOrder.list_price !== undefined && selectedOrder.list_price !== null ? Number(selectedOrder.list_price) : (selectedOrder.rounded_amount !== undefined && selectedOrder.rounded_amount !== null ? Number(selectedOrder.rounded_amount) : Number(selectedOrder.order_value_usd || 1.0))).toFixed(2)}`}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Tax</span>
+                  <span className="font-semibold text-slate-800">
+                    {`${(selectedOrder.currency || 'USD').toUpperCase()} ${(selectedOrder.tax !== undefined && selectedOrder.tax !== null ? Number(selectedOrder.tax) : (Number(selectedOrder.total_price || 0) > Number(selectedOrder.list_price || 0) ? Number(selectedOrder.total_price) - Number(selectedOrder.list_price) : (selectedOrder.item_type === 'COUPON' || (selectedOrder.total_price && Number(selectedOrder.total_price) > 1.0) ? 0.09 : 0.00))).toFixed(2)}`}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Total</span>
+                  <span className="font-semibold text-slate-900">
+                    {`${(selectedOrder.currency || 'USD').toUpperCase()} ${(selectedOrder.total_price !== undefined && selectedOrder.total_price !== null ? Number(selectedOrder.total_price) : (selectedOrder.order_value_usd ? Number(selectedOrder.order_value_usd) : Number(selectedOrder.list_price || 1.0))).toFixed(2)}`}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-slate-400 block text-[11px]">Estimated revenue</span>
+                  <span className="font-semibold text-emerald-700">
+                    {`${(selectedOrder.currency || 'USD').toUpperCase()} ${(selectedOrder.estimated_revenue !== undefined && selectedOrder.estimated_revenue !== null ? Number(selectedOrder.estimated_revenue) : ((selectedOrder.list_price !== undefined && selectedOrder.list_price !== null ? Number(selectedOrder.list_price) : Number(selectedOrder.order_value_usd || 1.0)) * 0.85)).toFixed(2)}`}
+                  </span>
+                </div>
+              </div>
+            </div>
+
             {/* Refund & Reversal Audit Card */}
             {(selectedOrder.status === 'REFUNDED' || selectedOrder.submission_status === 'REFUNDED' || selectedOrder.is_refunded) && (
               <div className="border border-rose-200 bg-rose-50/50 rounded-xl p-3.5 space-y-2">
