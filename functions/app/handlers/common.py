@@ -267,8 +267,13 @@ async def admin_command_handler(update: Update, context: ContextTypes.DEFAULT_TY
         return
 
     inline_kb = get_admin_control_center_inline_keyboard(val_url, lang=lang)
+    try:
+        from config import get_bot_display_name
+        bname = get_bot_display_name()
+    except Exception:
+        bname = "PlayOrderBot"
     admin_msg = (
-        "👑 *Saim556 Admin Control Center*\n\n"
+        f"👑 *{bname} Admin Control Center*\n\n"
         "• Your persistent *Admin Panel* menu button has been configured.\n"
         "• If your Telegram client (e.g. Unigram / Telegram Desktop) does not show the button beside the message composer immediately, please restart the app or tap the button below:"
     )

@@ -1,5 +1,5 @@
 """
-Multilingual (10 Languages) localization strings for Saim556.
+Multilingual (10 Languages) localization strings.
 
 Supported languages:
 - bn: Bengali (বাংলা)
@@ -62,13 +62,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "(বটটি ব্যবহার করতে অনুগ্রহ করে আমাদের অফিসিয়াল টেলিগ্রাম চ্যানেলে যুক্ত হোন।)"
         ),
         "channel_not_joined_alert": "❌ আপনি এখনো {channel_username} চ্যানেলে যুক্ত হননি!\n\nদয়া করে প্রথমে অফিশিয়াল চ্যানেলে জয়েন করুন, তারপর '✅ I\'ve Joined' চাপুন।",
-        "channel_joined_success_alert": "✅ চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে! Saim556-এ স্বাগতম।",
-        "channel_joined_success": "✅ **চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে!**\n\nSaim556-এ আপনাকে স্বাগতম।",
+        "channel_joined_success_alert": "✅ চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে! {bot_name}-এ স্বাগতম।",
+        "channel_joined_success": "✅ **চ্যানেল মেম্বারশিপ সফলভাবে যাচাই করা হয়েছে!**\n\n{bot_name}-এ আপনাকে স্বাগতম।",
         "channel_verify_error": "⚠️ নেটওয়ার্ক সমস্যার কারণে যাচাই করা যায়নি। অনুগ্রহ করে একটু পর আবার চেষ্টা করুন।",
         "channel_config_error": "⚠️ চ্যানেল কনফিগারেশন সমস্যা। অনুগ্রহ করে অ্যাডমিনের সাথে যোগাযোগ করুন।",
 
         "onboarding_welcome": (
-            "👋 **Saim556-এ আপনাকে স্বাগতম!**\n\n"
+            "👋 **{bot_name}-এ আপনাকে স্বাগতম!**\n\n"
             "অনুগ্রহ করে এগিয়ে যেতে আপনার পছন্দের ভাষা নির্বাচন করুন:\n"
             "Please select your preferred language to continue:"
         ),
@@ -118,7 +118,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "স্বাগতম, {name}! 👋\n\n"
-            "**Saim556**-এ আপনাকে স্বাগতম। এখানে আপনি গুগল প্লে অর্ডারের তথ্য পর্যালোচনার জন্য "
+            "**{bot_name}**-এ আপনাকে স্বাগতম। এখানে আপনি গুগল প্লে অর্ডারের তথ্য পর্যালোচনার জন্য "
             "নিরাপদে জমা দিতে পারেন এবং অনুমোদিত রিওয়ার্ড বিকাশ বা নগদে উত্তোলন করতে পারেন।\n\n"
             "নিচের মেনু থেকে আপনার কাঙ্ক্ষিত অপশন বেছে নিন:"
         ),
@@ -225,7 +225,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_methods_info": (
             "💳 **সমর্থিত উত্তোলন মাধ্যম সমূহ (Withdrawal Methods)**\n\n"
-            "Saim556-এ অনুমোদিত ব্যালান্স উত্তোলনের জন্য নিচের ৪টি মাধ্যম সমর্থিত:\n\n"
+            "{bot_name}-এ অনুমোদিত ব্যালান্স উত্তোলনের জন্য নিচের ৪টি মাধ্যম সমর্থিত:\n\n"
             "১. **বিকাশ (bKash) 📱**\n"
             "• প্রয়োজনীয় তথ্য: ১১ ডিজিটের পার্সোনাল বিকাশ মোবাইল নম্বর (যেমন: `01XXXXXXXXX`)।\n"
             "• অ্যাকাউন্টের ধরন: শুধুমাত্র পার্সোনাল অ্যাকাউন্ট (এজেন্ট বা মার্চেন্ট নম্বর সমর্থিত নয়)।\n"
@@ -540,7 +540,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "7. 📄 **My All Orders** থেকে PDF রিপোর্ট ডাউনলোড করতে পারবেন।\n"
             "8. কোনো প্রশ্ন থাকলে অ্যাডমিনের সাথে যোগাযোগ করুন।"
         ),
-        "tutorial_video_welcome_caption": "🎥 **PlayOrderBot ভিডিও টিউটোরিয়াল**\n\nPlayOrderBot-এ স্বাগতম! কীভাবে সহজে গুগল প্লে অর্ডার জমা দেবেন, আয় ট্র্যাক করবেন এবং ব্যালান্স উত্তোলন করবেন তা জানতে এই সংক্ষিপ্ত ভিডিওটি দেখুন।",
+        "tutorial_video_welcome_caption": "🎥 **{bot_name} ভিডিও টিউটোরিয়াল**\n\n{bot_name}-এ স্বাগতম! কীভাবে সহজে গুগল প্লে অর্ডার জমা দেবেন, আয় ট্র্যাক করবেন এবং ব্যালান্স উত্তোলন করবেন তা জানতে এই সংক্ষিপ্ত ভিডিওটি দেখুন।",
         "tutorial_video_help_caption": "🎥 **How to Use Bot — ভিডিও টিউটোরিয়াল**\n\nবটের সমস্ত ফিচার ও ব্যবহারের নিয়মাবলী জানতে এই ভিডিওটি দেখুন।",
         "btn_video_tutorial": "🎥 Video Tutorial",
         "btn_back_to_help": "⬅️ Back to Help",
@@ -618,13 +618,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Please join our official Telegram channel to use this bot."
         ),
         "channel_not_joined_alert": "❌ You have not joined {channel_username} yet!\n\nPlease join the official channel first, then press '✅ I\'ve Joined'.",
-        "channel_joined_success_alert": "✅ Membership verified! Welcome to Saim556.",
-        "channel_joined_success": "✅ **Channel Membership Verified!**\n\nWelcome to Saim556. You now have full access.",
+        "channel_joined_success_alert": "✅ Membership verified! Welcome to {bot_name}.",
+        "channel_joined_success": "✅ **Channel Membership Verified!**\n\nWelcome to {bot_name}. You now have full access.",
         "channel_verify_error": "⚠️ Unable to verify membership due to a network error. Please try again shortly.",
         "channel_config_error": "⚠️ Channel configuration issue. Please contact support.",
 
         "onboarding_welcome": (
-            "👋 **Welcome to Saim556!**\n\n"
+            "👋 **Welcome to {bot_name}!**\n\n"
             "Please select your preferred language to continue:\n"
             "অনুগ্রহ করে এগিয়ে যেতে আপনার পছন্দের ভাষা নির্বাচন করুন:"
         ),
@@ -674,7 +674,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "Welcome, {name}! 👋\n\n"
-            "Welcome to **Saim556**. Submit Google Play order information for manual review "
+            "Welcome to **{bot_name}**. Submit Google Play order information for manual review "
             "and withdraw eligible rewards safely via bKash or Nagad.\n\n"
             "Please select an option from the menu below:"
         ),
@@ -732,7 +732,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "refer_earn_card": (
             "🎁 **Refer & Earn Program**\n\n"
-            "Invite friends to use Saim556 and earn extra rewards!\n\n"
+            "Invite friends to use {bot_name} and earn extra rewards!\n\n"
             "🔗 **Your Unique Referral Link:**\n`{referral_link}`\n\n"
             "• Friends Invited: **{referrals_count}**\n"
             "• Referral rewards are awarded after your referral's first approved order."
@@ -781,7 +781,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_methods_info": (
             "💳 **Supported Withdrawal Methods**\n\n"
-            "Saim556 supports 4 payout methods for disbursing approved user earnings:\n\n"
+            "{bot_name} supports 4 payout methods for disbursing approved user earnings:\n\n"
             "1. **bKash 📱**\n"
             "• Required Information: 11-digit Personal bKash mobile number (e.g., `01XXXXXXXXX`).\n"
             "• Account Type: Personal account only (Agent or Merchant numbers are not supported).\n"
@@ -1096,8 +1096,8 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "7. 📄 **My All Orders** provides downloadable PDF order reports.\n"
             "8. Questions? Contact the admin."
         ),
-        "tutorial_video_welcome_caption": "🎥 **PlayOrderBot Video Tutorial**\n\nWelcome to PlayOrderBot! Watch this short video tutorial to learn how to submit Google Play orders, track your earnings, and withdraw your funds.",
-        "tutorial_video_help_caption": "🎥 **How to Use PlayOrderBot — Video Tutorial**\n\nHere is the step-by-step video guide explaining all features of the bot.",
+        "tutorial_video_welcome_caption": "🎥 **{bot_name} Video Tutorial**\n\nWelcome to {bot_name}! Watch this short video tutorial to learn how to submit Google Play orders, track your earnings, and withdraw your funds.",
+        "tutorial_video_help_caption": "🎥 **How to Use {bot_name} — Video Tutorial**\n\nHere is the step-by-step video guide explaining all features of the bot.",
         "btn_video_tutorial": "🎥 Video Tutorial",
         "btn_back_to_help": "⬅️ Back to Help",
         "ref_tutorial_1_text": (
@@ -1106,7 +1106,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "2. Find your Order ID in your Google Play receipt (e.g. `GPA.1234-5678-9012-34567`).\n"
             "3. Tap **🧾 Submit Order ID** on the main menu.\n"
             "4. Send your Google Play Order ID.\n"
-            "5. Saim556 verifies your purchase authoritatively with Google Play.\n"
+            "5. {bot_name} verifies your purchase authoritatively with Google Play.\n"
             "6. Eligible orders are immediately credited to your GPC or Coupon balance based on the approved 0.20 USD detection threshold."
         ),
         "ref_tutorial_11_text": (
@@ -1165,7 +1165,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_ref_contact_admin": "📞 联系管理员",
 
         "onboarding_welcome": (
-            "👋 **欢迎使用 Saim556！**\n\n"
+            "👋 **欢迎使用 {bot_name}！**\n\n"
             "请选择您的首选语言以继续：\n"
             "Please select your preferred language to continue:"
         ),
@@ -1215,7 +1215,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "欢迎，{name}！👋\n\n"
-            "欢迎使用 **Saim556**。您可以在此安全提交 Google Play 订单以供人工审核，"
+            "欢迎使用 **{bot_name}**。您可以在此安全提交 Google Play 订单以供人工审核，"
             "并通过 bKash 或 Nagad 安全提取已批准的奖励。\n\n"
             "请从下方菜单中选择所需选项："
         ),
@@ -1272,7 +1272,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "refer_earn_card": (
             "🎁 **邀请与返利计划 (Refer & Earn)**\n\n"
-            "邀请好友使用 Saim556，赚取丰厚奖励！\n\n"
+            "邀请好友使用 {bot_name}，赚取丰厚奖励！\n\n"
             "🔗 **您的专属邀请链接：**\n`{referral_link}`\n\n"
             "• 已邀请好友数：**{referrals_count} 人**\n"
             "• 好友首笔订单审核通过后，返利将自动计入账户。"
@@ -1555,7 +1555,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 Рефералы",
 
         "onboarding_welcome": (
-            "👋 **Добро пожаловать в Saim556!**\n\n"
+            "👋 **Добро пожаловать в {bot_name}!**\n\n"
             "Пожалуйста, выберите предпочитаемый язык:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1564,7 +1564,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "Добро пожаловать, {name}! 👋\n\n"
-            "Добро пожаловать в **Saim556**. Отправляйте данные заказов Google Play на ручную проверку "
+            "Добро пожаловать в **{bot_name}**. Отправляйте данные заказов Google Play на ручную проверку "
             "и безопасно выводите награды через bKash или Nagad.\n\n"
             "Пожалуйста, выберите действие в меню ниже:"
         ),
@@ -1599,7 +1599,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 रेफर करें और कमाएं",
 
         "onboarding_welcome": (
-            "👋 **Saim556 में आपका स्वागत है!**\n\n"
+            "👋 **{bot_name} में आपका स्वागत है!**\n\n"
             "कृपया जारी रखने के लिए अपनी पसंदीदा भाषा चुनें:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1608,7 +1608,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "स्वागत है, {name}! 👋\n\n"
-            "**Saim556** में आपका स्वागत है। यहां आप Google Play ऑर्डर की जानकारी सत्यापन के लिए "
+            "**{bot_name}** में आपका स्वागत है। यहां आप Google Play ऑर्डर की जानकारी सत्यापन के लिए "
             "सबमिट कर सकते हैं और bKash या Nagad के माध्यम से पुरस्कार निकाल सकते हैं।\n\n"
             "कृपया नीचे दिए गए मेनू से एक विकल्प चुनें:"
         ),
@@ -1643,7 +1643,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 الإحالة والربح",
 
         "onboarding_welcome": (
-            "👋 **مرحباً بك في Saim556!**\n\n"
+            "👋 **مرحباً بك في {bot_name}!**\n\n"
             "يرجى تحديد لغتك المفضلة للمتابعة:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1652,7 +1652,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "مرحباً، {name}! 👋\n\n"
-            "أهلاً بك في **Saim556**. يمكنك تقديم تفاصيل طلبات Google Play للمراجعة اليدوية "
+            "أهلاً بك في **{bot_name}**. يمكنك تقديم تفاصيل طلبات Google Play للمراجعة اليدوية "
             "وسحب المكافآت المؤهلة بكل أمان.\n\n"
             "يرجى اختيار أحد الخيارات من القائمة أدناه:"
         ),
@@ -1687,7 +1687,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 ریفرل اور کمائیں",
 
         "onboarding_welcome": (
-            "👋 **Saim556 میں خوش آمدید!**\n\n"
+            "👋 **{bot_name} میں خوش آمدید!**\n\n"
             "براہ کرم جاری رکھنے کے لیے اپنی پسندیدہ زبان منتخب کریں:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1696,7 +1696,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "خوش آمدید، {name}! 👋\n\n"
-            "**Saim556** میں خوش آمدید۔ آپ جائزے کے لیے گوگل پلے آرڈر کی معلومات جمع کروا سکتے ہیں "
+            "**{bot_name}** میں خوش آمدید۔ آپ جائزے کے لیے گوگل پلے آرڈر کی معلومات جمع کروا سکتے ہیں "
             "اور اپنے انعامات بآسانی نکال سکتے ہیں۔\n\n"
             "براہ کرم نیچے دیے گئے مینو سے مطلوبہ آپشن منتخب کریں:"
         ),
@@ -1731,7 +1731,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 Recomendar y Ganar",
 
         "onboarding_welcome": (
-            "👋 **¡Bienvenido a Saim556!**\n\n"
+            "👋 **¡Bienvenido a {bot_name}!**\n\n"
             "Por favor seleccione su idioma preferido para continuar:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1740,7 +1740,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "¡Bienvenido, {name}! 👋\n\n"
-            "Bienvenido a **Saim556**. Envíe la información de sus pedidos de Google Play para revisión manual "
+            "Bienvenido a **{bot_name}**. Envíe la información de sus pedidos de Google Play para revisión manual "
             "y retire sus recompensas de forma segura.\n\n"
             "Seleccione una opción del menú siguiente:"
         ),
@@ -1775,7 +1775,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 Parrainer et Gagner",
 
         "onboarding_welcome": (
-            "👋 **Bienvenue sur Saim556 !**\n\n"
+            "👋 **Bienvenue sur {bot_name} !**\n\n"
             "Veuillez choisir votre langue préférée pour continuer :\n"
             "Please select your preferred language to continue:"
         ),
@@ -1784,7 +1784,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "Bienvenue, {name} ! 👋\n\n"
-            "Bienvenue sur **Saim556**. Soumettez les détails de vos commandes Google Play pour vérification manuelle "
+            "Bienvenue sur **{bot_name}**. Soumettez les détails de vos commandes Google Play pour vérification manuelle "
             "et retirez vos récompenses en toute sécurité.\n\n"
             "Veuillez sélectionner une option dans le menu ci-dessous :"
         ),
@@ -1819,7 +1819,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "btn_refer_earn": "🎁 Indicar e Ganhar",
 
         "onboarding_welcome": (
-            "👋 **Bem-vindo ao Saim556!**\n\n"
+            "👋 **Bem-vindo ao {bot_name}!**\n\n"
             "Por favor, selecione seu idioma preferido para continuar:\n"
             "Please select your preferred language to continue:"
         ),
@@ -1828,7 +1828,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
         "welcome": (
             "Bem-vindo, {name}! 👋\n\n"
-            "Bem-vindo ao **Saim556**. Envie informações de pedidos do Google Play para revisão manual "
+            "Bem-vindo ao **{bot_name}**. Envie informações de pedidos do Google Play para revisão manual "
             "e retire suas recompensas com segurança.\n\n"
             "Selecione uma opção no menu abaixo:"
         ),
@@ -1839,6 +1839,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
 
 class _SafeDict(dict):
     def __missing__(self, key: str) -> str:
+        if key in ("bot_name", "bot_display_name"):
+            try:
+                from config import get_bot_display_name
+                return get_bot_display_name()
+            except Exception:
+                import os
+                return os.getenv("BOT_DISPLAY_NAME", "").strip() or os.getenv("BOT_NAME", "").strip() or "PlayOrderBot"
         return f"{{{key}}}"
 
 
@@ -1941,7 +1948,7 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
         kwargs.setdefault("current_total_bdt", tot_b)
         kwargs.setdefault("total_balance", tot_b)
 
-    if kwargs:
+    if "{bot_name}" in template or "{bot_display_name}" in template or kwargs:
         try:
             return template.format_map(_SafeDict(kwargs))
         except Exception:

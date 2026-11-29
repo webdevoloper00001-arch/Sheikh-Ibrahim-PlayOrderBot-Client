@@ -938,7 +938,12 @@ async def show_refer_earn(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     lang = get_user_lang(update, context)
     us: UserService = context.bot_data["user_service"]
 
-    bot_username = context.bot.username or "saim556bot"
+    try:
+        from config import get_bot_display_name
+        fallback_username = get_bot_display_name().lower().replace(" ", "") + "bot"
+    except Exception:
+        fallback_username = "playorderbot"
+    bot_username = context.bot.username or fallback_username
     ref_link = f"https://t.me/{bot_username}?start=ref_{user.id}"
     ref_count = us.count_referrals(user.id)
 
@@ -4197,11 +4202,16 @@ async def ref_help_tutorial_callback(update: Update, context: ContextTypes.DEFAU
             context=context,
         )
         if not ok:
+            try:
+                from config import get_bot_display_name
+                b_name = get_bot_display_name()
+            except Exception:
+                b_name = "PlayOrderBot"
             missing_msg = (
-                "🎥 **How to Use PlayOrderBot — Video Tutorial**\n\n"
+                f"🎥 **How to Use {b_name} — Video Tutorial**\n\n"
                 "The video tutorial will be available shortly. In the meantime, please review Tutorial #1 and Tutorial #11 below for complete step-by-step instructions."
                 if lang != "bn" else
-                "🎥 **How to Use Bot — ভিডিও টিউটোরিয়াল**\n\n"
+                f"🎥 **How to Use {b_name} — ভিডিও টিউটোরিয়াল**\n\n"
                 "ভিডিও টিউটোরিয়ালটি শীঘ্রই যুক্ত করা হবে। অনুগ্রহ করে নিচে দেওয়া টিউটোরিয়াল #১ এবং টিউটোরিয়াল #১১ থেকে বিস্তারিত নিয়মাবলী দেখে নিন।"
             )
             await query.edit_message_text(missing_msg, reply_markup=back_markup, parse_mode="Markdown")

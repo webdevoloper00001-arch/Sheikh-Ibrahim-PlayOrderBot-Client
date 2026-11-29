@@ -47,6 +47,7 @@ class AppConfig:
     default_usd_bdt_rate: float = 60.0    # 1 USD = 60 BDT
     binance_usdt_bdt_rate: float = 129.0  # 1 USDT = 129 BDT
     default_language: str = "en"          # Default UI language: 'en' or 'bn'
+    bot_display_name: str = "PlayOrderBot"
     official_channel_username: str = "@popshotchannel"
     official_channel_url: str = "https://t.me/popshotchannel"
     official_channel_id: Optional[str] = None
@@ -194,6 +195,16 @@ def parse_admin_ids(raw_admin_ids: str) -> Set[int]:
 
 DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/popshotchannel"
 DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@popshotchannel"
+DEFAULT_BOT_DISPLAY_NAME: str = "PlayOrderBot"
+
+
+def get_bot_display_name() -> str:
+    """Returns the configured bot display name from environment (BOT_DISPLAY_NAME / BOT_NAME) or default."""
+    return (
+        os.getenv("BOT_DISPLAY_NAME", "").strip()
+        or os.getenv("BOT_NAME", "").strip()
+        or DEFAULT_BOT_DISPLAY_NAME
+    )
 
 VALID_TELEGRAM_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
 RESERVED_TELEGRAM_ROUTES = {
@@ -659,6 +670,7 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         default_usd_bdt_rate=usd_rate,
         binance_usdt_bdt_rate=usdt_rate,
         default_language=default_lang,
+        bot_display_name=get_bot_display_name(),
         official_channel_username=raw_channel_user,
         official_channel_url=raw_channel_url,
         official_channel_id=raw_channel_id,

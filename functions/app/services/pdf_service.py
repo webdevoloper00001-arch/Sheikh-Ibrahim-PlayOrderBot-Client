@@ -244,7 +244,12 @@ class SimplePDFBuilder:
             ops = self.pages_ops[idx] if idx < len(self.pages_ops) else []
             # Append footer to each page if enabled
             if self.include_default_footer:
-                footer_text = escape_pdf_text(f"Page {idx + 1} of {total_pages} | Saim556 Official System")
+                try:
+                    from config import get_bot_display_name
+                    bname = get_bot_display_name()
+                except Exception:
+                    bname = "PlayOrderBot"
+                footer_text = escape_pdf_text(f"Page {idx + 1} of {total_pages} | {bname} Official System")
                 ops.append(
                     f"BT /F1 9 Tf 0.5 0.5 0.5 rg {self.page_width / 2 - 80:.2f} {self.margin_bottom - 15:.2f} Td ({footer_text}) Tj ET"
                 )

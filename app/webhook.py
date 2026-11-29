@@ -280,7 +280,16 @@ _bg_thread: Optional[threading.Thread] = None
 _firestore_repo: Optional[Any] = None
 _bot_app: Optional[Any] = None
 
-HEALTH_JSON = json.dumps({"status": "ok", "service": "PlayOrderBot"}).encode("utf-8")
+def _get_health_json() -> bytes:
+    try:
+        from config import get_bot_display_name
+        bname = get_bot_display_name()
+    except Exception:
+        bname = "PlayOrderBot"
+    return json.dumps({"status": "ok", "service": bname}).encode("utf-8")
+
+
+HEALTH_JSON = _get_health_json()
 
 
 def _stop_and_close_loop(
@@ -1060,7 +1069,7 @@ def handle_webhook_request(
     # 1. Health check & status probes
     if norm_method in ("GET", "HEAD"):
         if norm_path in ("/", "/health", "/webhook", "/api/webhook"):
-            return 200, base_headers, b"" if norm_method == "HEAD" else HEALTH_JSON
+            return 200, base_headers, b"" if norm_method == "HEAD" else _get_health_json()
 
     # 1b. Diagnostic Webhook Status & Self-Healing Endpoint
     if norm_path in ("/api/webhook/status", "/webhook/status", "/api/diag/webhook"):

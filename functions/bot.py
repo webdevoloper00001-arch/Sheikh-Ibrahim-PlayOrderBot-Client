@@ -251,6 +251,7 @@ def create_application(
 
     # Dependency Injection into bot_data
     application.bot_data["config"] = app_config
+    application.bot_data["bot_display_name"] = app_config.bot_display_name
     application.bot_data["db"] = db
     application.bot_data["firestore_repo"] = firestore_repo
     application.bot_data["user_service"] = user_service
@@ -370,13 +371,13 @@ def main() -> None:
         run_webhook_server(host="0.0.0.0", port=port)
         return
 
-    logger.info("Initializing PlayOrderBot production runner (polling mode)...")
     try:
         application = create_application()
     except Exception as exc:
         logger.error("Startup aborted: %s", type(exc).__name__)
         sys.exit(1)
     app_config = application.bot_data["config"]
+    logger.info("Initializing %s production runner (polling mode)...", app_config.bot_display_name)
 
     # Start lightweight HTTP health-check server for container platforms
     health_server = start_health_server(host="0.0.0.0", port=app_config.port)
