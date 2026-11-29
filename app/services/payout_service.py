@@ -7,6 +7,7 @@ from datetime import datetime
 from decimal import Decimal, ROUND_HALF_UP
 import hashlib
 import logging
+import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
 import uuid
@@ -126,7 +127,8 @@ class PayoutService:
                     f"INSUFFICIENT_BALANCE: Available balance is {avail_paisa / 100:.2f} BDT.",
                     None,
                 )
-            if amount_paisa != avail_paisa:
+            require_full = os.getenv("REQUIRE_FULL_BALANCE_WITHDRAWAL", "true").lower() not in ("false", "0", "no")
+            if require_full and amount_paisa != avail_paisa:
                 return (
                     False,
                     f"FULL_BALANCE_REQUIRED: Withdrawals must be for your entire available balance ({avail_paisa / 100:.2f} BDT). Partial withdrawals are not permitted.",

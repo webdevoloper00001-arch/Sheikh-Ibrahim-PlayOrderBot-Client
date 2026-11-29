@@ -16,55 +16,28 @@ from typing import Any, Callable, Dict, List, Optional, Protocol, Set, Tuple, Un
 
 logger = logging.getLogger("PlayOrderBot.Database.BaseRepository")
 
-try:
-    from google.api_core.exceptions import ResourceExhausted, GoogleAPICallError
-except ImportError:
-    ResourceExhausted = None
-    GoogleAPICallError = None
-
 
 def is_quota_exceeded_error(exc: Optional[BaseException]) -> bool:
-    """
-    Detects whether an exception represents a 429 Too Many Requests / Quota Exceeded / ResourceExhausted
-    error across Google Cloud Firestore, gRPC, and HTTP client exceptions.
-    """
+    """Generic rate limit / quota exceeded detector without external cloud SDK dependencies."""
     if exc is None:
         return False
-    if ResourceExhausted is not None and isinstance(exc, ResourceExhausted):
-        return True
-
-    exc_str = str(exc).lower()
-    quota_terms = (
-        "resourceexhausted",
-        "resource_exhausted",
-        "quota exceeded",
-        "quota_exceeded",
-        "429",
-        "too many requests",
-        "rate limit",
-        "quota limit",
-    )
-    if any(term in exc_str for term in quota_terms):
-        return True
-
-    # Check gRPC status code if available
-    code_fn = getattr(exc, "code", None)
-    if callable(code_fn):
-        try:
-            c = code_fn()
-            if getattr(c, "name", "") == "RESOURCE_EXHAUSTED" or str(c) == "StatusCode.RESOURCE_EXHAUSTED":
-                return True
-        except Exception:
-            pass
-
-    # Check underlying causes (__cause__ or __context__)
-    cause = getattr(exc, "__cause__", None)
-    if cause is not None and is_quota_exceeded_error(cause):
-        return True
-    context = getattr(exc, "__context__", None)
-    if context is not None and is_quota_exceeded_error(context):
-        return True
-
+    current: Optional[BaseException] = exc
+    visited = set()
+    while current and id(current) not in visited:
+        visited.add(id(current))
+        err_msg = str(current).lower()
+        err_type = type(current).__name__.lower()
+        if "quota exceeded" in err_msg or "resource_exhausted" in err_msg or "429" in err_msg or "resourceexhausted" in err_type:
+            return True
+        if hasattr(current, "code") and callable(getattr(current, "code")):
+            try:
+                c = current.code()
+                c_name = getattr(c, "name", str(c)).upper()
+                if "RESOURCE_EXHAUSTED" in c_name:
+                    return True
+            except Exception:
+                pass
+        current = getattr(current, "__cause__", None) or getattr(current, "__context__", None)
     return False
 
 

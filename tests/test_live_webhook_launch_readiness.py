@@ -278,8 +278,8 @@ class TestLiveWebhookLaunchReadiness(unittest.TestCase):
         import app
 
         req_text = Path("requirements.txt").read_text(encoding="utf-8")
-        self.assertIn("firebase-admin", req_text)
-        self.assertIn("google-cloud-firestore", req_text)
+        self.assertNotIn("firebase-admin", req_text)
+        self.assertNotIn("google-cloud-firestore", req_text)
         self.assertIn("python-telegram-bot", req_text)
 
         dockerfile_text = Path("Dockerfile").read_text(encoding="utf-8")

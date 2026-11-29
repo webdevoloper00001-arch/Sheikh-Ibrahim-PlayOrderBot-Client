@@ -142,26 +142,17 @@ def create_application(
         channel_service.channel_url,
     )
 
-    # Initialize Firestore or SQLite/In-Memory Database & Services
-    use_firestore = firestore_repo is not None or os.getenv("USE_FIRESTORE", "").lower() in ("true", "1", "yes")
-    if use_firestore and firestore_repo is None:
-        from app.database.firestore_repo import FirestoreRepository
+    # Initialize SQLite / In-Memory Repository & Services (100% self-contained, WAL mode)
+    if firestore_repo is None:
+        from app.database.sqlite_repo import SQLiteRepository
 
-        allow_mock = os.getenv("FIRESTORE_ALLOW_MOCK", "").lower() in ("true", "1", "yes")
-        firestore_repo = FirestoreRepository(strict=not allow_mock)
-        if not allow_mock and getattr(firestore_repo, "use_mock", True):
-            raise RuntimeError("USE_FIRESTORE=true requires a real Cloud Firestore connection.")
-        if (
-            os.getenv("FIRESTORE_VERIFY_ON_STARTUP", "").lower() in ("true", "1", "yes")
-            and not getattr(firestore_repo, "use_mock", False)
-        ):
-            ok, verify_msg = firestore_repo.verify_connection()
-            if not ok:
-                raise RuntimeError(f"Firestore startup verification failed: {verify_msg}")
+        firestore_repo = SQLiteRepository(db_path=getattr(app_config, "database_path", None))
+        ok, verify_msg = firestore_repo.verify_connection()
+        if not ok:
+            logger.warning("SQLite repository startup verification note: %s", verify_msg)
         logger.info(
-            "Initialized FirestoreRepository for PlayOrderBot (project=%s, mock=%s)",
-            getattr(firestore_repo, "project_id", "default"),
-            getattr(firestore_repo, "use_mock", False),
+            "Initialized SQLiteRepository for PlayOrderBot (path=%s)",
+            getattr(firestore_repo, "db_path", "default"),
         )
 
     disable_db = os.getenv("DISABLE_DATABASE", "").lower() in ("true", "1", "yes") or not getattr(app_config, "database_path", None)

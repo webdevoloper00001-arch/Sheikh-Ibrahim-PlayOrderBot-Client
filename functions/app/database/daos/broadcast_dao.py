@@ -147,36 +147,6 @@ class BroadcastDAO:
         cid = str(campaign_id).strip()
         allowed = [s.upper() for s in (expected_statuses or ["QUEUED", "SCHEDULED", "DRAFT", "FAILED", "PARTIAL_FAILURE"])]
 
-        if self.client is not None:
-            try:
-                from google.cloud import firestore
-                cname = self.get_collection_name()
-                doc_ref = self.client.collection(cname).document(cid)
-
-                @firestore.transactional
-                def _claim_txn(txn):
-                    snap = doc_ref.get(transaction=txn)
-                    if not snap.exists:
-                        return False, None
-                    doc_data = snap.to_dict()
-                    curr = str(doc_data.get("status") or "").upper()
-                    if curr not in allowed:
-                        return False, doc_data
-                    payload = {
-                        "status": "SENDING",
-                        "claim_time": _get_utc_now_str(),
-                        "updated_at": _get_utc_now_str(),
-                    }
-                    txn.update(doc_ref, payload)
-                    doc_data.update(payload)
-                    return True, doc_data
-
-                txn = self.client.transaction()
-                return _claim_txn(txn)
-            except Exception as exc:
-                logger.error("Atomic dispatch claim failed for %s: %s", cid, exc)
-                return False, None
-
         with self._lock:
             doc_data = self._mock_storage.get(cid)
             if not doc_data:

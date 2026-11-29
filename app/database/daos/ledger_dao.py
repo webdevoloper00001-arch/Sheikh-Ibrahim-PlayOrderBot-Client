@@ -17,12 +17,8 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Union
 
-try:
-    from google.cloud import firestore
-    HAS_FIRESTORE = True
-except ImportError:
-    firestore = None
-    HAS_FIRESTORE = False
+firestore = None
+HAS_FIRESTORE = False
 
 logger = logging.getLogger("PlayOrderBot.DAO.Ledger")
 

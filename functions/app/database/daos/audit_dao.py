@@ -19,12 +19,8 @@ from typing import Any, Callable, Dict, List, Optional, Union
 
 from app.common.audit_events import get_event_category
 
-try:
-    from google.cloud import firestore
-    HAS_FIRESTORE = True
-except ImportError:
-    firestore = None
-    HAS_FIRESTORE = False
+firestore = None
+HAS_FIRESTORE = False
 
 logger = logging.getLogger("PlayOrderBot.DAO.Audit")
 

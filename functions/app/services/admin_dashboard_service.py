@@ -342,7 +342,18 @@ class AdminDashboardService:
             if is_pending_status and (o.get("is_refunded") is True or o.get("financial_status") == "REVERSED"):
                 is_pending_status = False
 
-            if is_pending_status or status in ("APPROVED", "COMPLETED"):
+            if is_pending_status:
+                approved_orders += 1
+                total_confirmed_order_volume_bdt += amt_bdt
+                o_decision_dt = (
+                    parse_iso_or_sql_dt(o.get("reviewed_at"))
+                    or parse_iso_or_sql_dt(o.get("approved_at"))
+                    or o_created
+                )
+                if o_decision_dt and start_utc <= o_decision_dt <= end_utc:
+                    period_confirmed_order_volume_bdt += amt_bdt
+                    period_approved_orders += 1
+            elif status in ("APPROVED", "COMPLETED"):
                 approved_orders += 1
                 total_confirmed_order_volume_bdt += amt_bdt
                 o_decision_dt = (

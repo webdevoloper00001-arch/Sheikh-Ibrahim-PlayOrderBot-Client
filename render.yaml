@@ -8,12 +8,8 @@ services:
     envVars:
       - key: WEBHOOK_MODE
         value: "true"
-      - key: USE_FIRESTORE
-        value: "true"
-      - key: FIREBASE_PROJECT_ID
-        value: "playorderbot-a371b"
-      - key: FIRESTORE_PREFER_ADC
-        value: "true"
+      - key: DATABASE_PATH
+        value: "data/playorderbot.sqlite"
       - key: WEBHOOK_LEASE_SECONDS
         value: "65"
       - key: GOOGLE_PLAY_AUTO_VERIFY
@@ -29,8 +25,6 @@ services:
       - key: TELEGRAM_WEBHOOK_SECRET
         sync: false
       - key: TELEGRAM_ADMIN_IDS
-        sync: false
-      - key: FIREBASE_SERVICE_ACCOUNT_JSON
         sync: false
       - key: GOOGLE_SERVICE_ACCOUNT_JSON
         sync: false

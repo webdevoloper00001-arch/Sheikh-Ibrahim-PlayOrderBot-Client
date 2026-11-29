@@ -3,6 +3,7 @@ Comprehensive unit test suite for PlayOrderBot database and service layer.
 Uses isolated in-memory or temporary SQLite databases to guarantee test safety.
 """
 
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,6 +17,7 @@ from app.services.settings_service import SettingsService, AuditService
 
 class TestServices(unittest.TestCase):
     def setUp(self):
+        self.recent_date = (datetime.now(timezone.utc) - timedelta(days=2)).strftime("%Y-%m-%d")
         self.temp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self.temp_dir.name) / "test_playorderbot.db"
         self.db = Database(self.db_path)
@@ -60,7 +62,7 @@ class TestServices(unittest.TestCase):
             developer_reference="GooglePlay",
             raw_order_id="GPA.1234-5678-9012-34567",
             product_description="100 Gems",
-            purchase_date="2026-10-29",
+            purchase_date=self.recent_date,
         )
         self.assertTrue(success)
         self.assertEqual(order1["submission_status"], "PENDING_REVIEW")
@@ -73,7 +75,7 @@ class TestServices(unittest.TestCase):
             developer_reference="GooglePlay",
             raw_order_id="gpa.1234-5678-9012-34567",  # case insensitive
             product_description="100 Gems",
-            purchase_date="2026-10-29",
+            purchase_date=self.recent_date,
         )
         self.assertFalse(success2)
         self.assertIn("DUPLICATE_FOUND", msg2)
@@ -88,7 +90,7 @@ class TestServices(unittest.TestCase):
             developer_reference="GooglePlay",
             raw_order_id="GPA.9999-0000-1111-22222",
             product_description="Starter Pack",
-            purchase_date="2026-10-29",
+            purchase_date=self.recent_date,
         )
 
         # Initial balance should be 0

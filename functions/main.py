@@ -28,18 +28,23 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-import firebase_admin
-from firebase_admin import initialize_app
-from firebase_functions import https_fn, options
+try:
+    import firebase_admin
+    from firebase_admin import initialize_app
+    from firebase_functions import https_fn, options
+    if not firebase_admin._apps:
+        initialize_app()
+except ImportError:
+    firebase_admin = None
+    initialize_app = None
+    https_fn = None
+    options = None
+
 from telegram import Update
 from telegram.ext import Application
 
-from app.database.firestore_repo import FirestoreRepository
+from app.database.sqlite_repo import SQLiteRepository, FirestoreRepository
 from bot import create_application
-
-# Initialize Firebase Admin SDK once at module load
-if not firebase_admin._apps:
-    initialize_app()
 
 logger = logging.getLogger("PlayOrderBot.CloudFunctions")
 logger.setLevel(logging.INFO)

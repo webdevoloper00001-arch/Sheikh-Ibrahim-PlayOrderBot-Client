@@ -1,7 +1,4 @@
 # PlayOrderBot Cloud Functions Dependencies (Python 3.10+)
-firebase-functions>=0.6.0
-firebase-admin>=7.7.0
-google-cloud-firestore>=2.34.0
 python-telegram-bot>=22.8
 python-dotenv>=1.2.4
 google-api-python-client>=2.201.0

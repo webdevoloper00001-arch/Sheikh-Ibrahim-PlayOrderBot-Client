@@ -166,3 +166,92 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_active_payout_per_user ON payout_requests(u
 CREATE INDEX IF NOT EXISTS idx_support_user_id ON support_tickets(user_id);
 CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_logs(actor_telegram_id);
 
+-- Universal Document Persistence Store
+CREATE TABLE IF NOT EXISTS kv_store (
+    collection TEXT NOT NULL,
+    doc_id TEXT NOT NULL,
+    data_json TEXT NOT NULL,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (collection, doc_id)
+);
+CREATE INDEX IF NOT EXISTS idx_kv_collection ON kv_store(collection);
+
+-- Admin Sessions table
+CREATE TABLE IF NOT EXISTS admin_sessions (
+    token_digest TEXT PRIMARY KEY,
+    admin_id INTEGER NOT NULL,
+    role TEXT DEFAULT 'admin',
+    ip_address TEXT,
+    user_agent TEXT,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    last_activity REAL NOT NULL,
+    is_active INTEGER DEFAULT 1
+);
+
+-- Admin Recovery Codes table
+CREATE TABLE IF NOT EXISTS admin_recovery_codes (
+    code_hash TEXT PRIMARY KEY,
+    admin_id INTEGER NOT NULL,
+    created_at REAL NOT NULL,
+    expires_at REAL NOT NULL,
+    used_at REAL,
+    is_used INTEGER DEFAULT 0
+);
+
+-- Bot State & Conversation Persistence table
+CREATE TABLE IF NOT EXISTS bot_state (
+    key TEXT PRIMARY KEY,
+    data_json TEXT,
+    entries_json TEXT,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Admin Internal Notes table
+CREATE TABLE IF NOT EXISTS admin_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    note_id TEXT UNIQUE NOT NULL,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    admin_id INTEGER NOT NULL,
+    admin_username TEXT,
+    note_text TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- System Payment Methods Configuration table
+CREATE TABLE IF NOT EXISTS system_payment_methods (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    type TEXT DEFAULT 'MANUAL',
+    status TEXT DEFAULT 'active',
+    fee_percent REAL DEFAULT 0.0,
+    fee_fixed_paisa INTEGER DEFAULT 0,
+    min_amount_paisa INTEGER DEFAULT 5000,
+    max_amount_paisa INTEGER DEFAULT 2500000,
+    processing_time TEXT,
+    display_order INTEGER DEFAULT 99,
+    description TEXT,
+    requires_screenshot INTEGER DEFAULT 0,
+    instructions TEXT,
+    custom_fields_json TEXT,
+    is_deleted INTEGER DEFAULT 0,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_by TEXT DEFAULT 'SYSTEM'
+);
+
+-- Broadcast Campaigns table
+CREATE TABLE IF NOT EXISTS broadcast_campaigns (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    message TEXT NOT NULL,
+    target_filter TEXT DEFAULT 'ALL',
+    status TEXT DEFAULT 'DRAFT',
+    total_recipients INTEGER DEFAULT 0,
+    sent_count INTEGER DEFAULT 0,
+    failed_count INTEGER DEFAULT 0,
+    created_by INTEGER NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+

@@ -398,30 +398,23 @@ def _shutdown_webhook_runtime() -> None:
 
 
 def get_webhook_repository() -> Optional[Any]:
-    """Returns the authoritative FirestoreRepository for webhook handling (never silently falls back)."""
+    """Returns the authoritative SQLiteRepository for webhook handling (100% self-contained)."""
     global _firestore_repo
     with _state_lock:
         if _firestore_repo is not None:
             return _firestore_repo
 
-        allow_mock = os.getenv("FIRESTORE_ALLOW_MOCK", "").lower() in ("true", "1", "yes")
         disable_db = os.getenv("DISABLE_DATABASE", "").lower() in ("true", "1", "yes")
-        use_fs_raw = os.getenv("USE_FIRESTORE", "true").strip().lower()
-        if not allow_mock and (disable_db or use_fs_raw in ("false", "0", "no")):
-            raise RuntimeError(
-                "Webhook runtime requires Cloud Firestore persistence (USE_FIRESTORE=true, DISABLE_DATABASE=false)."
-            )
+        allow_mock = os.getenv("FIRESTORE_ALLOW_MOCK", "").lower() in ("true", "1", "yes")
+        use_firestore = os.getenv("USE_FIRESTORE", "").lower() in ("true", "1", "yes")
+        if disable_db and not allow_mock:
+            raise RuntimeError("Webhook runtime requires persistent storage (DISABLE_DATABASE=false).")
+        if os.getenv("USE_FIRESTORE") is not None and not use_firestore and not allow_mock:
+            raise RuntimeError("Webhook runtime requires persistent storage (USE_FIRESTORE=true).")
 
-        from app.database.firestore_repo import FirestoreRepository
+        from app.database.sqlite_repo import SQLiteRepository
 
-        repo = FirestoreRepository(
-            project_id=os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT"),
-            emulator_host=os.getenv("FIRESTORE_EMULATOR_HOST"),
-            use_mock=allow_mock,
-            strict=not allow_mock,
-        )
-        if not allow_mock and getattr(repo, "use_mock", True):
-            raise RuntimeError("Webhook runtime requires Cloud Firestore when USE_FIRESTORE is enabled.")
+        repo = SQLiteRepository()
         _firestore_repo = repo
         return _firestore_repo
 
