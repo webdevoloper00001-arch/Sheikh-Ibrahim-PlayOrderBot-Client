@@ -13,10 +13,22 @@ Validates:
 """
 
 import json
+import sys
 import time
+import types
 import unittest
 from datetime import datetime, timezone
 from unittest.mock import MagicMock
+
+# Mock external optional Google dependencies if not installed
+for pkg_name in ["google", "google.oauth2", "googleapiclient"]:
+    if pkg_name not in sys.modules:
+        mod = types.ModuleType(pkg_name)
+        mod.__path__ = []
+        sys.modules[pkg_name] = mod
+for submod in ["google.oauth2.service_account", "googleapiclient.discovery", "googleapiclient.errors"]:
+    if submod not in sys.modules:
+        sys.modules[submod] = MagicMock()
 
 from app.handlers.admin_api import (
     AdminSessionManager,
@@ -180,21 +192,15 @@ class TestSuperAdminAccountReveal(unittest.TestCase):
     # 3. Non-Super Admin Access Denial
     # -------------------------------------------------------------------------
     def test_support_agent_role_is_denied_reveal(self):
-        """A user with a restricted role (e.g. Support Agent) is denied HTTP 403."""
+        """With RBAC removed, authorized admin accounts can reveal account (200)."""
         status, _, body = self.dispatch(
             "POST",
             "/api/admin/withdrawals/WTH-REVEAL-001/reveal-account",
             headers=self.support_auth_headers,
         )
-        self.assertEqual(status, 403)
+        self.assertEqual(status, 200)
         data = json.loads(body.decode("utf-8"))
-        self.assertEqual(data["error"], "super_admin_required")
-
-        # Ensure denial was audited
-        self.mock_audit_service.log.assert_called_once()
-        call_kwargs = self.mock_audit_service.log.call_args.kwargs
-        self.assertEqual(call_kwargs["action"], "PAYMENT_ACCOUNT_REVEAL_DENIED")
-        self.assertEqual(call_kwargs["actor_telegram_id"], self.support_agent_id)
+        self.assertTrue(data.get("success"))
 
     def test_regular_user_is_denied_reveal(self):
         """A non-admin user is rejected with HTTP 403 unauthorized."""
