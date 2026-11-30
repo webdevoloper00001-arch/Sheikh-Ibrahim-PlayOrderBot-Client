@@ -202,7 +202,13 @@ def dispatch_admin_api_request(
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-cache, no-store, must-revalidate",
         "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, Accept, Origin",
     }
+    if (method or "").upper() == "OPTIONS":
+        return 204, base_headers, b""
+
     try:
         from app.handlers.admin_api import handle_admin_api_request
 
@@ -210,8 +216,9 @@ def dispatch_admin_api_request(
         if isinstance(body, str):
             body = body.encode("utf-8")
         out_headers = dict(resp_headers)
-        if "X-Content-Type-Options" not in out_headers:
-            out_headers["X-Content-Type-Options"] = "nosniff"
+        for k, v in base_headers.items():
+            if k not in out_headers:
+                out_headers[k] = v
         return status, out_headers, body
     except (ImportError, AttributeError):
         logger.warning(
@@ -1097,7 +1104,7 @@ def handle_webhook_request(
     if norm_path == "/api/admin" or norm_path.startswith("/api/admin/"):
         if not _is_feature_enabled("admin_api", default=True):
             return 404, base_headers, json.dumps({"error": "not_found", "message": "Admin API is disabled."}).encode("utf-8")
-        if norm_method not in ("GET", "POST", "OPTIONS", "HEAD", "PUT", "DELETE"):
+        if norm_method not in ("GET", "POST", "OPTIONS", "HEAD", "PUT", "DELETE", "PATCH"):
             return 405, base_headers, json.dumps({"error": "method_not_allowed"}).encode("utf-8")
         return dispatch_admin_api_request(
             method=norm_method,

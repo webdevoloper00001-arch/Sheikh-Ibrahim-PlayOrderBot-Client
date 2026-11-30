@@ -43,7 +43,21 @@ class PayoutService:
         self.db = db
         self.ledger_service = ledger_service
         self.firestore_repo = firestore_repo
-        self.payment_method_service = payment_method_service
+        self._payment_method_service = payment_method_service
+
+    @property
+    def payment_method_service(self) -> Any:
+        if self._payment_method_service is None and self.firestore_repo is not None:
+            try:
+                from app.services.payment_method_service import PaymentMethodService
+                self._payment_method_service = PaymentMethodService(firestore_repo=self.firestore_repo)
+            except Exception:
+                pass
+        return self._payment_method_service
+
+    @payment_method_service.setter
+    def payment_method_service(self, value: Any) -> None:
+        self._payment_method_service = value
 
     @staticmethod
     def validate_wallet_number(wallet: str) -> bool:
@@ -200,6 +214,22 @@ class PayoutService:
                     None,
                 )
 
+        # Global maximum withdrawal threshold check
+        global_max_paisa = 2500000
+        if self.firestore_repo is not None:
+            try:
+                raw_max = self.firestore_repo.get_setting("max_payout_bdt_paisa")
+                if raw_max is not None and str(raw_max).isdigit():
+                    global_max_paisa = int(raw_max)
+            except Exception:
+                pass
+        if global_max_paisa > 0 and amount_paisa > global_max_paisa:
+            return (
+                False,
+                f"MAX_PAYOUT_ERROR: Maximum single withdrawal limit is {global_max_paisa / 100:.2f} BDT.",
+                None,
+            )
+
         if self.payment_method_service:
             r_key = self.payment_method_service.resolve_rail_key(payment_method)
             cfg = self.payment_method_service.get_rail_config(r_key)
@@ -223,22 +253,6 @@ class PayoutService:
             return (
                 False,
                 f"MIN_PAYOUT_ERROR: Minimum payout is {min_payout_paisa / 100:.2f} BDT.",
-                None,
-            )
-
-        # Global maximum withdrawal threshold check
-        global_max_paisa = 2500000
-        if self.firestore_repo is not None:
-            try:
-                raw_max = self.firestore_repo.get_setting("max_payout_bdt_paisa")
-                if raw_max is not None and str(raw_max).isdigit():
-                    global_max_paisa = int(raw_max)
-            except Exception:
-                pass
-        if global_max_paisa > 0 and amount_paisa > global_max_paisa:
-            return (
-                False,
-                f"MAX_PAYOUT_ERROR: Maximum single withdrawal limit is {global_max_paisa / 100:.2f} BDT.",
                 None,
             )
 

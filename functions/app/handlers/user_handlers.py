@@ -2618,6 +2618,15 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
         methods = us.get_user_payment_methods(user.id)
         bank_acct = us.get_user_bank_account(user.id)
         pm_svc = context.bot_data.get("payment_method_service")
+        if pm_svc is None:
+            repo = context.bot_data.get("firestore_repo")
+            if repo is not None:
+                try:
+                    from app.services.payment_method_service import PaymentMethodService
+                    pm_svc = PaymentMethodService(firestore_repo=repo)
+                    context.bot_data["payment_method_service"] = pm_svc
+                except Exception:
+                    pass
 
         active_rails = {
             "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
@@ -2778,6 +2787,16 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
             return
 
         pm_svc = context.bot_data.get("payment_method_service")
+        if pm_svc is None:
+            repo = context.bot_data.get("firestore_repo")
+            if repo is not None:
+                try:
+                    from app.services.payment_method_service import PaymentMethodService
+                    pm_svc = PaymentMethodService(firestore_repo=repo)
+                    context.bot_data["payment_method_service"] = pm_svc
+                except Exception:
+                    pass
+
         if pm_svc and not pm_svc.is_rail_active(selected_key):
             try:
                 await query.answer("⚠️ This payout rail is currently disabled by administration.", show_alert=True)
@@ -3097,6 +3116,56 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
         context.user_data["awaiting_withdraw_amount"] = False
         await ref_handle_withdraw(update, context)
         return
+
+    pm_svc = context.bot_data.get("payment_method_service") if context and context.bot_data else None
+    if pm_svc is None and context and context.bot_data:
+        repo = context.bot_data.get("firestore_repo")
+        if repo is not None:
+            try:
+                from app.services.payment_method_service import PaymentMethodService
+                pm_svc = PaymentMethodService(firestore_repo=repo)
+                context.bot_data["payment_method_service"] = pm_svc
+            except Exception:
+                pass
+
+    if pm_svc:
+        r_key = pm_svc.resolve_rail_key(method)
+        if not pm_svc.is_rail_active(r_key):
+            context.user_data["awaiting_withdraw_amount"] = False
+            msg = (
+                f"⚠️ {method} is currently disabled for maintenance by administration."
+                if lang == "en" else
+                f"⚠️ {method} বর্তমানে রক্ষণাবেক্ষণের কারণে নিষ্ক্রিয় রয়েছে।"
+            )
+            await update.effective_message.reply_text(
+                msg,
+                reply_markup=get_reference_reply_keyboard(lang),
+            )
+            return
+
+        rail_cfg = pm_svc.get_rail_config(r_key)
+        if rail_cfg:
+            rail_min = int(rail_cfg.get("min_amount_paisa") or min_payout_paisa)
+            rail_max = int(rail_cfg.get("max_amount_paisa") or 0)
+            if amount_paisa < rail_min:
+                min_bdt_val = rail_min / 100.0
+                await update.effective_message.reply_text(
+                    f"⚠️ Minimum withdrawal amount for {method} is ৳{min_bdt_val:.2f}."
+                    if lang == "en" else
+                    f"⚠️ {method} এর জন্য সর্বনিম্ন উত্তোলন ৳{min_bdt_val:.2f}।",
+                    reply_markup=get_reference_reply_keyboard(lang),
+                )
+                return
+            if rail_max > 0 and amount_paisa > rail_max:
+                max_bdt_val = rail_max / 100.0
+                await update.effective_message.reply_text(
+                    f"⚠️ Maximum withdrawal limit for {method} is ৳{max_bdt_val:.2f}."
+                    if lang == "en" else
+                    f"⚠️ {method} এর জন্য সর্বোচ্চ উত্তোলন সীমা ৳{max_bdt_val:.2f}।",
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+                return
 
     context.user_data["awaiting_withdraw_amount"] = False
     context.user_data["withdraw_amount_paisa"] = amount_paisa
@@ -3431,6 +3500,16 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
     )
 
     pm_svc = context.bot_data.get("payment_method_service")
+    if pm_svc is None:
+        repo = context.bot_data.get("firestore_repo")
+        if repo is not None:
+            try:
+                from app.services.payment_method_service import PaymentMethodService
+                pm_svc = PaymentMethodService(firestore_repo=repo)
+                context.bot_data["payment_method_service"] = pm_svc
+            except Exception:
+                pass
+
     active_rails = {
         "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
         "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
@@ -3496,6 +3575,16 @@ async def ref_payment_method_callback(update: Update, context: ContextTypes.DEFA
         return
 
     pm_svc = context.bot_data.get("payment_method_service")
+    if pm_svc is None:
+        repo = context.bot_data.get("firestore_repo")
+        if repo is not None:
+            try:
+                from app.services.payment_method_service import PaymentMethodService
+                pm_svc = PaymentMethodService(firestore_repo=repo)
+                context.bot_data["payment_method_service"] = pm_svc
+            except Exception:
+                pass
+
     rail_keys = {
         "pay_method:bkash": "bkash",
         "pay_method:nagad": "nagad",

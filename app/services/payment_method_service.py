@@ -42,7 +42,7 @@ class PaymentMethodService:
         dao: Optional[PaymentMethodDAO] = None,
         audit_service: Optional[Any] = None,
         firestore_repo: Optional[Any] = None,
-        cache_ttl_seconds: float = 5.0,
+        cache_ttl_seconds: float = 1.0,
     ) -> None:
         self.dao = dao or (
             getattr(firestore_repo, "payment_method_dao", None)

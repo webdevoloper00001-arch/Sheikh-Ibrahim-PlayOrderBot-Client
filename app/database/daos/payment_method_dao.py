@@ -111,7 +111,7 @@ class PaymentMethodDAO:
     BASE_COLLECTION = "system_payment_methods"
     _cached_methods: Optional[List[Dict[str, Any]]] = None
     _cached_at: float = 0.0
-    CACHE_TTL: float = 5.0  # 5s safe in-memory cache for fast bot lookups while keeping admin edits live
+    CACHE_TTL: float = 1.0  # 1s safe in-memory cache for fast bot lookups with real-time admin sync
 
     @classmethod
     def invalidate_cache(cls) -> None:

@@ -1903,6 +1903,9 @@ def handle_admin_api_request(
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-cache, no-store, must-revalidate",
         "X-Content-Type-Options": "nosniff",
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, Accept, Origin",
     }
 
     mgr = session_manager or _SESSION_MANAGER
@@ -1911,13 +1914,9 @@ def handle_admin_api_request(
     if firestore_repo is not None and getattr(mgr, "firestore_repo", None) is None:
         mgr.firestore_repo = firestore_repo
 
-    # Fast-path: Preflight OPTIONS requests return 501 until dedicated CORS/preflight policy is added
+    # Fast-path: Preflight OPTIONS requests return 204 with CORS headers
     if norm_method == "OPTIONS":
-        return (
-            501,
-            base_headers,
-            json.dumps({"ok": False, "error": "not_implemented", "message": "OPTIONS preflight not implemented."}).encode("utf-8"),
-        )
+        return 204, base_headers, b""
 
     # Fast-path: Root Admin API placeholder
     if norm_path in ("/api/admin", "/api/admin/"):
