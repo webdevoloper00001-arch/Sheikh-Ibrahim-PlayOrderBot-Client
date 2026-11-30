@@ -9,6 +9,7 @@ import { Shield, Lock, Terminal, RefreshCw } from 'lucide-react';
 
 // Modular Page Views
 import { DashboardPage } from './pages/DashboardPage';
+import { BotHubPage } from './pages/BotHubPage';
 import { OrdersPage } from './pages/OrdersPage';
 import { UsersPage } from './pages/UsersPage';
 import { WithdrawalsPage } from './pages/WithdrawalsPage';
@@ -91,6 +92,8 @@ export function App() {
     switch (activeModule) {
       case 'dashboard':
         return <DashboardPage onNavigate={setActiveModule} />;
+      case 'bot-hub':
+        return <BotHubPage onNavigate={setActiveModule} />;
       case 'orders':
         return <OrdersPage />;
       case 'users':

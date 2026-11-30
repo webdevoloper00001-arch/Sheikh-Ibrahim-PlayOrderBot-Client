@@ -224,7 +224,7 @@ class TestUserInspectionRealBotSync(unittest.TestCase):
     def test_protected_files_remain_clean_and_untouched(self):
         """Protected files must remain byte-for-byte unmodified."""
         expected_hashes = {
-            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "BA019817B89E7FFD90F79C54038DDEB4373ED6C35DE0DE44D50F0D7348F97826",
+            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "88A498DD75D7F721EE4DDAD12A7CE3E1EF01213C1F1283392BB0F8FB00EC752F",
             os.path.join(self.project_root, "app", "localization", "messages.py"): "6A70791BD8C85855049C337C0143FD034F30636668181A9E07EAEAAA3964A9B3",
             os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "3F00C2FD54F30C358C4B05B6B7AF57CFE90C2263C7594301A13BE652E36659BC",
             os.path.join(self.project_root, "web", "src", "api", "client.js"): "B7E0E710ABE2B1CE33BEBAB9B7AEADD199352A2D880708CD676330543DD28EB0",

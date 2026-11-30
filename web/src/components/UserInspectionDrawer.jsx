@@ -764,8 +764,6 @@ export function UserInspectionDrawer({
     }
   };
 
-  if (!isOpen) return null;
-
   // Status badge styling helper
   const renderStatusBadge = (status) => {
     switch (status) {
@@ -1000,6 +998,8 @@ export function UserInspectionDrawer({
   }, [allActivity, activityFilter, activitySearch]);
 
   const isMaskedView = profile?.privacy_mode === 'masked' || isAuditor || isSupportAgent;
+
+  if (!isOpen) return null;
 
   return (
     <div

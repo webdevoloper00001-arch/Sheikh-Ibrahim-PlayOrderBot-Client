@@ -12,6 +12,7 @@ import {
   Activity,
   Layers,
   ShieldCheck,
+  Zap,
 } from 'lucide-react';
 import {
   Chart as ChartJS,
@@ -320,6 +321,15 @@ export function DashboardPage({ onNavigate }) {
           </div>
 
           <div className="flex items-center gap-2 self-start md:self-auto">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => onNavigate?.('bot-hub')}
+              className="bg-amber-400 hover:bg-amber-300 text-slate-900 border-amber-300 font-bold shadow-sm"
+            >
+              <Zap className="w-3.5 h-3.5 mr-1.5 text-slate-900 fill-slate-900" />
+              Bot Control Hub
+            </Button>
             <Button
               size="sm"
               variant="outline"

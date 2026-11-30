@@ -1852,7 +1852,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
     lang = get_user_lang(update, context)
     try:
         raw_text = (update.effective_message.text or "").strip()
-        if any(raw_text.startswith(icon) for icon in ("🧾", "💰", "📄", "🔎", "👤", "💳", "💸", "✏️", "ℹ️", "📞")):
+        if any(raw_text.startswith(icon) for icon in ("🧾", "💰", "📄", "🔎", "👤", "💳", "💸", "✏️", "ℹ️", "📞")) or raw_text.lower() in ("cancel", "/cancel", "exit", "main menu", "menu", "/menu", "/start", "back"):
             context.user_data["awaiting_order_id"] = False
             await ref_handle_menu_text_message(update, context)
             return
@@ -1884,8 +1884,14 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
         profile = us.get_or_create_user(user.id, user.username, user.first_name)
         uid = profile.get("id") or profile.get("telegram_id") or user.id
 
-        # Check basic order ID structure
-        if not raw_text or not (raw_text.upper().startswith("GPA.") or "GPA" in raw_text.upper()):
+        # Check basic order ID structure & extract all GPA IDs (supports multiple IDs separated by newlines, commas, or spaces)
+        import re
+        extracted_ids = re.findall(r'GPA\.\d{4}-\d{4}-\d{4}-\d{5}(?:\.\.\d+)?', raw_text, re.IGNORECASE)
+        if not extracted_ids:
+            chunks = re.split(r'[\r\n,;\s]+', raw_text.strip())
+            extracted_ids = [c.strip() for c in chunks if c.strip().upper().startswith("GPA.") or "GPA" in c.strip().upper()]
+
+        if not extracted_ids:
             await _safe_reply_text(
                 update.effective_message,
                 get_message("ref_submit_order_invalid", lang),
@@ -1894,9 +1900,93 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             )
             return
 
-        context.user_data["awaiting_order_id"] = False
-
         reward_amount_paisa = ss.get_int("default_reward_bdt_paisa", 6000) if ss else 6000
+
+        # Multi-Order Submission (2 or more order IDs in a single message)
+        if len(extracted_ids) > 1:
+            batch_results = []
+            total_credited_paisa = 0
+            gpc_receipt_pending = None
+
+            for idx, oid_item in enumerate(extracted_ids, 1):
+                ok, status_tag, order_data = os.submit_order_by_id(
+                    user_id=uid,
+                    raw_order_id=oid_item,
+                    reward_amount_paisa=reward_amount_paisa,
+                    require_price_info=True,
+                )
+                norm_id = (order_data.get("order_id_normalized") if order_data else oid_item) or oid_item
+                if ok and status_tag == "VERIFIED":
+                    paisa = int(order_data.get("reward_amount_minor", 0) or 0)
+                    total_credited_paisa += paisa
+                    cat = str(order_data.get("category") or "GPC").upper()
+                    batch_results.append(f"{idx}. `{norm_id}`:\n   ✅ Verified (+৳{paisa / 100:.2f} BDT, {cat})")
+                elif not ok and ("DUPLICATE_FOUND" in status_tag or "DUPLICATE_TOKEN_FOUND" in status_tag):
+                    claimant = "another user"
+                    if order_data and isinstance(order_data, dict) and order_data.get("username"):
+                        claimant = f"@{str(order_data['username']).lstrip('@')}"
+                    batch_results.append(f"{idx}. `{norm_id}`:\n   ⚠️ Duplicate (Claimed by {claimant})")
+                elif not ok and "GPC_RECEIPT_REQUIRED" in status_tag:
+                    if not gpc_receipt_pending:
+                        gpc_receipt_pending = (oid_item, order_data)
+                    batch_results.append(f"{idx}. `{norm_id}`:\n   ⚠️ GPC receipt screenshot required")
+                elif not ok and "ORDER_EXPIRED" in status_tag:
+                    batch_results.append(f"{idx}. `{norm_id}`:\n   ❌ Expired (outside 60-day window)")
+                elif not ok and "REJECTED" in status_tag:
+                    batch_results.append(f"{idx}. `{norm_id}`:\n   ❌ Canceled or refunded on Google Play")
+                else:
+                    batch_results.append(f"{idx}. `{norm_id}`:\n   ℹ️ {status_tag}")
+
+            repo = getattr(os, "firestore_repo", None) or context.bot_data.get("firestore_repo")
+            bal = repo.get_user_balance(uid) if repo else (us.get_user_balance(uid) if hasattr(us, "get_user_balance") else {})
+            avail_bdt = float(bal.get("available_paisa", 0)) / 100.0
+
+            batch_msg = (
+                f"📋 **Batch Order Submission Results ({len(extracted_ids)} Orders)**\n\n"
+                + "\n\n".join(batch_results)
+                + "\n\n━━━━━━━━━━━━━━━━━━━━━━━━━━\n"
+                + f"💰 **Total Rewarded:** ৳{total_credited_paisa / 100:.2f} BDT\n"
+                + f"🏦 **Available Balance:** ৳{avail_bdt:.2f} BDT\n\n"
+                + "💡 *Send more Order IDs anytime, or tap Main Menu to exit.*"
+            )
+            await _safe_reply_text(
+                update.effective_message,
+                batch_msg,
+                reply_markup=get_reference_reply_keyboard(lang),
+                parse_mode="Markdown",
+            )
+
+            if gpc_receipt_pending:
+                pend_id, pend_data = gpc_receipt_pending
+                context.user_data["gpc_submission"] = {
+                    "raw_order_id": pend_id,
+                    "normalized_id": pend_data.get("order_id_normalized", pend_id) if pend_data else pend_id,
+                    "order_data": pend_data or {},
+                    "screenshots": [],
+                }
+                context.user_data["awaiting_gpc_screenshot"] = True
+                context.user_data["awaiting_order_id"] = False
+                oid = pend_data.get("order_id_normalized") if pend_data else pend_id
+                amt = f"{float(pend_data.get('rounded_amount') or pend_data.get('list_price') or 0.0):.2f}" if pend_data else "0.00"
+                curr = (pend_data.get("currency") or "UNKNOWN") if pend_data else "UNKNOWN"
+                paisa = pend_data.get("reward_amount_minor", 0) if pend_data else 0
+                reward_bdt = f"{paisa / 100.0:.2f}"
+                prompt_msg = get_message(
+                    "gpc_receipt_prompt",
+                    lang,
+                    order_id=oid,
+                    amount=amt,
+                    currency=curr,
+                    reward_bdt=reward_bdt,
+                )
+                reply_markup = get_gpc_screenshot_keyboard(lang, count=0)
+                await _safe_reply_text(update.effective_message, prompt_msg, reply_markup=reply_markup, parse_mode="Markdown")
+            else:
+                context.user_data["awaiting_order_id"] = True
+            return
+
+        # Single Order Submission (len(extracted_ids) == 1)
+        raw_text = extracted_ids[0]
 
         # Authoritative submission and verification
         ok, status_tag, order_data = os.submit_order_by_id(
@@ -1941,7 +2031,8 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                 expired_msg = get_message("order_expired", lang, purchase_date=p_date, expiration_date=e_date)
                 order_code = order_data.get("order_code") if order_data else None
                 reply_markup = get_file_dispute_keyboard(order_code, lang) if order_code else get_reference_reply_keyboard(lang)
-                await _safe_reply_text(update.effective_message, expired_msg, reply_markup=reply_markup, parse_mode=None)
+                context.user_data["awaiting_order_id"] = True
+                await _safe_reply_text(update.effective_message, expired_msg + "\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.", reply_markup=reply_markup, parse_mode=None)
                 return
 
             if "DUPLICATE_FOUND" in status_tag or "DUPLICATE_TOKEN_FOUND" in status_tag:
@@ -1984,13 +2075,16 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                         claimant = raw_c
 
                 msg = get_message("ref_submit_order_duplicate", lang, claimant=claimant)
-                await _safe_reply_text(update.effective_message, msg, reply_markup=get_reference_reply_keyboard(lang), parse_mode=None)
+                context.user_data["awaiting_order_id"] = True
+                await _safe_reply_text(update.effective_message, msg + "\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.", reply_markup=get_reference_reply_keyboard(lang), parse_mode=None)
                 return
 
-            await _safe_reply_text(update.effective_message, f"❌ {status_tag}", reply_markup=get_reference_reply_keyboard(lang), parse_mode=None)
+            context.user_data["awaiting_order_id"] = True
+            await _safe_reply_text(update.effective_message, f"❌ {status_tag}\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.", reply_markup=get_reference_reply_keyboard(lang), parse_mode=None)
             return
 
         # Handle successful verification outcomes
+        context.user_data["awaiting_order_id"] = True
         if status_tag == "VERIFIED" and order_data:
             oid = order_data.get("order_id_normalized") or raw_text
             repo = getattr(os, "firestore_repo", None) or context.bot_data.get("firestore_repo")
@@ -2006,7 +2100,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             )
             await _safe_reply_text(
                 update.effective_message,
-                success_msg,
+                success_msg + "\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.",
                 reply_markup=get_reference_reply_keyboard(lang),
                 parse_mode=None,
             )
@@ -2020,7 +2114,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             )
             await _safe_reply_text(
                 update.effective_message,
-                gpc_msg,
+                gpc_msg + "\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.",
                 reply_markup=get_reference_reply_keyboard(lang),
                 parse_mode="Markdown",
             )
@@ -2036,7 +2130,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             )
             await _safe_reply_text(
                 update.effective_message,
-                pending_msg,
+                pending_msg + "\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.",
                 reply_markup=get_reference_reply_keyboard(lang),
                 parse_mode="Markdown",
             )
@@ -2053,7 +2147,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             reply_markup = get_file_dispute_keyboard(order_code, lang) if order_code else get_reference_reply_keyboard(lang)
             await _safe_reply_text(
                 update.effective_message,
-                rej_msg,
+                rej_msg + "\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.",
                 reply_markup=reply_markup,
                 parse_mode="Markdown",
             )
@@ -2066,7 +2160,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             )
             await _safe_reply_text(
                 update.effective_message,
-                summary_msg,
+                summary_msg + "\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.",
                 reply_markup=get_reference_reply_keyboard(lang),
                 parse_mode="Markdown",
             )
@@ -4656,6 +4750,12 @@ async def ref_handle_menu_text_message(update: Update, context: ContextTypes.DEF
 
     if context.user_data.get("awaiting_name_change"):
         await ref_handle_name_change_input(update, context)
+        return
+
+    # Direct order ID or batch detection without pressing Submit Order ID first
+    if text and ("GPA." in text.upper() or (text.upper().startswith("GPA") and len(text) > 10)):
+        context.user_data["awaiting_order_id"] = True
+        await ref_handle_order_id_input(update, context)
         return
 
     # Default fallback: return reference main menu
