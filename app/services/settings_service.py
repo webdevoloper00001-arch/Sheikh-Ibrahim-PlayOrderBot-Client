@@ -29,6 +29,7 @@ INTENDED_COMMON_PURCHASE_START_ISO: str = "2026-11-17T13:00:00+06:00"
 INTENDED_COMMON_PURCHASE_START_UTC: str = "2026-11-17T07:00:00Z"
 
 DEFAULT_RATES: Dict[str, Decimal] = {
+    "rate_coupon_bdt": Decimal("60.00"),
     "rate_coupon_usd": Decimal("60.00"),
     "rate_coupon_gbp": Decimal("60.00"),
     "rate_coupon_hkd": Decimal("60.00"),
@@ -37,6 +38,7 @@ DEFAULT_RATES: Dict[str, Decimal] = {
     "rate_coupon_eur": Decimal("60.00"),
     "rate_coupon_jpy": Decimal("60.00"),
     "rate_coupon_aud": Decimal("60.00"),
+    "rate_gpc_bdt": Decimal("80.00"),
     "rate_usa_gpc_usd": Decimal("80.00"),
     "rate_uk_gpc_gbp": Decimal("80.00"),
     "rate_hk_gpc_hkd": Decimal("80.00"),
@@ -48,7 +50,11 @@ DEFAULT_RATES: Dict[str, Decimal] = {
 }
 
 RATE_ALIAS_MAP: Dict[str, str] = {
-    "rate_coupon_usd": "rate_coupon_usd",
+    "rate_coupon_bdt": "rate_coupon_bdt",
+    "rate_coupon": "rate_coupon_bdt",
+    "coupon": "rate_coupon_bdt",
+    "profile_rate_coupon_bdt": "rate_coupon_bdt",
+    "rate_coupon_usd": "rate_coupon_bdt",
     "rate_coupon_gbp": "rate_coupon_gbp",
     "rate_coupon_hkd": "rate_coupon_hkd",
     "rate_coupon_chf": "rate_coupon_chf",
@@ -56,7 +62,11 @@ RATE_ALIAS_MAP: Dict[str, str] = {
     "rate_coupon_eur": "rate_coupon_eur",
     "rate_coupon_jpy": "rate_coupon_jpy",
     "rate_coupon_aud": "rate_coupon_aud",
-    "rate_usa_gpc_usd": "rate_usa_gpc_usd",
+    "rate_gpc_bdt": "rate_gpc_bdt",
+    "rate_gpc": "rate_gpc_bdt",
+    "gpc": "rate_gpc_bdt",
+    "profile_rate_gpc_bdt": "rate_gpc_bdt",
+    "rate_usa_gpc_usd": "rate_gpc_bdt",
     "rate_uk_gpc_gbp": "rate_uk_gpc_gbp",
     "rate_hk_gpc_hkd": "rate_hk_gpc_hkd",
     "rate_chf_gpc_chf": "rate_chf_gpc_chf",
@@ -64,7 +74,7 @@ RATE_ALIAS_MAP: Dict[str, str] = {
     "rate_eur_gpc_eur": "rate_eur_gpc_eur",
     "rate_jpy_gpc_jpy": "rate_jpy_gpc_jpy",
     "rate_aud_gpc_aud": "rate_aud_gpc_aud",
-    "rate_coupon_usd_bdt": "rate_coupon_usd",
+    "rate_coupon_usd_bdt": "rate_coupon_bdt",
     "rate_coupon_gbp_bdt": "rate_coupon_gbp",
     "rate_coupon_hkd_bdt": "rate_coupon_hkd",
     "rate_coupon_chf_bdt": "rate_coupon_chf",
@@ -72,7 +82,7 @@ RATE_ALIAS_MAP: Dict[str, str] = {
     "rate_coupon_eur_bdt": "rate_coupon_eur",
     "rate_coupon_jpy_bdt": "rate_coupon_jpy",
     "rate_coupon_aud_bdt": "rate_coupon_aud",
-    "rate_gpc_usd_bdt": "rate_usa_gpc_usd",
+    "rate_gpc_usd_bdt": "rate_gpc_bdt",
     "rate_gpc_gbp_bdt": "rate_uk_gpc_gbp",
     "rate_gpc_hkd_bdt": "rate_hk_gpc_hkd",
     "rate_gpc_chf_bdt": "rate_chf_gpc_chf",
@@ -80,7 +90,7 @@ RATE_ALIAS_MAP: Dict[str, str] = {
     "rate_gpc_eur_bdt": "rate_eur_gpc_eur",
     "rate_gpc_jpy_bdt": "rate_jpy_gpc_jpy",
     "rate_gpc_aud_bdt": "rate_aud_gpc_aud",
-    "rate_gpc_usd": "rate_usa_gpc_usd",
+    "rate_gpc_usd": "rate_gpc_bdt",
     "rate_gpc_gbp": "rate_uk_gpc_gbp",
     "rate_gpc_hkd": "rate_hk_gpc_hkd",
     "rate_gpc_chf": "rate_chf_gpc_chf",
@@ -88,14 +98,6 @@ RATE_ALIAS_MAP: Dict[str, str] = {
     "rate_gpc_eur": "rate_eur_gpc_eur",
     "rate_gpc_jpy": "rate_jpy_gpc_jpy",
     "rate_gpc_aud": "rate_aud_gpc_aud",
-    "rate_gpc_bdt": "rate_usa_gpc_usd",
-    "rate_gpc": "rate_usa_gpc_usd",
-    "gpc": "rate_usa_gpc_usd",
-    "profile_rate_gpc_bdt": "rate_usa_gpc_usd",
-    "rate_coupon_bdt": "rate_coupon_usd",
-    "rate_coupon": "rate_coupon_usd",
-    "coupon": "rate_coupon_usd",
-    "profile_rate_coupon_bdt": "rate_coupon_usd",
 }
 
 SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
@@ -170,34 +172,10 @@ SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "max_value": 500000,     # 5,000.00 BDT
         "is_read_only": False,
     },
-    "profile_rate_gpc_bdt": {
-        "key": "profile_rate_gpc_bdt",
-        "display_name": "GPC Display Rate (BDT)",
-        "description": "Promotional reward rate in BDT for Google Play Card orders.",
-        "category": "rates",
-        "data_type": "integer",
-        "runtime_behavior": "runtime_dynamic",
-        "default": "80",
-        "min_value": 1,
-        "max_value": 1000,
-        "is_read_only": False,
-    },
-    "profile_rate_coupon_bdt": {
-        "key": "profile_rate_coupon_bdt",
-        "display_name": "Coupon Display Rate (BDT)",
-        "description": "Promotional reward rate in BDT for Coupon orders.",
-        "category": "rates",
-        "data_type": "integer",
-        "runtime_behavior": "runtime_dynamic",
-        "default": "60",
-        "min_value": 1,
-        "max_value": 1000,
-        "is_read_only": False,
-    },
     "rate_gpc_bdt": {
         "key": "rate_gpc_bdt",
-        "display_name": "GPC Operational Rate (BDT)",
-        "description": "Operational rate for Google Play Card rewards in BDT.",
+        "display_name": "GPC Rate (BDT)",
+        "description": "Authoritative rate in BDT for Google Play Card (GPC) orders. Drives user profile display, bot rates, and operational reward credits.",
         "category": "rates",
         "data_type": "integer",
         "runtime_behavior": "runtime_dynamic",
@@ -208,8 +186,8 @@ SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     },
     "rate_coupon_bdt": {
         "key": "rate_coupon_bdt",
-        "display_name": "Coupon Operational Rate (BDT)",
-        "description": "Operational rate for Coupon rewards in BDT.",
+        "display_name": "Coupon Rate (BDT)",
+        "description": "Authoritative rate in BDT for Coupon orders. Drives user profile display, bot rates, and operational reward credits.",
         "category": "rates",
         "data_type": "integer",
         "runtime_behavior": "runtime_dynamic",
@@ -351,12 +329,12 @@ class SettingsService:
         candidates: List[str] = [key]
         if canon and canon != key:
             candidates.append(canon)
-        if canon == "rate_usa_gpc_usd" or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc"):
-            for k in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc"):
+        if canon in ("rate_usa_gpc_usd", "rate_gpc_bdt") or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc"):
+            for k in ("rate_gpc_bdt", "rate_usa_gpc_usd", "profile_rate_gpc_bdt", "rate_gpc"):
                 if k not in candidates:
                     candidates.append(k)
-        elif canon == "rate_coupon_usd" or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon"):
-            for k in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon"):
+        elif canon in ("rate_coupon_usd", "rate_coupon_bdt") or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon"):
+            for k in ("rate_coupon_bdt", "rate_coupon_usd", "profile_rate_coupon_bdt", "rate_coupon"):
                 if k not in candidates:
                     candidates.append(k)
         return candidates
@@ -429,10 +407,10 @@ class SettingsService:
 
         canon = RATE_ALIAS_MAP.get(key, key)
         if key in RATE_ALIAS_MAP or key in DEFAULT_RATES or "rate" in key:
-            if canon == "rate_usa_gpc_usd" or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc"):
-                sync_keys = ["rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", key]
-            elif canon == "rate_coupon_usd" or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon"):
-                sync_keys = ["rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", key]
+            if canon in ("rate_usa_gpc_usd", "rate_gpc_bdt") or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc"):
+                sync_keys = ["rate_gpc_bdt", "rate_usa_gpc_usd", "profile_rate_gpc_bdt", "rate_gpc", "rate_usa_gpc_usd_bdt", "rate_gpc_usd_bdt", "rate_gpc_usd", "gpc", key]
+            elif canon in ("rate_coupon_usd", "rate_coupon_bdt") or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon"):
+                sync_keys = ["rate_coupon_bdt", "rate_coupon_usd", "profile_rate_coupon_bdt", "rate_coupon", "rate_coupon_usd_bdt", "coupon", key]
             else:
                 sync_keys = list(set([k for k, target in RATE_ALIAS_MAP.items() if target == canon] + [canon, key]))
         else:
@@ -443,6 +421,48 @@ class SettingsService:
 
         for s_key in unique_sync_keys:
             self._runtime_settings[s_key] = str(value)
+
+        # Synchronize pricing service reward_rates_config if setting GPC/Coupon
+        if any(k in ("rate_gpc_bdt", "rate_coupon_bdt") for k in unique_sync_keys):
+            try:
+                import json
+                raw_cfg = self._runtime_settings.get("reward_rates_config")
+                if not raw_cfg:
+                    raw_cfg = self.get("reward_rates_config", "")
+                cfg_obj = json.loads(raw_cfg) if raw_cfg else {}
+                changed = False
+                if any(k in ("rate_gpc_bdt", "rate_usa_gpc_usd") for k in unique_sync_keys):
+                    if "GPC" not in cfg_obj:
+                        cfg_obj["GPC"] = {"status": "ACTIVE", "name": "Google Play Card (GPC)"}
+                    cfg_obj["GPC"]["rate_bdt"] = str(value)
+                    changed = True
+                if any(k in ("rate_coupon_bdt", "rate_coupon_usd") for k in unique_sync_keys):
+                    if "Coupon" not in cfg_obj:
+                        cfg_obj["Coupon"] = {"status": "ACTIVE", "name": "In-App Coupon"}
+                    cfg_obj["Coupon"]["rate_bdt"] = str(value)
+                    changed = True
+                if changed:
+                    self._runtime_settings["reward_rates_config"] = json.dumps(cfg_obj)
+                    if self.firestore_repo is not None:
+                        try:
+                            self.firestore_repo.set_setting("reward_rates_config", json.dumps(cfg_obj))
+                        except Exception:
+                            pass
+                    if self.db is not None:
+                        try:
+                            with self.db.transaction() as conn:
+                                conn.execute(
+                                    """
+                                    INSERT INTO settings (key, value, updated_by, updated_at)
+                                    VALUES ('reward_rates_config', ?, ?, CURRENT_TIMESTAMP)
+                                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP;
+                                    """,
+                                    (json.dumps(cfg_obj), updated_by),
+                                )
+                        except Exception:
+                            pass
+            except Exception as e:
+                logger.debug("Failed syncing reward_rates_config in settings_service.set: %s", e)
 
         if self.firestore_repo is not None:
             try:
@@ -523,6 +543,12 @@ class SettingsService:
         Returns: (is_valid, error_message, normalized_string_value)
         """
         clean_key = str(key).strip()
+        # Backward-compatible alias normalization to single authoritative keys
+        if clean_key in ("profile_rate_gpc_bdt", "rate_usa_gpc_usd", "rate_gpc", "gpc"):
+            clean_key = "rate_gpc_bdt"
+        elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
+            clean_key = "rate_coupon_bdt"
+
         defn = SETTING_DEFINITIONS.get(clean_key)
         if not defn:
             return False, f"Unknown or unsupported setting key '{clean_key}'.", None
@@ -590,6 +616,12 @@ class SettingsService:
         typed value, updated timestamp, and version.
         """
         clean_key = str(key).strip()
+        # Backward-compatible alias normalization to single authoritative keys
+        if clean_key in ("profile_rate_gpc_bdt", "rate_usa_gpc_usd", "rate_gpc", "gpc"):
+            clean_key = "rate_gpc_bdt"
+        elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
+            clean_key = "rate_coupon_bdt"
+
         defn = SETTING_DEFINITIONS.get(clean_key)
         if not defn:
             return None
@@ -666,7 +698,10 @@ class SettingsService:
             return False, err, None
 
         clean_key = str(key).strip()
-        prev_val = self.get(clean_key, "")
+        if clean_key in ("profile_rate_gpc_bdt", "rate_usa_gpc_usd", "rate_gpc", "gpc"):
+            clean_key = "rate_gpc_bdt"
+        elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
+            clean_key = "rate_coupon_bdt"
 
         # Retrieve current version to increment
         current_version = 0
@@ -801,10 +836,10 @@ class SettingsService:
             raw = self.get(f"{key}_bdt", "")
         if not raw and currency is not None:
             raw = self.get(f"rate_{str(item_type_or_key).lower()}_{str(currency).lower()}_bdt", "")
-        if not raw and key == "rate_usa_gpc_usd":
-            raw = self.get("rate_gpc_bdt", "") or self.get("rate_gpc", "") or self.get("profile_rate_gpc_bdt", "")
-        if not raw and key == "rate_coupon_usd":
-            raw = self.get("rate_coupon_bdt", "") or self.get("rate_coupon", "") or self.get("profile_rate_coupon_bdt", "")
+        if not raw and key in ("rate_usa_gpc_usd", "rate_gpc_bdt"):
+            raw = self.get("rate_gpc_bdt", "") or self.get("rate_usa_gpc_usd", "") or self.get("profile_rate_gpc_bdt", "") or self.get("rate_gpc", "")
+        if not raw and key in ("rate_coupon_usd", "rate_coupon_bdt"):
+            raw = self.get("rate_coupon_bdt", "") or self.get("rate_coupon_usd", "") or self.get("profile_rate_coupon_bdt", "") or self.get("rate_coupon", "")
         if raw and str(raw).strip():
             try:
                 return Decimal(str(raw).strip())
@@ -825,6 +860,14 @@ class SettingsService:
             raise ValueError("Rate must be positive")
         self.set(key, str(r_dec), updated_by=updated_by)
         self.set(f"{key}_bdt", str(r_dec), updated_by=updated_by)
+        if key in ("rate_usa_gpc_usd", "rate_gpc_bdt"):
+            self.set("rate_gpc_bdt", str(r_dec), updated_by=updated_by)
+            self.set("rate_usa_gpc_usd", str(r_dec), updated_by=updated_by)
+            self.set("profile_rate_gpc_bdt", str(r_dec), updated_by=updated_by)
+        elif key in ("rate_coupon_usd", "rate_coupon_bdt"):
+            self.set("rate_coupon_bdt", str(r_dec), updated_by=updated_by)
+            self.set("rate_coupon_usd", str(r_dec), updated_by=updated_by)
+            self.set("profile_rate_coupon_bdt", str(r_dec), updated_by=updated_by)
         return r_dec
 
     def get_all_rates(self) -> Dict[str, Any]:

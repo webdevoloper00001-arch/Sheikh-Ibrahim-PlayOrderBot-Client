@@ -2849,9 +2849,6 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 msg = (
                     f"⚠️ Daily withdrawal limit reached for {method_name}.\n"
                     f"You can submit up to {eff_daily_limit} withdrawal(s) per day. Please try again tomorrow."
-                ) if lang == "en" else (
-                    f"⚠️ {method_name} এর জন্য দৈনিক উত্তোলনের সীমা শেষ হয়েছে।\n"
-                    f"আপনি প্রতিদিন সর্বোচ্চ {eff_daily_limit}টি অনুরোধ করতে পারেন। অনুগ্রহ করে আগামীকাল চেষ্টা করুন।"
                 )
                 await query.edit_message_text(msg)
                 return
@@ -2869,9 +2866,6 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
             msg = (
                 f"⚠️ Minimum withdrawal amount for {method_name} is ৳{min_bdt:.2f}.\n"
                 f"Your available balance: ৳{avail_bdt:.2f}."
-            ) if lang == "en" else (
-                f"⚠️ {method_name} এর জন্য সর্বনিম্ন উত্তোলন ৳{min_bdt:.2f}।\n"
-                f"আপনার বর্তমান ব্যালেন্স: ৳{avail_bdt:.2f}।"
             )
             await query.edit_message_text(msg)
             return

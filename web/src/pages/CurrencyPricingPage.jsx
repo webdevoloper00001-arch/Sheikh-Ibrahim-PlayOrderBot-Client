@@ -669,9 +669,9 @@ export function CurrencyPricingPage() {
           <div className="lg:col-span-2 space-y-6">
             <Card>
               <CardHeader>
-                <h2 className="text-sm font-bold text-slate-900">Reward Rate Configuration</h2>
+                <h2 className="text-sm font-bold text-slate-900">Unified Reward Rate Configuration</h2>
                 <p className="text-xs text-slate-500">
-                  Configure the base BDT monetary rate credited to Available Balance per reward unit.
+                  Configure the single authoritative BDT rate per item. This sets both user-facing bot/profile display rates and backend operational reward crediting (1 BDT = 100 paisa).
                 </p>
               </CardHeader>
               <CardBody>

@@ -213,6 +213,20 @@ def generate_order_summary(
                     except Exception:
                         pass
 
+            # Authoritative default rates from repo settings
+            def_gpc = 80.0
+            def_coupon = 60.0
+            if repo and hasattr(repo, "get_setting"):
+                try:
+                    raw_g = repo.get_setting("rate_gpc_bdt") or repo.get_setting("rate_usa_gpc_usd")
+                    if raw_g:
+                        def_gpc = float(raw_g)
+                    raw_c = repo.get_setting("rate_coupon_bdt") or repo.get_setting("rate_coupon_usd")
+                    if raw_c:
+                        def_coupon = float(raw_c)
+                except Exception:
+                    pass
+
             if ub and isinstance(ub, dict):
                 if gpc_bal is None:
                     gpc_bal = ub.get("available_gpc", ub.get("gpc_balance", 0))
@@ -222,14 +236,19 @@ def generate_order_summary(
                     if ub.get("available_paisa") is not None:
                         total_bdt = Decimal(str(ub.get("available_paisa", 0))) / Decimal("100")
                     else:
-                        c_rate = 60.0
-                        g_rate = 80.0
+                        c_rate = def_coupon
+                        g_rate = def_gpc
                         uid_val = order_data.get("user_id") or order_data.get("telegram_id")
                         if repo and hasattr(repo, "get_user") and uid_val:
                             try:
                                 u_rec = repo.get_user(int(uid_val))
-                                if isinstance(u_rec, dict) and u_rec.get("custom_rate_enabled") and u_rec.get("custom_rate_bdt"):
-                                    c_rate = float(u_rec["custom_rate_bdt"])
+                                if isinstance(u_rec, dict) and u_rec.get("custom_rate_enabled"):
+                                    if u_rec.get("custom_coupon_rate_bdt"):
+                                        c_rate = float(u_rec["custom_coupon_rate_bdt"])
+                                    elif u_rec.get("custom_rate_bdt"):
+                                        c_rate = float(u_rec["custom_rate_bdt"])
+                                    if u_rec.get("custom_gpc_rate_bdt"):
+                                        g_rate = float(u_rec["custom_gpc_rate_bdt"])
                             except Exception:
                                 pass
                         try:
@@ -245,14 +264,31 @@ def generate_order_summary(
         if coupon_bal is None:
             coupon_bal = quantity_dec if cat_norm == "Coupon" else Decimal("0")
         if total_bdt is None:
-            c_rate = 60.0
-            g_rate = 80.0
+            def_gpc = 80.0
+            def_coupon = 60.0
+            if repo and hasattr(repo, "get_setting"):
+                try:
+                    raw_g = repo.get_setting("rate_gpc_bdt") or repo.get_setting("rate_usa_gpc_usd")
+                    if raw_g:
+                        def_gpc = float(raw_g)
+                    raw_c = repo.get_setting("rate_coupon_bdt") or repo.get_setting("rate_coupon_usd")
+                    if raw_c:
+                        def_coupon = float(raw_c)
+                except Exception:
+                    pass
+            c_rate = def_coupon
+            g_rate = def_gpc
             uid_val = order_data.get("user_id") or order_data.get("telegram_id")
             if repo and hasattr(repo, "get_user") and uid_val:
                 try:
                     u_rec = repo.get_user(int(uid_val))
-                    if isinstance(u_rec, dict) and u_rec.get("custom_rate_enabled") and u_rec.get("custom_rate_bdt"):
-                        c_rate = float(u_rec["custom_rate_bdt"])
+                    if isinstance(u_rec, dict) and u_rec.get("custom_rate_enabled"):
+                        if u_rec.get("custom_coupon_rate_bdt"):
+                            c_rate = float(u_rec["custom_coupon_rate_bdt"])
+                        elif u_rec.get("custom_rate_bdt"):
+                            c_rate = float(u_rec["custom_rate_bdt"])
+                        if u_rec.get("custom_gpc_rate_bdt"):
+                            g_rate = float(u_rec["custom_gpc_rate_bdt"])
                 except Exception:
                     pass
             try:
@@ -285,8 +321,20 @@ def generate_order_summary(
                     order_reward_paisa = None
 
         if order_reward_paisa is None or order_reward_paisa == 0:
-            # Determine effective rate based on user custom rate or default rates
-            effective_rate = Decimal("80.0") if cat_norm == "GPC" else Decimal("60.0")
+            # Determine effective rate based on user custom rate or authoritative default rates
+            def_gpc = 80.0
+            def_coupon = 60.0
+            if repo and hasattr(repo, "get_setting"):
+                try:
+                    raw_g = repo.get_setting("rate_gpc_bdt") or repo.get_setting("rate_usa_gpc_usd")
+                    if raw_g:
+                        def_gpc = float(raw_g)
+                    raw_c = repo.get_setting("rate_coupon_bdt") or repo.get_setting("rate_coupon_usd")
+                    if raw_c:
+                        def_coupon = float(raw_c)
+                except Exception:
+                    pass
+            effective_rate = Decimal(str(def_gpc)) if cat_norm == "GPC" else Decimal(str(def_coupon))
             uid_val = order_data.get("user_id") or order_data.get("telegram_id")
             user_rec = None
             if repo and hasattr(repo, "get_user") and uid_val:
@@ -295,13 +343,28 @@ def generate_order_summary(
                 except Exception:
                     user_rec = None
 
-            if isinstance(user_rec, dict) and user_rec.get("custom_rate_enabled") and user_rec.get("custom_rate_bdt"):
-                try:
-                    c_val = Decimal(str(user_rec["custom_rate_bdt"]))
-                    if c_val > Decimal("0"):
-                        effective_rate = c_val
-                except Exception:
-                    pass
+            if isinstance(user_rec, dict) and user_rec.get("custom_rate_enabled"):
+                if cat_norm == "GPC" and user_rec.get("custom_gpc_rate_bdt"):
+                    try:
+                        c_val = Decimal(str(user_rec["custom_gpc_rate_bdt"]))
+                        if c_val > Decimal("0"):
+                            effective_rate = c_val
+                    except Exception:
+                        pass
+                elif cat_norm == "Coupon" and user_rec.get("custom_coupon_rate_bdt"):
+                    try:
+                        c_val = Decimal(str(user_rec["custom_coupon_rate_bdt"]))
+                        if c_val > Decimal("0"):
+                            effective_rate = c_val
+                    except Exception:
+                        pass
+                elif user_rec.get("custom_rate_bdt"):
+                    try:
+                        c_val = Decimal(str(user_rec["custom_rate_bdt"]))
+                        if c_val > Decimal("0"):
+                            effective_rate = c_val
+                    except Exception:
+                        pass
             elif order_data.get("custom_rate_enabled") and order_data.get("custom_rate_bdt"):
                 try:
                     c_val = Decimal(str(order_data["custom_rate_bdt"]))

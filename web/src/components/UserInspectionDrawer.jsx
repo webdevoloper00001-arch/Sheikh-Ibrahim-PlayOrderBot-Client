@@ -825,6 +825,23 @@ export function UserInspectionDrawer({
     return result;
   }, [profile?.withdrawals]);
 
+  const todayCountsByMethod = useMemo(() => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const counts = { bkash: 0, nagad: 0, cellfin: 0, binance: 0, bank: 0 };
+    for (const w of withdrawalsList) {
+      const createdAt = String(w.created_at || w.timestamp || '');
+      if (createdAt.startsWith(todayStr)) {
+        const m = String(w.method || w.payment_method || '').toLowerCase();
+        if (m.includes('bkash')) counts.bkash++;
+        else if (m.includes('nagad')) counts.nagad++;
+        else if (m.includes('cellfin') || m.includes('ibbl')) counts.cellfin++;
+        else if (m.includes('binance') || m.includes('usdt')) counts.binance++;
+        else if (m.includes('bank')) counts.bank++;
+      }
+    }
+    return counts;
+  }, [withdrawalsList]);
+
   const transactionsList = useMemo(() => {
     const raw = Array.isArray(profile?.transactions) ? profile.transactions : [];
     const seen = new Set();
@@ -1687,9 +1704,14 @@ export function UserInspectionDrawer({
                             { key: 'bank', label: 'Bank' },
                           ].map((m) => (
                             <div key={m.key} className="bg-white p-2 rounded-lg border border-slate-200">
-                              <span className="text-[10px] uppercase font-bold text-slate-600 block mb-1">
-                                {m.label}
-                              </span>
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-[10px] uppercase font-bold text-slate-600 block">
+                                  {m.label}
+                                </span>
+                                <span className="text-[9px] font-mono text-slate-400">
+                                  Today: {todayCountsByMethod[m.key]}
+                                </span>
+                              </div>
                               <input
                                 type="number"
                                 min="0"

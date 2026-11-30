@@ -394,7 +394,7 @@ class PricingService:
             else:
                 self._cached_rates = {k: dict(v) for k, v in DEFAULT_REWARD_RATES.items()}
 
-            # Synchronize with legacy settings service if present
+            # Synchronize with settings service if present
             if self.settings_service and hasattr(self.settings_service, "get_rate"):
                 try:
                     gpc_rate = self.settings_service.get_rate("GPC", "USD")
@@ -403,6 +403,19 @@ class PricingService:
                     self._cached_rates["Coupon"]["rate_bdt"] = str(cpn_rate)
                 except Exception:
                     pass
+            else:
+                raw_gpc = self._get_raw_setting("rate_gpc_bdt") or self._get_raw_setting("rate_usa_gpc_usd")
+                if raw_gpc and self._cached_rates and "GPC" in self._cached_rates:
+                    try:
+                        self._cached_rates["GPC"]["rate_bdt"] = str(Decimal(str(raw_gpc).strip()))
+                    except Exception:
+                        pass
+                raw_cpn = self._get_raw_setting("rate_coupon_bdt") or self._get_raw_setting("rate_coupon_usd")
+                if raw_cpn and self._cached_rates and "Coupon" in self._cached_rates:
+                    try:
+                        self._cached_rates["Coupon"]["rate_bdt"] = str(Decimal(str(raw_cpn).strip()))
+                    except Exception:
+                        pass
 
         return {k: dict(v) for k, v in (self._cached_rates or {}).items()}
 
@@ -450,14 +463,28 @@ class PricingService:
 
         self._set_raw_setting(REWARD_RATES_CONFIG_KEY, json.dumps(current), updated_by=str(admin_id))
         
-        # Synchronize legacy keys in settings service
+        # Synchronize unified and legacy keys across all services
         legacy_key = "rate_usa_gpc_usd" if norm_type == "GPC" else "rate_coupon_usd"
+        unified_key = "rate_gpc_bdt" if norm_type == "GPC" else "rate_coupon_bdt"
+        profile_key = "profile_rate_gpc_bdt" if norm_type == "GPC" else "profile_rate_coupon_bdt"
+        short_key = "rate_gpc" if norm_type == "GPC" else "rate_coupon"
+
         if self.settings_service and hasattr(self.settings_service, "set_rate"):
             try:
                 self.settings_service.set_rate(norm_type, r_dec, updated_by=str(admin_id))
             except Exception:
                 pass
+        if self.settings_service and hasattr(self.settings_service, "set"):
+            try:
+                self.settings_service.set(unified_key, str(r_dec), updated_by=str(admin_id))
+                self.settings_service.set(legacy_key, str(r_dec), updated_by=str(admin_id))
+                self.settings_service.set(profile_key, str(r_dec), updated_by=str(admin_id))
+            except Exception:
+                pass
+        self._set_raw_setting(unified_key, str(r_dec), updated_by=str(admin_id))
         self._set_raw_setting(legacy_key, str(r_dec), updated_by=str(admin_id))
+        self._set_raw_setting(profile_key, str(r_dec), updated_by=str(admin_id))
+        self._set_raw_setting(short_key, str(r_dec), updated_by=str(admin_id))
         self._set_raw_setting(f"{legacy_key}_bdt", str(r_dec), updated_by=str(admin_id))
 
         self.invalidate_cache()
