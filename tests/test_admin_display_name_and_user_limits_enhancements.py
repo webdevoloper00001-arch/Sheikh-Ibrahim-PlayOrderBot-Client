@@ -129,6 +129,78 @@ class TestUnifiedEnhancements(unittest.TestCase):
         self.assertIn("display_wallet = (wallet or \"\").strip()", code)
         self.assertIn("masked_wallet=display_wallet", code)
 
+    # -------------------------------------------------------------------------
+    # 6. Telegram ID + NAME / HANDLE in Ledger, Disputes & Reports
+    # -------------------------------------------------------------------------
+    def test_enrich_records_with_user_info_and_reporting_service(self):
+        """Verify _enrich_records_with_user_info and ReportingService populate Name, Handle, and ID."""
+        from app.handlers.admin_api import _enrich_records_with_user_info
+        from app.services.reporting_service import ReportingService
+
+        # Seed a test user
+        uid = 77112233
+        self.repo.get_or_create_user(
+            telegram_id=uid,
+            username="alice_trader",
+            first_name="Alice",
+        )
+        self.repo.update_user(uid, display_name="Alice Wonder", last_name="Wonder")
+
+        # Test enrichment on ledger records
+        ledger_records = [
+            {"entry_code": "TX-001", "account_id": f"telegram:{uid}", "user_id": uid, "amount_paisa": 50000},
+            {"entry_code": "TX-002", "account_id": "ESCROW:SYSTEM", "user_id": None, "amount_paisa": 10000},
+        ]
+        _enrich_records_with_user_info(ledger_records, self.repo)
+        self.assertEqual(ledger_records[0].get("user_name"), "Alice Wonder")
+        self.assertEqual(ledger_records[0].get("username"), "alice_trader")
+        self.assertEqual(ledger_records[0].get("telegram_id"), uid)
+        self.assertIsNone(ledger_records[1].get("user_name"))
+
+        # Test enrichment on dispute records
+        disputes = [
+            {"dispute_code": "DSP-101", "user_id": uid, "reason": "Chargeback", "amount_paisa": 25000}
+        ]
+        _enrich_records_with_user_info(disputes, self.repo)
+        self.assertEqual(disputes[0].get("user_name"), "Alice Wonder")
+        self.assertEqual(disputes[0].get("username"), "alice_trader")
+
+        # Test ReportingService reports have user details
+        rep_svc = ReportingService(firestore_repo=self.repo)
+
+        # 1. User Activity report
+        user_rep = rep_svc.generate_report("user_activity")
+        self.assertIn("Name", user_rep["columns"])
+        self.assertIn("Username", user_rep["columns"])
+        matched_user = next((r for r in user_rep["rows"] if str(r.get("user_id")) == str(uid)), None)
+        self.assertIsNotNone(matched_user)
+        self.assertEqual(matched_user["name"], "Alice Wonder")
+        self.assertEqual(matched_user["username"], "@alice_trader")
+
+        # 2. Withdrawals Settlement report
+        self.repo.atomic_credit_order(uid, "GPA.TEST-CREDIT-01", 100000, "GPC")
+        ok, msg, payout = self.payout_svc.request_payout(
+            user_id=uid,
+            amount_paisa=100000,
+            payment_method="bKash",
+            recipient_wallet="01711223344",
+        )
+        self.assertTrue(ok, f"Payout failed: {msg}")
+        rep_svc_wth = ReportingService(firestore_repo=self.repo)
+        wth_rep = rep_svc_wth.generate_report("withdrawals_settlement")
+        self.assertIn("User", wth_rep["columns"])
+        wth_row = next((r for r in wth_rep["rows"] if str(r.get("code")) == str(payout.get("payout_code"))), None)
+        self.assertIsNotNone(wth_row)
+        self.assertIn("Alice Wonder", wth_row["user"])
+        self.assertIn("@alice_trader", wth_row["user"])
+        self.assertIn(str(uid), wth_row["user"])
+
+        # 3. CSV Export of User Activity
+        csv_data = rep_svc.export_csv("user_activity")
+        self.assertIn("Name", csv_data)
+        self.assertIn("Alice Wonder", csv_data)
+        self.assertIn("@alice_trader", csv_data)
+
 
 if __name__ == "__main__":
     unittest.main()

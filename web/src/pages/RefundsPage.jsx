@@ -566,7 +566,8 @@ export function RefundsPage() {
                   const orderCode = d.order_code || d.order_id || 'N/A';
                   const gpaId = d.order_id && d.order_id !== orderCode ? d.order_id : null;
                   const uid = d.user_id || d.telegram_id || 'N/A';
-                  const username = d.username ? `@${d.username}` : (d.user_display || null);
+                  const displayName = d.user_name || d.display_name;
+                  const username = d.username ? String(d.username).replace(/^@/, '') : null;
                   const createdStr = d.created_at ? d.created_at.slice(0, 16) : 'N/A';
                   const isRefund = Boolean(d.is_order_refund || d.category === 'ORDER_REFUND' || code.startsWith('REF-'));
                   const amountPaisa = d.reversed_paisa ?? d.amount_paisa ?? d.reward_paisa ?? 0;
@@ -594,16 +595,16 @@ export function RefundsPage() {
                           )}
                         </div>
                       </TableCell>
-                      <TableCell className="text-xs text-slate-600">
-                        <div className="flex items-center gap-1 font-mono">
-                          <User className="w-3 h-3 text-slate-400" />
-                          <span>{uid}</span>
+                      <TableCell className="text-xs text-slate-800">
+                        <div className="font-semibold text-slate-900 leading-tight">
+                          {displayName || (username ? `@${username}` : (uid !== 'N/A' ? `User ${uid}` : 'User'))}
                         </div>
-                        {username && (
-                          <span className="block text-[10px] text-brand-600 font-medium truncate max-w-[120px]">
-                            {username}
-                          </span>
-                        )}
+                        <div className="font-mono text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                          <span>ID: {uid}</span>
+                          {username && (
+                            <span className="text-brand-600">(@{username})</span>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell className="text-xs text-slate-700 max-w-xs truncate">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -736,9 +737,15 @@ export function RefundsPage() {
                   )}
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-medium">User Identifier</span>
+                  <span className="text-slate-400 block text-[10px] uppercase font-medium">User Profile</span>
+                  <div className="font-semibold text-slate-900 text-xs mt-0.5">
+                    {selectedDispute.user_name || selectedDispute.display_name || (selectedDispute.username ? `@${String(selectedDispute.username).replace(/^@/, '')}` : `User ${selectedDispute.user_id || selectedDispute.telegram_id || 'N/A'}`)}
+                    {selectedDispute.username && (selectedDispute.user_name || selectedDispute.display_name) && (
+                      <span className="text-brand-600 font-normal ml-1">(@{String(selectedDispute.username).replace(/^@/, '')})</span>
+                    )}
+                  </div>
                   <div className="flex items-center gap-1.5 mt-0.5">
-                    <strong className="text-slate-900 font-mono text-sm">{selectedDispute.user_id || selectedDispute.telegram_id || 'N/A'}</strong>
+                    <span className="text-slate-500 font-mono text-xs">ID: {selectedDispute.user_id || selectedDispute.telegram_id || 'N/A'}</span>
                     {(selectedDispute.user_id || selectedDispute.telegram_id) && (
                       <button
                         type="button"
@@ -750,11 +757,6 @@ export function RefundsPage() {
                       </button>
                     )}
                   </div>
-                  {selectedDispute.username && (
-                    <span className="block text-[11px] text-brand-600 font-medium">
-                      @{selectedDispute.username}
-                    </span>
-                  )}
                 </div>
               </div>
 

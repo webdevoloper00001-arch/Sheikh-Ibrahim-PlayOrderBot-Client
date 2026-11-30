@@ -598,6 +598,57 @@ def _normalize_ledger_record(entry: Dict[str, Any]) -> Dict[str, Any]:
     return doc
 
 
+def _enrich_records_with_user_info(records: List[Dict[str, Any]], repo: Any) -> None:
+    """Enriches a list of records with display_name, user_name, username, and telegram_id from the user store."""
+    if not records or not repo:
+        return
+    user_cache: Dict[Any, Any] = {}
+    for r in records:
+        if not isinstance(r, dict):
+            continue
+        uid = r.get("user_id") or r.get("telegram_id")
+        if not uid and r.get("account_id"):
+            acct = str(r["account_id"]).strip()
+            if acct.startswith("telegram:"):
+                cand = acct.replace("telegram:", "").strip()
+                if cand.isdigit():
+                    uid = int(cand)
+            elif acct.isdigit():
+                uid = int(acct)
+        if uid:
+            try:
+                uid_clean = int(str(uid).replace("telegram:", "").strip())
+            except (ValueError, TypeError):
+                uid_clean = uid
+            if uid_clean not in user_cache:
+                u = None
+                if hasattr(repo, "get_user"):
+                    u = repo.get_user(uid_clean)
+                if not u and hasattr(repo, "get_user_by_telegram_id"):
+                    u = repo.get_user_by_telegram_id(uid_clean)
+                if not u and hasattr(repo, "get_user_by_id"):
+                    u = repo.get_user_by_id(uid_clean)
+                user_cache[uid_clean] = u if isinstance(u, dict) else {}
+            u_prof = user_cache.get(uid_clean, {})
+            u_disp = (
+                u_prof.get("display_name")
+                or (f"{u_prof.get('first_name', '')} {u_prof.get('last_name', '')}".strip() or None)
+                or (f"@{str(u_prof.get('username')).strip().lstrip('@')}" if u_prof.get("username") else None)
+                or f"User {uid_clean}"
+            )
+            if u_disp:
+                if not r.get("user_name"):
+                    r["user_name"] = u_disp
+                if not r.get("display_name"):
+                    r["display_name"] = u_disp
+            if u_prof.get("username") and not r.get("username"):
+                r["username"] = u_prof["username"]
+            if u_prof.get("telegram_id") and not r.get("telegram_id"):
+                r["telegram_id"] = u_prof["telegram_id"]
+            if not r.get("user_id") and uid_clean:
+                r["user_id"] = uid_clean
+
+
 def derive_init_data_nonce(init_data_or_hash: str) -> str:
     """
     Derives canonical nonce identity for replay defense.
@@ -6379,6 +6430,7 @@ def handle_admin_api_request(
                 }).encode("utf-8"))
 
             normalized_entries = [_normalize_ledger_record(e) for e in entries_list]
+            _enrich_records_with_user_info(normalized_entries, repo)
             total_pages = ((total + page_size - 1) // page_size) if total > 0 else 1
 
             return (
@@ -6424,13 +6476,15 @@ def handle_admin_api_request(
                     }).encode("utf-8"),
                 )
 
+            entry_norm = _normalize_ledger_record(entry)
+            _enrich_records_with_user_info([entry_norm], repo)
             return (
                 200,
                 base_headers,
                 _safe_json_dumps({
                     "success": True,
-                    "data": _normalize_ledger_record(entry),
-                    "entry": _normalize_ledger_record(entry),
+                    "data": entry_norm,
+                    "entry": entry_norm,
                 }),
             )
 
@@ -6897,6 +6951,7 @@ def handle_admin_api_request(
                 limit, offset = 20, 0
 
             disputes_list, total = repo.list_disputes_paginated(status=status_filter, limit=limit, offset=offset)
+            _enrich_records_with_user_info(disputes_list, repo)
             stats = repo.get_dispute_stats() if hasattr(repo, "get_dispute_stats") else None
             return (
                 200,
@@ -6925,6 +6980,7 @@ def handle_admin_api_request(
                 )
             status_filter = query_params.get("status", ["ALL"])[0]
             records = repo._gather_all_dispute_and_refund_records() if hasattr(repo, "_gather_all_dispute_and_refund_records") else []
+            _enrich_records_with_user_info(records, repo)
             if status_filter and status_filter.upper() not in ("ALL", ""):
                 st = status_filter.upper()
                 if st in ("REVERSED", "REFUNDED"):
@@ -6973,12 +7029,14 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
+                d_norm = dict(dispute)
+                _enrich_records_with_user_info([d_norm], repo)
                 return (
                     200,
                     base_headers,
                     _safe_json_dumps({
                         "success": True,
-                        "dispute": dispute,
+                        "dispute": d_norm,
                     }),
                 )
 

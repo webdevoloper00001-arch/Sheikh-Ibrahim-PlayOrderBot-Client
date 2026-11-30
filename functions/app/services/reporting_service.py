@@ -19,7 +19,10 @@ from app.services.pdf_service import PdfService
 logger = logging.getLogger(__name__)
 
 # Authoritative Business Timezone for Bangladesh Standard Time (BST, UTC+06:00)
-BD_TZ = ZoneInfo("Asia/Dhaka")
+try:
+    BD_TZ = ZoneInfo("Asia/Dhaka")
+except Exception:
+    BD_TZ = timezone(timedelta(hours=6), name="BST")
 
 REPORT_CATEGORIES = (
     "daily_summary",
@@ -608,15 +611,27 @@ class ReportingService:
         success_rate = f"{(verified / total * 100):.1f}%" if total > 0 else "0.0%"
         auto_rate = f"{(auto_verified / verified * 100):.1f}%" if verified > 0 else "0.0%"
 
+        u_map = {}
+        for u in self._get_users():
+            uid_cand = u.get("id") or u.get("telegram_id")
+            if uid_cand:
+                u_map[str(uid_cand)] = u
+
         rows = []
         for o in orders[:100]:
             st = str(o.get("submission_status") or o.get("status") or "PENDING").upper()
             raw_ts = o.get("created_at") or o.get("submitted_at") or o.get("timestamp")
             dt_utc = parse_iso_or_sql_dt(raw_ts)
+            uid_str = str(o.get("user_id") or o.get("telegram_id") or "N/A")
+            u_info = u_map.get(uid_str, {})
+            u_name = o.get("user_name") or o.get("display_name") or u_info.get("display_name") or (f"{u_info.get('first_name', '')} {u_info.get('last_name', '')}".strip() or None) or f"User {uid_str}"
+            u_handle = o.get("username") or u_info.get("username")
+            u_desc = f"{u_name} (@{str(u_handle).lstrip('@')}) [ID: {uid_str}]" if u_handle else f"{u_name} [ID: {uid_str}]"
             rows.append({
                 "code": o.get("order_code") or o.get("id") or "N/A",
                 "status": st,
                 "item_type": o.get("item_type") or "GPC",
+                "user": u_desc,
                 "is_auto_verified": "Yes" if (o.get("auto_verified") or o.get("verification_method") == "AUTO") else "Manual",
                 "created_at": get_bd_time_str(dt_utc) if dt_utc else "N/A",
             })
@@ -633,7 +648,7 @@ class ReportingService:
                 "verification_success_rate": success_rate,
                 "auto_verification_rate": auto_rate,
             },
-            "columns": ["Order Code", "Status", "Category", "Verification Mode", "Submitted (BST)"],
+            "columns": ["Order Code", "Status", "Category", "User", "Verification Mode", "Submitted (BST)"],
             "rows": rows,
             "generated_at": get_bd_time_str(),
         }
@@ -695,9 +710,18 @@ class ReportingService:
         for u in all_users[:100]:
             raw_ts = u.get("created_at") or u.get("timestamp")
             dt_utc = parse_iso_or_sql_dt(raw_ts)
+            uid = str(u.get("id") or u.get("telegram_id") or "N/A")
+            disp_name = (
+                u.get("display_name")
+                or f"{u.get('first_name', '')} {u.get('last_name', '')}".strip()
+                or (f"@{str(u.get('username')).lstrip('@')}" if u.get("username") else None)
+                or f"User {uid}"
+            )
+            u_handle = f"@{str(u.get('username')).lstrip('@')}" if u.get("username") else "N/A"
             rows.append({
-                "user_id": str(u.get("id") or u.get("telegram_id") or "N/A"),
-                "username": u.get("username") or "N/A",
+                "user_id": uid,
+                "name": disp_name,
+                "username": u_handle,
                 "status": u.get("account_status") or "ACTIVE",
                 "role": u.get("role") or "USER",
                 "joined_at": get_bd_time_str(dt_utc) if dt_utc else "N/A",
@@ -712,7 +736,7 @@ class ReportingService:
                 "new_users": new_users_in_period,
                 "suspended_users": suspended_users,
             },
-            "columns": ["User ID", "Username", "Account Status", "Role", "Joined Date (BST)"],
+            "columns": ["User ID", "Name", "Username", "Account Status", "Role", "Joined Date (BST)"],
             "rows": rows,
             "generated_at": get_bd_time_str(),
         }
@@ -730,17 +754,34 @@ class ReportingService:
         ]
         total_payout_paisa = sum(self._extract_withdrawal_paisa(w) for w in withdrawals)
 
+        u_map = {}
+        for u in self._get_users():
+            uid_cand = u.get("id") or u.get("telegram_id")
+            if uid_cand:
+                u_map[str(uid_cand)] = u
+
         rows = []
         for w in withdrawals[:100]:
             amt = self._extract_withdrawal_paisa(w)
             raw_ts = w.get("created_at") or w.get("requested_at") or w.get("timestamp")
             dt_utc = parse_iso_or_sql_dt(raw_ts)
+            uid_str = str(w.get("user_id") or w.get("telegram_id") or "N/A")
+            u_info = u_map.get(uid_str, {})
+            u_name = (
+                w.get("user_name")
+                or w.get("display_name")
+                or u_info.get("display_name")
+                or (f"{u_info.get('first_name', '')} {u_info.get('last_name', '')}".strip() or None)
+                or f"User {uid_str}"
+            )
+            u_handle = w.get("username") or u_info.get("username")
+            u_desc = f"{u_name} (@{str(u_handle).lstrip('@')}) [ID: {uid_str}]" if u_handle else f"{u_name} [ID: {uid_str}]"
             rows.append({
                 "code": str(w.get("id") or w.get("payout_code") or w.get("withdrawal_id") or "N/A"),
                 "method": w.get("payment_method") or w.get("method") or "bKash",
                 "amount_bdt": f"{amt / 100:.2f}",
                 "status": str(w.get("status") or "PENDING").upper(),
-                "user_id": str(w.get("user_id") or w.get("telegram_id") or "N/A"),
+                "user": u_desc,
                 "date": get_bd_time_str(dt_utc) if dt_utc else "N/A",
             })
 
@@ -754,7 +795,7 @@ class ReportingService:
                 "total_payout_bdt": f"{total_payout_paisa / 100:.2f}",
                 "settled_payout_bdt": f"{completed_paisa / 100:.2f}",
             },
-            "columns": ["Withdrawal ID", "Method", "Amount (BDT)", "Status", "User ID", "Date (BST)"],
+            "columns": ["Withdrawal ID", "Method", "Amount (BDT)", "Status", "User", "Date (BST)"],
             "rows": rows,
             "generated_at": get_bd_time_str(),
         }
@@ -845,6 +886,12 @@ class ReportingService:
         total_unrec_paisa = 0
         rows = []
 
+        u_map = {}
+        for u in self._get_users():
+            uid_cand = u.get("id") or u.get("telegram_id")
+            if uid_cand:
+                u_map[str(uid_cand)] = u
+
         for idx, r in enumerate(filtered_records, 1):
             p_val = r.get("reversed_paisa") if r.get("reversed_paisa") is not None else (
                 r.get("amount_paisa") if r.get("amount_paisa") is not None else (
@@ -864,9 +911,22 @@ class ReportingService:
             total_unrec_paisa += unrec_p
 
             dt_raw = r.get("refunded_at") or r.get("updated_at") or r.get("reviewed_at") or r.get("created_at")
-            uname = str(r.get("username") or "").strip()
             uid = r.get("user_id") or r.get("telegram_id")
-            udisp = f"@{uname} ({uid})" if uname else (f"User {uid}" if uid else "N/A")
+            uid_str = str(uid) if uid else "N/A"
+            u_info = u_map.get(uid_str, {})
+            u_name = (
+                r.get("user_name")
+                or r.get("display_name")
+                or u_info.get("display_name")
+                or (f"{u_info.get('first_name', '')} {u_info.get('last_name', '')}".strip() or None)
+                or f"User {uid_str}"
+            )
+            u_handle = r.get("username") or u_info.get("username")
+            if u_handle:
+                u_handle = str(u_handle).lstrip("@")
+                udisp = f"{u_name} (@{u_handle}) [ID: {uid_str}]"
+            else:
+                udisp = f"{u_name} [ID: {uid_str}]"
             src = str(r.get("refund_source") or r.get("category") or "MANUAL_ADMIN").strip()
             reason = str(r.get("reason") or r.get("review_note") or r.get("notes") or "").strip()
 

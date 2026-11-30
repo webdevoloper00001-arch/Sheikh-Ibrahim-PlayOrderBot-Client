@@ -510,7 +510,11 @@ export function LedgerPage() {
               <TableBody>
                 {entries.map((e, idx) => {
                   const entryCode = e.entry_code || e.id || `TX-${idx}`;
-                  const accountLabel = e.account_id || (e.user_id ? `User: ${e.user_id}` : 'General Ledger');
+                  const displayName = e.user_name || e.display_name;
+                  const usernameHandle = e.username ? `@${String(e.username).replace(/^@/, '')}` : null;
+                  const uid = e.user_id || e.telegram_id;
+                  const isUserAccount = Boolean(uid || displayName || usernameHandle);
+                  const accountLabel = displayName || usernameHandle || (uid ? `User ${uid}` : (e.account_id || 'General Ledger'));
                   const reference = e.transaction_id || e.order_id || e.reference_id || '—';
 
                   return (
@@ -519,9 +523,14 @@ export function LedgerPage() {
                         {entryCode}
                       </TableCell>
                       <TableCell className="font-medium text-slate-800">
-                        <div className="text-xs font-semibold">{accountLabel}</div>
-                        {e.user_id && e.account_id && (
-                          <div className="text-[10px] text-slate-400 font-mono">UID: {e.user_id}</div>
+                        <div className="text-xs font-semibold text-slate-900">{accountLabel}</div>
+                        {isUserAccount ? (
+                          <div className="text-[10px] text-slate-500 font-mono flex items-center gap-1.5 flex-wrap">
+                            {usernameHandle && displayName && <span className="text-brand-600 font-medium">{usernameHandle}</span>}
+                            {uid && <span className="text-slate-400">ID: {uid}</span>}
+                          </div>
+                        ) : (
+                          e.account_id && <div className="text-[10px] text-slate-400 font-mono">{e.account_id}</div>
                         )}
                       </TableCell>
                       <TableCell>{getEntryTypeBadge(e.entry_type)}</TableCell>
@@ -649,9 +658,18 @@ export function LedgerPage() {
                   </span>
                 </div>
                 <div>
+                  <span className="text-slate-400 block">User Name / Handle</span>
+                  <div className="font-semibold text-slate-800">
+                    {selectedEntry.user_name || selectedEntry.display_name || (selectedEntry.username ? `@${String(selectedEntry.username).replace(/^@/, '')}` : 'N/A (System / Escrow)')}
+                    {selectedEntry.username && (selectedEntry.user_name || selectedEntry.display_name) && (
+                      <span className="text-brand-600 font-normal ml-1">(@{String(selectedEntry.username).replace(/^@/, '')})</span>
+                    )}
+                  </div>
+                </div>
+                <div>
                   <span className="text-slate-400 block">User Telegram ID</span>
                   <span className="font-mono text-slate-800">
-                    {selectedEntry.user_id ? String(selectedEntry.user_id) : 'N/A (System / Escrow)'}
+                    {selectedEntry.user_id || selectedEntry.telegram_id ? String(selectedEntry.user_id || selectedEntry.telegram_id) : 'N/A (System / Escrow)'}
                   </span>
                 </div>
                 <div>
