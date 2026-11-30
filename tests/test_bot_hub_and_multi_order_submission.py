@@ -1,7 +1,7 @@
 """
-Unit tests verifying the Unified Bot Control Hub (BotHubPage.jsx),
-navigation registrations, React Error #310 prevention contract in UserInspectionDrawer.jsx,
-and Telegram bot multi-order / continuous order ID submission logic.
+Unit tests verifying the clean removal of Bot Control Hub (BotHubPage.jsx) from Admin Panel,
+while maintaining React Error #310 prevention contract in UserInspectionDrawer.jsx,
+Telegram bot multi-order / continuous order ID submission logic, and functions parity.
 """
 
 import hashlib
@@ -9,42 +9,15 @@ import os
 import re
 import unittest
 
-class TestBotHubAndMultiOrderSubmission(unittest.TestCase):
+class TestBotHubRemovalAndMultiOrderSubmission(unittest.TestCase):
     def setUp(self):
         self.project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 
-    def test_bot_hub_page_exists_and_contains_core_controls(self):
-        """BotHubPage.jsx must exist and define Master Toggles, Authoritative Rates, Payment Quotas, and User Overrides."""
+    def test_bot_hub_page_and_routes_cleanly_removed(self):
+        """BotHubPage.jsx must NOT exist and must be completely removed from App.jsx, Sidebar.jsx, and DashboardPage.jsx."""
         bot_hub_path = os.path.join(self.project_root, "web", "src", "pages", "BotHubPage.jsx")
-        self.assertTrue(os.path.exists(bot_hub_path), "BotHubPage.jsx must exist")
+        self.assertFalse(os.path.exists(bot_hub_path), "BotHubPage.jsx must be removed")
 
-        with open(bot_hub_path, "r", encoding="utf-8") as f:
-            content = f.read()
-
-        # Component definition
-        self.assertIn("export function BotHubPage", content)
-
-        # 3 Master Operations switches
-        self.assertIn("maintenance_mode", content)
-        self.assertIn("order_submissions_enabled", content)
-        self.assertIn("withdrawal_requests_enabled", content)
-
-        # Single Authoritative Rates
-        self.assertIn("rate_gpc_bdt", content)
-        self.assertIn("rate_coupon_bdt", content)
-        self.assertIn("Save & Sync Rates to Bot", content)
-
-        # Payment Methods & Daily Quotas
-        self.assertIn("daily_limit_count", content)
-        self.assertIn("Payment Methods & Daily Withdrawal Quotas", content)
-
-        # Quick User Lookup & Custom Overrides
-        self.assertIn("custom_rate_bdt", content)
-        self.assertIn("daily_method_limits", content)
-        self.assertIn("UserInspectionDrawer", content)
-
-    def test_app_and_sidebar_registration(self):
-        """bot-hub route must be registered in App.jsx and Sidebar.jsx with Zap icon."""
         app_path = os.path.join(self.project_root, "web", "src", "App.jsx")
         sidebar_path = os.path.join(self.project_root, "web", "src", "components", "layout", "Sidebar.jsx")
         dashboard_path = os.path.join(self.project_root, "web", "src", "pages", "DashboardPage.jsx")
@@ -56,17 +29,17 @@ class TestBotHubAndMultiOrderSubmission(unittest.TestCase):
         with open(dashboard_path, "r", encoding="utf-8") as f:
             dashboard_content = f.read()
 
-        # App.jsx routing
-        self.assertIn("import { BotHubPage } from './pages/BotHubPage';", app_content)
-        self.assertIn("case 'bot-hub':", app_content)
-        self.assertIn("<BotHubPage onNavigate={setActiveModule} />", app_content)
+        # App.jsx routing clean
+        self.assertNotIn("BotHubPage", app_content)
+        self.assertNotIn("case 'bot-hub':", app_content)
 
-        # Sidebar.jsx registration
-        self.assertIn("{ id: 'bot-hub', name: 'Bot Control Hub', icon: Zap }", sidebar_content)
+        # Sidebar.jsx navigation clean
+        self.assertNotIn("'bot-hub'", sidebar_content)
+        self.assertNotIn("Bot Control Hub", sidebar_content)
 
-        # DashboardPage.jsx shortcut
-        self.assertIn("onNavigate?.('bot-hub')", dashboard_content)
-        self.assertIn("Bot Control Hub", dashboard_content)
+        # DashboardPage.jsx clean
+        self.assertNotIn("bot-hub", dashboard_content)
+        self.assertNotIn("Bot Control Hub", dashboard_content)
 
     def test_user_inspection_drawer_react_error_310_prevention(self):
         """UserInspectionDrawer.jsx must NOT return early on !isOpen before all hooks have been invoked."""

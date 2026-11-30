@@ -15,12 +15,10 @@ import {
   LogOut,
   Shield,
   Coins,
-  Zap,
 } from 'lucide-react';
 
 export const MODULES = [
   { id: 'dashboard', name: 'Dashboard', icon: LayoutDashboard },
-  { id: 'bot-hub', name: 'Bot Control Hub', icon: Zap },
   { id: 'orders', name: 'Orders', icon: ShoppingCart },
   { id: 'users', name: 'Users', icon: Users },
   { id: 'withdrawals', name: 'Withdrawals', icon: Wallet },
