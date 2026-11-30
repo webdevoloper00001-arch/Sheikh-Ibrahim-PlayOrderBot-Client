@@ -116,11 +116,13 @@ function AccountRevealControl({ payoutCode, maskedAccount, variant = 'table' }) 
   const handleCopy = async () => {
     if (!fullAccount) return;
     try {
+      // Normalize raw account value: strip any 'UID:' / 'Uid:' prefix and surrounding whitespace
+      const cleanValue = String(fullAccount).replace(/^(?:uid|account)\s*:\s*/i, '').trim();
       if (navigator.clipboard && window.isSecureContext) {
-        await navigator.clipboard.writeText(fullAccount);
+        await navigator.clipboard.writeText(cleanValue);
       } else {
         const textArea = document.createElement('textarea');
-        textArea.value = fullAccount;
+        textArea.value = cleanValue;
         textArea.style.position = 'fixed';
         textArea.style.left = '-999999px';
         document.body.appendChild(textArea);

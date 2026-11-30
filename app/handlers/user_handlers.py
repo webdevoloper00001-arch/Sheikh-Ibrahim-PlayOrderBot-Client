@@ -2986,7 +2986,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                     pass
                 msg = (
                     f"⚠️ Daily withdrawal limit reached for {method_name}.\n"
-                    f"You can submit up to {eff_daily_limit} withdrawal(s) per day. Please try again tomorrow."
+                    f"You can submit up to {eff_daily_limit} withdrawal(s) per day. You can try again tomorrow or use another available payment method."
                 )
                 await query.edit_message_text(msg)
                 return
@@ -3735,26 +3735,86 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
     bank_val = methods.get("bank") or methods.get("bank_account_number")
     has_bank = bool(bank_val)
 
+    pm_svc = context.bot_data.get("payment_method_service")
+    if pm_svc is None:
+        repo = context.bot_data.get("firestore_repo")
+        if repo is not None:
+            try:
+                from app.services.payment_method_service import PaymentMethodService
+                pm_svc = PaymentMethodService(firestore_repo=repo)
+                context.bot_data["payment_method_service"] = pm_svc
+            except Exception:
+                pass
+
+    ps: Optional[PayoutService] = context.bot_data.get("payout_service")
+    if ps is None:
+        repo = context.bot_data.get("firestore_repo")
+        db = context.bot_data.get("db")
+        if repo is not None or db is not None:
+            try:
+                ps = PayoutService(db=db, firestore_repo=repo, payment_method_service=pm_svc)
+                context.bot_data["payout_service"] = ps
+            except Exception:
+                pass
+
+    def _format_method_daily_allowance(method_key: str) -> str:
+        if not ps:
+            return ""
+        try:
+            eff_limit = ps.get_effective_daily_method_limit(user.id, method_key)
+            used_today = ps.count_user_payouts_today(user.id, method_key)
+            if eff_limit > 0:
+                remaining = max(0, eff_limit - used_today)
+                return f"• Daily Limit: {eff_limit} per day (Used: {used_today}, Remaining: {remaining})"
+            else:
+                return f"• Daily Limit: Unlimited (Used today: {used_today})"
+        except Exception:
+            return ""
+
     saved_sections = []
     if has_binance:
         b_uname_display = raw_b_uname if raw_b_uname and raw_b_uname != "Not set" else ("Not set" if lang == "en" else "নির্ধারিত নেই")
-        saved_sections.append(
-            f"Binance\n"
-            f"{binance_rate} BDT per 1 USDT\n"
-            f"UID: `{raw_b_uid}`\n"
-            f"Username: `{b_uname_display}`"
-        )
+        b_lines = [
+            "Binance",
+            f"{binance_rate} BDT per 1 USDT",
+            f"UID: `{raw_b_uid}`",
+            f"Username: `{b_uname_display}`",
+        ]
+        allowance_info = _format_method_daily_allowance("binance")
+        if allowance_info:
+            b_lines.append(allowance_info)
+        saved_sections.append("\n".join(b_lines))
+
     if has_bkash:
-        saved_sections.append(f"bKash: `{methods['bkash']}`")
+        bk_lines = [f"bKash: `{methods['bkash']}`"]
+        allowance_info = _format_method_daily_allowance("bkash")
+        if allowance_info:
+            bk_lines.append(allowance_info)
+        saved_sections.append("\n".join(bk_lines))
+
     if has_nagad:
-        saved_sections.append(f"Nagad: `{methods['nagad']}`")
+        ng_lines = [f"Nagad: `{methods['nagad']}`"]
+        allowance_info = _format_method_daily_allowance("nagad")
+        if allowance_info:
+            ng_lines.append(allowance_info)
+        saved_sections.append("\n".join(ng_lines))
+
     if has_cellfin:
         if cellfin_name:
-            saved_sections.append(f"CellFin (IBBL): `{cellfin_mob}` ({cellfin_name})")
+            cf_lines = [f"CellFin (IBBL): `{cellfin_mob}` ({cellfin_name})"]
         else:
-            saved_sections.append(f"CellFin (IBBL): `{cellfin_mob}`")
+            cf_lines = [f"CellFin (IBBL): `{cellfin_mob}`"]
+        allowance_info = _format_method_daily_allowance("cellfin")
+        if allowance_info:
+            cf_lines.append(allowance_info)
+        saved_sections.append("\n".join(cf_lines))
+
     if has_bank:
-        saved_sections.append(f"Bank: `{bank_val}`")
+        bnk_lines = [f"Bank: `{bank_val}`"]
+        allowance_info = _format_method_daily_allowance("bank")
+        if allowance_info:
+            bnk_lines.append(allowance_info)
+        saved_sections.append("\n".join(bnk_lines))
 
     if saved_sections:
         methods_content = "\n\n".join(saved_sections)
@@ -3771,17 +3831,6 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
         binance_username=raw_b_uname or "Not set",
         extra_methods="",
     )
-
-    pm_svc = context.bot_data.get("payment_method_service")
-    if pm_svc is None:
-        repo = context.bot_data.get("firestore_repo")
-        if repo is not None:
-            try:
-                from app.services.payment_method_service import PaymentMethodService
-                pm_svc = PaymentMethodService(firestore_repo=repo)
-                context.bot_data["payment_method_service"] = pm_svc
-            except Exception:
-                pass
 
     active_rails = {
         "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,

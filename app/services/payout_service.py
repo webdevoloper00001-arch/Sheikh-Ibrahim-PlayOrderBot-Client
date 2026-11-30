@@ -259,7 +259,7 @@ class PayoutService:
                 )
                 return (
                     False,
-                    f"DAILY_LIMIT_REACHED: Daily withdrawal limit reached. You can submit up to {overall_limit} withdrawal(s) per day. Please try again tomorrow.",
+                    f"DAILY_LIMIT_REACHED: Daily withdrawal limit reached. You can submit up to {overall_limit} withdrawal(s) per day. You can try again tomorrow or use another available payment method.",
                     None,
                 )
 
@@ -274,7 +274,7 @@ class PayoutService:
                 )
                 return (
                     False,
-                    f"DAILY_LIMIT_REACHED: Daily withdrawal limit reached for {payment_method}. You can submit up to {effective_limit} withdrawal(s) per day. Please try again tomorrow.",
+                    f"DAILY_LIMIT_REACHED: Daily withdrawal limit reached for {payment_method}. You can submit up to {effective_limit} withdrawal(s) per day. You can try again tomorrow or use another available payment method.",
                     None,
                 )
 

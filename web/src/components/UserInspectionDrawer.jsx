@@ -180,7 +180,8 @@ export function UserInspectionDrawer({
   const handleCopy = (text, key) => {
     if (!text) return;
     try {
-      navigator.clipboard?.writeText(String(text));
+      const cleanValue = String(text).replace(/^(?:uid|account)\s*:\s*/i, '').trim();
+      navigator.clipboard?.writeText(cleanValue);
       setCopiedId(key);
       setTimeout(() => setCopiedId(null), 2000);
     } catch {
@@ -2230,10 +2231,30 @@ export function UserInspectionDrawer({
                                 <span className="font-bold text-yellow-700">Binance Pay</span>
                                 <Badge variant="neutral" size="sm">Crypto</Badge>
                               </div>
-                              <div className="font-mono text-sm font-bold text-slate-900 mt-1">
-                                {typeof paymentMethods.binance === 'string'
-                                  ? paymentMethods.binance
-                                  : (paymentMethods.binance?.binance_id || paymentMethods.binance?.pay_id || paymentMethods.binance_uid || 'N/A')}
+                              <div className="flex items-center gap-2 mt-1">
+                                <span className="font-mono text-sm font-bold text-slate-900">
+                                  {typeof paymentMethods.binance === 'string'
+                                    ? paymentMethods.binance
+                                    : (paymentMethods.binance?.binance_id || paymentMethods.binance?.pay_id || paymentMethods.binance_uid || 'N/A')}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const bVal = typeof paymentMethods.binance === 'string'
+                                      ? paymentMethods.binance
+                                      : (paymentMethods.binance?.binance_id || paymentMethods.binance?.pay_id || paymentMethods.binance_uid || '');
+                                    handleCopy(bVal, 'binance-uid');
+                                  }}
+                                  className="p-1 text-slate-400 hover:text-slate-700 rounded transition-colors"
+                                  title="Copy Binance UID"
+                                  aria-label="Copy Binance UID"
+                                >
+                                  {copiedId === 'binance-uid' ? (
+                                    <Check className="w-3.5 h-3.5 text-emerald-600" />
+                                  ) : (
+                                    <Copy className="w-3.5 h-3.5" />
+                                  )}
+                                </button>
                               </div>
                             </div>
                             <span className="text-[11px] text-slate-400">USDT / Web3</span>
