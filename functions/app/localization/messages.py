@@ -67,6 +67,18 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "channel_verify_error": "⚠️ Network error while verifying membership. Please try again shortly.",
         "channel_config_error": "⚠️ Channel configuration error. Please contact the administrator.",
 
+        "onboarding_payment_method_required": (
+            "⚙️ **Payment Method Setup Required**\n\n"
+            "Welcome to **{bot_name}**! Channel membership has been verified.\n\n"
+            "Before accessing the main menu and submitting orders, please set up at least one withdrawal payment method so your rewards can be disbursed securely.\n\n"
+            "👇 **Select a payment method below to configure:**"
+        ),
+        "onboarding_payment_method_success": (
+            "🎉 **Payment Method Configured Successfully!**\n\n"
+            "Your payout information has been securely saved.\n\n"
+            "Welcome aboard to **{bot_name}**! You now have full access to submit orders and manage your account."
+        ),
+
         "onboarding_welcome": (
             "👋 **{bot_name}-এ আপনাকে স্বাগতম!**\n\n"
             "অনুগ্রহ করে এগিয়ে যেতে আপনার পছন্দের ভাষা নির্বাচন করুন:\n"
@@ -630,6 +642,18 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "channel_joined_success": "✅ **Channel Membership Verified!**\n\nWelcome to {bot_name}. You now have full access.",
         "channel_verify_error": "⚠️ Unable to verify membership due to a network error. Please try again shortly.",
         "channel_config_error": "⚠️ Channel configuration issue. Please contact support.",
+
+        "onboarding_payment_method_required": (
+            "⚙️ **Payment Method Setup Required**\n\n"
+            "Welcome to **{bot_name}**! Channel membership has been verified.\n\n"
+            "Before accessing the main menu and submitting orders, please set up at least one withdrawal payment method so your rewards can be disbursed securely.\n\n"
+            "👇 **Select a payment method below to configure:**"
+        ),
+        "onboarding_payment_method_success": (
+            "🎉 **Payment Method Configured Successfully!**\n\n"
+            "Your payout information has been securely saved.\n\n"
+            "Welcome aboard to **{bot_name}**! You now have full access to submit orders and manage your account."
+        ),
 
         "onboarding_welcome": (
             "👋 **Welcome to {bot_name}!**\n\n"

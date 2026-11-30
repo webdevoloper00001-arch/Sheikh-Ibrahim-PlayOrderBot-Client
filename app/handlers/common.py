@@ -141,6 +141,28 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
     if is_new or not language_selected:
         welcome_text = get_message("onboarding_welcome", "en")
         reply_markup = get_language_keyboard(current_lang=lang, is_onboarding=True)
+    elif us and not us.is_payment_method_onboarding_completed(user.id):
+        context.user_data["onboarding_payment_method_pending"] = True
+        from app.handlers.keyboards import get_payment_method_keyboard
+        pm_svc = context.bot_data.get("payment_method_service") if context and context.bot_data else None
+        active_rails = {
+            "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
+            "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+            "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
+            "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
+            "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
+        }
+        welcome_text = get_message("onboarding_payment_method_required", lang)
+        reply_markup = get_payment_method_keyboard(
+            has_bkash=False,
+            has_nagad=False,
+            has_cellfin=False,
+            has_bank=False,
+            has_binance=False,
+            lang=lang,
+            active_rails=active_rails,
+            is_onboarding=True,
+        )
     else:
         welcome_text = get_message("welcome", lang, name=user.first_name or "Friend")
         reply_markup = get_reference_reply_keyboard(lang, cfg, user_id=user.id if user else None)
@@ -194,6 +216,37 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             user_id=user.id if user else None,
             config=cfg,
         )
+
+    us: Optional[UserService] = context.bot_data.get("user_service") if context and context.bot_data else None
+    if us and user and not us.is_payment_method_onboarding_completed(user.id):
+        context.user_data["onboarding_payment_method_pending"] = True
+        from app.handlers.keyboards import get_payment_method_keyboard
+        pm_svc = context.bot_data.get("payment_method_service") if context and context.bot_data else None
+        active_rails = {
+            "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
+            "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+            "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
+            "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
+            "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
+        }
+        onboarding_prompt = get_message("onboarding_payment_method_required", lang)
+        kb = get_payment_method_keyboard(
+            has_bkash=False,
+            has_nagad=False,
+            has_cellfin=False,
+            has_bank=False,
+            has_binance=False,
+            lang=lang,
+            active_rails=active_rails,
+            is_onboarding=True,
+        )
+        if update.effective_message:
+            await update.effective_message.reply_text(
+                onboarding_prompt,
+                reply_markup=kb,
+                parse_mode="Markdown",
+            )
+        return
 
     if update.effective_message:
         await update.effective_message.reply_text(
@@ -353,6 +406,34 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 us.update_language(user.id, new_lang)
             lang = new_lang
             ack_text = get_message("language_changed", lang)
+            if us and user and not us.is_payment_method_onboarding_completed(user.id):
+                context.user_data["onboarding_payment_method_pending"] = True
+                from app.handlers.keyboards import get_payment_method_keyboard
+                pm_svc = context.bot_data.get("payment_method_service") if context and context.bot_data else None
+                active_rails = {
+                    "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
+                    "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+                    "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
+                    "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
+                    "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
+                }
+                onboarding_prompt = get_message("onboarding_payment_method_required", lang)
+                kb = get_payment_method_keyboard(
+                    has_bkash=False,
+                    has_nagad=False,
+                    has_cellfin=False,
+                    has_bank=False,
+                    has_binance=False,
+                    lang=lang,
+                    active_rails=active_rails,
+                    is_onboarding=True,
+                )
+                await query.edit_message_text(
+                    text=f"{ack_text}\n\n{onboarding_prompt}",
+                    reply_markup=kb,
+                    parse_mode="Markdown",
+                )
+                return
             await query.edit_message_text(
                 text=f"{ack_text}\n\n{get_message('menu_header', lang)}",
                 parse_mode="Markdown",
@@ -369,6 +450,35 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     # 2. Main Navigation
     if data == "menu:main":
         await query.answer()
+        us: Optional[UserService] = context.bot_data.get("user_service") if context and context.bot_data else None
+        if us and user and not us.is_payment_method_onboarding_completed(user.id):
+            context.user_data["onboarding_payment_method_pending"] = True
+            from app.handlers.keyboards import get_payment_method_keyboard
+            pm_svc = context.bot_data.get("payment_method_service") if context and context.bot_data else None
+            active_rails = {
+                "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
+                "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+                "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
+                "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
+                "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
+            }
+            onboarding_prompt = get_message("onboarding_payment_method_required", lang)
+            kb = get_payment_method_keyboard(
+                has_bkash=False,
+                has_nagad=False,
+                has_cellfin=False,
+                has_bank=False,
+                has_binance=False,
+                lang=lang,
+                active_rails=active_rails,
+                is_onboarding=True,
+            )
+            await query.edit_message_text(
+                text=onboarding_prompt,
+                reply_markup=kb,
+                parse_mode="Markdown",
+            )
+            return
         await query.edit_message_text(
             text=get_message("menu_header", lang),
             reply_markup=get_main_menu_keyboard(lang, cfg, user_id=user.id if user else None),

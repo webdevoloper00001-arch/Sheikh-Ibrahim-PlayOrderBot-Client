@@ -857,6 +857,7 @@ class SQLiteRepository(BaseRepository):
                 "default_wallet_number": None,
                 "binance_uid": None,
                 "binance_username": None,
+                "payment_method_setup_completed": 0,
                 "created_at": now_str,
                 "updated_at": now_str,
             }
@@ -909,6 +910,7 @@ class SQLiteRepository(BaseRepository):
             "default_wallet_number": None,
             "binance_uid": None,
             "binance_username": None,
+            "payment_method_setup_completed": 0,
             "created_at": now_str,
             "updated_at": now_str,
         }

@@ -88,6 +88,7 @@ class Database:
                 "ALTER TABLE orders ADD COLUMN is_paid INTEGER DEFAULT 0;",
                 "ALTER TABLE orders ADD COLUMN paid_at TIMESTAMP;",
                 "ALTER TABLE orders ADD COLUMN payout_code TEXT;",
+                "ALTER TABLE users ADD COLUMN payment_method_setup_completed INTEGER DEFAULT 0;",
             ]
             for mig in migrations:
                 try:

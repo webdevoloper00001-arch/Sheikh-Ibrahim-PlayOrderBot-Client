@@ -119,6 +119,7 @@ class UserService:
             "default_wallet_number": None,
             "binance_uid": None,
             "binance_username": None,
+            "payment_method_setup_completed": 0,
             "gpc_balance": 0,
             "coupon_balance": 0,
             "refunded_gpc": 0,
@@ -394,6 +395,106 @@ class UserService:
         """Deprecated: Preferred withdrawal method feature is removed."""
         return False, "FEATURE_REMOVED"
 
+    def has_any_payment_method(self, telegram_id: int) -> bool:
+        """Checks whether the user has at least one configured payment method across all rails."""
+        try:
+            tid = int(telegram_id)
+            methods = self.get_user_payment_methods(tid)
+            if methods:
+                for key in (
+                    "bkash", "nagad", "cellfin", "cellfin_mobile_number",
+                    "bank", "bank_account_number", "binance", "binance_uid",
+                    "binance_pay_id", "pay_id"
+                ):
+                    val = methods.get(key)
+                    if val and str(val).strip():
+                        return True
+            user = self.get_user_by_telegram_id(tid)
+            if user:
+                if user.get("default_payment_method") and user.get("default_wallet_number"):
+                    return True
+                if user.get("binance_uid") or user.get("binance_pay_id") or user.get("cellfin_mobile_number"):
+                    return True
+            if self.get_user_bank_account(tid):
+                return True
+            if self.get_user_cellfin_account(tid):
+                return True
+        except Exception as exc:
+            logger.warning("has_any_payment_method check error: %s", exc)
+        return False
+
+    def is_payment_method_onboarding_completed(self, telegram_id: int) -> bool:
+        """
+        Returns True if user has completed payment method onboarding, or is an existing active user.
+        If an existing user already has saved payment methods, orders, or active balances,
+        this automatically marks onboarding as completed to guarantee zero disruption.
+        """
+        try:
+            tid = int(telegram_id)
+            user = self.get_user_by_telegram_id(tid)
+            if not user:
+                return False
+
+            if user.get("payment_method_setup_completed") in (1, "1", True):
+                return True
+
+            if self.has_any_payment_method(tid):
+                self.mark_payment_method_setup_completed(tid)
+                return True
+
+            gpc = user.get("gpc_balance") or 0
+            coupon = user.get("coupon_balance") or 0
+            paisa = user.get("available_paisa") or 0
+            if gpc > 0 or coupon > 0 or paisa > 0:
+                self.mark_payment_method_setup_completed(tid)
+                return True
+
+            if not user.get("is_new", False) and user.get("language_selected", 0) == 1:
+                if self.db is not None:
+                    try:
+                        with self.db.get_connection() as conn:
+                            cur = conn.execute("SELECT COUNT(*) AS cnt FROM orders WHERE telegram_id = ?;", (tid,))
+                            row = cur.fetchone()
+                            if row and row["cnt"] > 0:
+                                self.mark_payment_method_setup_completed(tid)
+                                return True
+                    except Exception:
+                        pass
+
+            return False
+        except Exception as exc:
+            logger.warning("is_payment_method_onboarding_completed error: %s", exc)
+            return False
+
+    def mark_payment_method_setup_completed(self, telegram_id: int) -> None:
+        """Marks payment method setup as completed for the user across all storage layers."""
+        try:
+            tid = int(telegram_id)
+            if tid in self._runtime_users:
+                self._runtime_users[tid]["payment_method_setup_completed"] = 1
+
+            if self.firestore_repo is not None:
+                try:
+                    self.firestore_repo.update_user(tid, payment_method_setup_completed=1)
+                except Exception as exc:
+                    logger.warning("Firestore mark_payment_method_setup_completed failed: %s", exc)
+
+            if self.db is not None:
+                try:
+                    with self.db.transaction() as conn:
+                        conn.execute(
+                            """
+                            UPDATE users
+                            SET payment_method_setup_completed = 1, updated_at = CURRENT_TIMESTAMP
+                            WHERE telegram_id = ?;
+                            """,
+                            (tid,),
+                        )
+                except Exception as exc:
+                    logger.warning("DB mark_payment_method_setup_completed failed: %s", exc)
+        except Exception as exc:
+            logger.error("mark_payment_method_setup_completed error: %s", exc)
+
     def set_user_payment_method(self, telegram_id: int, method_type: str, account_value: str) -> Tuple[bool, str]:
         """Saves or updates a specific payment method with persistence confirmation."""
         import json
@@ -413,6 +514,7 @@ class UserService:
                 val_to_store = current.get("binance_uid", clean_val) if mtype in ("binance", "binance_uid") else clean_val
                 self.firestore_repo.set_user_payment_method(telegram_id, mtype, val_to_store)
                 self._runtime_payment_methods[telegram_id] = dict(current)
+                self.mark_payment_method_setup_completed(telegram_id)
                 return True, "SUCCESS"
             except Exception as exc:
                 logger.error("Firestore set_user_payment_method failed: %s", exc)
@@ -447,6 +549,7 @@ class UserService:
                             (clean_val, telegram_id),
                         )
                 self._runtime_payment_methods[telegram_id] = dict(current)
+                self.mark_payment_method_setup_completed(telegram_id)
                 return True, "SUCCESS"
             except Exception as exc:
                 logger.error("DB set_user_payment_method failed: %s", exc)
@@ -454,6 +557,7 @@ class UserService:
 
         # In-memory execution (testing/dev without DB)
         self._runtime_payment_methods[telegram_id] = dict(current)
+        self.mark_payment_method_setup_completed(telegram_id)
         return True, "SUCCESS"
 
     def save_user_bank_account(
@@ -524,6 +628,7 @@ class UserService:
 
         masked_acct = f"***{acct_no[-4:]}" if len(acct_no) >= 4 else "***"
         logger.info("Bank account successfully saved for user %s: Bank=%s, Acct=%s", tid, b_name, masked_acct)
+        self.mark_payment_method_setup_completed(tid)
         return True, "SUCCESS"
 
     def delete_user_bank_account(self, telegram_id: int) -> Tuple[bool, str]:
@@ -702,6 +807,7 @@ class UserService:
 
         masked_mob = f"***{mob[-4:]}" if len(mob) >= 4 else "***"
         logger.info("CellFin (IBBL) account successfully saved for user %s: Name=%s, Mob=%s", tid, name, masked_mob)
+        self.mark_payment_method_setup_completed(tid)
         return True, "SUCCESS"
 
     def delete_user_cellfin_account(self, telegram_id: int) -> Tuple[bool, str]:
@@ -861,10 +967,12 @@ class UserService:
                         """,
                         (f"user_methods_{tid}", json.dumps(current)),
                     )
+                self.mark_payment_method_setup_completed(tid)
                 return True, "SUCCESS"
             except Exception as exc:
                 logger.error("DB update_binance_details failed: %s", exc)
                 return False, f"PERSISTENCE_ERROR: {exc}"
+        self.mark_payment_method_setup_completed(tid)
         return True, "SUCCESS"
 
     def update_product_balances(

@@ -273,6 +273,45 @@ async def verify_channel_join_callback(update: Update, context: ContextTypes.DEF
 
     chat = update.effective_chat
     if chat:
+        # Check if onboarding payment method is completed
+        if us and not us.is_payment_method_onboarding_completed(user.id):
+            context.user_data["onboarding_payment_method_pending"] = True
+            from app.handlers.keyboards import get_payment_method_keyboard
+            pm_svc = context.bot_data.get("payment_method_service") if context and context.bot_data else None
+            active_rails = {
+                "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
+                "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+                "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
+                "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
+                "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
+            }
+            onboarding_prompt = get_message("onboarding_payment_method_required", lang)
+            kb = get_payment_method_keyboard(
+                has_bkash=False,
+                has_nagad=False,
+                has_cellfin=False,
+                has_bank=False,
+                has_binance=False,
+                lang=lang,
+                active_rails=active_rails,
+                is_onboarding=True,
+            )
+            try:
+                await context.bot.send_message(
+                    chat_id=chat.id,
+                    text=onboarding_prompt,
+                    reply_markup=kb,
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                plain_p = onboarding_prompt.replace("**", "").replace("*", "")
+                await context.bot.send_message(
+                    chat_id=chat.id,
+                    text=plain_p,
+                    reply_markup=kb,
+                )
+            return
+
         # 1. Send Bot Tutorial Video immediately after successful verification
         from app.services.tutorial_service import send_tutorial_video
         try:

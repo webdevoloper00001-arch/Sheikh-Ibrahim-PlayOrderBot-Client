@@ -94,12 +94,15 @@ def get_payment_method_keyboard(
     has_binance: bool = False,
     lang: str = "en",
     active_rails: Optional[Dict[str, bool]] = None,
+    is_onboarding: bool = False,
 ) -> InlineKeyboardMarkup:
     """Builds inline keyboard for Payment Method management with live active/disabled rail indicators."""
     def _lbl(base_name: str, key: str, has_val: bool) -> str:
         is_active = active_rails.get(key, True) if active_rails else True
         if not is_active:
             return f"⛔ {base_name} (Disabled)"
+        if is_onboarding:
+            return f"➕ Add {base_name}"
         if lang == "zh":
             return f"✏️ 修改 {base_name}" if has_val else f"➕ 添加 {base_name}"
         return f"✏️ Edit {base_name}" if has_val else f"➕ Add {base_name}"

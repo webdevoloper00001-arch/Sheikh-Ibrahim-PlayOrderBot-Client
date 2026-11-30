@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS users (
     notifications_enabled INTEGER DEFAULT 1,
     referred_by INTEGER,                  -- telegram_id of referrer
     preferred_withdrawal_method TEXT,     -- User's chosen preferred withdrawal method
+    payment_method_setup_completed INTEGER DEFAULT 0,
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );

@@ -3568,6 +3568,99 @@ async def ref_handle_my_profile(update: Update, context: ContextTypes.DEFAULT_TY
     await show_profile(update, context)
 
 
+async def _handle_payment_method_saved_completion(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    target_msg: str = "",
+    edit_query: Optional[Any] = None,
+) -> None:
+    """Helper to finalize payment method setup and seamlessly complete onboarding if pending."""
+    user = update.effective_user
+    if not user:
+        return
+    us: Optional[UserService] = context.bot_data.get("user_service")
+    if us:
+        us.mark_payment_method_setup_completed(user.id)
+
+    was_onboarding = context.user_data.pop("onboarding_payment_method_pending", False)
+    lang = get_user_lang(update, context)
+    cfg = context.bot_data.get("config") if context and context.bot_data else None
+    reply_markup = get_reference_reply_keyboard(lang, cfg, user_id=user.id)
+
+    if was_onboarding:
+        success_text = get_message("onboarding_payment_method_success", lang)
+        if edit_query:
+            try:
+                await edit_query.edit_message_text(
+                    text=success_text,
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                try:
+                    await edit_query.edit_message_text(text=success_text.replace("**", ""))
+                except Exception:
+                    pass
+        elif update.effective_message:
+            try:
+                await update.effective_message.reply_text(
+                    text=success_text,
+                    reply_markup=reply_markup,
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                await update.effective_message.reply_text(
+                    text=success_text.replace("**", ""),
+                    reply_markup=reply_markup,
+                )
+
+        chat = update.effective_chat
+        if chat:
+            if edit_query:
+                try:
+                    await context.bot.send_message(
+                        chat_id=chat.id,
+                        text=get_message("menu_header", lang),
+                        reply_markup=reply_markup,
+                    )
+                except Exception:
+                    pass
+
+            from app.services.tutorial_service import send_tutorial_video
+            try:
+                await send_tutorial_video(
+                    bot=context.bot,
+                    chat_id=chat.id,
+                    lang=lang,
+                    is_welcome=True,
+                    context=context,
+                )
+            except Exception as exc:
+                logger.warning("Tutorial video delivery failed on onboarding completion: %s", exc)
+    else:
+        msg_text = target_msg or "✅ **Payment method updated successfully!**"
+        if edit_query:
+            keyboard = InlineKeyboardMarkup([
+                [InlineKeyboardButton("🏦 View Bank Account", callback_data="bank:view")],
+                [InlineKeyboardButton("⬅️ Back to Payment Methods", callback_data="pay_method:menu")],
+            ])
+            try:
+                await edit_query.edit_message_text(
+                    msg_text,
+                    reply_markup=keyboard,
+                    parse_mode="Markdown",
+                )
+            except Exception:
+                await edit_query.edit_message_text(msg_text.replace("*", ""), reply_markup=keyboard)
+        else:
+            if update.effective_message:
+                await update.effective_message.reply_text(
+                    msg_text,
+                    reply_markup=reply_markup,
+                    parse_mode="Markdown",
+                )
+            await _render_payment_methods_screen(update, context)
+
+
 async def _render_payment_methods_screen(update: Update, context: ContextTypes.DEFAULT_TYPE, edit_query=None) -> None:
     """Renders the Payment Method management screen, either editing an existing message or sending a new one."""
     user = update.effective_user
@@ -3923,14 +4016,11 @@ async def ref_payment_method_callback(update: Update, context: ContextTypes.DEFA
             draft["account_number"],
         )
         if ok:
-            keyboard = InlineKeyboardMarkup([
-                [InlineKeyboardButton("🏦 View Bank Account", callback_data="bank:view")],
-                [InlineKeyboardButton("⬅️ Back to Payment Methods", callback_data="pay_method:menu")],
-            ])
-            await query.edit_message_text(
-                "✅ *Bank account added successfully!*",
-                reply_markup=keyboard,
-                parse_mode="Markdown",
+            await _handle_payment_method_saved_completion(
+                update,
+                context,
+                target_msg="✅ *Bank account added successfully!*",
+                edit_query=query,
             )
         else:
             await query.edit_message_text(
@@ -4033,12 +4123,7 @@ async def ref_handle_payment_method_input(update: Update, context: ContextTypes.
             return
 
         success_msg = get_message("cellfin_saved_success", lang)
-        await update.effective_message.reply_text(
-            success_msg,
-            reply_markup=get_reference_reply_keyboard(lang),
-            parse_mode="Markdown",
-        )
-        await _render_payment_methods_screen(update, context)
+        await _handle_payment_method_saved_completion(update, context, target_msg=success_msg)
         return
 
     if target == "bank_holder":
@@ -4199,12 +4284,8 @@ async def ref_handle_payment_method_input(update: Update, context: ContextTypes.
                     ok, err_str = us.save_user_cellfin_account(user.id, c_name, clean_num)
                     context.user_data["awaiting_payment_method"] = None
                     if ok:
-                        await update.effective_message.reply_text(
-                            get_message("cellfin_saved_success", lang),
-                            reply_markup=get_reference_reply_keyboard(lang),
-                            parse_mode="Markdown",
-                        )
-                        await _render_payment_methods_screen(update, context)
+                        success_msg = get_message("cellfin_saved_success", lang)
+                        await _handle_payment_method_saved_completion(update, context, target_msg=success_msg)
                         return
                     else:
                         await update.effective_message.reply_text(
@@ -4229,11 +4310,7 @@ async def ref_handle_payment_method_input(update: Update, context: ContextTypes.
         return
 
     context.user_data["awaiting_payment_method"] = None
-    await update.effective_message.reply_text(
-        "✅ **Payment method updated successfully!**",
-        reply_markup=get_reference_reply_keyboard(lang),
-        parse_mode="Markdown",
-    )
+    await _handle_payment_method_saved_completion(update, context, target_msg="✅ **Payment method updated successfully!**")
 
 
 async def ref_handle_payment_history(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -4606,6 +4683,44 @@ async def ref_handle_menu_text_message(update: Update, context: ContextTypes.DEF
 
     text = update.effective_message.text.strip()
     t_lower = text.lower()
+
+    user = update.effective_user
+    us: Optional[UserService] = context.bot_data.get("user_service") if context and context.bot_data else None
+    if us and user and not us.is_payment_method_onboarding_completed(user.id):
+        # If user is actively submitting payment method details, route directly to input handler
+        if context.user_data.get("awaiting_payment_method"):
+            await ref_handle_payment_method_input(update, context)
+            return
+
+        # Otherwise, block menu commands/GPA submissions and re-prompt payment method setup
+        context.user_data["onboarding_payment_method_pending"] = True
+        lang = get_user_lang(update, context)
+        from app.handlers.keyboards import get_payment_method_keyboard
+        pm_svc = context.bot_data.get("payment_method_service") if context and context.bot_data else None
+        active_rails = {
+            "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
+            "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+            "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
+            "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
+            "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
+        }
+        onboarding_prompt = get_message("onboarding_payment_method_required", lang)
+        kb = get_payment_method_keyboard(
+            has_bkash=False,
+            has_nagad=False,
+            has_cellfin=False,
+            has_bank=False,
+            has_binance=False,
+            lang=lang,
+            active_rails=active_rails,
+            is_onboarding=True,
+        )
+        await update.effective_message.reply_text(
+            onboarding_prompt,
+            reply_markup=kb,
+            parse_mode="Markdown",
+        )
+        return
 
     # Priority 1: Check if text is one of the 9 Main Menu Reply Buttons
     # Any menu button tap cancels any active input state and immediately routes to the tapped screen!
