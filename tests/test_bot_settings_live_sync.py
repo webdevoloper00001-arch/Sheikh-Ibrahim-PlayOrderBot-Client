@@ -249,7 +249,7 @@ class TestBotSettingsLiveSync(unittest.TestCase):
     def test_max_payout_limit_enforced_in_payout_service(self):
         """PayoutService.request_payout rejects amounts exceeding global max_payout_bdt_paisa."""
         self.repo.set_setting("max_payout_bdt_paisa", "1500000")  # 15,000 BDT
-        self.repo._mock_data["balances"][12345] = {"available_paisa": 2500000}
+        self.repo._mock_data["balances"][12345] = {"available_paisa": 2000000}
 
         ok, err, payout = self.payout_service.request_payout(
             user_id=12345,

@@ -21,7 +21,7 @@ logger = logging.getLogger("PlayOrderBot.Services.Settings")
 # -----------------------------------------------------------------------------
 
 
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import zoneinfo
 
 COMMON_PURCHASE_START_KEY: str = "common_purchase_start_time"
@@ -29,15 +29,15 @@ INTENDED_COMMON_PURCHASE_START_ISO: str = "2026-11-17T13:00:00+06:00"
 INTENDED_COMMON_PURCHASE_START_UTC: str = "2026-11-17T07:00:00Z"
 
 DEFAULT_RATES: Dict[str, Decimal] = {
-    "rate_coupon_bdt": Decimal("60.00"),
-    "rate_coupon_usd": Decimal("60.00"),
-    "rate_coupon_gbp": Decimal("60.00"),
-    "rate_coupon_hkd": Decimal("60.00"),
-    "rate_coupon_chf": Decimal("60.00"),
-    "rate_coupon_sar": Decimal("60.00"),
-    "rate_coupon_eur": Decimal("60.00"),
-    "rate_coupon_jpy": Decimal("60.00"),
-    "rate_coupon_aud": Decimal("60.00"),
+    "rate_coupon_bdt": Decimal("70.00"),
+    "rate_coupon_usd": Decimal("70.00"),
+    "rate_coupon_gbp": Decimal("70.00"),
+    "rate_coupon_hkd": Decimal("70.00"),
+    "rate_coupon_chf": Decimal("70.00"),
+    "rate_coupon_sar": Decimal("70.00"),
+    "rate_coupon_eur": Decimal("70.00"),
+    "rate_coupon_jpy": Decimal("70.00"),
+    "rate_coupon_aud": Decimal("70.00"),
     "rate_gpc_bdt": Decimal("80.00"),
     "rate_usa_gpc_usd": Decimal("80.00"),
     "rate_uk_gpc_gbp": Decimal("80.00"),
@@ -163,11 +163,11 @@ SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     "default_reward_bdt_paisa": {
         "key": "default_reward_bdt_paisa",
         "display_name": "Default Order Reward (Paisa)",
-        "description": "Cash reward credited per verified order in paisa (e.g. 6000 paisa = 60.00 BDT).",
+        "description": "Cash reward credited per verified order in paisa (e.g. 7000 paisa = 70.00 BDT).",
         "category": "rates",
         "data_type": "integer",
         "runtime_behavior": "runtime_dynamic",
-        "default": "6000",
+        "default": "7000",
         "min_value": 0,
         "max_value": 500000,     # 5,000.00 BDT
         "is_read_only": False,
@@ -191,7 +191,7 @@ SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "category": "rates",
         "data_type": "integer",
         "runtime_behavior": "runtime_dynamic",
-        "default": "60",
+        "default": "70",
         "min_value": 1,
         "max_value": 1000,
         "is_read_only": False,
@@ -215,7 +215,7 @@ SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
         "category": "rates",
         "data_type": "float",
         "runtime_behavior": "runtime_dynamic",
-        "default": "60.0",
+        "default": "70.0",
         "min_value": 1.0,
         "max_value": 500.0,
         "is_read_only": False,
@@ -326,22 +326,66 @@ class SettingsService:
 
     def _get_rate_candidates(self, key: str) -> List[str]:
         canon = RATE_ALIAS_MAP.get(key)
-        candidates: List[str] = [key]
-        if canon and canon != key:
-            candidates.append(canon)
-        if canon in ("rate_usa_gpc_usd", "rate_gpc_bdt") or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc"):
-            for k in ("rate_gpc_bdt", "rate_usa_gpc_usd", "profile_rate_gpc_bdt", "rate_gpc"):
+        candidates: List[str] = []
+        if canon in ("rate_usa_gpc_usd", "rate_gpc_bdt") or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc") or "gpc" in key.lower():
+            # Authoritative BDT rate candidate always evaluated first
+            for k in ("rate_gpc_bdt", "rate_usa_gpc_usd", "profile_rate_gpc_bdt", "rate_gpc", key):
                 if k not in candidates:
                     candidates.append(k)
-        elif canon in ("rate_coupon_usd", "rate_coupon_bdt") or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon"):
-            for k in ("rate_coupon_bdt", "rate_coupon_usd", "profile_rate_coupon_bdt", "rate_coupon"):
+        elif canon in ("rate_coupon_usd", "rate_coupon_bdt") or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon") or "coupon" in key.lower() or key == "default_reward_bdt_paisa":
+            # Authoritative BDT rate candidate always evaluated first
+            for k in ("rate_coupon_bdt", "rate_coupon_usd", "profile_rate_coupon_bdt", "rate_coupon", key):
                 if k not in candidates:
                     candidates.append(k)
+        else:
+            candidates.append(key)
+            if canon and canon != key and canon not in candidates:
+                candidates.append(canon)
         return candidates
 
     def get(self, key: str, default: str = "") -> str:
         """Reads setting string value with prioritized fallback and alias resolution."""
-        candidates = self._get_rate_candidates(key) if (key in RATE_ALIAS_MAP or key in DEFAULT_RATES or "rate" in key) else [key]
+        clean_k = str(key).strip()
+
+        # Direct derivation for default_reward_bdt_paisa from authoritative rate_coupon_bdt
+        if clean_k == "default_reward_bdt_paisa":
+            # Check if explicit non-default paisa is stored in runtime settings
+            runtime_paisa = self._runtime_settings.get("default_reward_bdt_paisa")
+            if runtime_paisa is not None and str(runtime_paisa).strip() and str(runtime_paisa).strip() != "6000":
+                return str(runtime_paisa).strip()
+
+            stored_paisa = None
+            if self.firestore_repo is not None:
+                try:
+                    v = self.firestore_repo.get_setting("default_reward_bdt_paisa")
+                    if v is not None and str(v).strip():
+                        stored_paisa = str(v).strip()
+                except Exception:
+                    pass
+            if not stored_paisa and self.db is not None:
+                try:
+                    with self.db.get_connection() as conn:
+                        cur = conn.execute("SELECT value FROM settings WHERE key = 'default_reward_bdt_paisa';")
+                        r = cur.fetchone()
+                        if r and r["value"]:
+                            stored_paisa = str(r["value"]).strip()
+                except Exception:
+                    pass
+            # If stored paisa is set and not stale 6000, return it
+            if stored_paisa and stored_paisa != "6000":
+                return stored_paisa
+
+            # Otherwise check authoritative rate_coupon_bdt
+            cpn_rate = self.get("rate_coupon_bdt", "")
+            if cpn_rate and str(cpn_rate).strip():
+                try:
+                    return str(int(Decimal(str(cpn_rate).strip()) * 100))
+                except Exception:
+                    pass
+            if stored_paisa:
+                return stored_paisa
+
+        candidates = self._get_rate_candidates(clean_k) if (clean_k in RATE_ALIAS_MAP or clean_k in DEFAULT_RATES or "rate" in clean_k or clean_k == "default_reward_bdt_paisa") else [clean_k]
 
         if self.firestore_repo is not None:
             for ck in candidates:
@@ -352,24 +396,51 @@ class SettingsService:
                 except Exception:
                     pass
 
-        if self.db is None:
-            for ck in candidates:
-                if ck in self._runtime_settings and self._runtime_settings[ck] is not None:
-                    return str(self._runtime_settings[ck])
-            return default
+        if self.db is not None:
+            try:
+                with self.db.get_connection() as conn:
+                    for ck in candidates:
+                        cursor = conn.execute(
+                            "SELECT value FROM settings WHERE key = ?;",
+                            (ck,),
+                        )
+                        row = cursor.fetchone()
+                        if row and row["value"]:
+                            return str(row["value"])
+            except Exception:
+                pass
 
-        try:
-            with self.db.get_connection() as conn:
-                for ck in candidates:
-                    cursor = conn.execute(
-                        "SELECT value FROM settings WHERE key = ?;",
-                        (ck,),
-                    )
-                    row = cursor.fetchone()
-                    if row and row["value"]:
-                        return str(row["value"])
-        except Exception:
-            pass
+        # Check reward_rates_config JSON if individual keys missed in persistent store
+        if any("coupon" in ck.lower() for ck in candidates) or any("gpc" in ck.lower() for ck in candidates):
+            cfg_raw = None
+            if self.firestore_repo is not None:
+                try:
+                    cfg_raw = self.firestore_repo.get_setting("reward_rates_config")
+                except Exception:
+                    pass
+            if not cfg_raw and self.db is not None:
+                try:
+                    with self.db.get_connection() as conn:
+                        cur = conn.execute("SELECT value FROM settings WHERE key = 'reward_rates_config';")
+                        r = cur.fetchone()
+                        if r and r["value"]:
+                            cfg_raw = str(r["value"])
+                except Exception:
+                    pass
+            if cfg_raw:
+                try:
+                    import json
+                    cfg_dict = json.loads(cfg_raw)
+                    if any("coupon" in ck.lower() for ck in candidates) and "Coupon" in cfg_dict and "rate_bdt" in cfg_dict["Coupon"]:
+                        val = str(cfg_dict["Coupon"]["rate_bdt"]).strip()
+                        if val:
+                            return val
+                    if any("gpc" in ck.lower() for ck in candidates) and "GPC" in cfg_dict and "rate_bdt" in cfg_dict["GPC"]:
+                        val = str(cfg_dict["GPC"]["rate_bdt"]).strip()
+                        if val:
+                            return val
+                except Exception:
+                    pass
 
         for ck in candidates:
             if ck in self._runtime_settings and self._runtime_settings[ck] is not None:
@@ -401,75 +472,139 @@ class SettingsService:
         version: Optional[int] = None,
         reason: Optional[str] = None,
     ) -> None:
-        """Stores raw setting string value across runtime cache, Firestore, and SQLite."""
+        """Stores raw setting string value across runtime cache, Firestore, and SQLite with full bidirectional synchronization."""
         if key == COMMON_PURCHASE_START_KEY and self.is_common_purchase_start_time_locked():
             raise ValueError("Permanently locked: Modifying common_purchase_start_time is strictly forbidden.")
 
-        canon = RATE_ALIAS_MAP.get(key, key)
-        if key in RATE_ALIAS_MAP or key in DEFAULT_RATES or "rate" in key:
-            if canon in ("rate_usa_gpc_usd", "rate_gpc_bdt") or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc"):
-                sync_keys = ["rate_gpc_bdt", "rate_usa_gpc_usd", "profile_rate_gpc_bdt", "rate_gpc", "rate_usa_gpc_usd_bdt", "rate_gpc_usd_bdt", "rate_gpc_usd", "gpc", key]
-            elif canon in ("rate_coupon_usd", "rate_coupon_bdt") or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon"):
-                sync_keys = ["rate_coupon_bdt", "rate_coupon_usd", "profile_rate_coupon_bdt", "rate_coupon", "rate_coupon_usd_bdt", "coupon", key]
-            else:
-                sync_keys = list(set([k for k, target in RATE_ALIAS_MAP.items() if target == canon] + [canon, key]))
-        else:
-            sync_keys = [key]
+        clean_k = str(key).strip()
+        val_str = str(value).strip()
+        canon = RATE_ALIAS_MAP.get(clean_k, clean_k)
 
-        # De-duplicate while preserving order
-        unique_sync_keys = list(dict.fromkeys(sync_keys))
+        # Build comprehensive sync key-value pairs
+        sync_map: Dict[str, str] = {}
 
-        for s_key in unique_sync_keys:
-            self._runtime_settings[s_key] = str(value)
+        is_gpc = canon in ("rate_usa_gpc_usd", "rate_gpc_bdt") or clean_k in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc") or "gpc" in clean_k.lower()
+        is_coupon = canon in ("rate_coupon_usd", "rate_coupon_bdt") or clean_k in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon", "default_reward_bdt_paisa") or "coupon" in clean_k.lower()
 
-        # Synchronize pricing service reward_rates_config if setting GPC/Coupon
-        if any(k in ("rate_gpc_bdt", "rate_coupon_bdt") for k in unique_sync_keys):
+        if is_coupon:
+            try:
+                if clean_k == "default_reward_bdt_paisa":
+                    paisa_int = int(Decimal(val_str))
+                    rate_dec = (Decimal(paisa_int) / Decimal(100)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                else:
+                    rate_dec = Decimal(val_str).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    paisa_int = int(rate_dec * 100)
+                rate_str = val_str if ("." in val_str and clean_k != "default_reward_bdt_paisa") else (str(int(rate_dec)) if rate_dec % 1 == 0 else str(rate_dec))
+                paisa_str = str(paisa_int)
+                rate_formatted = f"{float(rate_dec):.2f}"
+            except Exception:
+                rate_str = val_str
+                paisa_str = "7000"
+                rate_formatted = val_str
+
+            coupon_keys = [
+                "rate_coupon_bdt",
+                "rate_coupon_usd",
+                "profile_rate_coupon_bdt",
+                "rate_coupon",
+                "rate_coupon_usd_bdt",
+                "coupon",
+                "rate_coupon_gbp",
+                "rate_coupon_hkd",
+                "rate_coupon_chf",
+                "rate_coupon_sar",
+                "rate_coupon_eur",
+                "rate_coupon_jpy",
+                "rate_coupon_aud",
+                clean_k,
+            ]
+            for ck in coupon_keys:
+                sync_map[ck] = rate_str
+            sync_map["default_reward_bdt_paisa"] = paisa_str
+            sync_map["default_usd_bdt_rate"] = str(float(rate_dec) if 'rate_dec' in locals() else 70.0)
+
+            # Update reward_rates_config JSON preserving GPC
             try:
                 import json
-                raw_cfg = self._runtime_settings.get("reward_rates_config")
-                if not raw_cfg:
-                    raw_cfg = self.get("reward_rates_config", "")
+                raw_cfg = self._runtime_settings.get("reward_rates_config") or self.get("reward_rates_config", "")
                 cfg_obj = json.loads(raw_cfg) if raw_cfg else {}
-                changed = False
-                if any(k in ("rate_gpc_bdt", "rate_usa_gpc_usd") for k in unique_sync_keys):
-                    if "GPC" not in cfg_obj:
-                        cfg_obj["GPC"] = {"status": "ACTIVE", "name": "Google Play Card (GPC)"}
-                    cfg_obj["GPC"]["rate_bdt"] = str(value)
-                    changed = True
-                if any(k in ("rate_coupon_bdt", "rate_coupon_usd") for k in unique_sync_keys):
-                    if "Coupon" not in cfg_obj:
-                        cfg_obj["Coupon"] = {"status": "ACTIVE", "name": "In-App Coupon"}
-                    cfg_obj["Coupon"]["rate_bdt"] = str(value)
-                    changed = True
-                if changed:
-                    self._runtime_settings["reward_rates_config"] = json.dumps(cfg_obj)
-                    if self.firestore_repo is not None:
-                        try:
-                            self.firestore_repo.set_setting("reward_rates_config", json.dumps(cfg_obj))
-                        except Exception:
-                            pass
-                    if self.db is not None:
-                        try:
-                            with self.db.transaction() as conn:
-                                conn.execute(
-                                    """
-                                    INSERT INTO settings (key, value, updated_by, updated_at)
-                                    VALUES ('reward_rates_config', ?, ?, CURRENT_TIMESTAMP)
-                                    ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = CURRENT_TIMESTAMP;
-                                    """,
-                                    (json.dumps(cfg_obj), updated_by),
-                                )
-                        except Exception:
-                            pass
+                if "GPC" not in cfg_obj:
+                    gpc_rate_cur = self._runtime_settings.get("rate_gpc_bdt", "80")
+                    cfg_obj["GPC"] = {"status": "ACTIVE", "name": "Google Play Card (GPC)", "rate_bdt": str(gpc_rate_cur)}
+                if "Coupon" not in cfg_obj:
+                    cfg_obj["Coupon"] = {"status": "ACTIVE", "name": "In-App Coupon"}
+                cfg_obj["Coupon"]["rate_bdt"] = rate_formatted
+                cfg_obj["Coupon"]["status"] = cfg_obj["Coupon"].get("status", "ACTIVE")
+                cfg_obj["Coupon"]["updated_at"] = datetime.now(timezone.utc).isoformat()
+                cfg_obj["Coupon"]["updated_by"] = str(updated_by)
+                sync_map["reward_rates_config"] = json.dumps(cfg_obj)
             except Exception as e:
-                logger.debug("Failed syncing reward_rates_config in settings_service.set: %s", e)
+                logger.debug("Failed preparing reward_rates_config for coupon in settings_service.set: %s", e)
 
+        elif is_gpc:
+            try:
+                rate_dec = Decimal(val_str).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                rate_str = val_str if ("." in val_str and clean_k != "default_reward_bdt_paisa") else (str(int(rate_dec)) if rate_dec % 1 == 0 else str(rate_dec))
+                rate_formatted = f"{float(rate_dec):.2f}"
+            except Exception:
+                rate_str = val_str
+                rate_formatted = val_str
+
+            gpc_keys = [
+                "rate_gpc_bdt",
+                "rate_usa_gpc_usd",
+                "profile_rate_gpc_bdt",
+                "rate_gpc",
+                "rate_usa_gpc_usd_bdt",
+                "rate_gpc_usd_bdt",
+                "rate_gpc_usd",
+                "gpc",
+                "rate_uk_gpc_gbp",
+                "rate_hk_gpc_hkd",
+                "rate_chf_gpc_chf",
+                "rate_sar_gpc_sar",
+                "rate_eur_gpc_eur",
+                "rate_jpy_gpc_jpy",
+                "rate_aud_gpc_aud",
+                clean_k,
+            ]
+            for gk in gpc_keys:
+                sync_map[gk] = rate_str
+
+            # Update reward_rates_config JSON preserving Coupon
+            try:
+                import json
+                raw_cfg = self._runtime_settings.get("reward_rates_config") or self.get("reward_rates_config", "")
+                cfg_obj = json.loads(raw_cfg) if raw_cfg else {}
+                if "Coupon" not in cfg_obj:
+                    cpn_rate_cur = self._runtime_settings.get("rate_coupon_bdt", "70")
+                    cfg_obj["Coupon"] = {"status": "ACTIVE", "name": "In-App Coupon", "rate_bdt": str(cpn_rate_cur)}
+                if "GPC" not in cfg_obj:
+                    cfg_obj["GPC"] = {"status": "ACTIVE", "name": "Google Play Card (GPC)"}
+                cfg_obj["GPC"]["rate_bdt"] = rate_formatted
+                cfg_obj["GPC"]["status"] = cfg_obj["GPC"].get("status", "ACTIVE")
+                cfg_obj["GPC"]["updated_at"] = datetime.now(timezone.utc).isoformat()
+                cfg_obj["GPC"]["updated_by"] = str(updated_by)
+                sync_map["reward_rates_config"] = json.dumps(cfg_obj)
+            except Exception as e:
+                logger.debug("Failed preparing reward_rates_config for gpc in settings_service.set: %s", e)
+
+        else:
+            sync_map[clean_k] = val_str
+            if canon != clean_k:
+                sync_map[canon] = val_str
+
+        # Update in-memory runtime cache
+        for s_key, s_val in sync_map.items():
+            self._runtime_settings[s_key] = str(s_val)
+
+        # Persist to Firestore / SQLiteRepository
         if self.firestore_repo is not None:
             try:
-                for s_key in unique_sync_keys:
+                for s_key, s_val in sync_map.items():
                     self.firestore_repo.set_setting(
                         s_key,
-                        value,
+                        s_val,
                         updated_by=updated_by,
                         version=version,
                         reason=reason,
@@ -477,10 +612,11 @@ class SettingsService:
             except Exception as exc:
                 logger.warning("Failed to persist setting in firestore_repo: %s", exc)
 
+        # Persist directly to SQLite db connection if present
         if self.db is not None:
             try:
                 with self.db.transaction() as conn:
-                    for s_key in unique_sync_keys:
+                    for s_key, s_val in sync_map.items():
                         conn.execute(
                             """
                             INSERT INTO settings (key, value, updated_by, updated_at)
@@ -490,10 +626,23 @@ class SettingsService:
                                 updated_by = excluded.updated_by,
                                 updated_at = CURRENT_TIMESTAMP;
                             """,
-                            (s_key, str(value), updated_by),
+                            (s_key, str(s_val), updated_by),
                         )
             except Exception as exc:
                 logger.warning("Failed to persist setting in SQLite db: %s", exc)
+
+        # Invalidate DAO and Pricing caches
+        try:
+            from app.database.daos.settings_dao import SettingsDAO
+            SettingsDAO.invalidate_cache()
+        except Exception:
+            pass
+
+        try:
+            from app.services.pricing_service import PricingService
+            PricingService.invalidate_all_caches()
+        except Exception:
+            pass
 
     def is_maintenance_mode(self) -> bool:
         return self.get_bool("maintenance_mode", False)
@@ -526,6 +675,28 @@ class SettingsService:
                         res[r["key"]] = str(r["value"])
             except Exception:
                 pass
+
+        # Guarantee consistency across rate keys
+        if "rate_coupon_bdt" in res and res["rate_coupon_bdt"]:
+            try:
+                cpn_val = str(res["rate_coupon_bdt"]).strip()
+                res.setdefault("rate_coupon_usd", cpn_val)
+                res.setdefault("profile_rate_coupon_bdt", cpn_val)
+                res.setdefault("rate_coupon", cpn_val)
+                res.setdefault("default_usd_bdt_rate", str(float(cpn_val)))
+                if res.get("default_reward_bdt_paisa") in (None, "", "6000") and cpn_val != "60":
+                    res["default_reward_bdt_paisa"] = str(int(Decimal(cpn_val) * 100))
+            except Exception:
+                pass
+        if "rate_gpc_bdt" in res and res["rate_gpc_bdt"]:
+            try:
+                gpc_val = str(res["rate_gpc_bdt"]).strip()
+                res.setdefault("rate_usa_gpc_usd", gpc_val)
+                res.setdefault("profile_rate_gpc_bdt", gpc_val)
+                res.setdefault("rate_gpc", gpc_val)
+            except Exception:
+                pass
+
         return res
 
     # -------------------------------------------------------------------------
@@ -829,17 +1000,38 @@ class SettingsService:
         return RATE_ALIAS_MAP.get(norm, norm)
 
     def get_rate(self, item_type_or_key: str, currency: Optional[str] = None, default: Optional[Decimal] = None) -> Decimal:
+        norm_type = "GPC" if (str(item_type_or_key).strip().upper() == "GPC" or "gpc" in str(item_type_or_key).lower()) else "Coupon"
+        auth_key = "rate_gpc_bdt" if norm_type == "GPC" else "rate_coupon_bdt"
         key = self._resolve_rate_key(item_type_or_key, currency)
-        def_val = default if default is not None else DEFAULT_RATES.get(key, Decimal("60.00"))
-        raw = self.get(key, "")
+        def_val = default if default is not None else DEFAULT_RATES.get(key, Decimal("80.00" if norm_type == "GPC" else "70.00"))
+
+        # 1. Authoritative base rate in BDT from settings
+        raw = self.get(auth_key, "")
+        if not raw:
+            raw = self.get(key, "")
         if not raw:
             raw = self.get(f"{key}_bdt", "")
         if not raw and currency is not None:
             raw = self.get(f"rate_{str(item_type_or_key).lower()}_{str(currency).lower()}_bdt", "")
-        if not raw and key in ("rate_usa_gpc_usd", "rate_gpc_bdt"):
+        if not raw and norm_type == "GPC":
             raw = self.get("rate_gpc_bdt", "") or self.get("rate_usa_gpc_usd", "") or self.get("profile_rate_gpc_bdt", "") or self.get("rate_gpc", "")
-        if not raw and key in ("rate_coupon_usd", "rate_coupon_bdt"):
+        if not raw and norm_type == "Coupon":
             raw = self.get("rate_coupon_bdt", "") or self.get("rate_coupon_usd", "") or self.get("profile_rate_coupon_bdt", "") or self.get("rate_coupon", "")
+
+        # 2. Check reward_rates_config JSON if raw is empty or default
+        if not raw or (raw == "60" and norm_type == "Coupon") or (raw == "80" and norm_type == "GPC"):
+            cfg_raw = self.get("reward_rates_config", "")
+            if cfg_raw:
+                try:
+                    import json
+                    cfg = json.loads(cfg_raw)
+                    if norm_type in cfg and "rate_bdt" in cfg[norm_type]:
+                        r_bdt = str(cfg[norm_type]["rate_bdt"]).strip()
+                        if r_bdt:
+                            raw = r_bdt
+                except Exception:
+                    pass
+
         if raw and str(raw).strip():
             try:
                 return Decimal(str(raw).strip())
@@ -860,39 +1052,36 @@ class SettingsService:
             raise ValueError("Rate must be positive")
         self.set(key, str(r_dec), updated_by=updated_by)
         self.set(f"{key}_bdt", str(r_dec), updated_by=updated_by)
-        if key in ("rate_usa_gpc_usd", "rate_gpc_bdt"):
-            self.set("rate_gpc_bdt", str(r_dec), updated_by=updated_by)
-            self.set("rate_usa_gpc_usd", str(r_dec), updated_by=updated_by)
-            self.set("profile_rate_gpc_bdt", str(r_dec), updated_by=updated_by)
-        elif key in ("rate_coupon_usd", "rate_coupon_bdt"):
-            self.set("rate_coupon_bdt", str(r_dec), updated_by=updated_by)
-            self.set("rate_coupon_usd", str(r_dec), updated_by=updated_by)
-            self.set("profile_rate_coupon_bdt", str(r_dec), updated_by=updated_by)
         return r_dec
 
     def get_all_rates(self) -> Dict[str, Any]:
+        base_coupon = self.get_rate("Coupon")
+        base_gpc = self.get_rate("GPC")
         res: Dict[str, Any] = {}
         for k in DEFAULT_RATES:
-            res[k] = self.get_rate(k)
+            if "gpc" in k.lower():
+                res[k] = base_gpc
+            else:
+                res[k] = base_coupon
         res["COUPON"] = {
-            "USD": float(res.get("rate_coupon_usd", 60.0)),
-            "GBP": float(res.get("rate_coupon_gbp", 60.0)),
-            "HKD": float(res.get("rate_coupon_hkd", 60.0)),
-            "CHF": float(res.get("rate_coupon_chf", 60.0)),
-            "SAR": float(res.get("rate_coupon_sar", 60.0)),
-            "EUR": float(res.get("rate_coupon_eur", 60.0)),
-            "JPY": float(res.get("rate_coupon_jpy", 60.0)),
-            "AUD": float(res.get("rate_coupon_aud", 60.0)),
+            "USD": float(base_coupon),
+            "GBP": float(base_coupon),
+            "HKD": float(base_coupon),
+            "CHF": float(base_coupon),
+            "SAR": float(base_coupon),
+            "EUR": float(base_coupon),
+            "JPY": float(base_coupon),
+            "AUD": float(base_coupon),
         }
         res["GPC"] = {
-            "USD": float(res.get("rate_usa_gpc_usd", 80.0)),
-            "GBP": float(res.get("rate_uk_gpc_gbp", 80.0)),
-            "HKD": float(res.get("rate_hk_gpc_hkd", 80.0)),
-            "CHF": float(res.get("rate_chf_gpc_chf", 80.0)),
-            "SAR": float(res.get("rate_sar_gpc_sar", 80.0)),
-            "EUR": float(res.get("rate_eur_gpc_eur", 80.0)),
-            "JPY": float(res.get("rate_jpy_gpc_jpy", 80.0)),
-            "AUD": float(res.get("rate_aud_gpc_aud", 80.0)),
+            "USD": float(base_gpc),
+            "GBP": float(base_gpc),
+            "HKD": float(base_gpc),
+            "CHF": float(base_gpc),
+            "SAR": float(base_gpc),
+            "EUR": float(base_gpc),
+            "JPY": float(base_gpc),
+            "AUD": float(base_gpc),
         }
         return res
 

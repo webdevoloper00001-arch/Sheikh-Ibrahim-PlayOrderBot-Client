@@ -56,7 +56,7 @@ export function CurrencyPricingPage() {
   // --- Reward Rates State ---
   const [rates, setRates] = useState({});
   const [gpcEditRate, setGpcEditRate] = useState('80');
-  const [couponEditRate, setCouponEditRate] = useState('60');
+  const [couponEditRate, setCouponEditRate] = useState('70');
   const [rateReason, setRateReason] = useState('');
   const [isSavingRates, setIsSavingRates] = useState(false);
   const [previewImpact, setPreviewImpact] = useState(null);
@@ -453,7 +453,7 @@ export function CurrencyPricingPage() {
             <span className="p-1.5 rounded-lg bg-blue-50 text-blue-600"><Coins className="w-4 h-4" /></span>
           </div>
           <div className="mt-2 flex items-baseline gap-2">
-            <span className="text-2xl font-bold text-slate-900">৳{rates?.Coupon?.rate_bdt || '60.00'}</span>
+            <span className="text-2xl font-bold text-slate-900">৳{rates?.Coupon?.rate_bdt || '70.00'}</span>
             <span className="text-xs text-slate-500">BDT / Coupon</span>
           </div>
           <p className="text-[11px] text-blue-600 mt-1 font-medium">Status: {rates?.Coupon?.status || 'ACTIVE'}</p>
@@ -718,7 +718,7 @@ export function CurrencyPricingPage() {
                           className="w-full pl-7 pr-3 py-2 text-xs font-semibold rounded-lg border border-slate-200 focus:outline-hidden focus:ring-1 focus:ring-brand-500 focus:border-brand-500 disabled:bg-slate-50"
                         />
                       </div>
-                      <p className="text-[11px] text-slate-400 mt-1">Default rate: ৳60.00 BDT per Coupon</p>
+                      <p className="text-[11px] text-slate-400 mt-1">Default rate: ৳70.00 BDT per Coupon</p>
                     </div>
                   </div>
 

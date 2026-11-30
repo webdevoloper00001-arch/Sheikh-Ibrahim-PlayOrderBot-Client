@@ -38,18 +38,18 @@ CURRENCY_CONVERSION_RATIOS: Dict[str, Decimal] = {
 
 DEFAULT_THRESHOLD_USD = Decimal("0.20")
 DEFAULT_GPC_RATE = Decimal("80.0")
-DEFAULT_COUPON_RATE = Decimal("60.0")
+DEFAULT_COUPON_RATE = Decimal("70.0")
 
 DEFAULT_RATES: Dict[str, Dict[str, Decimal]] = {
     "COUPON": {
-        "USD": Decimal("60.0"),
-        "GBP": Decimal("60.0"),
-        "HKD": Decimal("60.0"),
-        "CHF": Decimal("60.0"),
-        "SAR": Decimal("60.0"),
-        "EUR": Decimal("60.0"),
-        "JPY": Decimal("60.0"),
-        "AUD": Decimal("60.0"),
+        "USD": Decimal("70.0"),
+        "GBP": Decimal("70.0"),
+        "HKD": Decimal("70.0"),
+        "CHF": Decimal("70.0"),
+        "SAR": Decimal("70.0"),
+        "EUR": Decimal("70.0"),
+        "JPY": Decimal("70.0"),
+        "AUD": Decimal("70.0"),
     },
     "GPC": {
         "USD": Decimal("80.0"),
@@ -139,7 +139,7 @@ class GpcCouponService:
                 return self.settings_service.get_rate(cat, curr)
             except Exception:
                 pass
-        return DEFAULT_RATES.get(cat, {}).get(curr, Decimal("80.0" if cat == "GPC" else "60.0"))
+        return DEFAULT_RATES.get(cat, {}).get(curr, Decimal("80.0" if cat == "GPC" else "70.0"))
 
     def get_category_rate(self, category: str, currency: str = "USD") -> Decimal:
         """Backward-compatible alias for get_rate."""

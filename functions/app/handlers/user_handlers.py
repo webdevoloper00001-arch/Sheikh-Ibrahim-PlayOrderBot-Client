@@ -856,9 +856,9 @@ async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE)
     lang = get_user_lang(update, context)
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
 
-    reward_bdt = (ss.get_int("default_reward_bdt_paisa", 6000) / 100.0) if ss else 60.0
+    reward_bdt = (ss.get_int("default_reward_bdt_paisa", 7000) / 100.0) if ss else 70.0
     min_payout_bdt = (ss.get_int("min_payout_bdt_paisa", 5000) / 100.0) if ss else 50.0
-    usd_rate = ss.get_float("default_usd_bdt_rate", 60.0) if ss else 60.0
+    usd_rate = ss.get_float("default_usd_bdt_rate", 70.0) if ss else 70.0
     comm = ss.get("commission_rate_percent", "0") if ss else "0"
 
     from app.services.settings_service import DEFAULT_RATES
@@ -1279,7 +1279,7 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         uid = profile.get("id") or profile.get("telegram_id") or (user.id if user else 0)
 
         order_id = context.user_data.get("order_id_norm", "")
-        reward_paisa = ss.get_int("default_reward_bdt_paisa", 6000)
+        reward_paisa = ss.get_int("default_reward_bdt_paisa", 7000) if ss else None
         auto_verify = bool(app_config.google_play_auto_verify) if app_config else True
 
         success, msg, order_row = os_.submit_order_by_id(
@@ -1900,7 +1900,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             )
             return
 
-        reward_amount_paisa = ss.get_int("default_reward_bdt_paisa", 6000) if ss else 6000
+        reward_amount_paisa = ss.get_int("default_reward_bdt_paisa", 7000) if ss else None
 
         # Multi-Order Submission (2 or more order IDs in a single message)
         if len(extracted_ids) > 1:

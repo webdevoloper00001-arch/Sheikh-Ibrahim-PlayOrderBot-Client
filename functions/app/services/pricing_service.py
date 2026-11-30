@@ -13,6 +13,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import logging
 import re
+import time
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 logger = logging.getLogger("PlayOrderBot.Services.Pricing")
@@ -31,7 +32,7 @@ DEFAULT_CURRENCIES: List[Dict[str, Any]] = [
 
 DEFAULT_REWARD_RATES: Dict[str, Dict[str, Any]] = {
     "GPC": {"rate_bdt": "80.00", "status": "ACTIVE", "name": "Google Play Card (GPC)"},
-    "Coupon": {"rate_bdt": "60.00", "status": "ACTIVE", "name": "In-App Coupon"},
+    "Coupon": {"rate_bdt": "70.00", "status": "ACTIVE", "name": "In-App Coupon"},
 }
 
 CURRENCIES_CONFIG_KEY = "currency_conversion_configs"
@@ -41,6 +42,13 @@ PRICING_RULES_CONFIG_KEY = "pricing_rules_config"
 
 class PricingService:
     """Service managing database-driven currencies, conversion ratios, and reward rates."""
+
+    _cache_epoch: float = 0.0
+
+    @classmethod
+    def invalidate_all_caches(cls) -> None:
+        """Global cache invalidation across all PricingService instances."""
+        cls._cache_epoch = time.time()
 
     def __init__(
         self,
@@ -56,12 +64,15 @@ class PricingService:
         self._cached_currencies: Optional[List[Dict[str, Any]]] = None
         self._cached_rates: Optional[Dict[str, Dict[str, Any]]] = None
         self._cached_rules: Optional[List[Dict[str, Any]]] = None
+        self._cached_epoch: float = 0.0
 
     def invalidate_cache(self) -> None:
-        """Flushes in-memory configuration cache."""
+        """Flushes in-memory configuration cache globally and locally."""
+        PricingService.invalidate_all_caches()
         self._cached_currencies = None
         self._cached_rates = None
         self._cached_rules = None
+        self._cached_epoch = 0.0
 
     # -------------------------------------------------------------------------
     # PERSISTENCE HELPERS
@@ -94,10 +105,15 @@ class PricingService:
 
     def _set_raw_setting(self, key: str, value: str, updated_by: str = "SYSTEM") -> None:
         if self.settings_service and hasattr(self.settings_service, "set"):
-            self.settings_service.set(key, value, updated_by=updated_by)
-            return
+            try:
+                self.settings_service.set(key, value, updated_by=updated_by)
+            except Exception:
+                pass
         if self.firestore_repo and hasattr(self.firestore_repo, "set_setting"):
-            self.firestore_repo.set_setting(key, value, updated_by=updated_by)
+            try:
+                self.firestore_repo.set_setting(key, value, updated_by=updated_by)
+            except Exception:
+                pass
         if self.db:
             try:
                 with self.db.transaction() as conn:
@@ -383,39 +399,63 @@ class PricingService:
     # -------------------------------------------------------------------------
 
     def get_reward_rates(self) -> Dict[str, Dict[str, Any]]:
-        """Retrieves current reward rates for all reward types."""
-        if self._cached_rates is None:
+        """Retrieves current reward rates for all reward types with instant cache invalidation."""
+        if self._cached_rates is None or self._cached_epoch < PricingService._cache_epoch:
             raw = self._get_raw_setting(REWARD_RATES_CONFIG_KEY)
+            stored_rates: Dict[str, Any] = {}
             if raw:
                 try:
-                    self._cached_rates = json.loads(raw)
+                    stored_rates = json.loads(raw)
                 except Exception:
-                    self._cached_rates = {k: dict(v) for k, v in DEFAULT_REWARD_RATES.items()}
-            else:
-                self._cached_rates = {k: dict(v) for k, v in DEFAULT_REWARD_RATES.items()}
+                    stored_rates = {}
 
-            # Synchronize with settings service if present
-            if self.settings_service and hasattr(self.settings_service, "get_rate"):
+            rates: Dict[str, Dict[str, Any]] = {k: dict(v) for k, v in DEFAULT_REWARD_RATES.items()}
+            if isinstance(stored_rates, dict):
+                for k, v in stored_rates.items():
+                    if isinstance(v, dict):
+                        rates[k] = dict(v)
+
+            # Check individual authoritative settings to ensure complete freshness
+            # 1. Coupon Rate check
+            cpn_saved = None
+            if self.settings_service and hasattr(self.settings_service, "get"):
+                raw_c = self.settings_service.get("rate_coupon_bdt") or self.settings_service.get("rate_coupon_usd")
+                if raw_c and str(raw_c).strip():
+                    cpn_saved = str(raw_c).strip()
+            if not cpn_saved:
+                raw_c = self._get_raw_setting("rate_coupon_bdt") or self._get_raw_setting("rate_coupon_usd")
+                if raw_c and str(raw_c).strip():
+                    cpn_saved = str(raw_c).strip()
+
+            if cpn_saved:
                 try:
-                    gpc_rate = self.settings_service.get_rate("GPC", "USD")
-                    cpn_rate = self.settings_service.get_rate("Coupon", "USD")
-                    self._cached_rates["GPC"]["rate_bdt"] = str(gpc_rate)
-                    self._cached_rates["Coupon"]["rate_bdt"] = str(cpn_rate)
+                    rates["Coupon"]["rate_bdt"] = str(Decimal(cpn_saved).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if '.' in cpn_saved else str(int(Decimal(cpn_saved)))
                 except Exception:
                     pass
-            else:
-                raw_gpc = self._get_raw_setting("rate_gpc_bdt") or self._get_raw_setting("rate_usa_gpc_usd")
-                if raw_gpc and self._cached_rates and "GPC" in self._cached_rates:
-                    try:
-                        self._cached_rates["GPC"]["rate_bdt"] = str(Decimal(str(raw_gpc).strip()))
-                    except Exception:
-                        pass
-                raw_cpn = self._get_raw_setting("rate_coupon_bdt") or self._get_raw_setting("rate_coupon_usd")
-                if raw_cpn and self._cached_rates and "Coupon" in self._cached_rates:
-                    try:
-                        self._cached_rates["Coupon"]["rate_bdt"] = str(Decimal(str(raw_cpn).strip()))
-                    except Exception:
-                        pass
+            elif "Coupon" in stored_rates and "rate_bdt" in stored_rates["Coupon"]:
+                rates["Coupon"]["rate_bdt"] = str(stored_rates["Coupon"]["rate_bdt"])
+
+            # 2. GPC Rate check
+            gpc_saved = None
+            if self.settings_service and hasattr(self.settings_service, "get"):
+                raw_g = self.settings_service.get("rate_gpc_bdt") or self.settings_service.get("rate_usa_gpc_usd")
+                if raw_g and str(raw_g).strip():
+                    gpc_saved = str(raw_g).strip()
+            if not gpc_saved:
+                raw_g = self._get_raw_setting("rate_gpc_bdt") or self._get_raw_setting("rate_usa_gpc_usd")
+                if raw_g and str(raw_g).strip():
+                    gpc_saved = str(raw_g).strip()
+
+            if gpc_saved:
+                try:
+                    rates["GPC"]["rate_bdt"] = str(Decimal(gpc_saved).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)) if '.' in gpc_saved else str(int(Decimal(gpc_saved)))
+                except Exception:
+                    pass
+            elif "GPC" in stored_rates and "rate_bdt" in stored_rates["GPC"]:
+                rates["GPC"]["rate_bdt"] = str(stored_rates["GPC"]["rate_bdt"])
+
+            self._cached_rates = rates
+            self._cached_epoch = PricingService._cache_epoch
 
         return {k: dict(v) for k, v in (self._cached_rates or {}).items()}
 
@@ -431,7 +471,7 @@ class PricingService:
                     return r
             except Exception:
                 pass
-        return Decimal("80.00" if norm_type == "GPC" else "60.00")
+        return Decimal("80.00" if norm_type == "GPC" else "70.00")
 
     def update_reward_rate(
         self,
@@ -440,7 +480,7 @@ class PricingService:
         admin_id: Any = 0,
         reason: str = "",
     ) -> Dict[str, Any]:
-        """Updates operational BDT reward rate for GPC or Coupon."""
+        """Updates operational BDT reward rate for GPC or Coupon with atomic two-way synchronization."""
         norm_type = "GPC" if (reward_type or "").strip().upper() == "GPC" else "Coupon"
         try:
             r_dec = Decimal(str(rate_bdt).strip())
@@ -450,17 +490,18 @@ class PricingService:
             raise ValueError("Invalid rate. Must be a positive decimal number.")
 
         current = self.get_reward_rates()
-        old_rate = current.get(norm_type, {}).get("rate_bdt", "80.00" if norm_type == "GPC" else "60.00")
+        old_rate = current.get(norm_type, {}).get("rate_bdt", "80.00" if norm_type == "GPC" else "70.00")
 
         now_iso = datetime.now(timezone.utc).isoformat()
         current[norm_type] = {
             "rate_bdt": str(r_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)),
             "status": current.get(norm_type, {}).get("status", "ACTIVE"),
-            "name": current.get(norm_type, {}).get("name", norm_type),
+            "name": current.get(norm_type, {}).get("name", "Google Play Card (GPC)" if norm_type == "GPC" else "In-App Coupon"),
             "updated_at": now_iso,
             "updated_by": str(admin_id or "ADMIN"),
         }
 
+        # Persist full reward_rates_config
         self._set_raw_setting(REWARD_RATES_CONFIG_KEY, json.dumps(current), updated_by=str(admin_id))
         
         # Synchronize unified and legacy keys across all services
@@ -469,25 +510,30 @@ class PricingService:
         profile_key = "profile_rate_gpc_bdt" if norm_type == "GPC" else "profile_rate_coupon_bdt"
         short_key = "rate_gpc" if norm_type == "GPC" else "rate_coupon"
 
-        if self.settings_service and hasattr(self.settings_service, "set_rate"):
-            try:
-                self.settings_service.set_rate(norm_type, r_dec, updated_by=str(admin_id))
-            except Exception:
-                pass
+        rate_val_str = str(rate_bdt).strip() if rate_bdt is not None else (str(int(r_dec)) if r_dec % 1 == 0 else str(r_dec))
+        paisa_str = str(int(r_dec * 100))
+
         if self.settings_service and hasattr(self.settings_service, "set"):
             try:
-                self.settings_service.set(unified_key, str(r_dec), updated_by=str(admin_id))
-                self.settings_service.set(legacy_key, str(r_dec), updated_by=str(admin_id))
-                self.settings_service.set(profile_key, str(r_dec), updated_by=str(admin_id))
+                self.settings_service.set(unified_key, rate_val_str, updated_by=str(admin_id))
             except Exception:
                 pass
-        self._set_raw_setting(unified_key, str(r_dec), updated_by=str(admin_id))
-        self._set_raw_setting(legacy_key, str(r_dec), updated_by=str(admin_id))
-        self._set_raw_setting(profile_key, str(r_dec), updated_by=str(admin_id))
-        self._set_raw_setting(short_key, str(r_dec), updated_by=str(admin_id))
-        self._set_raw_setting(f"{legacy_key}_bdt", str(r_dec), updated_by=str(admin_id))
+        else:
+            self._set_raw_setting(unified_key, rate_val_str, updated_by=str(admin_id))
+            self._set_raw_setting(legacy_key, rate_val_str, updated_by=str(admin_id))
+            self._set_raw_setting(profile_key, rate_val_str, updated_by=str(admin_id))
+            self._set_raw_setting(short_key, rate_val_str, updated_by=str(admin_id))
+            self._set_raw_setting(f"{legacy_key}_bdt", rate_val_str, updated_by=str(admin_id))
+            if norm_type == "Coupon":
+                self._set_raw_setting("default_reward_bdt_paisa", paisa_str, updated_by=str(admin_id))
+                self._set_raw_setting("default_usd_bdt_rate", str(float(r_dec)), updated_by=str(admin_id))
 
         self.invalidate_cache()
+        try:
+            from app.database.daos.settings_dao import SettingsDAO
+            SettingsDAO.invalidate_cache()
+        except Exception:
+            pass
 
         self._log_audit(
             admin_id=admin_id,

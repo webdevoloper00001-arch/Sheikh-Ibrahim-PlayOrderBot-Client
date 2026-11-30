@@ -1273,7 +1273,7 @@ export function UserInspectionDrawer({
                             <span className="text-sm">🤖</span> Real-Bot Live Product Breakdown
                           </span>
                           <span className="text-xs font-bold text-brand-700 font-mono bg-white/90 px-2 py-0.5 rounded-md border border-slate-200">
-                            Bot Valuation: ৳{(profile?.calculated_product_reward_bdt ?? finSummary?.calculated_product_reward_bdt ?? ((profile?.available_gpc || 0) * (profile?.effective_rates?.effective_gpc_rate || 160.8) + (profile?.available_coupon || 0) * (profile?.effective_rates?.effective_coupon_rate || 140.0))).toFixed(2)} BDT
+                            Bot Valuation: ৳{(profile?.calculated_product_reward_bdt ?? finSummary?.calculated_product_reward_bdt ?? ((profile?.available_gpc || 0) * (profile?.effective_rates?.effective_gpc_rate || 80.0) + (profile?.available_coupon || 0) * (profile?.effective_rates?.effective_coupon_rate || 70.0))).toFixed(2)} BDT
                           </span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
@@ -1362,15 +1362,15 @@ export function UserInspectionDrawer({
                           </Badge>
                         ) : (
                           <Badge variant="neutral" size="sm">
-                            Global Default Rates (৳{(profile?.effective_rates?.default_gpc_usd ?? 160.80).toFixed(2)} GPC / ৳{(profile?.effective_rates?.default_coupon_usd ?? 140.00).toFixed(2)} Coupon)
+                            Global Default Rates (৳{(profile?.effective_rates?.default_gpc_usd ?? 80.00).toFixed(2)} GPC / ৳{(profile?.effective_rates?.default_coupon_usd ?? 70.00).toFixed(2)} Coupon)
                           </Badge>
                         )}
                       </div>
 
                       <div className="text-[11px] text-slate-600 bg-white p-2.5 rounded-lg border border-slate-200/80 flex flex-wrap items-center gap-x-4 gap-y-1">
                         <span>Current Effective Rates:</span>
-                        <span className="font-semibold text-brand-700">GPC: ৳{(profile?.effective_rates?.effective_gpc_rate ?? 160.80).toFixed(2)}</span>
-                        <span className="font-semibold text-purple-700">Coupon: ৳{(profile?.effective_rates?.effective_coupon_rate ?? 140.00).toFixed(2)}</span>
+                        <span className="font-semibold text-brand-700">GPC: ৳{(profile?.effective_rates?.effective_gpc_rate ?? 80.00).toFixed(2)}</span>
+                        <span className="font-semibold text-purple-700">Coupon: ৳{(profile?.effective_rates?.effective_coupon_rate ?? 70.00).toFixed(2)}</span>
                         {profile?.custom_rate_bdt && (
                           <span className="font-semibold text-emerald-700">Master: ৳{Number(profile.custom_rate_bdt).toFixed(2)}</span>
                         )}

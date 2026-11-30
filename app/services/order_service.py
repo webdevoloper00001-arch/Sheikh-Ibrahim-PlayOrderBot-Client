@@ -309,10 +309,49 @@ class OrderService:
             return str(fn).strip()
         return "another user"
 
-    def get_effective_user_rate(self, user_id: Any, default_paisa: int = 6000, item_type: Optional[str] = None) -> int:
-        """Returns the user-specific custom rate in paisa if configured and enabled, else default_paisa."""
+    def get_default_reward_paisa(self, item_type: Optional[str] = None) -> int:
+        """Resolves live operational reward amount in paisa from live settings or pricing service."""
+        itype = str(item_type or "Coupon").upper()
+        norm_type = "GPC" if "GPC" in itype else "Coupon"
+        if self.pricing_service and hasattr(self.pricing_service, "get_rate"):
+            try:
+                r = self.pricing_service.get_rate(norm_type)
+                if r > 0:
+                    return int((r * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            except Exception:
+                pass
+        if self.settings_service and hasattr(self.settings_service, "get_int"):
+            try:
+                rate_key = "rate_gpc_bdt" if norm_type == "GPC" else "rate_coupon_bdt"
+                p = self.settings_service.get_int(rate_key, 0)
+                if p > 0:
+                    return p * 100
+            except Exception:
+                pass
+            try:
+                p = self.settings_service.get_int("default_reward_bdt_paisa", 0)
+                if p > 0:
+                    return p
+            except Exception:
+                pass
+        if self.firestore_repo and hasattr(self.firestore_repo, "get_setting"):
+            try:
+                rate_key = "rate_gpc_bdt" if norm_type == "GPC" else "rate_coupon_bdt"
+                v2 = self.firestore_repo.get_setting(rate_key)
+                if v2:
+                    return int(Decimal(str(v2).strip()) * 100)
+                v = self.firestore_repo.get_setting("default_reward_bdt_paisa")
+                if v and str(v).isdigit():
+                    return int(v)
+            except Exception:
+                pass
+        return 8000 if norm_type == "GPC" else 7000
+
+    def get_effective_user_rate(self, user_id: Any, default_paisa: Optional[int] = None, item_type: Optional[str] = None) -> int:
+        """Returns the user-specific custom rate in paisa if configured and enabled, else live default_paisa."""
+        resolved_default = default_paisa if default_paisa is not None else self.get_default_reward_paisa(item_type)
         if not user_id:
-            return default_paisa
+            return resolved_default
         try:
             repo = self.firestore_repo
             if repo and hasattr(repo, "get_user"):
@@ -334,7 +373,7 @@ class OrderService:
                             return int(round(c_val * 100))
         except Exception as exc:
             logger.debug("Failed checking user custom rate for user %s: %s", user_id, exc)
-        return default_paisa
+        return resolved_default
 
     def submit_order(
         self,
@@ -348,7 +387,7 @@ class OrderService:
         product_id: Optional[str] = None,
         purchase_token: Optional[str] = None,
         auto_verify: bool = True,
-        reward_amount_paisa: int = 6000,
+        reward_amount_paisa: Optional[int] = None,
         receipt_screenshots: Optional[List[Dict[str, Any]]] = None,
         item_type: Optional[str] = None,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
@@ -892,7 +931,7 @@ class OrderService:
         self,
         user_id: int,
         raw_order_id: str,
-        reward_amount_paisa: int = 6000,
+        reward_amount_paisa: Optional[int] = None,
         auto_verify: bool = True,
         require_price_info: bool = True,
         receipt_screenshots: Optional[List[Dict[str, Any]]] = None,
@@ -2668,7 +2707,7 @@ class OrderService:
         admin_telegram_id: Optional[int] = None,
         decision: Optional[str] = None,
         review_note: str = "",
-        reward_amount_paisa: int = 6000,
+        reward_amount_paisa: Optional[int] = None,
         action: Optional[str] = None,
         reviewer_id: Optional[int] = None,
         **kwargs: Any,
@@ -2748,14 +2787,14 @@ class OrderService:
                             pass
 
                     user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None, item_type=item_type)
-                    if reward_amount_paisa is not None and reward_amount_paisa != 6000:
+                    if reward_amount_paisa is not None and reward_amount_paisa > 0:
                         final_paisa = reward_amount_paisa
                     elif user_custom_paisa is not None and user_custom_paisa > 0:
                         final_paisa = user_custom_paisa
                     elif authoritative_paisa > 0:
                         final_paisa = authoritative_paisa
                     else:
-                        final_paisa = stored_paisa if stored_paisa > 0 else reward_amount_paisa
+                        final_paisa = stored_paisa if stored_paisa > 0 else (reward_amount_paisa if reward_amount_paisa is not None and reward_amount_paisa > 0 else self.get_default_reward_paisa(item_type))
 
                     if status == "PENDING_VERIFICATION":
                         credit_ok = self.firestore_repo.atomic_approve_gpc_order(
@@ -2910,12 +2949,15 @@ class OrderService:
                             except Exception:
                                 pass
 
-                        if reward_amount_paisa is not None and reward_amount_paisa != 6000:
+                        user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None, item_type=item_type)
+                        if reward_amount_paisa is not None and reward_amount_paisa > 0:
                             final_paisa = reward_amount_paisa
+                        elif user_custom_paisa is not None and user_custom_paisa > 0:
+                            final_paisa = user_custom_paisa
                         elif authoritative_paisa > 0:
                             final_paisa = authoritative_paisa
                         else:
-                            final_paisa = stored_paisa if stored_paisa > 0 else reward_amount_paisa
+                            final_paisa = stored_paisa if stored_paisa > 0 else (reward_amount_paisa if reward_amount_paisa is not None and reward_amount_paisa > 0 else self.get_default_reward_paisa(item_type))
 
                         conn.execute(
                             """
@@ -3137,11 +3179,11 @@ class OrderService:
                         bdt = self.gpc_coupon_service.calculate_reward_bdt(list_price=raw_lp, category=item_type, currency=curr)
                         final_paisa = int((bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
                     except Exception:
-                        final_paisa = 6000
+                        final_paisa = self.get_default_reward_paisa(item_type)
                 else:
-                    final_paisa = 6000
+                    final_paisa = self.get_default_reward_paisa(item_type)
             if final_paisa <= 0:
-                final_paisa = 6000
+                final_paisa = self.get_default_reward_paisa(item_type)
             final_paisa = self.get_effective_user_rate(user_id, default_paisa=final_paisa, item_type=item_type)
 
             # If already credited, ensure status is marked APPROVED without double-crediting

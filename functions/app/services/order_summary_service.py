@@ -20,8 +20,9 @@ Following production design standards:
 - Post-credit user balances (GPC, Coupon, Total BDT) are dynamically fetched from the database.
 """
 
+import json
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from app.services.gpc_coupon_service import (
     CURRENCY_CONVERSION_RATIOS,
@@ -67,6 +68,33 @@ def _sanitize_md(text: str) -> str:
         return ""
     if "`" not in text:
         return text.replace("_", "\\_")
+
+
+def _resolve_default_rates_from_repo(repo: Any) -> Tuple[float, float]:
+    """Resolves authoritative operational default rates for GPC and Coupon from repository settings."""
+    def_gpc = float(DEFAULT_GPC_RATE)
+    def_coupon = float(DEFAULT_COUPON_RATE)
+    if repo and hasattr(repo, "get_setting"):
+        try:
+            raw_cfg = repo.get_setting("reward_rates_config")
+            if raw_cfg:
+                cfg = json.loads(raw_cfg) if isinstance(raw_cfg, str) else raw_cfg
+                if isinstance(cfg, dict):
+                    if "GPC" in cfg and isinstance(cfg["GPC"], dict) and "rate_bdt" in cfg["GPC"]:
+                        def_gpc = float(cfg["GPC"]["rate_bdt"])
+                    if "Coupon" in cfg and isinstance(cfg["Coupon"], dict) and "rate_bdt" in cfg["Coupon"]:
+                        def_coupon = float(cfg["Coupon"]["rate_bdt"])
+            raw_g = repo.get_setting("rate_gpc_bdt") or repo.get_setting("rate_usa_gpc_usd")
+            if raw_g:
+                def_gpc = float(raw_g)
+            raw_c = repo.get_setting("rate_coupon_bdt") or repo.get_setting("rate_coupon_usd")
+            if raw_c:
+                def_coupon = float(raw_c)
+            elif repo.get_setting("default_reward_bdt_paisa"):
+                def_coupon = float(repo.get_setting("default_reward_bdt_paisa")) / 100.0
+        except Exception:
+            pass
+    return def_gpc, def_coupon
     return text
 
 
@@ -214,18 +242,7 @@ def generate_order_summary(
                         pass
 
             # Authoritative default rates from repo settings
-            def_gpc = 80.0
-            def_coupon = 60.0
-            if repo and hasattr(repo, "get_setting"):
-                try:
-                    raw_g = repo.get_setting("rate_gpc_bdt") or repo.get_setting("rate_usa_gpc_usd")
-                    if raw_g:
-                        def_gpc = float(raw_g)
-                    raw_c = repo.get_setting("rate_coupon_bdt") or repo.get_setting("rate_coupon_usd")
-                    if raw_c:
-                        def_coupon = float(raw_c)
-                except Exception:
-                    pass
+            def_gpc, def_coupon = _resolve_default_rates_from_repo(repo)
 
             if ub and isinstance(ub, dict):
                 if gpc_bal is None:
@@ -264,18 +281,7 @@ def generate_order_summary(
         if coupon_bal is None:
             coupon_bal = quantity_dec if cat_norm == "Coupon" else Decimal("0")
         if total_bdt is None:
-            def_gpc = 80.0
-            def_coupon = 60.0
-            if repo and hasattr(repo, "get_setting"):
-                try:
-                    raw_g = repo.get_setting("rate_gpc_bdt") or repo.get_setting("rate_usa_gpc_usd")
-                    if raw_g:
-                        def_gpc = float(raw_g)
-                    raw_c = repo.get_setting("rate_coupon_bdt") or repo.get_setting("rate_coupon_usd")
-                    if raw_c:
-                        def_coupon = float(raw_c)
-                except Exception:
-                    pass
+            def_gpc, def_coupon = _resolve_default_rates_from_repo(repo)
             c_rate = def_coupon
             g_rate = def_gpc
             uid_val = order_data.get("user_id") or order_data.get("telegram_id")
@@ -322,18 +328,7 @@ def generate_order_summary(
 
         if order_reward_paisa is None or order_reward_paisa == 0:
             # Determine effective rate based on user custom rate or authoritative default rates
-            def_gpc = 80.0
-            def_coupon = 60.0
-            if repo and hasattr(repo, "get_setting"):
-                try:
-                    raw_g = repo.get_setting("rate_gpc_bdt") or repo.get_setting("rate_usa_gpc_usd")
-                    if raw_g:
-                        def_gpc = float(raw_g)
-                    raw_c = repo.get_setting("rate_coupon_bdt") or repo.get_setting("rate_coupon_usd")
-                    if raw_c:
-                        def_coupon = float(raw_c)
-                except Exception:
-                    pass
+            def_gpc, def_coupon = _resolve_default_rates_from_repo(repo)
             effective_rate = Decimal(str(def_gpc)) if cat_norm == "GPC" else Decimal(str(def_coupon))
             uid_val = order_data.get("user_id") or order_data.get("telegram_id")
             user_rec = None

@@ -3870,7 +3870,7 @@ def handle_admin_api_request(
 
             review_note = str(json_payload.get("review_note") or "").strip()
             reward_bdt = json_payload.get("reward_amount_bdt")
-            reward_paisa = int(Decimal(str(reward_bdt)) * 100) if reward_bdt is not None else 6000
+            reward_paisa = int(Decimal(str(reward_bdt)) * 100) if reward_bdt is not None else None
 
             ok, msg = ord_svc.admin_review_order(
                 order_code=order_code,
@@ -4380,18 +4380,31 @@ def handle_admin_api_request(
                     # Effective rates & real-bot formula calculation
                     from app.services.settings_service import DEFAULT_RATES
                     default_gpc_usd = float(DEFAULT_RATES.get("rate_usa_gpc_usd", 80.00))
-                    default_coupon_usd = float(DEFAULT_RATES.get("rate_coupon_usd", 60.00))
+                    default_coupon_usd = float(DEFAULT_RATES.get("rate_coupon_usd", 70.00))
                     if hasattr(repo, "get_setting"):
                         try:
-                            s_gpc = repo.get_setting("rate_usa_gpc_usd")
+                            raw_cfg = repo.get_setting("reward_rates_config")
+                            if raw_cfg:
+                                cfg = json.loads(raw_cfg) if isinstance(raw_cfg, str) else raw_cfg
+                                if isinstance(cfg, dict):
+                                    if "GPC" in cfg and isinstance(cfg["GPC"], dict) and "rate_bdt" in cfg["GPC"]:
+                                        default_gpc_usd = float(cfg["GPC"]["rate_bdt"])
+                                    if "Coupon" in cfg and isinstance(cfg["Coupon"], dict) and "rate_bdt" in cfg["Coupon"]:
+                                        default_coupon_usd = float(cfg["Coupon"]["rate_bdt"])
+                        except Exception:
+                            pass
+                        try:
+                            s_gpc = repo.get_setting("rate_gpc_bdt") or repo.get_setting("rate_usa_gpc_usd")
                             if s_gpc is not None and str(s_gpc).strip():
                                 default_gpc_usd = float(s_gpc)
                         except Exception:
                             pass
                         try:
-                            s_coup = repo.get_setting("rate_coupon_usd")
+                            s_coup = repo.get_setting("rate_coupon_bdt") or repo.get_setting("rate_coupon_usd")
                             if s_coup is not None and str(s_coup).strip():
                                 default_coupon_usd = float(s_coup)
+                            elif repo.get_setting("default_reward_bdt_paisa"):
+                                default_coupon_usd = float(repo.get_setting("default_reward_bdt_paisa")) / 100.0
                         except Exception:
                             pass
 

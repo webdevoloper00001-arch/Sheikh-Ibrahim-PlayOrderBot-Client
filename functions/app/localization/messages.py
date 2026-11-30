@@ -1883,7 +1883,7 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
 
     if key in ("profile_card", "ref_profile_card"):
         kwargs.setdefault("gpc_rate", 80)
-        kwargs.setdefault("coupon_rate", 60)
+        kwargs.setdefault("coupon_rate", 70)
         kwargs.setdefault("binance_rate", 129)
         kwargs.setdefault("ratio_usd", "1")
         kwargs.setdefault("ratio_hkd", "8")
@@ -1975,7 +1975,7 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
         if rew_bdt is None:
             try:
                 q_val = float(qty)
-                rate = 80.0 if str(rtype).upper() == "GPC" else 60.0
+                rate = 80.0 if str(rtype).upper() == "GPC" else 70.0
                 calc_rew = q_val * rate
                 rew_bdt = f"{calc_rew:.2f}" if calc_rew % 1 != 0 else str(int(calc_rew))
             except Exception:

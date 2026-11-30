@@ -249,8 +249,25 @@ class PayoutService:
                     None,
                 )
 
-        # Check for user-specific min/max withdrawal amount bounds
+        # Check for global or user-specific min/max withdrawal amount bounds
         global_max_paisa: int = 0
+        if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_setting"):
+            try:
+                raw_max = self.firestore_repo.get_setting("max_payout_bdt_paisa")
+                if raw_max is not None and str(raw_max).strip():
+                    global_max_paisa = int(str(raw_max).strip())
+            except (ValueError, TypeError):
+                pass
+        if global_max_paisa == 0 and self.db is not None:
+            try:
+                with self.db.get_connection() as conn:
+                    cur = conn.execute("SELECT value FROM settings WHERE key = 'max_payout_bdt_paisa';")
+                    r = cur.fetchone()
+                    if r and r["value"]:
+                        global_max_paisa = int(str(r["value"]).strip())
+            except Exception:
+                pass
+
         user_obj = None
         if self.firestore_repo is not None:
             if hasattr(self.firestore_repo, "get_user_by_telegram_id"):
