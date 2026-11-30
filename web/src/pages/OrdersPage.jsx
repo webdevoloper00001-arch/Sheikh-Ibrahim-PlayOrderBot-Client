@@ -643,7 +643,7 @@ export function OrdersPage() {
                       </TableCell>
                       <TableCell>
                         <Badge
-                          variant={order.item_type === 'GPC' ? 'primary' : 'neutral'}
+                          variant={order.item_type === 'GPC' ? 'purple' : 'cyan'}
                           size="sm"
                         >
                           {order.item_type || 'GPC'}
@@ -1037,7 +1037,7 @@ export function OrdersPage() {
                       </Button>
                       <Button
                         size="sm"
-                        variant="primary"
+                        variant="success"
                         onClick={handleApprove}
                         disabled={
                           submitting ||

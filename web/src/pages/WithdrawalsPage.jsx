@@ -65,9 +65,12 @@ function PaymentMethodBadge({ method }) {
   } else if (lower === 'bank') {
     label = 'Bank';
     styleClass = 'bg-blue-50 text-blue-700 border-blue-200 font-semibold';
-  } else if (lower === 'binance') {
+  } else if (lower === 'binance' || lower.includes('binance') || lower.includes('usdt')) {
     label = 'Binance';
     styleClass = 'bg-amber-50 text-amber-800 border-amber-300 font-semibold';
+  } else if (lower === 'cellfin' || lower.includes('cellfin') || lower === 'ibbl') {
+    label = 'Cellfin';
+    styleClass = 'bg-emerald-50 text-emerald-700 border-emerald-200 font-semibold';
   }
 
   return (
@@ -905,7 +908,7 @@ export function WithdrawalsPage() {
                   </Button>
                   <Button
                     size="sm"
-                    variant="primary"
+                    variant="success"
                     onClick={handleMarkPaid}
                     disabled={submitting || !paymentRef.trim()}
                   >

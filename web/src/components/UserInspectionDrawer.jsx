@@ -764,15 +764,56 @@ export function UserInspectionDrawer({
     }
   };
 
-  // Status badge styling helper
+  // Comprehensive status badge styling helper
   const renderStatusBadge = (status) => {
-    switch (status) {
+    const s = String(status || '').trim().toUpperCase();
+    switch (s) {
+      // Success states (Emerald)
       case 'ACTIVE':
         return <Badge variant="success" dot>Active</Badge>;
+      case 'APPROVED':
+      case 'VERIFIED':
+        return <Badge variant="success" dot>Approved</Badge>;
+      case 'PAID':
+      case 'COMPLETED':
+        return <Badge variant="success" dot>Paid</Badge>;
+      case 'SUCCESS':
+        return <Badge variant="success" dot>Success</Badge>;
+
+      // Warning / In-flight states (Amber)
       case 'SUSPENDED':
         return <Badge variant="warning" dot>Suspended</Badge>;
+      case 'PENDING':
+      case 'PENDING_REVIEW':
+        return <Badge variant="warning" dot>Pending Review</Badge>;
+      case 'PENDING_VERIFICATION':
+        return <Badge variant="warning" dot>Pending Verification</Badge>;
+      case 'REQUESTED':
+      case 'PROCESSING':
+        return <Badge variant="warning" dot>Processing</Badge>;
+      case 'IN_REVIEW':
+      case 'UNDER_REVIEW':
+        return <Badge variant="warning" dot>In Review</Badge>;
+
+      // Danger / Reversal states (Rose)
       case 'BLOCKED':
         return <Badge variant="danger" dot>Blocked</Badge>;
+      case 'REJECTED':
+        return <Badge variant="danger" dot>Rejected</Badge>;
+      case 'FAILED':
+      case 'DENIED':
+        return <Badge variant="danger" dot>Failed</Badge>;
+
+      // Info / Refund states (Sky)
+      case 'REFUNDED':
+      case 'REVERSED':
+        return <Badge variant="info" dot>Refunded</Badge>;
+
+      // Muted / Inactive states (Slate)
+      case 'INACTIVE':
+      case 'DISMISSED':
+        return <Badge variant="neutral" dot>Inactive</Badge>;
+
       default:
         return <Badge variant="neutral">{status || 'Unknown'}</Badge>;
     }
@@ -1801,7 +1842,7 @@ export function UserInspectionDrawer({
                               Click to view submitted GPC order IDs →
                             </span>
                           </div>
-                          <Badge variant="info" size="sm">GPC</Badge>
+                          <Badge variant="purple" size="sm">GPC</Badge>
                         </button>
 
                         <button
@@ -1820,7 +1861,7 @@ export function UserInspectionDrawer({
                               Click to view submitted Coupon order IDs →
                             </span>
                           </div>
-                          <Badge variant="neutral" size="sm">Coupon</Badge>
+                          <Badge variant="cyan" size="sm">Coupon</Badge>
                         </button>
                       </div>
                     </div>

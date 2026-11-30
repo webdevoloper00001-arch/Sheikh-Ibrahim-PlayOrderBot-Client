@@ -68,8 +68,8 @@ export function Sidebar({
               className={`
                 w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition-all
                 ${isActive
-                  ? 'bg-brand-50 text-brand-700 font-semibold shadow-xs'
-                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'}
+                  ? 'bg-brand-50 text-brand-700 font-semibold border-l-2 border-brand-600 shadow-xs'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50 border-l-2 border-transparent'}
               `}
             >
               <Icon className={`w-4 h-4 shrink-0 ${isActive ? 'text-brand-600' : 'text-slate-400'}`} />

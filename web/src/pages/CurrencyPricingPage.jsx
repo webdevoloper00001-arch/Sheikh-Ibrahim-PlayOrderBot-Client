@@ -741,7 +741,7 @@ export function CurrencyPricingPage() {
                     <div className="flex justify-end pt-2">
                       <Button
                         type="submit"
-                        variant="primary"
+                        variant="success"
                         size="sm"
                         disabled={isSavingRates}
                         icon={Save}
@@ -861,7 +861,7 @@ export function CurrencyPricingPage() {
                         {r.min_price !== null ? `${r.min_price}` : '0'} – {r.max_price !== null ? `${r.max_price}` : '∞'}
                       </td>
                       <td className="py-3 px-4">
-                        <Badge variant={r.reward_type === 'GPC' ? 'primary' : 'neutral'}>
+                        <Badge variant={r.reward_type === 'GPC' ? 'purple' : 'cyan'}>
                           {r.reward_type}
                         </Badge>
                       </td>

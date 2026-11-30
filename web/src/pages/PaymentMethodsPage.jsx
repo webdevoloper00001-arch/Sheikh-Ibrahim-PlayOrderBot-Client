@@ -54,6 +54,16 @@ export function PaymentMethodsPage() {
   const [deleteReason, setDeleteReason] = useState('');
   const [isDeleting, setIsDeleting] = useState(false);
 
+  const getMethodBrandClass = (id = '', name = '') => {
+    const s = `${id} ${name}`.toLowerCase();
+    if (s.includes('bkash')) return 'bg-pink-100 text-pink-700 border-pink-200';
+    if (s.includes('nagad')) return 'bg-orange-100 text-orange-700 border-orange-200';
+    if (s.includes('cellfin') || s.includes('ibbl')) return 'bg-emerald-100 text-emerald-700 border-emerald-200';
+    if (s.includes('binance') || s.includes('usdt')) return 'bg-amber-100 text-amber-800 border-amber-300';
+    if (s.includes('bank')) return 'bg-blue-100 text-blue-700 border-blue-200';
+    return 'bg-slate-100 text-slate-700 border-slate-200';
+  };
+
   const fetchMethods = useCallback(async () => {
     setIsLoading(true);
     setError(null);
@@ -367,14 +377,19 @@ export function PaymentMethodsPage() {
                 <CardBody className="p-5 flex flex-col justify-between h-full">
                   <div>
                     <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-center gap-2">
-                          <h3 className="font-semibold text-slate-900 text-sm">{m.name}</h3>
-                          <span className="text-[10px] text-slate-400 font-mono">({m.id})</span>
+                      <div className="flex items-center gap-3">
+                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center font-bold text-xs border ${getMethodBrandClass(m.id, m.name)}`}>
+                          <CreditCard className="w-4 h-4" />
                         </div>
-                        <p className="text-xs text-slate-500 mt-0.5">
-                          {isManual ? 'Manual Reference Code' : 'Automated Gateway'}
-                        </p>
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <h3 className="font-semibold text-slate-900 text-sm">{m.name}</h3>
+                            <span className="text-[10px] text-slate-400 font-mono">({m.id})</span>
+                          </div>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {isManual ? 'Manual Reference Code' : 'Automated Gateway'}
+                          </p>
+                        </div>
                       </div>
                       <Badge
                         variant={
@@ -417,14 +432,14 @@ export function PaymentMethodsPage() {
                       {m.updated_at ? `Updated: ${m.updated_at.slice(0, 10)}` : 'Default Method'}
                     </div>
                     {canEdit ? (
-                      <div className="flex items-center gap-1">
+                      <div className="flex items-center gap-1.5">
                         <Button
                           size="xs"
                           variant="ghost"
                           icon={Power}
                           onClick={() => handleToggleStatus(m)}
                           title={isActive ? 'Disable Method' : 'Activate Method'}
-                          className={isActive ? 'text-slate-600' : 'text-emerald-600'}
+                          className={isActive ? 'text-amber-600 hover:text-amber-700 hover:bg-amber-50' : 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50 font-semibold'}
                         >
                           {isActive ? 'Disable' : 'Enable'}
                         </Button>
@@ -433,6 +448,7 @@ export function PaymentMethodsPage() {
                           variant="ghost"
                           icon={Edit2}
                           onClick={() => openEditModal(m)}
+                          className="text-brand-600 hover:text-brand-700 hover:bg-brand-50 font-medium"
                         >
                           Configure
                         </Button>
