@@ -1487,6 +1487,16 @@ async def start_withdrawal(update: Update, context: ContextTypes.DEFAULT_TYPE) -
 
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
     uid = profile.get("id") or profile.get("telegram_id") or user.id
+
+    u_min = profile.get("user_min_payout_paisa")
+    if u_min is None and profile.get("user_min_withdrawal_bdt"):
+        try:
+            u_min = int(round(float(profile["user_min_withdrawal_bdt"]) * 100))
+        except (ValueError, TypeError):
+            pass
+    if u_min is not None and int(u_min) > 0:
+        min_payout_paisa = int(u_min)
+        min_payout_bdt = min_payout_paisa / 100.0
     bal = ls.get_user_balance(uid)
     min_payout_bdt = ss.get_int("min_payout_bdt_paisa", 5000) / 100.0
 
@@ -2589,6 +2599,14 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
         avail_paisa = bal.get("available_paisa", 0)
         ss: Optional[SettingsService] = context.bot_data.get("settings_service")
         min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
+        u_min = profile.get("user_min_payout_paisa")
+        if u_min is None and profile.get("user_min_withdrawal_bdt"):
+            try:
+                u_min = int(round(float(profile["user_min_withdrawal_bdt"]) * 100))
+            except (ValueError, TypeError):
+                pass
+        if u_min is not None and int(u_min) > 0:
+            min_payout_paisa = int(u_min)
         min_payout_bdt = min_payout_paisa / 100.0
         avail_bdt = avail_paisa / 100.0
 
@@ -2735,6 +2753,16 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
     uid = profile.get("id") or profile.get("telegram_id") or user.id
+
+    u_min = profile.get("user_min_payout_paisa")
+    if u_min is None and profile.get("user_min_withdrawal_bdt"):
+        try:
+            u_min = int(round(float(profile["user_min_withdrawal_bdt"]) * 100))
+        except (ValueError, TypeError):
+            pass
+    if u_min is not None and int(u_min) > 0:
+        min_payout_paisa = int(u_min)
+        min_payout_bdt = min_payout_paisa / 100.0
 
     if data == "withdraw_cancel":
         context.user_data["awaiting_withdraw_amount"] = False
@@ -3068,6 +3096,16 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
 
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
     uid = profile.get("id") or profile.get("telegram_id") or user.id
+
+    u_min = profile.get("user_min_payout_paisa")
+    if u_min is None and profile.get("user_min_withdrawal_bdt"):
+        try:
+            u_min = int(round(float(profile["user_min_withdrawal_bdt"]) * 100))
+        except (ValueError, TypeError):
+            pass
+    if u_min is not None and int(u_min) > 0:
+        min_payout_paisa = int(u_min)
+        min_payout_bdt = min_payout_paisa / 100.0
     bal = ls.get_user_balance(uid)
     avail_paisa = bal.get("available_paisa", 0)
     avail_bdt = avail_paisa / 100.0

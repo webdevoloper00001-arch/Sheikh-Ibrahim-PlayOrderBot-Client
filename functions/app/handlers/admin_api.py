@@ -4727,12 +4727,19 @@ def handle_admin_api_request(
                         "privacy_mode": "unmasked" if is_super else "masked",
                         "actor_role": actor_role,
                         "custom_rate_bdt": user.get("custom_rate_bdt"),
+                        "custom_gpc_rate_bdt": user.get("custom_gpc_rate_bdt"),
+                        "custom_coupon_rate_bdt": user.get("custom_coupon_rate_bdt"),
                         "custom_rate_enabled": bool(user.get("custom_rate_enabled", False)),
                         "custom_rate_updated_at": user.get("custom_rate_updated_at"),
                         "custom_rate_updated_by": user.get("custom_rate_updated_by"),
+                        "user_min_withdrawal_bdt": user.get("user_min_withdrawal_bdt") or (_safe_minor_to_bdt(user.get("user_min_payout_paisa")) if user.get("user_min_payout_paisa") else None),
+                        "user_max_withdrawal_bdt": user.get("user_max_withdrawal_bdt") or (_safe_minor_to_bdt(user.get("user_max_payout_paisa")) if user.get("user_max_payout_paisa") else None),
+                        "user_min_payout_paisa": user.get("user_min_payout_paisa"),
+                        "user_max_payout_paisa": user.get("user_max_payout_paisa"),
+                        "daily_withdrawal_limit_count": user.get("daily_withdrawal_limit_count") or user.get("overall_daily_withdrawal_limit") or 0,
                         "daily_method_limits": user.get("daily_method_limits") or {},
-                        "daily_method_limits_updated_at": user.get("daily_method_limits_updated_at"),
-                        "daily_method_limits_updated_by": user.get("daily_method_limits_updated_by"),
+                        "daily_method_limits_updated_at": user.get("daily_method_limits_updated_at") or user.get("withdrawal_limits_updated_at"),
+                        "daily_method_limits_updated_by": user.get("daily_method_limits_updated_by") or user.get("withdrawal_limits_updated_by"),
                     }
 
                     # Strictly scrub any credential, hash, or auth token
@@ -4976,40 +4983,74 @@ def handle_admin_api_request(
                     )
 
                 raw_rate = json_payload.get("custom_rate_bdt") if "custom_rate_bdt" in json_payload else json_payload.get("rate_bdt")
+                raw_gpc = json_payload.get("custom_gpc_rate_bdt")
+                raw_coupon = json_payload.get("custom_coupon_rate_bdt")
                 enabled = bool(json_payload.get("enabled", True))
+                is_reset = bool(json_payload.get("reset", False))
 
                 rate_float = None
-                if raw_rate is not None and str(raw_rate).strip() != "":
-                    try:
-                        rate_float = float(raw_rate)
-                        if rate_float <= 0 or rate_float > 100000.0:
+                gpc_float = None
+                coupon_float = None
+
+                if not is_reset:
+                    if raw_rate is not None and str(raw_rate).strip() != "":
+                        try:
+                            rate_float = round(float(raw_rate), 2)
+                            if rate_float <= 0 or rate_float > 100000.0:
+                                return (
+                                    400,
+                                    base_headers,
+                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                )
+                        except (ValueError, TypeError):
                             return (
                                 400,
                                 base_headers,
-                                json.dumps({
-                                    "success": False,
-                                    "error": "invalid_rate",
-                                    "message": "Custom rate must be a positive number up to 100,000 BDT.",
-                                }).encode("utf-8"),
+                                json.dumps({"success": False, "error": "invalid_rate", "message": "Custom rate must be a valid numeric value."}).encode("utf-8"),
                             )
-                        rate_float = round(rate_float, 2)
-                    except (ValueError, TypeError):
-                        return (
-                            400,
-                            base_headers,
-                            json.dumps({
-                                "success": False,
-                                "error": "invalid_rate",
-                                "message": "Custom rate must be a valid numeric value.",
-                            }).encode("utf-8"),
-                        )
-                else:
+
+                    if raw_gpc is not None and str(raw_gpc).strip() != "":
+                        try:
+                            gpc_float = round(float(raw_gpc), 2)
+                            if gpc_float <= 0 or gpc_float > 100000.0:
+                                return (
+                                    400,
+                                    base_headers,
+                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom GPC rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                )
+                        except (ValueError, TypeError):
+                            return (
+                                400,
+                                base_headers,
+                                json.dumps({"success": False, "error": "invalid_rate", "message": "Custom GPC rate must be a valid numeric value."}).encode("utf-8"),
+                            )
+
+                    if raw_coupon is not None and str(raw_coupon).strip() != "":
+                        try:
+                            coupon_float = round(float(raw_coupon), 2)
+                            if coupon_float <= 0 or coupon_float > 100000.0:
+                                return (
+                                    400,
+                                    base_headers,
+                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom Coupon rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                )
+                        except (ValueError, TypeError):
+                            return (
+                                400,
+                                base_headers,
+                                json.dumps({"success": False, "error": "invalid_rate", "message": "Custom Coupon rate must be a valid numeric value."}).encode("utf-8"),
+                            )
+
+                has_any_rate = rate_float is not None or gpc_float is not None or coupon_float is not None
+                if not has_any_rate:
                     enabled = False
 
                 now_iso = _get_utc_now_str()
                 upd_fields = {
                     "custom_rate_bdt": rate_float if enabled else None,
-                    "custom_rate_enabled": bool(enabled and rate_float is not None),
+                    "custom_gpc_rate_bdt": gpc_float if enabled else None,
+                    "custom_coupon_rate_bdt": coupon_float if enabled else None,
+                    "custom_rate_enabled": bool(enabled and has_any_rate),
                     "custom_rate_updated_at": now_iso,
                     "custom_rate_updated_by": auth_user_id,
                 }
@@ -5030,7 +5071,9 @@ def handle_admin_api_request(
                             details={
                                 "target_user_id": target_user_id,
                                 "custom_rate_bdt": rate_float if enabled else None,
-                                "enabled": bool(enabled and rate_float is not None),
+                                "custom_gpc_rate_bdt": gpc_float if enabled else None,
+                                "custom_coupon_rate_bdt": coupon_float if enabled else None,
+                                "enabled": bool(enabled and has_any_rate),
                             },
                             ip_address=headers.get("x-forwarded-for") or headers.get("X-Forwarded-For"),
                             user_agent=headers.get("user-agent") or headers.get("User-Agent"),
@@ -5044,15 +5087,24 @@ def handle_admin_api_request(
                     base_headers,
                     _safe_json_dumps({
                         "success": True,
-                        "message": f"User custom rate successfully {'set to ' + str(rate_float) + ' BDT' if enabled and rate_float else 'reset to global defaults'}.",
+                        "message": f"User rates successfully {'updated' if enabled and has_any_rate else 'reset to global defaults'}.",
                         "custom_rate_bdt": rate_float if enabled else None,
-                        "custom_rate_enabled": bool(enabled and rate_float is not None),
+                        "custom_gpc_rate_bdt": gpc_float if enabled else None,
+                        "custom_coupon_rate_bdt": coupon_float if enabled else None,
+                        "custom_rate_enabled": bool(enabled and has_any_rate),
                         "custom_rate_updated_at": now_iso,
                     }),
                 )
 
-            # POST / PATCH /api/admin/users/{user_id}/daily-limits — Per-User Method Daily Withdrawal Limits
-            if len(parts) == 5 and parts[4] in ("daily-limits", "daily_limits", "method-limits", "daily-method-limits") and norm_method in ("POST", "PATCH"):
+            # POST / PATCH /api/admin/users/{user_id}/withdrawal-limits (and aliases daily-limits, method-limits)
+            if len(parts) == 5 and parts[4] in ("withdrawal-limits", "withdraw-limits", "daily-limits", "daily_limits", "method-limits", "daily-method-limits") and norm_method in ("POST", "PATCH"):
+                if not has_admin_permission(auth_user_id, "users:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                    return (
+                        403,
+                        base_headers,
+                        json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Access denied: Insufficient permissions to modify withdrawal limits."}).encode("utf-8"),
+                    )
+
                 user = None
                 if hasattr(repo, "get_user_by_telegram_id"):
                     user = repo.get_user_by_telegram_id(target_user_id)
@@ -5068,27 +5120,85 @@ def handle_admin_api_request(
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
                     )
 
-                limits_payload = json_payload.get("limits") or json_payload.get("daily_method_limits") or {}
-                if not isinstance(limits_payload, dict):
-                    limits_payload = {}
-
-                # Clean limits: {method_key: int_limit}
-                cleaned_limits = {}
-                for m_k, lim in limits_payload.items():
-                    k_str = str(m_k).strip().lower()
-                    if k_str:
-                        try:
-                            val = int(lim)
-                            cleaned_limits[k_str] = max(0, val)
-                        except (ValueError, TypeError):
-                            cleaned_limits[k_str] = 0
-
+                is_reset = bool(json_payload.get("reset", False))
                 now_iso = _get_utc_now_str()
-                upd_fields = {
-                    "daily_method_limits": cleaned_limits,
-                    "daily_method_limits_updated_at": now_iso,
-                    "daily_method_limits_updated_by": auth_user_id,
-                }
+
+                if is_reset:
+                    upd_fields = {
+                        "user_min_payout_paisa": None,
+                        "user_min_withdrawal_bdt": None,
+                        "user_max_payout_paisa": None,
+                        "user_max_withdrawal_bdt": None,
+                        "daily_withdrawal_limit_count": 0,
+                        "overall_daily_withdrawal_limit": 0,
+                        "daily_method_limits": {},
+                        "withdrawal_limits_updated_at": now_iso,
+                        "withdrawal_limits_updated_by": auth_user_id,
+                    }
+                else:
+                    # Parse min_withdrawal_bdt
+                    min_bdt_raw = json_payload.get("min_withdrawal_bdt") or json_payload.get("min_amount_bdt")
+                    min_paisa = None
+                    min_bdt_val = None
+                    if min_bdt_raw is not None and str(min_bdt_raw).strip() != "":
+                        try:
+                            min_bdt_val = round(float(min_bdt_raw), 2)
+                            if min_bdt_val > 0:
+                                min_paisa = int(round(min_bdt_val * 100))
+                            else:
+                                min_bdt_val = None
+                        except (ValueError, TypeError):
+                            pass
+
+                    # Parse max_withdrawal_bdt
+                    max_bdt_raw = json_payload.get("max_withdrawal_bdt") or json_payload.get("max_amount_bdt")
+                    max_paisa = None
+                    max_bdt_val = None
+                    if max_bdt_raw is not None and str(max_bdt_raw).strip() != "":
+                        try:
+                            max_bdt_val = round(float(max_bdt_raw), 2)
+                            if max_bdt_val > 0:
+                                max_paisa = int(round(max_bdt_val * 100))
+                            else:
+                                max_bdt_val = None
+                        except (ValueError, TypeError):
+                            pass
+
+                    # Parse daily_withdrawal_limit_count (overall)
+                    overall_cnt_raw = json_payload.get("daily_withdrawal_limit_count") or json_payload.get("overall_daily_withdrawal_limit")
+                    overall_cnt = 0
+                    if overall_cnt_raw is not None and str(overall_cnt_raw).strip() != "":
+                        try:
+                            overall_cnt = max(0, int(overall_cnt_raw))
+                        except (ValueError, TypeError):
+                            overall_cnt = 0
+
+                    # Parse daily_method_limits
+                    limits_payload = json_payload.get("daily_method_limits") or json_payload.get("limits") or {}
+                    if not isinstance(limits_payload, dict):
+                        limits_payload = {}
+                    cleaned_limits = {}
+                    for m_k, lim in limits_payload.items():
+                        k_str = str(m_k).strip().lower()
+                        if k_str:
+                            try:
+                                val = int(lim)
+                                cleaned_limits[k_str] = max(0, val)
+                            except (ValueError, TypeError):
+                                cleaned_limits[k_str] = 0
+
+                    upd_fields = {
+                        "user_min_payout_paisa": min_paisa,
+                        "user_min_withdrawal_bdt": min_bdt_val,
+                        "user_max_payout_paisa": max_paisa,
+                        "user_max_withdrawal_bdt": max_bdt_val,
+                        "daily_withdrawal_limit_count": overall_cnt,
+                        "overall_daily_withdrawal_limit": overall_cnt,
+                        "daily_method_limits": cleaned_limits,
+                        "withdrawal_limits_updated_at": now_iso,
+                        "withdrawal_limits_updated_by": auth_user_id,
+                    }
+
                 if hasattr(repo, "update_user"):
                     repo.update_user(target_user_id, **upd_fields)
                 if hasattr(repo, "invalidate_user_cache"):
@@ -5099,29 +5209,35 @@ def handle_admin_api_request(
                         aud_svc.log(
                             actor_telegram_id=auth_user_id,
                             actor_id=f"telegram:{auth_user_id}",
-                            action="USER_DAILY_LIMITS_UPDATED",
+                            action="USER_WITHDRAWAL_LIMITS_UPDATED",
                             category="USER",
                             entity_type="user",
                             entity_id=str(target_user_id),
                             details={
                                 "target_user_id": target_user_id,
-                                "daily_method_limits": cleaned_limits,
+                                "min_withdrawal_bdt": upd_fields.get("user_min_withdrawal_bdt"),
+                                "max_withdrawal_bdt": upd_fields.get("user_max_withdrawal_bdt"),
+                                "daily_withdrawal_limit_count": upd_fields.get("daily_withdrawal_limit_count"),
+                                "daily_method_limits": upd_fields.get("daily_method_limits"),
                             },
                             ip_address=headers.get("x-forwarded-for") or headers.get("X-Forwarded-For"),
                             user_agent=headers.get("user-agent") or headers.get("User-Agent"),
                             status="SUCCESS",
                         )
                     except Exception as a_exc:
-                        logger.warning("Failed to log daily limits audit event: %s", a_exc)
+                        logger.warning("Failed to log withdrawal limits audit event: %s", a_exc)
 
                 return (
                     200,
                     base_headers,
                     _safe_json_dumps({
                         "success": True,
-                        "message": "User daily withdrawal method limits updated successfully.",
-                        "daily_method_limits": cleaned_limits,
-                        "daily_method_limits_updated_at": now_iso,
+                        "message": "User withdrawal limits and daily quotas updated successfully.",
+                        "user_min_withdrawal_bdt": upd_fields.get("user_min_withdrawal_bdt"),
+                        "user_max_withdrawal_bdt": upd_fields.get("user_max_withdrawal_bdt"),
+                        "daily_withdrawal_limit_count": upd_fields.get("daily_withdrawal_limit_count"),
+                        "daily_method_limits": upd_fields.get("daily_method_limits"),
+                        "withdrawal_limits_updated_at": now_iso,
                     }),
                 )
 

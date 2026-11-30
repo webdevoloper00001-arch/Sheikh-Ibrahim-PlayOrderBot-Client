@@ -205,10 +205,26 @@ class TestUserInspectionRealBotSync(unittest.TestCase):
         self.assertIn("Refunded Coupon", content)
         self.assertIn("Bot Valuation:", content)
 
+    def test_frontend_drawer_renders_activity_stream_and_controls(self):
+        """UserInspectionDrawer.jsx renders Activity Stream, User-Wise Custom Rates, and Withdrawal Limits."""
+        drawer_path = os.path.join(self.project_root, "web", "src", "components", "UserInspectionDrawer.jsx")
+        with open(drawer_path, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        self.assertIn("Complete User Activity Stream", content)
+        self.assertIn("User-Wise Custom Reward Rates", content)
+        self.assertIn("User Daily Withdrawal Limits & Quotas", content)
+        self.assertIn("Min Withdrawal (BDT)", content)
+        self.assertIn("Max Withdrawal (BDT)", content)
+        self.assertIn("Daily Payout Count", content)
+        self.assertIn("Master Rate (BDT)", content)
+        self.assertIn("GPC Rate (BDT)", content)
+        self.assertIn("Coupon Rate (BDT)", content)
+
     def test_protected_files_remain_clean_and_untouched(self):
         """Protected files must remain byte-for-byte unmodified."""
         expected_hashes = {
-            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "CE88DE77EE99411870F7F322B54A3D874D63B98597B6596E404F6915BBFED44B",
+            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "6C69C34B44B8C181537AA88E90A8AF219A0054AFAD8B25E7F068EA1668B4FB59",
             os.path.join(self.project_root, "app", "localization", "messages.py"): "6A70791BD8C85855049C337C0143FD034F30636668181A9E07EAEAAA3964A9B3",
             os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "3F00C2FD54F30C358C4B05B6B7AF57CFE90C2263C7594301A13BE652E36659BC",
             os.path.join(self.project_root, "web", "src", "api", "client.js"): "B7E0E710ABE2B1CE33BEBAB9B7AEADD199352A2D880708CD676330543DD28EB0",

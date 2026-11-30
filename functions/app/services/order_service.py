@@ -309,7 +309,7 @@ class OrderService:
             return str(fn).strip()
         return "another user"
 
-    def get_effective_user_rate(self, user_id: Any, default_paisa: int = 6000) -> int:
+    def get_effective_user_rate(self, user_id: Any, default_paisa: int = 6000, item_type: Optional[str] = None) -> int:
         """Returns the user-specific custom rate in paisa if configured and enabled, else default_paisa."""
         if not user_id:
             return default_paisa
@@ -317,10 +317,21 @@ class OrderService:
             repo = self.firestore_repo
             if repo and hasattr(repo, "get_user"):
                 u = repo.get_user(user_id)
-                if isinstance(u, dict) and u.get("custom_rate_enabled") and u.get("custom_rate_bdt"):
-                    c_val = float(u["custom_rate_bdt"])
-                    if c_val > 0:
-                        return int(round(c_val * 100))
+                if isinstance(u, dict) and u.get("custom_rate_enabled"):
+                    if item_type:
+                        itype_str = str(item_type).upper()
+                        if "COUPON" in itype_str and u.get("custom_coupon_rate_bdt"):
+                            c_val = float(u["custom_coupon_rate_bdt"])
+                            if c_val > 0:
+                                return int(round(c_val * 100))
+                        elif "GPC" in itype_str and u.get("custom_gpc_rate_bdt"):
+                            c_val = float(u["custom_gpc_rate_bdt"])
+                            if c_val > 0:
+                                return int(round(c_val * 100))
+                    if u.get("custom_rate_bdt"):
+                        c_val = float(u["custom_rate_bdt"])
+                        if c_val > 0:
+                            return int(round(c_val * 100))
         except Exception as exc:
             logger.debug("Failed checking user custom rate for user %s: %s", user_id, exc)
         return default_paisa
@@ -1502,7 +1513,7 @@ class OrderService:
                     )
 
             category_rate = self.gpc_coupon_service.get_rate(detected_category, order_currency)
-            user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None)
+            user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None, item_type=detected_category)
             if user_custom_paisa is not None and user_custom_paisa > 0:
                 category_rate = Decimal(str(user_custom_paisa)) / Decimal("100")
             applied_ratio = self.gpc_coupon_service.get_conversion_ratio(order_currency)
@@ -2736,7 +2747,7 @@ class OrderService:
                         except Exception:
                             pass
 
-                    user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None)
+                    user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None, item_type=item_type)
                     if reward_amount_paisa is not None and reward_amount_paisa != 6000:
                         final_paisa = reward_amount_paisa
                     elif user_custom_paisa is not None and user_custom_paisa > 0:
@@ -3131,7 +3142,7 @@ class OrderService:
                     final_paisa = 6000
             if final_paisa <= 0:
                 final_paisa = 6000
-            final_paisa = self.get_effective_user_rate(user_id, default_paisa=final_paisa)
+            final_paisa = self.get_effective_user_rate(user_id, default_paisa=final_paisa, item_type=item_type)
 
             # If already credited, ensure status is marked APPROVED without double-crediting
             if o.get("financial_status") == "CREDITED":

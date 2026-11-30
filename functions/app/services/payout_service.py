@@ -65,14 +65,14 @@ class PayoutService:
         cleaned = re.sub(r"[\s\-]", "", wallet.strip())
         return bool(re.match(r"^01[3-9]\d{8}$", cleaned))
 
-    def count_user_payouts_today(self, user_id: int, payment_method: str) -> int:
+    def count_user_payouts_today(self, user_id: int, payment_method: Optional[str] = None) -> int:
         """
         Counts the number of withdrawal payouts requested by a user today (UTC date)
-        for a specific payment method / rail.
+        for a specific payment method / rail, or across all rails if payment_method is None.
         Excludes rejected and cancelled payouts.
         """
-        r_key = payment_method.strip().lower()
-        if self.payment_method_service:
+        r_key = payment_method.strip().lower() if payment_method else None
+        if r_key and self.payment_method_service:
             r_key = self.payment_method_service.resolve_rail_key(payment_method)
 
         payouts = self.list_user_payouts(user_id, limit=100)
@@ -97,16 +97,36 @@ class PayoutService:
                     if date_part != today_prefix:
                         continue
 
-            m_val = str(p.get("payment_method") or p.get("method") or p.get("payout_method") or "").strip().lower()
-            if self.payment_method_service:
-                m_key = self.payment_method_service.resolve_rail_key(m_val)
-            else:
-                m_key = m_val
+            if r_key:
+                m_val = str(p.get("payment_method") or p.get("method") or p.get("payout_method") or "").strip().lower()
+                if self.payment_method_service:
+                    m_key = self.payment_method_service.resolve_rail_key(m_val)
+                else:
+                    m_key = m_val
 
-            if m_key == r_key or r_key in m_val:
+                if m_key == r_key or r_key in m_val:
+                    count += 1
+            else:
                 count += 1
 
         return count
+
+    def get_effective_user_overall_daily_limit(self, user_id: int) -> int:
+        """Resolves user-specific overall daily withdrawal limit (count). 0 means unlimited."""
+        user = None
+        if self.firestore_repo is not None:
+            if hasattr(self.firestore_repo, "get_user_by_telegram_id"):
+                user = self.firestore_repo.get_user_by_telegram_id(user_id)
+            if not isinstance(user, dict) and hasattr(self.firestore_repo, "get_user"):
+                user = self.firestore_repo.get_user(user_id)
+        if isinstance(user, dict):
+            val = user.get("daily_withdrawal_limit_count") or user.get("overall_daily_withdrawal_limit")
+            if val is not None and str(val).strip() != "":
+                try:
+                    return max(0, int(val))
+                except (ValueError, TypeError):
+                    pass
+        return 0
 
     def get_effective_daily_method_limit(self, user_id: int, payment_method: str) -> int:
         """
@@ -199,7 +219,22 @@ class PayoutService:
                     None,
                 )
 
-        # Check daily withdrawal count limit (Global + User-wise override)
+        # Check overall daily withdrawal count limit (User-wise override)
+        overall_limit = self.get_effective_user_overall_daily_limit(user_id)
+        if overall_limit > 0:
+            today_total = self.count_user_payouts_today(user_id, payment_method=None)
+            if today_total >= overall_limit:
+                logger.warning(
+                    "User %s exceeded overall daily withdrawal limit: count=%d, limit=%d",
+                    user_id, today_total, overall_limit,
+                )
+                return (
+                    False,
+                    f"DAILY_LIMIT_REACHED: Daily withdrawal limit reached. You can submit up to {overall_limit} withdrawal(s) per day. Please try again tomorrow.",
+                    None,
+                )
+
+        # Check per-method daily withdrawal count limit (Global + User-wise override)
         effective_limit = self.get_effective_daily_method_limit(user_id, payment_method)
         if effective_limit > 0:
             today_count = self.count_user_payouts_today(user_id, payment_method)
@@ -214,15 +249,34 @@ class PayoutService:
                     None,
                 )
 
-        # Global maximum withdrawal threshold check
-        global_max_paisa = 2500000
+        # Check for user-specific min/max withdrawal amount bounds
+        global_max_paisa: int = 0
+        user_obj = None
         if self.firestore_repo is not None:
-            try:
-                raw_max = self.firestore_repo.get_setting("max_payout_bdt_paisa")
-                if raw_max is not None and str(raw_max).isdigit():
-                    global_max_paisa = int(raw_max)
-            except Exception:
-                pass
+            if hasattr(self.firestore_repo, "get_user_by_telegram_id"):
+                user_obj = self.firestore_repo.get_user_by_telegram_id(user_id)
+            if not isinstance(user_obj, dict) and hasattr(self.firestore_repo, "get_user"):
+                user_obj = self.firestore_repo.get_user(user_id)
+        if isinstance(user_obj, dict):
+            u_min = user_obj.get("user_min_payout_paisa")
+            if u_min is None and user_obj.get("user_min_withdrawal_bdt"):
+                try:
+                    u_min = int(round(float(user_obj["user_min_withdrawal_bdt"]) * 100))
+                except (ValueError, TypeError):
+                    pass
+            if u_min is not None and int(u_min) > 0:
+                min_payout_paisa = int(u_min)
+
+            u_max = user_obj.get("user_max_payout_paisa")
+            if u_max is None and user_obj.get("user_max_withdrawal_bdt"):
+                try:
+                    u_max = int(round(float(user_obj["user_max_withdrawal_bdt"]) * 100))
+                except (ValueError, TypeError):
+                    pass
+            if u_max is not None and int(u_max) > 0:
+                global_max_paisa = int(u_max)
+
+        # Global / User maximum withdrawal threshold check
         if global_max_paisa > 0 and amount_paisa > global_max_paisa:
             return (
                 False,

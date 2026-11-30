@@ -36,6 +36,13 @@ import {
   ExternalLink,
   RotateCcw,
   Copy,
+  Activity,
+  ArrowUp,
+  ArrowDown,
+  Minus,
+  Filter,
+  Search,
+  Sparkles,
 } from 'lucide-react';
 import { Button } from './common/Button';
 import { Badge } from './common/Badge';
@@ -48,6 +55,7 @@ import { usersApi, disputesApi, getCachedUser, apiClient } from '../api/client';
 
 const DRAWER_TABS = [
   { key: 'overview', label: 'Overview', icon: User },
+  { key: 'activity', label: 'All Activity', icon: Activity },
   { key: 'payment_methods', label: 'Payment Methods', icon: CreditCard },
   { key: 'orders', label: 'Orders', icon: ShoppingCart },
   { key: 'financial', label: 'Financial Activity', icon: Wallet },
@@ -140,11 +148,17 @@ export function UserInspectionDrawer({
 
   // Custom Rate Override State ("Users Wise Rate")
   const [customRateInput, setCustomRateInput] = useState('');
+  const [customGpcRateInput, setCustomGpcRateInput] = useState('');
+  const [customCouponRateInput, setCustomCouponRateInput] = useState('');
+  const [customRateEnabled, setCustomRateEnabled] = useState(false);
   const [isSavingRate, setIsSavingRate] = useState(false);
   const [rateError, setRateError] = useState(null);
   const [rateSuccess, setRateSuccess] = useState(null);
 
-  // User-Wise Daily Withdrawal Limits State
+  // User-Wise Withdrawal Limits State (Amount Bounds + Daily Count Limits)
+  const [userMinWithdrawal, setUserMinWithdrawal] = useState('');
+  const [userMaxWithdrawal, setUserMaxWithdrawal] = useState('');
+  const [userOverallDailyLimit, setUserOverallDailyLimit] = useState('');
   const [userDailyLimits, setUserDailyLimits] = useState({
     bkash: '',
     nagad: '',
@@ -155,6 +169,10 @@ export function UserInspectionDrawer({
   const [isSavingLimits, setIsSavingLimits] = useState(false);
   const [limitsError, setLimitsError] = useState(null);
   const [limitsSuccess, setLimitsSuccess] = useState(null);
+
+  // All Activity Stream Filter & Search State
+  const [activityFilter, setActivityFilter] = useState('all');
+  const [activitySearch, setActivitySearch] = useState('');
 
   // Submitted Orders Item Type Modal ('GPC' | 'COUPON' | null)
   const [itemTypeModal, setItemTypeModal] = useState(null);
@@ -344,6 +362,18 @@ export function UserInspectionDrawer({
       setRateError(null);
       setRateSuccess(null);
       setItemTypeModal(null);
+      setCustomRateInput('');
+      setCustomGpcRateInput('');
+      setCustomCouponRateInput('');
+      setCustomRateEnabled(false);
+      setUserMinWithdrawal('');
+      setUserMaxWithdrawal('');
+      setUserOverallDailyLimit('');
+      setUserDailyLimits({ bkash: '', nagad: '', cellfin: '', binance: '', bank: '' });
+      setLimitsError(null);
+      setLimitsSuccess(null);
+      setActivityFilter('all');
+      setActivitySearch('');
 
       if (canonicalUserId) {
         fetchFullProfile(canonicalUserId);
@@ -354,8 +384,21 @@ export function UserInspectionDrawer({
   useEffect(() => {
     if (profile) {
       setCustomRateInput(profile.custom_rate_bdt != null ? String(profile.custom_rate_bdt) : '');
+      setCustomGpcRateInput(profile.custom_gpc_rate_bdt != null ? String(profile.custom_gpc_rate_bdt) : '');
+      setCustomCouponRateInput(profile.custom_coupon_rate_bdt != null ? String(profile.custom_coupon_rate_bdt) : '');
+      setCustomRateEnabled(Boolean(profile.custom_rate_enabled));
       setRateError(null);
       setRateSuccess(null);
+
+      const minW = profile.user_min_withdrawal_bdt ?? (profile.user_min_payout_paisa ? profile.user_min_payout_paisa / 100 : null);
+      setUserMinWithdrawal(minW != null && minW > 0 ? String(minW) : '');
+
+      const maxW = profile.user_max_withdrawal_bdt ?? (profile.user_max_payout_paisa ? profile.user_max_payout_paisa / 100 : null);
+      setUserMaxWithdrawal(maxW != null && maxW > 0 ? String(maxW) : '');
+
+      const overallLimit = profile.daily_withdrawal_limit_count || 0;
+      setUserOverallDailyLimit(overallLimit > 0 ? String(overallLimit) : '');
+
       const dLimits = profile.daily_method_limits || {};
       setUserDailyLimits({
         bkash: dLimits.bkash ?? dLimits.bkash_personal ?? '',
@@ -526,37 +569,96 @@ export function UserInspectionDrawer({
     }
   };
 
+  // Helper: Quick numeric adjustment for rate/limits
+  const adjustNumeric = (setter, val, delta, min = 0, step = 1) => {
+    const current = parseFloat(val) || 0;
+    const next = Math.max(min, Math.round((current + delta) * 100) / 100);
+    setter(next > 0 ? (step < 1 ? next.toFixed(2) : String(next)) : '');
+  };
+
+  const adjustMethodLimit = (method, delta) => {
+    setUserDailyLimits((prev) => {
+      const cur = parseInt(prev[method], 10) || 0;
+      const next = Math.max(0, cur + delta);
+      return { ...prev, [method]: next > 0 ? String(next) : '' };
+    });
+  };
+
   // Handler: Save User-Specific Rate Override ("Users Wise Rate")
   const handleSaveCustomRate = async () => {
     if (!canonicalUserId) return;
-    const rateNum = parseFloat(customRateInput);
-    if (isNaN(rateNum) || rateNum <= 0) {
-      setRateError('Please enter a valid positive numeric rate in BDT.');
+    const rateNum = customRateInput !== '' ? parseFloat(customRateInput) : null;
+    const gpcNum = customGpcRateInput !== '' ? parseFloat(customGpcRateInput) : null;
+    const couponNum = customCouponRateInput !== '' ? parseFloat(customCouponRateInput) : null;
+
+    if (rateNum !== null && (isNaN(rateNum) || rateNum < 0)) {
+      setRateError('Please enter a valid numeric rate for general rate.');
       return;
     }
+    if (gpcNum !== null && (isNaN(gpcNum) || gpcNum < 0)) {
+      setRateError('Please enter a valid numeric rate for GPC rate.');
+      return;
+    }
+    if (couponNum !== null && (isNaN(couponNum) || couponNum < 0)) {
+      setRateError('Please enter a valid numeric rate for Coupon rate.');
+      return;
+    }
+    if (rateNum === null && gpcNum === null && couponNum === null) {
+      setRateError('Please enter at least one custom rate value.');
+      return;
+    }
+
     setIsSavingRate(true);
     setRateError(null);
     setRateSuccess(null);
     try {
-      const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
-      const res = await fetch(`/api/admin/users/${canonicalUserId}/custom-rate`, {
+      const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-token': token,
-        },
-        body: JSON.stringify({ custom_rate_bdt: rateNum, enabled: true }),
+        body: JSON.stringify({
+          custom_rate_bdt: rateNum,
+          custom_gpc_rate_bdt: gpcNum,
+          custom_coupon_rate_bdt: couponNum,
+          enabled: customRateEnabled,
+        }),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRateSuccess(`Custom rate successfully updated to ৳${rateNum.toFixed(2)} BDT.`);
+      if (data && (data.success || data.ok)) {
+        setRateSuccess('User-specific custom rates updated successfully.');
         fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {
-        setRateError(data.message || 'Failed to update custom rate.');
+        setRateError(data?.message || data?.error || 'Failed to update custom rates.');
       }
     } catch (err) {
-      setRateError(err?.message || 'Network error updating custom rate.');
+      setRateError(err?.message || 'Network error updating custom rates.');
+    } finally {
+      setIsSavingRate(false);
+    }
+  };
+
+  // Handler: Toggle Custom Rate Active/Disabled
+  const handleToggleCustomRate = async () => {
+    if (!canonicalUserId) return;
+    const nextEnabled = !customRateEnabled;
+    setIsSavingRate(true);
+    setRateError(null);
+    setRateSuccess(null);
+    try {
+      const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
+        method: 'POST',
+        body: JSON.stringify({
+          enabled: nextEnabled,
+        }),
+      });
+      if (data && (data.success || data.ok)) {
+        setCustomRateEnabled(nextEnabled);
+        setRateSuccess(`Custom rate ${nextEnabled ? 'enabled' : 'disabled'} for this user.`);
+        fetchFullProfile(canonicalUserId);
+        onUserUpdated?.();
+      } else {
+        setRateError(data?.message || data?.error || 'Failed to toggle custom rate status.');
+      }
+    } catch (err) {
+      setRateError(err?.message || 'Network error updating custom rate status.');
     } finally {
       setIsSavingRate(false);
     }
@@ -569,26 +671,23 @@ export function UserInspectionDrawer({
     setRateError(null);
     setRateSuccess(null);
     try {
-      const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
-      const res = await fetch(`/api/admin/users/${canonicalUserId}/custom-rate`, {
+      const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-admin-token': token,
-        },
-        body: JSON.stringify({ custom_rate_bdt: null, enabled: false }),
+        body: JSON.stringify({ reset: true }),
       });
-      const data = await res.json();
-      if (res.ok && data.success) {
-        setRateSuccess('Custom rate reset to default. Global rates will apply.');
+      if (data && (data.success || data.ok)) {
+        setRateSuccess('Custom rates reset to system defaults. Global rates now apply.');
         setCustomRateInput('');
+        setCustomGpcRateInput('');
+        setCustomCouponRateInput('');
+        setCustomRateEnabled(false);
         fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {
-        setRateError(data.message || 'Failed to reset custom rate.');
+        setRateError(data?.message || data?.error || 'Failed to reset custom rates.');
       }
     } catch (err) {
-      setRateError(err?.message || 'Network error resetting custom rate.');
+      setRateError(err?.message || 'Network error resetting custom rates.');
     } finally {
       setIsSavingRate(false);
     }
@@ -609,19 +708,57 @@ export function UserInspectionDrawer({
           payloadLimits[k] = 0;
         }
       }
-      const data = await apiClient(`/api/admin/users/${canonicalUserId}/daily-limits`, {
+      const minBdt = userMinWithdrawal !== '' ? Math.max(0, parseFloat(userMinWithdrawal) || 0) : 0;
+      const maxBdt = userMaxWithdrawal !== '' ? Math.max(0, parseFloat(userMaxWithdrawal) || 0) : 0;
+      const overallCount = userOverallDailyLimit !== '' ? Math.max(0, parseInt(userOverallDailyLimit, 10) || 0) : 0;
+
+      const data = await apiClient(`/api/admin/users/${canonicalUserId}/withdrawal-limits`, {
         method: 'POST',
-        body: JSON.stringify({ limits: payloadLimits }),
+        body: JSON.stringify({
+          min_withdrawal_bdt: minBdt,
+          max_withdrawal_bdt: maxBdt,
+          daily_withdrawal_limit_count: overallCount,
+          daily_method_limits: payloadLimits,
+        }),
       });
       if (data && (data.success || data.ok)) {
-        setLimitsSuccess('User-wise daily withdrawal limits updated successfully.');
+        setLimitsSuccess('User-wise withdrawal bounds and daily count limits updated successfully.');
         fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {
-        setLimitsError(data?.message || data?.error || 'Failed to update daily limits.');
+        setLimitsError(data?.message || data?.error || 'Failed to update withdrawal limits.');
       }
     } catch (err) {
-      setLimitsError(err?.message || 'Network error updating daily limits.');
+      setLimitsError(err?.message || 'Network error updating withdrawal limits.');
+    } finally {
+      setIsSavingLimits(false);
+    }
+  };
+
+  // Handler: Reset User-Wise Withdrawal Limits
+  const handleResetWithdrawalLimits = async () => {
+    if (!canonicalUserId) return;
+    setIsSavingLimits(true);
+    setLimitsError(null);
+    setLimitsSuccess(null);
+    try {
+      const data = await apiClient(`/api/admin/users/${canonicalUserId}/withdrawal-limits`, {
+        method: 'POST',
+        body: JSON.stringify({ reset: true }),
+      });
+      if (data && (data.success || data.ok)) {
+        setLimitsSuccess('Withdrawal limits reset to global defaults.');
+        setUserMinWithdrawal('');
+        setUserMaxWithdrawal('');
+        setUserOverallDailyLimit('');
+        setUserDailyLimits({ bkash: '', nagad: '', cellfin: '', binance: '', bank: '' });
+        fetchFullProfile(canonicalUserId);
+        onUserUpdated?.();
+      } else {
+        setLimitsError(data?.message || data?.error || 'Failed to reset withdrawal limits.');
+      }
+    } catch (err) {
+      setLimitsError(err?.message || 'Network error resetting withdrawal limits.');
     } finally {
       setIsSavingLimits(false);
     }
@@ -732,6 +869,118 @@ export function UserInspectionDrawer({
     total_reversed_bdt: (profile?.refunds || []).reduce((sum, r) => sum + (r.reversed_bdt || (r.reversed_paisa || 0) / 100), 0),
     total_reversed_paisa: (profile?.refunds || []).reduce((sum, r) => sum + (r.reversed_paisa || Math.round((r.reversed_bdt || 0) * 100)), 0),
   };
+
+  // Compile Comprehensive All Activity Feed
+  const allActivity = useMemo(() => {
+    if (!profile) return [];
+    const events = [];
+
+    // 1. Orders
+    for (const ord of ordersList) {
+      const ordId = ord.order_code || ord.order_id || ord.id || 'N/A';
+      const itype = ord.item_type || (ord.item_name && ord.item_name.includes('Coupon') ? 'COUPON' : 'GPC');
+      const st = String(ord.status || 'PENDING').toUpperCase();
+      const rAmount = ord.reward_bdt ?? (ord.reward_amount_bdt ?? (ord.reward_minor ? ord.reward_minor / 100 : (ord.reward_paisa ? ord.reward_paisa / 100 : 0)));
+      events.push({
+        id: `order-${ordId}`,
+        type: 'order',
+        title: `Google Play Order: ${ord.order_id || ordId}`,
+        itemType: itype,
+        status: st,
+        amountBdt: rAmount,
+        isCredit: true,
+        timestamp: ord.created_at || ord.submitted_at || null,
+        txId: ord.order_code || ord.order_id,
+        raw: ord,
+      });
+    }
+
+    // 2. Withdrawals
+    for (const w of withdrawalsList) {
+      const wId = w.payout_code || w.id || w.payout_id || 'N/A';
+      const method = w.payment_method || w.method || w.payout_method || 'Payout';
+      const st = String(w.status || 'PENDING').toUpperCase();
+      const wAmount = w.amount_bdt ?? (w.amount_minor ? w.amount_minor / 100 : (w.amount_paisa ? w.amount_paisa / 100 : 0));
+      events.push({
+        id: `withdrawal-${wId}`,
+        type: 'withdrawal',
+        title: `Withdrawal via ${method}`,
+        status: st,
+        amountBdt: wAmount,
+        isCredit: false,
+        account: w.wallet_masked || w.account_number_masked || w.recipient_wallet || null,
+        txId: w.transaction_id || wId,
+        rejectionReason: w.rejection_reason || null,
+        timestamp: w.created_at || w.requested_at || null,
+        raw: w,
+      });
+    }
+
+    // 3. Transactions / Ledger
+    for (const tx of transactionsList) {
+      const txId = tx.entry_id || tx.transaction_id || tx.id || 'N/A';
+      const rawType = String(tx.tx_type || tx.type || '').toUpperCase();
+      const isCredit = rawType === 'CREDIT' || (tx.amount_minor || 0) > 0;
+      const amt = tx.amount_bdt ?? (Math.abs(tx.amount_minor || tx.amount_paisa || 0) / 100);
+      events.push({
+        id: `tx-${txId}`,
+        type: 'ledger',
+        title: tx.description || `Ledger ${rawType || 'Transaction'}`,
+        status: 'RECORDED',
+        amountBdt: amt,
+        isCredit,
+        referenceId: tx.reference_id || null,
+        txId: tx.transaction_id || txId,
+        timestamp: tx.created_at || null,
+        raw: tx,
+      });
+    }
+
+    // 4. Refunds
+    const refundsRaw = Array.isArray(profile?.refunds) ? profile.refunds : [];
+    for (const ref of refundsRaw) {
+      const rId = ref.order_code || ref.order_id || ref.id || 'N/A';
+      const refAmt = ref.reversed_bdt ?? ((ref.reversed_paisa || 0) / 100);
+      events.push({
+        id: `refund-${rId}`,
+        type: 'refund',
+        title: `Order Reversal Deduction: ${ref.order_id || rId}`,
+        status: 'REFUNDED',
+        amountBdt: refAmt,
+        isCredit: false,
+        txId: ref.order_id || rId,
+        timestamp: ref.created_at || null,
+        raw: ref,
+      });
+    }
+
+    return events.sort((a, b) => {
+      const timeA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
+      const timeB = b.timestamp ? new Date(b.timestamp).getTime() : 0;
+      return timeB - timeA;
+    });
+  }, [profile, ordersList, withdrawalsList, transactionsList]);
+
+  const filteredActivity = useMemo(() => {
+    return allActivity.filter((evt) => {
+      if (activityFilter !== 'all') {
+        if (activityFilter === 'orders' && evt.type !== 'order') return false;
+        if (activityFilter === 'withdrawals' && evt.type !== 'withdrawal') return false;
+        if (activityFilter === 'ledger' && evt.type !== 'ledger') return false;
+        if (activityFilter === 'refunds' && evt.type !== 'refund') return false;
+      }
+      if (activitySearch.trim()) {
+        const q = activitySearch.toLowerCase();
+        const matchTitle = (evt.title || '').toLowerCase().includes(q);
+        const matchId = (evt.id || '').toLowerCase().includes(q);
+        const matchStatus = (evt.status || '').toLowerCase().includes(q);
+        const matchAccount = (evt.account || '').toLowerCase().includes(q);
+        const matchTx = (evt.txId || '').toLowerCase().includes(q);
+        return matchTitle || matchId || matchStatus || matchAccount || matchTx;
+      }
+      return true;
+    });
+  }, [allActivity, activityFilter, activitySearch]);
 
   const isMaskedView = profile?.privacy_mode === 'masked' || isAuditor || isSupportAgent;
 
@@ -1039,14 +1288,19 @@ export function UserInspectionDrawer({
 
                     {/* User-Specific Rate Override Card ("Users Wise Rate") */}
                     <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                          <Sliders className="w-3.5 h-3.5 text-brand-600" />
-                          User-Specific Rate Override (Users Wise Rate)
-                        </h4>
-                        {profile?.custom_rate_enabled && profile?.custom_rate_bdt ? (
-                          <Badge variant="success" size="sm">
-                            Custom Rate: ৳{Number(profile.custom_rate_bdt).toFixed(2)} BDT
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                            <Sliders className="w-3.5 h-3.5 text-brand-600" />
+                            User-Wise Custom Reward Rates
+                          </h4>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Increase, decrease, or toggle custom reward rates for this user. Overrides global defaults for this user only.
+                          </p>
+                        </div>
+                        {profile?.custom_rate_enabled ? (
+                          <Badge variant="success" size="sm" dot>
+                            Custom Rates Active
                           </Badge>
                         ) : (
                           <Badge variant="neutral" size="sm">
@@ -1054,10 +1308,16 @@ export function UserInspectionDrawer({
                           </Badge>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-500">
-                        Current effective rates: <span className="font-semibold text-slate-700">৳{(profile?.effective_rates?.effective_gpc_rate ?? 160.80).toFixed(2)} / GPC</span> and <span className="font-semibold text-slate-700">৳{(profile?.effective_rates?.effective_coupon_rate ?? 140.00).toFixed(2)} / Coupon</span>.
-                        Configure a user-specific reward rate in BDT for this user to override defaults without affecting past orders.
-                      </p>
+
+                      <div className="text-[11px] text-slate-600 bg-white p-2.5 rounded-lg border border-slate-200/80 flex flex-wrap items-center gap-x-4 gap-y-1">
+                        <span>Current Effective Rates:</span>
+                        <span className="font-semibold text-brand-700">GPC: ৳{(profile?.effective_rates?.effective_gpc_rate ?? 160.80).toFixed(2)}</span>
+                        <span className="font-semibold text-purple-700">Coupon: ৳{(profile?.effective_rates?.effective_coupon_rate ?? 140.00).toFixed(2)}</span>
+                        {profile?.custom_rate_bdt && (
+                          <span className="font-semibold text-emerald-700">Master: ৳{Number(profile.custom_rate_bdt).toFixed(2)}</span>
+                        )}
+                      </div>
+
                       {rateError && (
                         <div className="text-xs text-rose-600 bg-rose-50 border border-rose-200 p-2 rounded-lg">
                           {rateError}
@@ -1068,54 +1328,204 @@ export function UserInspectionDrawer({
                           {rateSuccess}
                         </div>
                       )}
-                      <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 pt-1">
-                        <div className="relative flex-1">
-                          <span className="absolute left-3 top-2 text-xs font-bold text-slate-400">৳</span>
-                          <input
-                            type="number"
-                            step="0.01"
-                            min="0.01"
-                            placeholder="Custom Rate in BDT (e.g. 85.00)"
-                            value={customRateInput}
-                            onChange={(e) => setCustomRateInput(e.target.value)}
-                            className="w-full text-xs pl-7 pr-3 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
-                          />
+
+                      {/* 3 User Rate Inputs: Master, GPC, Coupon */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                        {/* Master Custom Rate */}
+                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-slate-500 block">
+                            Master Rate (BDT)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1.5 text-xs font-bold text-slate-400">৳</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              placeholder="e.g. 150.00"
+                              value={customRateInput}
+                              onChange={(e) => setCustomRateInput(e.target.value)}
+                              className="w-full text-xs pl-6 pr-2 py-1 border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 font-mono"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1 justify-between pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomRateInput, customRateInput, -5, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -5
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomRateInput, customRateInput, -1, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomRateInput, customRateInput, 1, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomRateInput, customRateInput, 5, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +5
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* GPC Custom Rate */}
+                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-blue-600 block">
+                            GPC Rate (BDT)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1.5 text-xs font-bold text-slate-400">৳</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              placeholder="e.g. 165.00"
+                              value={customGpcRateInput}
+                              onChange={(e) => setCustomGpcRateInput(e.target.value)}
+                              className="w-full text-xs pl-6 pr-2 py-1 border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 font-mono"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1 justify-between pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomGpcRateInput, customGpcRateInput, -5, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -5
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomGpcRateInput, customGpcRateInput, -1, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomGpcRateInput, customGpcRateInput, 1, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomGpcRateInput, customGpcRateInput, 5, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +5
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Coupon Custom Rate */}
+                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-purple-600 block">
+                            Coupon Rate (BDT)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1.5 text-xs font-bold text-slate-400">৳</span>
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="0.01"
+                              placeholder="e.g. 145.00"
+                              value={customCouponRateInput}
+                              onChange={(e) => setCustomCouponRateInput(e.target.value)}
+                              className="w-full text-xs pl-6 pr-2 py-1 border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 font-mono"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1 justify-between pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomCouponRateInput, customCouponRateInput, -5, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -5
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomCouponRateInput, customCouponRateInput, -1, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomCouponRateInput, customCouponRateInput, 1, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setCustomCouponRateInput, customCouponRateInput, 5, 0.01, 0.01)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +5
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Rate Actions */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                        <div className="flex items-center gap-2">
+                          <Button
+                            size="sm"
+                            variant={customRateEnabled ? 'outline' : 'secondary'}
+                            onClick={handleToggleCustomRate}
+                            disabled={isSavingRate}
+                          >
+                            {customRateEnabled ? 'Disable Custom Rates' : 'Enable Custom Rates'}
+                          </Button>
+                          {(profile?.custom_rate_enabled || profile?.custom_rate_bdt || profile?.custom_gpc_rate_bdt || profile?.custom_coupon_rate_bdt) && (
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              onClick={handleResetCustomRate}
+                              disabled={isSavingRate}
+                            >
+                              Reset to Defaults
+                            </Button>
+                          )}
                         </div>
                         <Button
                           size="sm"
                           variant="primary"
                           onClick={handleSaveCustomRate}
-                          disabled={isSavingRate || !customRateInput}
+                          disabled={isSavingRate || (!customRateInput && !customGpcRateInput && !customCouponRateInput)}
                         >
-                          {isSavingRate ? 'Saving...' : 'Save Rate'}
+                          {isSavingRate ? 'Saving...' : 'Save Rates'}
                         </Button>
-                        {profile?.custom_rate_enabled && (
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            onClick={handleResetCustomRate}
-                            disabled={isSavingRate}
-                          >
-                            Reset to Default
-                          </Button>
-                        )}
                       </div>
                     </div>
 
-                    {/* User-Wise Daily Withdrawal Limits Override */}
+                    {/* User-Wise Withdrawal Limits Override */}
                     <div className="bg-slate-50 rounded-xl p-4 border border-slate-200 space-y-3">
-                      <div className="flex items-center justify-between">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div>
                           <h4 className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
                             <CreditCard className="w-3.5 h-3.5 text-indigo-600" />
-                            User Daily Withdrawal Limits
+                            User Daily Withdrawal Limits & Quotas
                           </h4>
                           <p className="text-[11px] text-slate-500 mt-0.5">
-                            Configure max withdrawals per day for this user per payout rail (0 or empty = Global Limit / Unlimited).
+                            Configure minimum & maximum withdrawal bounds and daily count limits (0 or empty = Global Defaults).
                           </p>
                         </div>
                         <Badge variant="neutral" size="sm">
-                          User Override
+                          User Overrides
                         </Badge>
                       </div>
 
@@ -1130,77 +1540,203 @@ export function UserInspectionDrawer({
                         </div>
                       )}
 
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1">
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">bKash</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="1"
-                            placeholder="0 = Global"
-                            value={userDailyLimits.bkash}
-                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, bkash: e.target.value })}
-                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
-                          />
+                      {/* Row 1: Min, Max Amount Bounds & Overall Daily Limit */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                        {/* Minimum Withdrawal BDT */}
+                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-slate-600 block">
+                            Min Withdrawal (BDT)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1.5 text-xs font-bold text-slate-400">৳</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              placeholder="0 = Global Min"
+                              value={userMinWithdrawal}
+                              onChange={(e) => setUserMinWithdrawal(e.target.value)}
+                              className="w-full text-xs pl-6 pr-2 py-1 border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 font-mono"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1 justify-between pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserMinWithdrawal, userMinWithdrawal, -50, 0, 1)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -50
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserMinWithdrawal, userMinWithdrawal, -10, 0, 1)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -10
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserMinWithdrawal, userMinWithdrawal, 10, 0, 1)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +10
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserMinWithdrawal, userMinWithdrawal, 50, 0, 1)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +50
+                            </button>
+                          </div>
                         </div>
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">Nagad</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="1"
-                            placeholder="0 = Global"
-                            value={userDailyLimits.nagad}
-                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, nagad: e.target.value })}
-                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
-                          />
+
+                        {/* Maximum Withdrawal BDT */}
+                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-slate-600 block">
+                            Max Withdrawal (BDT)
+                          </label>
+                          <div className="relative">
+                            <span className="absolute left-2.5 top-1.5 text-xs font-bold text-slate-400">৳</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="1"
+                              placeholder="0 = Global Max"
+                              value={userMaxWithdrawal}
+                              onChange={(e) => setUserMaxWithdrawal(e.target.value)}
+                              className="w-full text-xs pl-6 pr-2 py-1 border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 font-mono"
+                            />
+                          </div>
+                          <div className="flex items-center gap-1 justify-between pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserMaxWithdrawal, userMaxWithdrawal, -500, 0, 1)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -500
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserMaxWithdrawal, userMaxWithdrawal, -100, 0, 1)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -100
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserMaxWithdrawal, userMaxWithdrawal, 100, 0, 1)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +100
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserMaxWithdrawal, userMaxWithdrawal, 500, 0, 1)}
+                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +500
+                            </button>
+                          </div>
                         </div>
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">Cellfin</label>
+
+                        {/* Overall Daily Limit Count */}
+                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5">
+                          <label className="text-[10px] uppercase font-bold text-indigo-600 block">
+                            Daily Payout Count
+                          </label>
                           <input
                             type="number"
                             min="0"
                             step="1"
-                            placeholder="0 = Global"
-                            value={userDailyLimits.cellfin}
-                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, cellfin: e.target.value })}
-                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
+                            placeholder="0 = Unlimited"
+                            value={userOverallDailyLimit}
+                            onChange={(e) => setUserOverallDailyLimit(e.target.value)}
+                            className="w-full text-xs px-2.5 py-1 border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 font-mono"
                           />
-                        </div>
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">Binance</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="1"
-                            placeholder="0 = Global"
-                            value={userDailyLimits.binance}
-                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, binance: e.target.value })}
-                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
-                          />
-                        </div>
-                        <div>
-                          <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1">Bank</label>
-                          <input
-                            type="number"
-                            min="0"
-                            step="1"
-                            placeholder="0 = Global"
-                            value={userDailyLimits.bank}
-                            onChange={(e) => setUserDailyLimits({ ...userDailyLimits, bank: e.target.value })}
-                            className="w-full text-xs px-2.5 py-1.5 border border-slate-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
-                          />
+                          <div className="flex items-center gap-1 justify-end pt-0.5">
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserOverallDailyLimit, userOverallDailyLimit, -1, 0, 1)}
+                              className="px-2 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              -1
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => adjustNumeric(setUserOverallDailyLimit, userOverallDailyLimit, 1, 0, 1)}
+                              className="px-2 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                            >
+                              +1
+                            </button>
+                          </div>
                         </div>
                       </div>
 
-                      <div className="flex justify-end pt-2">
+                      {/* Row 2: Per-Method Daily Limits */}
+                      <div className="pt-2">
+                        <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1.5">
+                          Per-Method Daily Limit Overrides (0 = Unlimited / Global)
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                          {[
+                            { key: 'bkash', label: 'bKash' },
+                            { key: 'nagad', label: 'Nagad' },
+                            { key: 'cellfin', label: 'Cellfin' },
+                            { key: 'binance', label: 'Binance' },
+                            { key: 'bank', label: 'Bank' },
+                          ].map((m) => (
+                            <div key={m.key} className="bg-white p-2 rounded-lg border border-slate-200">
+                              <span className="text-[10px] uppercase font-bold text-slate-600 block mb-1">
+                                {m.label}
+                              </span>
+                              <input
+                                type="number"
+                                min="0"
+                                step="1"
+                                placeholder="0 = Global"
+                                value={userDailyLimits[m.key] ?? ''}
+                                onChange={(e) => setUserDailyLimits({ ...userDailyLimits, [m.key]: e.target.value })}
+                                className="w-full text-xs px-2 py-1 border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 font-mono"
+                              />
+                              <div className="flex items-center justify-end gap-1 mt-1">
+                                <button
+                                  type="button"
+                                  onClick={() => adjustMethodLimit(m.key, -1)}
+                                  className="px-1.5 py-0.2 text-[9px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                                >
+                                  -1
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => adjustMethodLimit(m.key, 1)}
+                                  className="px-1.5 py-0.2 text-[9px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
+                                >
+                                  +1
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Limits Actions */}
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={handleResetWithdrawalLimits}
+                          disabled={isSavingLimits}
+                        >
+                          Reset Limits to Global
+                        </Button>
                         <Button
                           size="sm"
                           variant="primary"
                           onClick={handleSaveDailyLimits}
                           disabled={isSavingLimits}
                         >
-                          {isSavingLimits ? 'Saving Limits...' : 'Save Method Limits'}
+                          {isSavingLimits ? 'Saving Limits...' : 'Save Withdrawal Limits'}
                         </Button>
                       </div>
                     </div>
@@ -1381,6 +1917,174 @@ export function UserInspectionDrawer({
                         </div>
                       </div>
                     </div>
+                  </div>
+                )}
+
+                {/* TAB: ALL ACTIVITY STREAM */}
+                {activeTab === 'activity' && (
+                  <div className="space-y-4">
+                    {/* Header & Controls */}
+                    <div className="bg-slate-50 border border-slate-200 rounded-xl p-3 sm:p-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div>
+                          <h4 className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                            <Activity className="w-4 h-4 text-brand-600" />
+                            Complete User Activity Stream
+                          </h4>
+                          <p className="text-[11px] text-slate-500 mt-0.5">
+                            Unified chronological timeline of orders, withdrawals, ledger transactions, and refunds.
+                          </p>
+                        </div>
+                        <div className="text-xs text-slate-500 font-medium">
+                          Showing <span className="font-bold text-slate-800">{filteredActivity.length}</span> of {allActivity.length} total events
+                        </div>
+                      </div>
+
+                      {/* Filter Tabs & Search */}
+                      <div className="mt-3 pt-3 border-t border-slate-200 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+                          {[
+                            { key: 'all', label: 'All', count: allActivity.length },
+                            { key: 'orders', label: 'Orders', count: allActivity.filter((e) => e.type === 'order').length },
+                            { key: 'withdrawals', label: 'Withdrawals', count: allActivity.filter((e) => e.type === 'withdrawal').length },
+                            { key: 'ledger', label: 'Ledger', count: allActivity.filter((e) => e.type === 'ledger').length },
+                            { key: 'refunds', label: 'Refunds', count: allActivity.filter((e) => e.type === 'refund').length },
+                          ].map((f) => (
+                            <button
+                              key={f.key}
+                              type="button"
+                              onClick={() => setActivityFilter(f.key)}
+                              className={`px-2.5 py-1 text-xs font-bold rounded-lg transition-colors whitespace-nowrap flex items-center gap-1.5 ${activityFilter === f.key
+                                ? 'bg-brand-600 text-white shadow-xs'
+                                : 'bg-white border border-slate-200 text-slate-600 hover:bg-slate-100'
+                                }`}
+                            >
+                              <span>{f.label}</span>
+                              <span className={`text-[10px] px-1.5 py-0.2 rounded-full ${activityFilter === f.key ? 'bg-brand-700 text-white' : 'bg-slate-100 text-slate-500'
+                                }`}>
+                                {f.count}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+
+                        <div className="relative min-w-[200px]">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                          <input
+                            type="text"
+                            placeholder="Search activity..."
+                            value={activitySearch}
+                            onChange={(e) => setActivitySearch(e.target.value)}
+                            className="w-full text-xs pl-8 pr-3 py-1.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 bg-white"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Activity Timeline List */}
+                    {filteredActivity.length === 0 ? (
+                      <div className="p-8 text-center bg-slate-50 rounded-xl border border-dashed border-slate-300">
+                        <Activity className="w-8 h-8 text-slate-300 mx-auto mb-2" />
+                        <p className="text-xs font-medium text-slate-600">No activity matching your criteria</p>
+                        <p className="text-[11px] text-slate-400 mt-0.5">Try clearing the search or switching filters.</p>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        {filteredActivity.map((evt) => (
+                          <div
+                            key={evt.id}
+                            className="p-3 bg-white rounded-xl border border-slate-200 hover:border-slate-300 shadow-2xs transition-all"
+                          >
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="flex items-start gap-2.5">
+                                <div className={`p-2 rounded-lg shrink-0 mt-0.5 ${evt.type === 'order'
+                                  ? 'bg-indigo-50 text-indigo-600 border border-indigo-100'
+                                  : evt.type === 'withdrawal'
+                                    ? 'bg-amber-50 text-amber-600 border border-amber-100'
+                                    : evt.type === 'refund'
+                                      ? 'bg-rose-50 text-rose-600 border border-rose-100'
+                                      : 'bg-emerald-50 text-emerald-600 border border-emerald-100'
+                                  }`}>
+                                  {evt.type === 'order' && <ShoppingCart className="w-4 h-4" />}
+                                  {evt.type === 'withdrawal' && <CreditCard className="w-4 h-4" />}
+                                  {evt.type === 'refund' && <RotateCcw className="w-4 h-4" />}
+                                  {evt.type === 'ledger' && <Wallet className="w-4 h-4" />}
+                                </div>
+
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="text-xs font-bold text-slate-900 truncate">
+                                      {evt.title}
+                                    </span>
+                                    <Badge
+                                      variant={
+                                        ['APPROVED', 'PAID', 'RECORDED'].includes(evt.status)
+                                          ? 'success'
+                                          : ['REJECTED', 'REFUNDED', 'BLOCKED'].includes(evt.status)
+                                            ? 'danger'
+                                            : 'warning'
+                                      }
+                                      size="sm"
+                                    >
+                                      {evt.status}
+                                    </Badge>
+                                    {evt.itemType && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                                        {evt.itemType}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="flex items-center gap-2 mt-1 text-[11px] text-slate-500 flex-wrap">
+                                    <span className="flex items-center gap-1 font-mono">
+                                      <Clock className="w-3 h-3 text-slate-400" />
+                                      {evt.timestamp ? new Date(evt.timestamp).toLocaleString() : 'N/A'}
+                                    </span>
+                                    {evt.account && (
+                                      <span className="text-slate-600 font-mono">
+                                        · Account: {evt.account}
+                                      </span>
+                                    )}
+                                    {evt.txId && (
+                                      <span className="text-slate-600 font-mono flex items-center gap-1">
+                                        · ID: {evt.txId}
+                                        <button
+                                          type="button"
+                                          onClick={() => handleCopy(evt.txId, evt.id)}
+                                          className="hover:text-brand-600"
+                                          title="Copy ID"
+                                        >
+                                          {copiedId === evt.id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                        </button>
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  {evt.rejectionReason && (
+                                    <div className="mt-1 text-[11px] text-rose-600 bg-rose-50 border border-rose-100 px-2 py-0.5 rounded">
+                                      Rejection Reason: {evt.rejectionReason}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Amount badge */}
+                              <div className="text-right shrink-0">
+                                <span className={`text-xs font-bold font-mono px-2 py-1 rounded-lg ${evt.isCredit
+                                  ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                  : 'bg-rose-50 text-rose-700 border border-rose-200'
+                                  }`}>
+                                  {evt.isCredit ? '+' : '-'}৳{parseFloat(evt.amountBdt || 0).toFixed(2)}
+                                </span>
+                                <span className="block text-[10px] text-slate-400 mt-1 uppercase font-semibold">
+                                  {evt.type}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
                 )}
 
