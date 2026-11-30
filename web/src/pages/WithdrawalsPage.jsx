@@ -289,7 +289,16 @@ export function WithdrawalsPage() {
 
       if (res.ok) {
         const rawList = Array.isArray(res.withdrawals) ? res.withdrawals : [];
-        setWithdrawals(rawList);
+        const seenCodes = new Set();
+        const uniqueList = [];
+        for (const w of rawList) {
+          const code = w.payout_code || w.id;
+          if (!code || !seenCodes.has(code)) {
+            if (code) seenCodes.add(code);
+            uniqueList.push(w);
+          }
+        }
+        setWithdrawals(uniqueList);
         const resolvedTotal = typeof res.total === 'number' ? res.total : 0;
         setTotal(resolvedTotal);
 
@@ -298,10 +307,10 @@ export function WithdrawalsPage() {
         } else {
           setStats({
             total: resolvedTotal,
-            pending: rawList.filter((w) => ['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PENDING'].includes(w.status)).length,
-            paid: rawList.filter((w) => w.status === 'PAID').length,
-            rejected: rawList.filter((w) => w.status === 'REJECTED').length,
-            disbursed_sum_bdt: rawList
+            pending: uniqueList.filter((w) => ['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PENDING'].includes(w.status)).length,
+            paid: uniqueList.filter((w) => w.status === 'PAID').length,
+            rejected: uniqueList.filter((w) => w.status === 'REJECTED').length,
+            disbursed_sum_bdt: uniqueList
               .filter((w) => w.status === 'PAID')
               .reduce((acc, cur) => acc + (Number(cur.amount_bdt) || 0), 0),
           });
@@ -633,7 +642,7 @@ export function WithdrawalsPage() {
                   const amtBdt = ((w.amount_minor || 0) / 100);
                   const isPending = ['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PENDING'].includes(w.status);
                   return (
-                    <TableRow key={w.payout_code}>
+                    <TableRow key={w.payout_code || w.id || `wth-${index}`}>
                       <TableCell>
                         {isPending ? (
                           <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-100 text-amber-800">

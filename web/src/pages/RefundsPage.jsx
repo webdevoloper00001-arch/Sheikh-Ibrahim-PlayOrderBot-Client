@@ -139,14 +139,24 @@ export function RefundsPage() {
         offset: (page - 1) * pageSize,
       });
       if (res && res.disputes) {
-        setDisputes(res.disputes);
-        setTotalCount(res.total || res.disputes.length);
+        const rawList = Array.isArray(res.disputes) ? res.disputes : [];
+        const seenCodes = new Set();
+        const uniqueList = [];
+        for (const d of rawList) {
+          const code = d.dispute_code || d.id;
+          if (!code || !seenCodes.has(code)) {
+            if (code) seenCodes.add(code);
+            uniqueList.push(d);
+          }
+        }
+        setDisputes(uniqueList);
+        setTotalCount(res.total || uniqueList.length);
         if (res.stats) {
           setStats(res.stats);
         } else {
           // Compute stats fallback from loaded disputes
-          const counts = { total: res.disputes.length, open: 0, in_review: 0, resolved: 0, reversed: 0, dismissed: 0 };
-          res.disputes.forEach((d) => {
+          const counts = { total: uniqueList.length, open: 0, in_review: 0, resolved: 0, reversed: 0, dismissed: 0 };
+          uniqueList.forEach((d) => {
             const s = (d.status || 'OPEN').toUpperCase();
             if (s === 'OPEN') counts.open += 1;
             else if (s === 'IN_REVIEW' || s === 'UNDER_REVIEW') counts.in_review += 1;
@@ -551,8 +561,8 @@ export function RefundsPage() {
                 </tr>
               </TableHead>
               <TableBody>
-                {filteredDisputes.map((d) => {
-                  const code = d.dispute_code || d.id || 'DSP-???';
+                {filteredDisputes.map((d, idx) => {
+                  const code = d.dispute_code || d.id || `DSP-${idx}`;
                   const orderCode = d.order_code || d.order_id || 'N/A';
                   const gpaId = d.order_id && d.order_id !== orderCode ? d.order_id : null;
                   const uid = d.user_id || d.telegram_id || 'N/A';
@@ -563,7 +573,7 @@ export function RefundsPage() {
                   const amountBdt = typeof d.amount_bdt === 'number' ? d.amount_bdt : (amountPaisa / 100);
 
                   return (
-                    <TableRow key={code} className="hover:bg-slate-50/50">
+                    <TableRow key={code || `disp-${idx}`} className="hover:bg-slate-50/50">
                       <TableCell className="font-mono text-xs font-semibold text-slate-900">
                         <div className="flex items-center gap-1.5">
                           {isRefund ? (

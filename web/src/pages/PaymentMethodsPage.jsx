@@ -60,7 +60,17 @@ export function PaymentMethodsPage() {
     try {
       const res = await paymentMethodsApi.list();
       if (res && res.payment_methods) {
-        setMethods(res.payment_methods);
+        const raw = Array.isArray(res.payment_methods) ? res.payment_methods : [];
+        const seen = new Set();
+        const unique = [];
+        for (const m of raw) {
+          const mid = m?.id;
+          if (!mid || !seen.has(mid)) {
+            if (mid) seen.add(mid);
+            unique.push(m);
+          }
+        }
+        setMethods(unique);
       } else {
         setMethods([]);
       }

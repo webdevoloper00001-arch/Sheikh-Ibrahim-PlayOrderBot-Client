@@ -86,14 +86,14 @@ class PaymentMethodService:
                 return self._cached_methods
             raw_methods = []
 
-        active_list: List[Dict[str, Any]] = []
         by_id: Dict[str, Dict[str, Any]] = {}
         for m in raw_methods:
             if not m.get("is_deleted", False):
                 mid = str(m.get("id", "")).strip().lower()
-                active_list.append(m)
                 if mid:
                     by_id[mid] = m
+
+        active_list: List[Dict[str, Any]] = list(by_id.values())
 
         self._cached_methods = active_list
         self._cached_by_id = by_id

@@ -84,11 +84,17 @@ export function SettingsPage() {
     try {
       const res = await settingsApi.get();
       if (res && res.success && Array.isArray(res.settings)) {
-        setSettings(res.settings);
+        const seen = new Set();
+        const unique = [];
         const initialMap = {};
         res.settings.forEach((s) => {
-          initialMap[s.key] = s.value;
+          if (s && s.key && !seen.has(s.key)) {
+            seen.add(s.key);
+            unique.push(s);
+            initialMap[s.key] = s.value;
+          }
         });
+        setSettings(unique);
         setEditValues(initialMap);
       } else {
         setLoadError(res?.message || 'Failed to load live bot settings.');
@@ -237,11 +243,11 @@ export function SettingsPage() {
       system: { title: 'System & Security Settings', subtitle: 'Security session timeouts, lockout limits, and fixed business rules', items: [] },
     };
 
+    const seenKeys = new Set();
     settings.forEach((s) => {
-      const cat = s.category || 'system';
-      if (!map[cat]) {
-        map[cat] = { title: `${cat.charAt(0).toUpperCase() + cat.slice(1)} Settings`, subtitle: 'Custom configuration group', items: [] };
-      }
+      if (!s || !s.key || seenKeys.has(s.key)) return;
+      seenKeys.add(s.key);
+      const cat = map[s.category] ? s.category : 'system';
       map[cat].items.push(s);
     });
 

@@ -94,7 +94,16 @@ export function OrdersPage() {
 
       if (res.ok) {
         const rawOrders = Array.isArray(res.orders) ? res.orders : [];
-        setOrders(rawOrders);
+        const seenCodes = new Set();
+        const uniqueOrders = [];
+        for (const o of rawOrders) {
+          const code = o.order_code || o.order_id || o.id;
+          if (!code || !seenCodes.has(code)) {
+            if (code) seenCodes.add(code);
+            uniqueOrders.push(o);
+          }
+        }
+        setOrders(uniqueOrders);
         const resolvedTotal = typeof res.total === 'number' ? res.total : 0;
         setTotal(resolvedTotal);
 
@@ -103,11 +112,11 @@ export function OrdersPage() {
         } else {
           setStats({
             total: resolvedTotal,
-            approved: rawOrders.filter((o) => (o.status || o.submission_status) === 'APPROVED').length,
-            pending: rawOrders.filter((o) => ['PENDING_REVIEW', 'PENDING_VERIFICATION', 'PENDING'].includes(o.status || o.submission_status)).length,
-            refunded: rawOrders.filter((o) => (o.status || o.submission_status) === 'REFUNDED').length,
-            rejected: rawOrders.filter((o) => (o.status || o.submission_status) === 'REJECTED').length,
-            reward_sum_bdt: rawOrders
+            approved: uniqueOrders.filter((o) => (o.status || o.submission_status) === 'APPROVED').length,
+            pending: uniqueOrders.filter((o) => ['PENDING_REVIEW', 'PENDING_VERIFICATION', 'PENDING'].includes(o.status || o.submission_status)).length,
+            refunded: uniqueOrders.filter((o) => (o.status || o.submission_status) === 'REFUNDED').length,
+            rejected: uniqueOrders.filter((o) => (o.status || o.submission_status) === 'REJECTED').length,
+            reward_sum_bdt: uniqueOrders
               .filter((o) => (o.status || o.submission_status) === 'APPROVED')
               .reduce((acc, cur) => acc + (Number(cur.reward_amount_bdt) || 0), 0),
           });
@@ -619,13 +628,13 @@ export function OrdersPage() {
                 </tr>
               </TableHead>
               <TableBody>
-                {orders.map((order) => {
+                {orders.map((order, idx) => {
                   const orderStatus = order.status || order.submission_status;
                   const isPending = orderStatus === 'PENDING_REVIEW' || orderStatus === 'PENDING_VERIFICATION' || orderStatus === 'PENDING';
                   const expired = isPending && isOrderExpired(order);
                   const missingDate = isPending && (!order.purchase_date || order.missing_purchase_date);
                   return (
-                    <TableRow key={order.order_code}>
+                    <TableRow key={order.order_code || order.order_id || `order-${idx}`}>
                       <TableCell className="font-mono font-medium text-slate-900">
                         {order.order_code}
                       </TableCell>
@@ -764,21 +773,15 @@ export function OrdersPage() {
               />
             )}
 
-            {/* Order Details Grid */}
-            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3 rounded-xl border border-slate-200">
+            {/* Bot Submission & Verification Metadata */}
+            <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
               <div>
                 <span className="text-slate-400 block">User Telegram ID</span>
                 <span className="font-mono font-medium text-slate-800">{selectedOrder.user_id}</span>
               </div>
               <div>
-                <span className="text-slate-400 block">Current Status</span>
-                <div>{getStatusBadge(selectedOrder.status || selectedOrder.submission_status)}</div>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Google Play Order ID</span>
-                <span className="font-mono text-xs text-slate-800">
-                  {selectedOrder.order_id_normalized || selectedOrder.order_id || selectedOrder.google_play_order_id || 'N/A'}
-                </span>
+                <span className="text-slate-400 block">System Order Code</span>
+                <span className="font-mono font-bold text-slate-800">{selectedOrder.order_code || 'N/A'}</span>
               </div>
               <div>
                 <span className="text-slate-400 block">Item Classification</span>
@@ -787,13 +790,9 @@ export function OrdersPage() {
                 </span>
               </div>
               <div>
-                <span className="text-slate-400 block">Purchase Date</span>
-                <span className="font-semibold text-slate-800">{selectedOrder.purchase_date || 'N/A'}</span>
-              </div>
-              <div>
-                <span className="text-slate-400 block">Order Value</span>
-                <span className="font-semibold text-slate-800">
-                  ${selectedOrder.order_value_usd ? Number(selectedOrder.order_value_usd).toFixed(2) : '0.00'} USD
+                <span className="text-slate-400 block">Verified Reward</span>
+                <span className="font-bold text-emerald-700">
+                  ৳{(selectedOrder.reward_amount_bdt !== undefined && selectedOrder.reward_amount_bdt !== null ? Number(selectedOrder.reward_amount_bdt) : (selectedOrder.reward_amount_minor || 0) / 100).toFixed(2)} BDT
                 </span>
               </div>
               <div>

@@ -78,7 +78,16 @@ export function UsersPage() {
 
       if (res.ok) {
         const rawUsers = Array.isArray(res.users) ? res.users : [];
-        setUsers(rawUsers);
+        const seenIds = new Set();
+        const uniqueUsers = [];
+        for (const u of rawUsers) {
+          const id = u.user_id ?? u.telegram_id ?? u.id;
+          if (!id || !seenIds.has(id)) {
+            if (id) seenIds.add(id);
+            uniqueUsers.push(u);
+          }
+        }
+        setUsers(uniqueUsers);
         const resolvedTotal = typeof res.total === 'number' ? res.total : 0;
         setTotal(resolvedTotal);
 
@@ -87,10 +96,10 @@ export function UsersPage() {
         } else {
           setStats({
             total: resolvedTotal,
-            active: rawUsers.filter((u) => (u.account_status || u.status || 'ACTIVE') === 'ACTIVE').length,
-            suspended: rawUsers.filter((u) => (u.account_status || u.status) === 'SUSPENDED').length,
-            blocked: rawUsers.filter((u) => (u.account_status || u.status) === 'BLOCKED' || u.is_blocked).length,
-            total_available_bdt: rawUsers.reduce((acc, u) => acc + (typeof u.available_bdt === 'number' ? u.available_bdt : ((u.balance_minor || 0) / 100)), 0),
+            active: uniqueUsers.filter((u) => (u.account_status || u.status || 'ACTIVE') === 'ACTIVE').length,
+            suspended: uniqueUsers.filter((u) => (u.account_status || u.status) === 'SUSPENDED').length,
+            blocked: uniqueUsers.filter((u) => (u.account_status || u.status) === 'BLOCKED' || u.is_blocked).length,
+            total_available_bdt: uniqueUsers.reduce((acc, u) => acc + (typeof u.available_bdt === 'number' ? u.available_bdt : ((u.balance_minor || 0) / 100)), 0),
           });
         }
       } else {

@@ -278,7 +278,17 @@ export function UserInspectionDrawer({
     try {
       const res = await usersApi.getNotes(targetId);
       if (res && res.ok) {
-        setNotes(Array.isArray(res.notes) ? res.notes : []);
+        const raw = Array.isArray(res.notes) ? res.notes : [];
+        const seen = new Set();
+        const unique = [];
+        for (const n of raw) {
+          const id = n?.note_id || n?.id;
+          if (!id || !seen.has(id)) {
+            if (id) seen.add(id);
+            unique.push(n);
+          }
+        }
+        setNotes(unique);
       } else {
         setNoteError(res?.message || 'Failed to load administrative notes.');
       }
@@ -296,7 +306,17 @@ export function UserInspectionDrawer({
     try {
       const res = await disputesApi.list({ user_id: targetId, limit: 50 });
       if (res && res.ok) {
-        setDisputes(Array.isArray(res.disputes) ? res.disputes : []);
+        const raw = Array.isArray(res.disputes) ? res.disputes : [];
+        const seen = new Set();
+        const unique = [];
+        for (const d of raw) {
+          const id = d?.dispute_code || d?.dispute_id || d?.id;
+          if (!id || !seen.has(id)) {
+            if (id) seen.add(id);
+            unique.push(d);
+          }
+        }
+        setDisputes(unique);
       } else {
         setDisputeError(res?.message || 'Failed to retrieve dispute logs.');
       }
@@ -640,9 +660,47 @@ export function UserInspectionDrawer({
     ? finSummary.lifetime_paid_bdt
     : (finSummary.lifetime_paid_paisa || 0) / 100;
 
-  const ordersList = Array.isArray(profile?.orders) ? profile.orders : [];
-  const withdrawalsList = Array.isArray(profile?.withdrawals) ? profile.withdrawals : [];
-  const transactionsList = Array.isArray(profile?.transactions) ? profile.transactions : [];
+  const ordersList = useMemo(() => {
+    const raw = Array.isArray(profile?.orders) ? profile.orders : [];
+    const seen = new Set();
+    const result = [];
+    for (const ord of raw) {
+      const id = ord.order_code || ord.order_id || ord.id;
+      if (!id || !seen.has(id)) {
+        if (id) seen.add(id);
+        result.push(ord);
+      }
+    }
+    return result;
+  }, [profile?.orders]);
+
+  const withdrawalsList = useMemo(() => {
+    const raw = Array.isArray(profile?.withdrawals) ? profile.withdrawals : [];
+    const seen = new Set();
+    const result = [];
+    for (const w of raw) {
+      const id = w.payout_code || w.id;
+      if (!id || !seen.has(id)) {
+        if (id) seen.add(id);
+        result.push(w);
+      }
+    }
+    return result;
+  }, [profile?.withdrawals]);
+
+  const transactionsList = useMemo(() => {
+    const raw = Array.isArray(profile?.transactions) ? profile.transactions : [];
+    const seen = new Set();
+    const result = [];
+    for (const tx of raw) {
+      const id = tx.entry_id || tx.transaction_id || tx.id;
+      if (!id || !seen.has(id)) {
+        if (id) seen.add(id);
+        result.push(tx);
+      }
+    }
+    return result;
+  }, [profile?.transactions]);
   const paymentMethods = profile?.payment_methods || {};
   const ordersSummary = profile?.orders_summary || {
     total_orders: ordersList.length,
@@ -1476,9 +1534,9 @@ export function UserInspectionDrawer({
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        {ordersList.map((ord) => (
+                        {ordersList.map((ord, idx) => (
                           <div
-                            key={ord.order_code || ord.order_id}
+                            key={ord.order_code || ord.order_id || `user-ord-${idx}`}
                             className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex flex-col sm:flex-row justify-between sm:items-center gap-2"
                           >
                             <div className="space-y-0.5">
@@ -1559,13 +1617,13 @@ export function UserInspectionDrawer({
                           </div>
                         ) : (
                           <div className="space-y-2">
-                            {withdrawalsList.map((wth) => {
+                            {withdrawalsList.map((wth, idx) => {
                               const wthBdt = typeof wth.amount_bdt === 'number'
                                 ? wth.amount_bdt
                                 : (wth.amount_minor || 0) / 100;
                               return (
                                 <div
-                                  key={wth.payout_code || wth.id}
+                                  key={wth.payout_code || wth.id || `user-wth-${idx}`}
                                   className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex justify-between items-center"
                                 >
                                   <div>
@@ -1769,7 +1827,7 @@ export function UserInspectionDrawer({
                       ) : (
                         notes.map((note, idx) => (
                           <div
-                            key={note.note_id || idx}
+                            key={note.note_id || note.id || `user-note-${idx}`}
                             className="p-3.5 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2"
                           >
                             <div className="flex items-center justify-between">
@@ -1822,9 +1880,9 @@ export function UserInspectionDrawer({
                       </div>
                     ) : (
                       <div className="space-y-3">
-                        {disputes.map((disp) => (
+                        {disputes.map((disp, idx) => (
                           <div
-                            key={disp.dispute_id || disp.id}
+                            key={disp.dispute_id || disp.dispute_code || disp.id || `user-disp-${idx}`}
                             className="p-4 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2"
                           >
                             <div className="flex items-center justify-between">
@@ -2327,7 +2385,17 @@ export function UserInspectionDrawer({
                 ? (ordersSummary.gpc_orders || ordersList.filter(o => !String(o.item_type || o.category || '').toUpperCase().includes('COUPON')))
                 : (ordersSummary.coupon_orders || ordersList.filter(o => String(o.item_type || o.category || '').toUpperCase().includes('COUPON')));
 
-              if (!rawList || rawList.length === 0) {
+              const seenIds = new Set();
+              const uniqueList = [];
+              for (const ord of (rawList || [])) {
+                const id = ord.order_code || ord.order_id || ord.id;
+                if (!id || !seenIds.has(id)) {
+                  if (id) seenIds.add(id);
+                  uniqueList.push(ord);
+                }
+              }
+
+              if (!uniqueList || uniqueList.length === 0) {
                 return (
                   <div className="py-8 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-slate-100">
                     No submitted {itemTypeModal} orders found for this user.
@@ -2349,7 +2417,7 @@ export function UserInspectionDrawer({
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100 font-mono">
-                      {rawList.map((ord, idx) => {
+                      {uniqueList.map((ord, idx) => {
                         const gpaId = ord.order_id || ord.order_id_normalized || ord.developer_reference || ord.order_code || 'N/A';
                         const code = ord.order_code || ord.id || 'N/A';
                         const rew = ord.reward_bdt != null ? `৳${Number(ord.reward_bdt).toFixed(2)}` : (ord.reward_amount_minor ? `৳${(ord.reward_amount_minor / 100).toFixed(2)}` : 'N/A');
