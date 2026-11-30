@@ -15,7 +15,12 @@ import re
 import threading
 from typing import Any, Callable, Dict, Optional, Set, Tuple
 import urllib.parse
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    def load_dotenv(*args: Any, **kwargs: Any) -> bool:
+        return False
 
 logger = logging.getLogger("PlayOrderBot.Config")
 
@@ -198,9 +203,56 @@ DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/popshotchannel"
 DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@popshotchannel"
 DEFAULT_BOT_DISPLAY_NAME: str = "PlayOrderBot"
 
+_DYNAMIC_BOT_DISPLAY_NAME: Optional[str] = None
 
-def get_bot_display_name() -> str:
-    """Returns the configured bot display name from environment (BOT_DISPLAY_NAME / BOT_NAME) or default."""
+
+def set_bot_display_name(name: Optional[str]) -> None:
+    """Sets the dynamic bot display name override in memory."""
+    global _DYNAMIC_BOT_DISPLAY_NAME
+    if name and str(name).strip():
+        _DYNAMIC_BOT_DISPLAY_NAME = str(name).strip()
+    else:
+        _DYNAMIC_BOT_DISPLAY_NAME = None
+
+
+def get_bot_display_name(settings_service: Any = None) -> str:
+    """
+    Returns the authoritative bot display name dynamically.
+    Hierarchy:
+    1. Dynamic persisted setting in memory / settings_service / DB
+    2. Environment variables: BOT_DISPLAY_NAME, BOT_NAME
+    3. Default fallback: DEFAULT_BOT_DISPLAY_NAME ("PlayOrderBot")
+    """
+    global _DYNAMIC_BOT_DISPLAY_NAME
+    if _DYNAMIC_BOT_DISPLAY_NAME:
+        return _DYNAMIC_BOT_DISPLAY_NAME
+
+    if settings_service is not None:
+        try:
+            val = settings_service.get("bot_display_name") or settings_service.get("BOT_DISPLAY_NAME")
+            if val and str(val).strip():
+                _DYNAMIC_BOT_DISPLAY_NAME = str(val).strip()
+                return _DYNAMIC_BOT_DISPLAY_NAME
+        except Exception:
+            pass
+
+    try:
+        db_file = os.getenv("SQLITE_DB_PATH", "playorderbot.db")
+        if os.path.exists(db_file):
+            import sqlite3
+            conn = sqlite3.connect(db_file, timeout=2.0)
+            cur = conn.cursor()
+            cur.execute(
+                "SELECT value FROM settings WHERE key IN ('bot_display_name', 'BOT_DISPLAY_NAME') AND value IS NOT NULL AND value != '' LIMIT 1;"
+            )
+            row = cur.fetchone()
+            conn.close()
+            if row and row[0] and str(row[0]).strip():
+                _DYNAMIC_BOT_DISPLAY_NAME = str(row[0]).strip()
+                return _DYNAMIC_BOT_DISPLAY_NAME
+    except Exception:
+        pass
+
     return (
         os.getenv("BOT_DISPLAY_NAME", "").strip()
         or os.getenv("BOT_NAME", "").strip()

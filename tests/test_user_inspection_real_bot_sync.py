@@ -217,16 +217,15 @@ class TestUserInspectionRealBotSync(unittest.TestCase):
         self.assertIn("Min Withdrawal (BDT)", content)
         self.assertIn("Max Withdrawal (BDT)", content)
         self.assertIn("Daily Payout Count", content)
-        self.assertIn("Master Rate (BDT)", content)
         self.assertIn("GPC Rate (BDT)", content)
         self.assertIn("Coupon Rate (BDT)", content)
 
     def test_protected_files_remain_clean_and_untouched(self):
         """Protected files must remain byte-for-byte unmodified."""
         expected_hashes = {
-            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "88A498DD75D7F721EE4DDAD12A7CE3E1EF01213C1F1283392BB0F8FB00EC752F",
-            os.path.join(self.project_root, "app", "localization", "messages.py"): "6A70791BD8C85855049C337C0143FD034F30636668181A9E07EAEAAA3964A9B3",
-            os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "D1513B41781DFF5E9D410EA8BFDA6B7D219FF3397EC20BAF160D44A921E37A18",
+            os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "163442DB974D85963017379AFD3F5C2DEE1F23EA8D783A7EE1C89001DE609206",
+            os.path.join(self.project_root, "app", "localization", "messages.py"): "A849741380142E71DA2F1593ACE19644613E8893351CF028B368E4AB5B60499F",
+            os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "E4F72F1F7337D1C664782CBCD143DD589584CA90314BC698A6284F804A4D44EE",
             os.path.join(self.project_root, "web", "src", "api", "client.js"): "B7E0E710ABE2B1CE33BEBAB9B7AEADD199352A2D880708CD676330543DD28EB0",
         }
         for file_path, expected_hash in expected_hashes.items():

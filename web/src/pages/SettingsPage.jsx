@@ -87,8 +87,13 @@ export function SettingsPage() {
         const seen = new Set();
         const unique = [];
         const initialMap = {};
+        const UNWANTED_SETTINGS_KEYS = new Set([
+          'default_reward_bdt_paisa',
+          'default_order_reward_paisa',
+          'default_usd_bdt_rate',
+        ]);
         res.settings.forEach((s) => {
-          if (s && s.key && !seen.has(s.key)) {
+          if (s && s.key && !seen.has(s.key) && !UNWANTED_SETTINGS_KEYS.has(s.key)) {
             seen.add(s.key);
             unique.push(s);
             initialMap[s.key] = s.value;

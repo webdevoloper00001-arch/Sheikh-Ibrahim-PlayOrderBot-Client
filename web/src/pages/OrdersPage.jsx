@@ -618,7 +618,7 @@ export function OrdersPage() {
               <TableHead>
                 <tr>
                   <TableCell isHeader>Order Code</TableCell>
-                  <TableCell isHeader>User ID</TableCell>
+                  <TableCell isHeader>User</TableCell>
                   <TableCell isHeader>Item Type</TableCell>
                   <TableCell isHeader>Order Value (USD)</TableCell>
                   <TableCell isHeader>Reward (BDT)</TableCell>
@@ -638,8 +638,16 @@ export function OrdersPage() {
                       <TableCell className="font-mono font-medium text-slate-900">
                         {order.order_code}
                       </TableCell>
-                      <TableCell className="font-mono text-xs text-brand-600">
-                        {order.user_id}
+                      <TableCell className="text-xs">
+                        <div className="font-semibold text-slate-900 leading-tight">
+                          {order.user_name || order.display_name || (order.username ? `@${order.username.replace(/^@/, '')}` : null) || `User ${order.user_id || order.telegram_id}`}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                          <span>ID: {order.user_id || order.telegram_id}</span>
+                          {order.username && (
+                            <span className="text-brand-600">(@{order.username.replace(/^@/, '')})</span>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <Badge
@@ -777,8 +785,14 @@ export function OrdersPage() {
             {/* Bot Submission & Verification Metadata */}
             <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
               <div>
-                <span className="text-slate-400 block">User Telegram ID</span>
-                <span className="font-mono font-medium text-slate-800">{selectedOrder.user_id}</span>
+                <span className="text-slate-400 block mb-0.5">User / Telegram ID</span>
+                <div className="font-semibold text-slate-900 leading-tight">
+                  {selectedOrder.user_name || selectedOrder.display_name || (selectedOrder.username ? `@${selectedOrder.username.replace(/^@/, '')}` : null) || `User ${selectedOrder.user_id || selectedOrder.telegram_id}`}
+                </div>
+                <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                  ID: {selectedOrder.user_id || selectedOrder.telegram_id}
+                  {selectedOrder.username && ` (@${selectedOrder.username.replace(/^@/, '')})`}
+                </div>
               </div>
               <div>
                 <span className="text-slate-400 block">System Order Code</span>

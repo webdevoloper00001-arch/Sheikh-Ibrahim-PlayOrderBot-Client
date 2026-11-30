@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import json
 import logging
+import os
 from typing import Any, Dict, List, Optional, Tuple, Union
 from app.database.connection import Database
 
@@ -101,6 +102,18 @@ RATE_ALIAS_MAP: Dict[str, str] = {
 }
 
 SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
+    # 0. General Bot Configuration
+    "bot_display_name": {
+        "key": "bot_display_name",
+        "display_name": "Bot Display Name",
+        "description": "Public display name of the Telegram bot and Admin Control Center. Updates dynamically across bot messages and Admin Panel without requiring a server restart.",
+        "category": "general",
+        "data_type": "string",
+        "runtime_behavior": "runtime_dynamic",
+        "default": os.getenv("BOT_DISPLAY_NAME") or os.getenv("BOT_NAME") or "PlayOrderBot",
+        "is_read_only": False,
+    },
+
     # 1. Operational & Availability Settings
     "maintenance_mode": {
         "key": "maintenance_mode",
@@ -319,6 +332,21 @@ class SettingsService:
     def __init__(self, db: Optional[Database] = None, firestore_repo: Optional[Any] = None) -> None:
         self.db = db
         self.firestore_repo = firestore_repo
+        try:
+            self.get_bot_display_name()
+        except Exception:
+            pass
+
+    def get_bot_display_name(self) -> str:
+        """Returns the authoritative dynamic bot display name."""
+        from config import set_bot_display_name
+        val = self.get("bot_display_name") or self.get("BOT_DISPLAY_NAME")
+        if val and str(val).strip():
+            set_bot_display_name(str(val).strip())
+            return str(val).strip()
+        env_val = os.getenv("BOT_DISPLAY_NAME", "").strip() or os.getenv("BOT_NAME", "").strip() or "PlayOrderBot"
+        set_bot_display_name(env_val)
+        return env_val
 
     # -------------------------------------------------------------------------
     # BASIC ACCESSORS (100% Backward Compatible)
@@ -385,7 +413,10 @@ class SettingsService:
             if stored_paisa:
                 return stored_paisa
 
-        candidates = self._get_rate_candidates(clean_k) if (clean_k in RATE_ALIAS_MAP or clean_k in DEFAULT_RATES or "rate" in clean_k or clean_k == "default_reward_bdt_paisa") else [clean_k]
+        if clean_k in ("bot_display_name", "bot_name"):
+            candidates = ["bot_display_name", "BOT_DISPLAY_NAME", "bot_name", "BOT_NAME"]
+        else:
+            candidates = self._get_rate_candidates(clean_k) if (clean_k in RATE_ALIAS_MAP or clean_k in DEFAULT_RATES or "rate" in clean_k or clean_k == "default_reward_bdt_paisa") else [clean_k]
 
         if self.firestore_repo is not None:
             for ck in candidates:
@@ -589,6 +620,14 @@ class SettingsService:
             except Exception as e:
                 logger.debug("Failed preparing reward_rates_config for gpc in settings_service.set: %s", e)
 
+        elif clean_k in ("bot_display_name", "bot_name"):
+            sync_map["bot_display_name"] = val_str
+            sync_map["BOT_DISPLAY_NAME"] = val_str
+            try:
+                from config import set_bot_display_name
+                set_bot_display_name(val_str)
+            except Exception:
+                pass
         else:
             sync_map[clean_k] = val_str
             if canon != clean_k:
@@ -719,6 +758,8 @@ class SettingsService:
             clean_key = "rate_gpc_bdt"
         elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
             clean_key = "rate_coupon_bdt"
+        elif clean_key in ("BOT_DISPLAY_NAME", "bot_name", "BOT_NAME"):
+            clean_key = "bot_display_name"
 
         defn = SETTING_DEFINITIONS.get(clean_key)
         if not defn:
@@ -792,6 +833,8 @@ class SettingsService:
             clean_key = "rate_gpc_bdt"
         elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
             clean_key = "rate_coupon_bdt"
+        elif clean_key in ("BOT_DISPLAY_NAME", "bot_name", "BOT_NAME"):
+            clean_key = "bot_display_name"
 
         defn = SETTING_DEFINITIONS.get(clean_key)
         if not defn:

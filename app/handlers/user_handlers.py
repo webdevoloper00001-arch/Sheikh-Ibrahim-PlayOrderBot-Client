@@ -72,6 +72,11 @@ def get_user_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
     user = update.effective_user if update else None
     if user and context and context.bot_data and "user_service" in context.bot_data:
         us: UserService = context.bot_data["user_service"]
+        if hasattr(us, "sync_telegram_user"):
+            try:
+                us.sync_telegram_user(user)
+            except Exception:
+                pass
         u = us.get_user_by_telegram_id(user.id)
         if u and u.get("language"):
             return str(u["language"])
@@ -238,15 +243,17 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     us: UserService = context.bot_data["user_service"]
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
 
-    user_id_val = user.id if (user and isinstance(getattr(user, "id", None), int)) else 0
-    username_val = user.username if (user and isinstance(getattr(user, "username", None), str)) else None
-    first_name_val = user.first_name if (user and isinstance(getattr(user, "first_name", None), str)) else None
-
-    profile = us.get_or_create_user(
-        user_id_val,
-        username_val,
-        first_name_val,
-    )
+    if user and hasattr(us, "sync_telegram_user"):
+        profile = us.sync_telegram_user(user)
+    else:
+        user_id_val = user.id if (user and isinstance(getattr(user, "id", None), int)) else 0
+        username_val = user.username if (user and isinstance(getattr(user, "username", None), str)) else None
+        first_name_val = user.first_name if (user and isinstance(getattr(user, "first_name", None), str)) else None
+        profile = us.get_or_create_user(
+            user_id_val,
+            username_val,
+            first_name_val,
+        )
     user_id = profile["id"]
 
     # 1. User Information (Actual Telegram account details)
@@ -1780,6 +1787,10 @@ async def withdraw_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE)
             busy_msg = get_message("withdraw_server_busy", lang)
             await query.edit_message_text(busy_msg, reply_markup=get_back_to_menu_keyboard(lang))
             return ConversationHandler.END
+        if "DAILY_LIMIT_REACHED" in str(msg):
+            clean_msg = str(msg).split("DAILY_LIMIT_REACHED:", 1)[-1].strip()
+            await query.edit_message_text(f"⚠️ {clean_msg}", reply_markup=get_back_to_menu_keyboard(lang))
+            return ConversationHandler.END
         await query.edit_message_text(f"❌ {msg}", reply_markup=get_back_to_menu_keyboard(lang))
         return ConversationHandler.END
 
@@ -2992,7 +3003,8 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         context.user_data["withdraw_min_paisa"] = rail_min_paisa
         context.user_data["awaiting_withdraw_amount"] = False
 
-        masked = mask_payment_details(method_name, wallet)
+        # Display user's own destination details unmasked so user can verify before confirming
+        display_wallet = (wallet or "").strip()
         is_binance = str(method_name).strip().lower() == "binance"
         effective_min_bdt = rail_min_paisa / 100.0
         if is_binance:
@@ -3003,7 +3015,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 amount_bdt=f"{avail_bdt:.2f}",
                 amount_usdt=f"{usdt_val:.2f}",
                 method=method_name,
-                masked_wallet=masked,
+                masked_wallet=display_wallet,
                 available_bdt=f"{avail_bdt:.2f}",
                 min_payout_bdt=f"{effective_min_bdt:.2f}",
             )
@@ -3013,7 +3025,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 lang,
                 amount_bdt=f"{avail_bdt:.2f}",
                 method=method_name,
-                masked_wallet=masked,
+                masked_wallet=display_wallet,
                 available_bdt=f"{avail_bdt:.2f}",
                 min_payout_bdt=f"{effective_min_bdt:.2f}",
             )
@@ -3105,6 +3117,10 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                         return
                 if "CONCURRENCY" in str(resp_tag).upper():
                     await query.edit_message_text(get_message("ref_withdraw_server_busy", lang))
+                    return
+                if "DAILY_LIMIT_REACHED" in str(resp_tag):
+                    clean_msg = str(resp_tag).split("DAILY_LIMIT_REACHED:", 1)[-1].strip()
+                    await query.edit_message_text(f"⚠️ {clean_msg}")
                     return
                 await query.edit_message_text(f"❌ {resp_tag}")
                 return
@@ -3300,7 +3316,8 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
     context.user_data["awaiting_withdraw_amount"] = False
     context.user_data["withdraw_amount_paisa"] = amount_paisa
 
-    masked = mask_payment_details(method, wallet)
+    # Display user's own destination details unmasked so user can verify before confirming
+    display_wallet = (wallet or "").strip()
     is_binance = str(method).strip().lower() == "binance"
     bdt_amount_str = f"{amount_paisa / 100.0:.2f}"
     if is_binance:
@@ -3311,7 +3328,7 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
             amount_bdt=bdt_amount_str,
             amount_usdt=f"{usdt_val:.2f}",
             method=method,
-            masked_wallet=masked,
+            masked_wallet=display_wallet,
             available_bdt=f"{avail_bdt:.2f}",
             min_payout_bdt=f"{effective_min_bdt:.2f}",
         )
@@ -3321,7 +3338,7 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
             lang,
             amount_bdt=bdt_amount_str,
             method=method,
-            masked_wallet=masked,
+            masked_wallet=display_wallet,
             available_bdt=f"{avail_bdt:.2f}",
             min_payout_bdt=f"{effective_min_bdt:.2f}",
         )

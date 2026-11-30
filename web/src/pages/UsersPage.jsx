@@ -401,11 +401,11 @@ export function UsersPage() {
                         {resolvedUserId || 'N/A'}
                       </TableCell>
                       <TableCell>
-                        <div className="font-medium text-slate-900">
-                          {u.first_name || 'Anonymous User'} {u.last_name || ''}
+                        <div className="font-medium text-slate-900 leading-tight">
+                          {u.display_name || (u.first_name || u.last_name ? `${u.first_name || ''} ${u.last_name || ''}`.trim() : null) || (u.username ? `@${String(u.username).replace(/^@/, '')}` : null) || `User ${resolvedUserId}`}
                         </div>
-                        <div className="text-xs text-slate-400">
-                          {u.username ? `@${u.username}` : 'No username'}
+                        <div className="text-xs text-slate-400 mt-0.5">
+                          {u.username ? `@${String(u.username).replace(/^@/, '')}` : 'No username'}
                         </div>
                       </TableCell>
                       <TableCell className="font-bold text-slate-900">

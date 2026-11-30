@@ -119,6 +119,15 @@ class PayoutService:
                 user = self.firestore_repo.get_user_by_telegram_id(user_id)
             if not isinstance(user, dict) and hasattr(self.firestore_repo, "get_user"):
                 user = self.firestore_repo.get_user(user_id)
+        if user is None and self.db is not None:
+            try:
+                with self.db.get_connection() as conn:
+                    cur = conn.execute("SELECT * FROM users WHERE telegram_id = ? OR id = ?;", (user_id, user_id))
+                    r = cur.fetchone()
+                    if r:
+                        user = dict(r)
+            except Exception:
+                pass
         if isinstance(user, dict):
             val = user.get("daily_withdrawal_limit_count") or user.get("overall_daily_withdrawal_limit")
             if val is not None and str(val).strip() != "":
@@ -133,9 +142,9 @@ class PayoutService:
         Resolves effective daily withdrawal limit (count) for a specific user and method.
         Hierarchy:
         1. User-wise method override (daily_method_limits[rail_key]).
-           If configured (int >= 0), it takes precedence (0 means unlimited).
-        2. Global payment method configuration (daily_limit_count).
-           If configured (int > 0), it applies.
+           If configured (int > 0), it takes precedence over the all-users default limit.
+        2. Global payment method configuration (daily_limit_count / all-users baseline default).
+           If configured (int > 0), it applies as the default for users without an override.
         3. Default: 0 (unlimited).
         """
         r_key = payment_method.strip().lower()
@@ -150,8 +159,24 @@ class PayoutService:
             if not isinstance(user, dict) and hasattr(self.firestore_repo, "get_user"):
                 user = self.firestore_repo.get_user(user_id)
 
+        if user is None and self.db is not None:
+            try:
+                with self.db.get_connection() as conn:
+                    cur = conn.execute("SELECT * FROM users WHERE telegram_id = ? OR id = ?;", (user_id, user_id))
+                    r = cur.fetchone()
+                    if r:
+                        user = dict(r)
+            except Exception:
+                pass
+
         if isinstance(user, dict):
             u_limits = user.get("daily_method_limits") or user.get("method_daily_limits")
+            if isinstance(u_limits, str):
+                try:
+                    import json
+                    u_limits = json.loads(u_limits)
+                except Exception:
+                    u_limits = None
             if isinstance(u_limits, dict):
                 val = u_limits.get(r_key)
                 if val is None or str(val).strip() == "":
@@ -163,11 +188,13 @@ class PayoutService:
                                 break
                 if val is not None and str(val).strip() != "":
                     try:
-                        return max(0, int(val))
+                        parsed_val = int(val)
+                        if parsed_val > 0:
+                            return parsed_val
                     except (ValueError, TypeError):
                         pass
 
-        # 2. Check global payment method configuration
+        # 2. Check global payment method configuration (All-Users baseline default)
         if self.payment_method_service:
             cfg = self.payment_method_service.get_rail_config(r_key)
             if cfg:
@@ -182,7 +209,9 @@ class PayoutService:
                 )
                 if dl is not None and str(dl).strip() != "":
                     try:
-                        return max(0, int(dl))
+                        parsed_dl = int(dl)
+                        if parsed_dl > 0:
+                            return parsed_dl
                     except (ValueError, TypeError):
                         pass
 

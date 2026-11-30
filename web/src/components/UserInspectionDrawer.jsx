@@ -603,7 +603,7 @@ export function UserInspectionDrawer({
       setRateError('Please enter a valid numeric rate for Coupon rate.');
       return;
     }
-    if (rateNum === null && gpcNum === null && couponNum === null) {
+    if (gpcNum === null && couponNum === null) {
       setRateError('Please enter at least one custom rate value.');
       return;
     }
@@ -615,7 +615,6 @@ export function UserInspectionDrawer({
       const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
         method: 'POST',
         body: JSON.stringify({
-          custom_rate_bdt: rateNum,
           custom_gpc_rate_bdt: gpcNum,
           custom_coupon_rate_bdt: couponNum,
           enabled: customRateEnabled,
@@ -1070,7 +1069,7 @@ export function UserInspectionDrawer({
                   <div className="flex items-center gap-2">
                     <h2 className="text-lg font-bold text-slate-900 tracking-tight">
                       {profile ? (
-                        `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || 'Anonymous User'
+                        profile.display_name || `${profile.first_name || ''} ${profile.last_name || ''}`.trim() || (profile.username ? `@${String(profile.username).replace(/^@/, '')}` : null) || `User ${canonicalUserId}`
                       ) : canonicalUserId ? (
                         `User: ${canonicalUserId}`
                       ) : (
@@ -1084,7 +1083,7 @@ export function UserInspectionDrawer({
                       ID: {canonicalUserId || 'N/A'}
                     </span>
                     {profile?.username && (
-                      <span className="text-brand-600 font-medium">@{profile.username}</span>
+                      <span className="text-brand-600 font-medium">@{String(profile.username).replace(/^@/, '')}</span>
                     )}
                     {profile?.created_at && (
                       <span className="flex items-center gap-1 text-slate-400">
@@ -1387,57 +1386,8 @@ export function UserInspectionDrawer({
                         </div>
                       )}
 
-                      {/* 3 User Rate Inputs: Master, GPC, Coupon */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
-                        {/* Master Custom Rate */}
-                        <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5">
-                          <label className="text-[10px] uppercase font-bold text-slate-500 block">
-                            Master Rate (BDT)
-                          </label>
-                          <div className="relative">
-                            <span className="absolute left-2.5 top-1.5 text-xs font-bold text-slate-400">৳</span>
-                            <input
-                              type="number"
-                              step="0.01"
-                              min="0.01"
-                              placeholder="e.g. 150.00"
-                              value={customRateInput}
-                              onChange={(e) => setCustomRateInput(e.target.value)}
-                              className="w-full text-xs pl-6 pr-2 py-1 border border-slate-300 rounded-md focus:ring-1 focus:ring-brand-500 font-mono"
-                            />
-                          </div>
-                          <div className="flex items-center gap-1 justify-between pt-0.5">
-                            <button
-                              type="button"
-                              onClick={() => adjustNumeric(setCustomRateInput, customRateInput, -5, 0.01, 0.01)}
-                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
-                            >
-                              -5
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => adjustNumeric(setCustomRateInput, customRateInput, -1, 0.01, 0.01)}
-                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
-                            >
-                              -1
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => adjustNumeric(setCustomRateInput, customRateInput, 1, 0.01, 0.01)}
-                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
-                            >
-                              +1
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => adjustNumeric(setCustomRateInput, customRateInput, 5, 0.01, 0.01)}
-                              className="px-1.5 py-0.5 text-[10px] font-bold bg-slate-100 hover:bg-slate-200 text-slate-700 rounded"
-                            >
-                              +5
-                            </button>
-                          </div>
-                        </div>
-
+                      {/* 2 User Rate Inputs: GPC, Coupon */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                         {/* GPC Custom Rate */}
                         <div className="bg-white p-2.5 rounded-lg border border-slate-200 space-y-1.5">
                           <label className="text-[10px] uppercase font-bold text-blue-600 block">
@@ -1563,7 +1513,7 @@ export function UserInspectionDrawer({
                           size="sm"
                           variant="primary"
                           onClick={handleSaveCustomRate}
-                          disabled={isSavingRate || (!customRateInput && !customGpcRateInput && !customCouponRateInput)}
+                          disabled={isSavingRate || (!customGpcRateInput && !customCouponRateInput)}
                         >
                           {isSavingRate ? 'Saving...' : 'Save Rates'}
                         </Button>

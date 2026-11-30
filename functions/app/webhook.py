@@ -23,9 +23,22 @@ import threading
 from typing import Any, Dict, Mapping, Optional, Tuple
 import urllib.parse
 
-import httpx
-import telegram.error
-from telegram import Update
+try:
+    import httpx
+    _HTTPX_EXCEPTIONS: Tuple[type, ...] = (httpx.TimeoutException, httpx.NetworkError)
+except ImportError:
+    httpx = None
+    _HTTPX_EXCEPTIONS = ()
+try:
+    import telegram.error
+    from telegram import Update
+except ImportError:
+    class _MockTelegramError:
+        TimedOut = type("TimedOut", (Exception,), {})
+        NetworkError = type("NetworkError", (Exception,), {})
+        BadRequest = type("BadRequest", (Exception,), {})
+    telegram = type("telegram", (), {"error": _MockTelegramError()})()
+    Update = type("Update", (), {"ALL_TYPES": []})
 
 logger = logging.getLogger("PlayOrderBot.Webhook")
 
@@ -448,9 +461,7 @@ async def _initialize_application_with_retry(
     transient_errors = (
         telegram.error.TimedOut,
         telegram.error.NetworkError,
-        httpx.TimeoutException,
-        httpx.NetworkError,
-    )
+    ) + _HTTPX_EXCEPTIONS
     for attempt in range(1, max_attempts + 1):
         try:
             await app.initialize()
@@ -605,9 +616,7 @@ async def register_webhook_async(
     transient_errors = (
         telegram.error.TimedOut,
         telegram.error.NetworkError,
-        httpx.TimeoutException,
-        httpx.NetworkError,
-    )
+    ) + _HTTPX_EXCEPTIONS
 
     if allowed_updates is None:
         allowed_updates = list(Update.ALL_TYPES)

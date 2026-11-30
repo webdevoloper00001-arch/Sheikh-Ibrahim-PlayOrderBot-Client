@@ -23,6 +23,52 @@ class UserService:
         self.db = db
         self.firestore_repo = firestore_repo
 
+    def sync_telegram_user(
+        self,
+        effective_user: Any,
+        referrer_id: Optional[int] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Synchronizes Telegram user profile fields (first_name, last_name, display_name, username)
+        non-destructively so admin views always show Name / Handle alongside Telegram ID.
+        """
+        if not effective_user:
+            return None
+        tid = getattr(effective_user, "id", None)
+        if tid is None:
+            return None
+        try:
+            tid = int(tid)
+        except (ValueError, TypeError):
+            return None
+
+        uname = getattr(effective_user, "username", None)
+        if uname:
+            uname = str(uname).strip().lstrip("@")
+            if not uname:
+                uname = None
+
+        first_name = getattr(effective_user, "first_name", None)
+        first_name = str(first_name).strip() if (first_name and str(first_name).strip()) else None
+
+        last_name = getattr(effective_user, "last_name", None)
+        last_name = str(last_name).strip() if (last_name and str(last_name).strip()) else None
+
+        full_name = getattr(effective_user, "full_name", None)
+        if not full_name and (first_name or last_name):
+            full_name = f"{first_name or ''} {last_name or ''}".strip()
+        full_name = str(full_name).strip() if (full_name and str(full_name).strip()) else (first_name or (f"@{uname}" if uname else f"User_{tid}"))
+
+        if full_name:
+            self._runtime_display_names[tid] = full_name
+
+        return self.get_or_create_user(
+            telegram_id=tid,
+            username=uname,
+            first_name=full_name,
+            referrer_id=referrer_id,
+        )
+
     def get_or_create_user(
         self,
         telegram_id: int,

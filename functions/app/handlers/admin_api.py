@@ -3577,6 +3577,32 @@ def handle_admin_api_request(
                 **extra_kwargs,
             )
             normalized_orders = [_normalize_order_record(o) for o in orders_list]
+
+            # Augment normalized orders with user display name & handle
+            user_cache: Dict[Any, Any] = {}
+            for o in normalized_orders:
+                uid = o.get("user_id") or o.get("telegram_id")
+                if uid:
+                    if uid not in user_cache:
+                        u = None
+                        if hasattr(repo, "get_user"):
+                            u = repo.get_user(uid)
+                        if not u and hasattr(repo, "get_user_by_telegram_id"):
+                            u = repo.get_user_by_telegram_id(uid)
+                        if not u and hasattr(repo, "get_user_by_id"):
+                            u = repo.get_user_by_id(uid)
+                        user_cache[uid] = u if isinstance(u, dict) else {}
+                    u_prof = user_cache.get(uid, {})
+                    u_disp = u_prof.get("display_name") or u_prof.get("first_name") or (f"@{str(u_prof.get('username')).strip().lstrip('@')}" if u_prof.get("username") else None)
+                    if u_disp:
+                        if not o.get("user_name"):
+                            o["user_name"] = u_disp
+                        if not o.get("display_name"):
+                            o["display_name"] = u_disp
+                    if u_prof.get("username") and not o.get("username"):
+                        o["username"] = u_prof["username"]
+                    if u_prof.get("telegram_id") and not o.get("telegram_id"):
+                        o["telegram_id"] = u_prof["telegram_id"]
             order_stats = {
                 "total": total,
                 "approved": sum(1 for o in normalized_orders if str(o.get("status") or o.get("submission_status") or "").upper() == "APPROVED"),
@@ -3631,6 +3657,12 @@ def handle_admin_api_request(
                         u_cand = repo.get_user(uid_int) if hasattr(repo, "get_user") else None
                     if isinstance(u_cand, dict):
                         user_profile = u_cand
+                        u_disp = u_cand.get("display_name") or u_cand.get("first_name") or (f"@{str(u_cand.get('username')).strip().lstrip('@')}" if u_cand.get("username") else None)
+                        if u_disp:
+                            order["user_name"] = u_disp
+                            order["display_name"] = u_disp
+                        if u_cand.get("username"):
+                            order["username"] = u_cand["username"]
                 except Exception:
                     pass
 
@@ -4133,6 +4165,13 @@ def handle_admin_api_request(
                 u_item["available_bdt"] = float(Decimal(str(avail_minor)) / Decimal("100"))
                 u_item["reserved_bdt"] = float(Decimal(str(res_minor)) / Decimal("100"))
                 u_item["is_blocked"] = bool(u_status in ("BLOCKED", "SUSPENDED") or u_item.get("is_blocked"))
+                u_disp = (
+                    u_item.get("display_name")
+                    or (f"{u_item.get('first_name', '')} {u_item.get('last_name', '')}".strip() or None)
+                    or (f"@{str(u_item.get('username')).strip().lstrip('@')}" if u_item.get("username") else None)
+                    or f"User {uid}"
+                )
+                u_item["display_name"] = u_disp
                 augmented_users.append(u_item)
 
             user_stats = {
@@ -5692,6 +5731,32 @@ def handle_admin_api_request(
                         w["raw_status"] = cur_status
                         w["status"] = "REQUESTED"
 
+            # Augment withdrawals with user display name & handle
+            w_user_cache: Dict[Any, Any] = {}
+            for w in withdrawals_list:
+                uid = w.get("user_id") or w.get("telegram_id")
+                if uid:
+                    if uid not in w_user_cache:
+                        u = None
+                        if hasattr(repo, "get_user"):
+                            u = repo.get_user(uid)
+                        if not u and hasattr(repo, "get_user_by_telegram_id"):
+                            u = repo.get_user_by_telegram_id(uid)
+                        if not u and hasattr(repo, "get_user_by_id"):
+                            u = repo.get_user_by_id(uid)
+                        w_user_cache[uid] = u if isinstance(u, dict) else {}
+                    u_prof = w_user_cache.get(uid, {})
+                    u_disp = u_prof.get("display_name") or u_prof.get("first_name") or (f"@{str(u_prof.get('username')).strip().lstrip('@')}" if u_prof.get("username") else None)
+                    if u_disp:
+                        if not w.get("user_name"):
+                            w["user_name"] = u_disp
+                        if not w.get("display_name"):
+                            w["display_name"] = u_disp
+                    if u_prof.get("username") and not w.get("username"):
+                        w["username"] = u_prof["username"]
+                    if u_prof.get("telegram_id") and not w.get("telegram_id"):
+                        w["telegram_id"] = u_prof["telegram_id"]
+
             withdrawal_stats = {
                 "total": total,
                 "pending": sum(1 for w in withdrawals_list if str(w.get("status") or "").upper() in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING")),
@@ -5764,6 +5829,24 @@ def handle_admin_api_request(
             if cur_status in ("APPROVED", "UNDER_REVIEW", "PROCESSING", "PENDING"):
                 p_dict["raw_status"] = cur_status
                 p_dict["status"] = "REQUESTED"
+
+            uid = p_dict.get("user_id") or p_dict.get("telegram_id")
+            if uid:
+                u = None
+                if hasattr(repo, "get_user"):
+                    u = repo.get_user(uid)
+                if not u and hasattr(repo, "get_user_by_telegram_id"):
+                    u = repo.get_user_by_telegram_id(uid)
+                if not u and hasattr(repo, "get_user_by_id"):
+                    u = repo.get_user_by_id(uid)
+                if isinstance(u, dict):
+                    u_disp = u.get("display_name") or u.get("first_name") or (f"@{str(u.get('username')).strip().lstrip('@')}" if u.get("username") else None)
+                    if u_disp:
+                        p_dict["user_name"] = u_disp
+                        p_dict["display_name"] = u_disp
+                    if u.get("username"):
+                        p_dict["username"] = u["username"]
+
             return 200, base_headers, json.dumps({"success": True, "withdrawal": p_dict}).encode("utf-8")
 
         # POST /api/admin/withdrawals/{payout_code}/reveal-account (or /reveal) — Secure Account Reveal for Super Admin
@@ -7289,7 +7372,10 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                settings_list = set_svc.get_all_with_metadata() if hasattr(set_svc, "get_all_with_metadata") else []
+                raw_settings = set_svc.get_all_with_metadata() if hasattr(set_svc, "get_all_with_metadata") else []
+                # Exclude unwanted/deprecated settings from admin UI
+                unwanted_keys = {"default_reward_bdt_paisa", "default_order_reward_paisa", "default_usd_bdt_rate"}
+                settings_list = [s for s in raw_settings if s.get("key") not in unwanted_keys]
                 user_is_super = is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
                 return (
                     200,
@@ -7297,7 +7383,7 @@ def handle_admin_api_request(
                     _safe_json_dumps({
                         "success": True,
                         "settings": settings_list,
-                        "categories": ["operations", "features", "limits", "rates", "system"],
+                        "categories": ["general", "operations", "features", "limits", "rates", "system"],
                         "can_edit": user_is_super,
                     }),
                 )

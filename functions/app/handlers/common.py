@@ -82,12 +82,15 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
                 pass
 
     if us:
-        profile = us.get_or_create_user(
-            telegram_id=user.id,
-            username=user.username,
-            first_name=user.first_name,
-            referrer_id=referrer_id,
-        )
+        if hasattr(us, "sync_telegram_user"):
+            profile = us.sync_telegram_user(user, referrer_id=referrer_id)
+        else:
+            profile = us.get_or_create_user(
+                telegram_id=user.id,
+                username=user.username,
+                first_name=user.first_name,
+                referrer_id=referrer_id,
+            )
         is_new = profile.get("is_new", False)
         language_selected = bool(profile.get("language_selected", 0))
         lang = profile.get("language") or "en"

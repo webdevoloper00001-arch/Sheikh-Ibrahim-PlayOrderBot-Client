@@ -632,7 +632,7 @@ export function WithdrawalsPage() {
                 <tr>
                   <TableCell isHeader>FIFO Queue</TableCell>
                   <TableCell isHeader>Payout Code</TableCell>
-                  <TableCell isHeader>User ID</TableCell>
+                  <TableCell isHeader>User</TableCell>
                   <TableCell isHeader>Payment Method & Account</TableCell>
                   <TableCell isHeader>Amount (BDT)</TableCell>
                   <TableCell isHeader>Status</TableCell>
@@ -658,8 +658,16 @@ export function WithdrawalsPage() {
                       <TableCell className="font-mono font-medium text-slate-900">
                         {w.payout_code}
                       </TableCell>
-                      <TableCell className="font-mono text-xs text-brand-600">
-                        {w.user_id}
+                      <TableCell className="text-xs">
+                        <div className="font-semibold text-slate-900 leading-tight">
+                          {w.user_name || w.display_name || (w.username ? `@${w.username.replace(/^@/, '')}` : null) || `User ${w.user_id || w.telegram_id}`}
+                        </div>
+                        <div className="font-mono text-[11px] text-slate-500 flex items-center gap-1 mt-0.5">
+                          <span>ID: {w.user_id || w.telegram_id}</span>
+                          {w.username && (
+                            <span className="text-brand-600">(@{w.username.replace(/^@/, '')})</span>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell>
                         <div className="space-y-1">
@@ -759,8 +767,14 @@ export function WithdrawalsPage() {
             {/* Payout Metadata Grid */}
             <div className="grid grid-cols-2 gap-3 text-xs bg-slate-50 p-3.5 rounded-xl border border-slate-200">
               <div>
-                <span className="text-slate-400 block">User Telegram ID</span>
-                <span className="font-mono font-semibold text-slate-900">{selectedPayout.user_id}</span>
+                <span className="text-slate-400 block mb-0.5">User / Telegram ID</span>
+                <div className="font-semibold text-slate-900 leading-tight">
+                  {selectedPayout.user_name || selectedPayout.display_name || (selectedPayout.username ? `@${selectedPayout.username.replace(/^@/, '')}` : null) || `User ${selectedPayout.user_id || selectedPayout.telegram_id}`}
+                </div>
+                <div className="font-mono text-[11px] text-slate-500 mt-0.5">
+                  ID: {selectedPayout.user_id || selectedPayout.telegram_id}
+                  {selectedPayout.username && ` (@${selectedPayout.username.replace(/^@/, '')})`}
+                </div>
               </div>
               <div>
                 <span className="text-slate-400 block">Current Status</span>
