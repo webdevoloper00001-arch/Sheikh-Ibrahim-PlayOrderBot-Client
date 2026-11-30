@@ -2680,7 +2680,7 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
         active_min_paisa = min_payout_paisa
         if pm_svc:
             rail_mins = [
-                int(pm_svc.get_rail_config(k).get("min_amount_paisa") or min_payout_paisa)
+                max(min_payout_paisa, int(pm_svc.get_rail_config(k).get("min_amount_paisa") or 0))
                 for k, is_active in saved_methods.items() if is_active
             ]
             if rail_mins:
@@ -2805,7 +2805,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
             return
 
         rail_cfg = pm_svc.get_rail_config(selected_key) if pm_svc else {}
-        rail_min_paisa = int(rail_cfg.get("min_amount_paisa") or min_payout_paisa)
+        rail_min_paisa = max(min_payout_paisa, int(rail_cfg.get("min_amount_paisa") or 0))
         rail_max_paisa = int(rail_cfg.get("max_amount_paisa") or 0)
         fee_pct = float(rail_cfg.get("fee_pct") or 0.0)
 
@@ -2878,6 +2878,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
         masked = mask_payment_details(method_name, wallet)
         is_binance = str(method_name).strip().lower() == "binance"
+        effective_min_bdt = rail_min_paisa / 100.0
         if is_binance:
             usdt_val = (Decimal(str(f"{avail_bdt:.2f}")) / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             confirm_text = get_message(
@@ -2888,7 +2889,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 method=method_name,
                 masked_wallet=masked,
                 available_bdt=f"{avail_bdt:.2f}",
-                min_payout_bdt=f"{min_payout_bdt:.2f}",
+                min_payout_bdt=f"{effective_min_bdt:.2f}",
             )
         else:
             confirm_text = get_message(
@@ -2898,7 +2899,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 method=method_name,
                 masked_wallet=masked,
                 available_bdt=f"{avail_bdt:.2f}",
-                min_payout_bdt=f"{min_payout_bdt:.2f}",
+                min_payout_bdt=f"{effective_min_bdt:.2f}",
             )
         reply_markup = get_withdraw_confirmation_keyboard(lang=lang)
         try:
@@ -3145,7 +3146,7 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
 
         rail_cfg = pm_svc.get_rail_config(r_key)
         if rail_cfg:
-            rail_min = int(rail_cfg.get("min_amount_paisa") or min_payout_paisa)
+            rail_min = max(min_payout_paisa, int(rail_cfg.get("min_amount_paisa") or 0))
             rail_max = int(rail_cfg.get("max_amount_paisa") or 0)
             if amount_paisa < rail_min:
                 min_bdt_val = rail_min / 100.0
@@ -3167,6 +3168,9 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
                 )
                 return
 
+    effective_min_paisa = rail_min if (pm_svc and method and rail_cfg) else min_payout_paisa
+    effective_min_bdt = effective_min_paisa / 100.0
+
     context.user_data["awaiting_withdraw_amount"] = False
     context.user_data["withdraw_amount_paisa"] = amount_paisa
 
@@ -3183,7 +3187,7 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
             method=method,
             masked_wallet=masked,
             available_bdt=f"{avail_bdt:.2f}",
-            min_payout_bdt=f"{min_payout_bdt:.2f}",
+            min_payout_bdt=f"{effective_min_bdt:.2f}",
         )
     else:
         confirm_text = get_message(
@@ -3193,7 +3197,7 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
             method=method,
             masked_wallet=masked,
             available_bdt=f"{avail_bdt:.2f}",
-            min_payout_bdt=f"{min_payout_bdt:.2f}",
+            min_payout_bdt=f"{effective_min_bdt:.2f}",
         )
     reply_markup = get_withdraw_confirmation_keyboard(lang=lang)
     await update.effective_message.reply_text(

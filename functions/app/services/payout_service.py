@@ -234,7 +234,7 @@ class PayoutService:
             r_key = self.payment_method_service.resolve_rail_key(payment_method)
             cfg = self.payment_method_service.get_rail_config(r_key)
             if cfg:
-                effective_min = int(cfg.get("min_amount_paisa") or min_payout_paisa)
+                effective_min = max(min_payout_paisa, int(cfg.get("min_amount_paisa") or 0))
                 if amount_paisa < effective_min:
                     return (
                         False,

@@ -291,6 +291,82 @@ class TestPaymentMethodsLiveBotSync(unittest.TestCase):
         msg = update.effective_message.reply_text.call_args[0][0]
         self.assertIn("disabled for maintenance", msg)
 
+    def test_withdraw_balance_and_confirmation_both_display_exact_admin_min_withdrawal(self):
+        """
+        Verify that when Admin Panel configures Minimum Withdrawal to 150.00 BDT (15000 paisa),
+        both 'Withdraw Balance (Select Payment Method)' and 'Withdrawal Confirmation'
+        display the exact live 150.00 BDT without conflicting or showing stale 50.00 BDT.
+        """
+        from app.handlers.user_handlers import ref_handle_withdraw, ref_withdraw_callback
+        from app.services.user_service import UserService
+        from app.services.ledger_service import LedgerService
+        from app.services.settings_service import SettingsService
+        from unittest.mock import AsyncMock
+        import asyncio
+
+        # 1. Admin configures live minimum withdrawal to 150.00 BDT (15000 paisa)
+        settings_svc = SettingsService(firestore_repo=self.repo)
+        settings_svc.set("min_payout_bdt_paisa", "15000", updated_by="admin_1")
+
+        us = UserService(firestore_repo=self.repo)
+        ls = LedgerService(firestore_repo=self.repo)
+        ps = PayoutService(firestore_repo=self.repo, payment_method_service=None)
+        pm_svc = PaymentMethodService(firestore_repo=self.repo)
+
+        # Seed default payment methods (bKash has default 5000 paisa in DB)
+        pm_svc.dao.seed_initial_defaults()
+
+        # User has 300.00 BDT balance and registered bKash wallet
+        user_id = 777001
+        us.get_or_create_user(user_id, "withdraw_tester", "Tester")
+        self.repo._mock_data["balances"][str(user_id)] = {"available_paisa": 30000, "pending_paisa": 0}
+        us.set_user_payment_method(user_id, "bkash", "01712345678")
+
+        context = MagicMock()
+        context.bot_data = {
+            "firestore_repo": self.repo,
+            "user_service": us,
+            "ledger_service": ls,
+            "payout_service": ps,
+            "settings_service": settings_svc,
+            "payment_method_service": pm_svc,
+        }
+        context.user_data = {}
+
+        # Screen 1: User taps 'Withdraw Balance' -> ref_handle_withdraw
+        update1 = MagicMock()
+        update1.effective_user.id = user_id
+        update1.effective_user.username = "withdraw_tester"
+        update1.effective_user.first_name = "Tester"
+        update1.effective_message.reply_text = AsyncMock()
+
+        asyncio.run(ref_handle_withdraw(update1, context))
+
+        update1.effective_message.reply_text.assert_called_once()
+        screen1_text = update1.effective_message.reply_text.call_args[0][0]
+
+        # Verify Screen 1 displays 150.00 BDT and NEVER 50.00 BDT
+        self.assertIn("`150.00` BDT", screen1_text)
+        self.assertNotIn("`50.00`", screen1_text)
+        self.assertIn("Minimum Withdrawal: `150.00` BDT", screen1_text)
+
+        # Screen 2: User selects bKash -> ref_withdraw_callback with 'withdraw_select:bkash'
+        update2 = MagicMock()
+        update2.effective_user.id = user_id
+        update2.callback_query.data = "withdraw_select:bkash"
+        update2.callback_query.edit_message_text = AsyncMock()
+        update2.callback_query.answer = AsyncMock()
+
+        asyncio.run(ref_withdraw_callback(update2, context))
+
+        update2.callback_query.edit_message_text.assert_called_once()
+        screen2_text = update2.callback_query.edit_message_text.call_args[0][0]
+
+        # Verify Screen 2 (Confirmation) displays 150.00 BDT and NEVER 50.00 BDT
+        self.assertIn("`150.00` BDT", screen2_text)
+        self.assertNotIn("`50.00`", screen2_text)
+        self.assertIn("Minimum Requirement: `150.00` BDT", screen2_text)
+
 
 if __name__ == "__main__":
     unittest.main()
