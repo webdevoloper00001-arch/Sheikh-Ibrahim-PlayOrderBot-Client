@@ -1792,6 +1792,27 @@ async def withdraw_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE)
 async def ref_handle_submit_order(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """1. Submit Order ID entrypoint: prompts user for Google Play Order ID."""
     lang = get_user_lang(update, context)
+    ss: Optional[SettingsService] = context.bot_data.get("settings_service") if context and context.bot_data else None
+    if ss:
+        if ss.is_maintenance_mode():
+            if update.effective_message:
+                await update.effective_message.reply_text(
+                    get_message("maintenance_notice", lang),
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+            context.user_data["awaiting_order_id"] = False
+            return
+        if not ss.is_order_submission_enabled():
+            if update.effective_message:
+                await update.effective_message.reply_text(
+                    get_message("order_submissions_paused", lang),
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+            context.user_data["awaiting_order_id"] = False
+            return
+
     if await _reject_if_suspended(update, context, lang, reply_markup=get_reference_reply_keyboard(lang)):
         context.user_data["awaiting_order_id"] = False
         return
@@ -1826,6 +1847,25 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             await ref_handle_menu_text_message(update, context)
             return
 
+        ss: Optional[SettingsService] = context.bot_data.get("settings_service") if context and context.bot_data else None
+        if ss:
+            if ss.is_maintenance_mode():
+                context.user_data["awaiting_order_id"] = False
+                await update.effective_message.reply_text(
+                    get_message("maintenance_notice", lang),
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+                return
+            if not ss.is_order_submission_enabled():
+                context.user_data["awaiting_order_id"] = False
+                await update.effective_message.reply_text(
+                    get_message("order_submissions_paused", lang),
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+                return
+
         us: UserService = context.bot_data["user_service"]
         os: OrderService = context.bot_data["order_service"]
         if await _reject_if_suspended(update, context, lang, reply_markup=get_reference_reply_keyboard(lang)):
@@ -1846,10 +1886,13 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
 
         context.user_data["awaiting_order_id"] = False
 
+        reward_amount_paisa = ss.get_int("default_reward_bdt_paisa", 6000) if ss else 6000
+
         # Authoritative submission and verification
         ok, status_tag, order_data = os.submit_order_by_id(
             user_id=uid,
             raw_order_id=raw_text,
+            reward_amount_paisa=reward_amount_paisa,
             require_price_info=True,
         )
 
@@ -2505,6 +2548,23 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
         return
 
     lang = get_user_lang(update, context)
+    ss: Optional[SettingsService] = context.bot_data.get("settings_service") if context and context.bot_data else None
+    if ss:
+        if ss.is_maintenance_mode():
+            await update.effective_message.reply_text(
+                get_message("maintenance_notice", lang),
+                reply_markup=get_reference_reply_keyboard(lang),
+                parse_mode="Markdown",
+            )
+            return
+        if not ss.is_withdrawals_enabled():
+            await update.effective_message.reply_text(
+                get_message("withdrawals_paused", lang),
+                reply_markup=get_reference_reply_keyboard(lang),
+                parse_mode="Markdown",
+            )
+            return
+
     us: UserService = context.bot_data["user_service"]
     ps: PayoutService = context.bot_data["payout_service"]
     ls: LedgerService = context.bot_data["ledger_service"]
@@ -2950,11 +3010,31 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
         return
 
     lang = get_user_lang(update, context)
+    ss: Optional[SettingsService] = context.bot_data.get("settings_service") if context and context.bot_data else None
+    if ss:
+        if ss.is_maintenance_mode():
+            context.user_data["awaiting_withdraw_amount"] = False
+            await update.effective_message.reply_text(
+                get_message("maintenance_notice", lang),
+                reply_markup=get_reference_reply_keyboard(lang),
+                parse_mode="Markdown",
+            )
+            return
+        if not ss.is_withdrawals_enabled():
+            context.user_data["awaiting_withdraw_amount"] = False
+            await update.effective_message.reply_text(
+                get_message("withdrawals_paused", lang),
+                reply_markup=get_reference_reply_keyboard(lang),
+                parse_mode="Markdown",
+            )
+            return
+
     us: UserService = context.bot_data["user_service"]
     ls: LedgerService = context.bot_data["ledger_service"]
-    ss: Optional[SettingsService] = context.bot_data.get("settings_service")
     min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
     min_payout_bdt = min_payout_paisa / 100.0
+    max_payout_paisa = ss.get_int("max_payout_bdt_paisa", 2500000) if ss else 2500000
+    max_payout_bdt = max_payout_paisa / 100.0
 
     raw_text = update.effective_message.text.strip()
     amount_paisa = parse_withdrawal_bdt_to_paisa(raw_text)
@@ -2976,6 +3056,14 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
         await update.effective_message.reply_text(
             get_message("ref_withdraw_amount_below_min", lang, min_payout_bdt=f"{min_payout_bdt:.2f}"),
             reply_markup=get_reference_reply_keyboard(lang),
+        )
+        return
+
+    if amount_paisa > max_payout_paisa:
+        await update.effective_message.reply_text(
+            get_message("ref_withdraw_amount_above_max", lang, max_payout_bdt=f"{max_payout_bdt:.2f}"),
+            reply_markup=get_reference_reply_keyboard(lang),
+            parse_mode="Markdown",
         )
         return
 
@@ -4327,13 +4415,46 @@ async def ref_handle_menu_text_message(update: Update, context: ContextTypes.DEF
         context.user_data.pop("bank_draft", None)
 
     cfg = context.bot_data.get("config") if context and context.bot_data else None
+    ss: Optional[SettingsService] = context.bot_data.get("settings_service") if context and context.bot_data else None
 
     if text.startswith("🧾") or "submit order" in t_lower or "অর্ডার আইডি" in text:
+        if ss:
+            lang = get_user_lang(update, context)
+            if ss.is_maintenance_mode():
+                await update.effective_message.reply_text(
+                    get_message("maintenance_notice", lang),
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+                return
+            if not ss.is_order_submission_enabled():
+                await update.effective_message.reply_text(
+                    get_message("order_submissions_paused", lang),
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+                return
         await ref_handle_submit_order(update, context)
         return
 
     if text.startswith("💰") or "withdraw balance" in t_lower or "ব্যালেন্স উত্তোলন" in text:
-        if cfg and not getattr(cfg, "enable_withdrawals", True):
+        lang = get_user_lang(update, context)
+        if ss:
+            if ss.is_maintenance_mode():
+                await update.effective_message.reply_text(
+                    get_message("maintenance_notice", lang),
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+                return
+            if not ss.is_withdrawals_enabled():
+                await update.effective_message.reply_text(
+                    get_message("withdrawals_paused", lang),
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode="Markdown",
+                )
+                return
+        elif cfg and not getattr(cfg, "enable_withdrawals", True):
             await update.effective_message.reply_text("Withdrawals are currently disabled.")
             return
         await ref_handle_withdraw(update, context)

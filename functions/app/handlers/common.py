@@ -404,7 +404,15 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         return
 
     if data == "menu:withdraw" or data.startswith("withdraw_select:") or data in ("withdraw_confirm", "withdraw_cancel"):
-        if cfg and not getattr(cfg, "enable_withdrawals", True):
+        ss = context.bot_data.get("settings_service") if context and context.bot_data else None
+        if ss:
+            if ss.is_maintenance_mode():
+                await query.answer("System maintenance in progress. Withdrawals are temporarily paused.", show_alert=True)
+                return
+            if not ss.is_withdrawals_enabled():
+                await query.answer("Withdrawals are currently paused by administration.", show_alert=True)
+                return
+        elif cfg and not getattr(cfg, "enable_withdrawals", True):
             await query.answer("Withdrawals are currently disabled.", show_alert=True)
             return
         if data == "menu:withdraw":
@@ -463,9 +471,14 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     }
 
     if data in user_screen_map:
-        if (data == "menu:withdraw" or data == "menu:withdraw_methods" or data == "menu:withdrawal_history") and cfg and not getattr(cfg, "enable_withdrawals", True):
-            await query.answer("Withdrawals are currently disabled.", show_alert=True)
-            return
+        ss = context.bot_data.get("settings_service") if context and context.bot_data else None
+        if data in ("menu:withdraw", "menu:withdraw_methods", "menu:withdrawal_history"):
+            if ss and not ss.is_withdrawals_enabled():
+                await query.answer("Withdrawals are currently paused by administration.", show_alert=True)
+                return
+            elif cfg and not getattr(cfg, "enable_withdrawals", True):
+                await query.answer("Withdrawals are currently disabled.", show_alert=True)
+                return
         if data == "menu:refer_earn" and cfg and not getattr(cfg, "enable_referral", True):
             await query.answer("Referral system is currently disabled.", show_alert=True)
             return

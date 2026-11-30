@@ -346,27 +346,58 @@ class SettingsService:
     # BASIC ACCESSORS (100% Backward Compatible)
     # -------------------------------------------------------------------------
 
+    def _get_rate_candidates(self, key: str) -> List[str]:
+        canon = RATE_ALIAS_MAP.get(key)
+        candidates: List[str] = [key]
+        if canon and canon != key:
+            candidates.append(canon)
+        if canon == "rate_usa_gpc_usd" or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc"):
+            for k in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc"):
+                if k not in candidates:
+                    candidates.append(k)
+        elif canon == "rate_coupon_usd" or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon"):
+            for k in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon"):
+                if k not in candidates:
+                    candidates.append(k)
+        return candidates
+
     def get(self, key: str, default: str = "") -> str:
-        """Reads setting string value with prioritized fallback."""
+        """Reads setting string value with prioritized fallback and alias resolution."""
+        candidates = self._get_rate_candidates(key) if (key in RATE_ALIAS_MAP or key in DEFAULT_RATES or "rate" in key) else [key]
+
         if self.firestore_repo is not None:
-            try:
-                v = self.firestore_repo.get_setting(key)
-                if v is not None:
-                    return str(v)
-            except Exception:
-                pass
+            for ck in candidates:
+                try:
+                    v = self.firestore_repo.get_setting(ck)
+                    if v is not None and str(v).strip():
+                        return str(v)
+                except Exception:
+                    pass
+
         if self.db is None:
-            return self._runtime_settings.get(key, default)
+            for ck in candidates:
+                if ck in self._runtime_settings and self._runtime_settings[ck] is not None:
+                    return str(self._runtime_settings[ck])
+            return default
+
         try:
             with self.db.get_connection() as conn:
-                cursor = conn.execute(
-                    "SELECT value FROM settings WHERE key = ?;",
-                    (key,),
-                )
-                row = cursor.fetchone()
-                return str(row["value"]) if row else self._runtime_settings.get(key, default)
+                for ck in candidates:
+                    cursor = conn.execute(
+                        "SELECT value FROM settings WHERE key = ?;",
+                        (ck,),
+                    )
+                    row = cursor.fetchone()
+                    if row and row["value"]:
+                        return str(row["value"])
         except Exception:
-            return self._runtime_settings.get(key, default)
+            pass
+
+        for ck in candidates:
+            if ck in self._runtime_settings and self._runtime_settings[ck] is not None:
+                return str(self._runtime_settings[ck])
+
+        return default
 
     def get_int(self, key: str, default: int = 0) -> int:
         try:
@@ -396,18 +427,26 @@ class SettingsService:
         if key == COMMON_PURCHASE_START_KEY and self.is_common_purchase_start_time_locked():
             raise ValueError("Permanently locked: Modifying common_purchase_start_time is strictly forbidden.")
 
-        if key in RATE_ALIAS_MAP or key in DEFAULT_RATES:
-            canon = RATE_ALIAS_MAP.get(key, key)
-            sync_keys = list(set([k for k, target in RATE_ALIAS_MAP.items() if target == canon] + [canon, key]))
+        canon = RATE_ALIAS_MAP.get(key, key)
+        if key in RATE_ALIAS_MAP or key in DEFAULT_RATES or "rate" in key:
+            if canon == "rate_usa_gpc_usd" or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc"):
+                sync_keys = ["rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", key]
+            elif canon == "rate_coupon_usd" or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon"):
+                sync_keys = ["rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", key]
+            else:
+                sync_keys = list(set([k for k, target in RATE_ALIAS_MAP.items() if target == canon] + [canon, key]))
         else:
             sync_keys = [key]
 
-        for s_key in sync_keys:
+        # De-duplicate while preserving order
+        unique_sync_keys = list(dict.fromkeys(sync_keys))
+
+        for s_key in unique_sync_keys:
             self._runtime_settings[s_key] = str(value)
 
         if self.firestore_repo is not None:
             try:
-                for s_key in (sync_keys if len(sync_keys) <= 2 else [key, canon]):
+                for s_key in unique_sync_keys:
                     self.firestore_repo.set_setting(
                         s_key,
                         value,
@@ -417,10 +456,11 @@ class SettingsService:
                     )
             except Exception as exc:
                 logger.warning("Failed to persist setting in firestore_repo: %s", exc)
+
         if self.db is not None:
             try:
                 with self.db.transaction() as conn:
-                    for s_key in sync_keys:
+                    for s_key in unique_sync_keys:
                         conn.execute(
                             """
                             INSERT INTO settings (key, value, updated_by, updated_at)

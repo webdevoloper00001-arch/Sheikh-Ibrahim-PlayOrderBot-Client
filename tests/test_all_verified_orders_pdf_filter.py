@@ -9,11 +9,40 @@ Validates:
 """
 
 import io
+import sys
+import types
 import unittest
 from unittest.mock import AsyncMock, MagicMock
 from decimal import Decimal
 import hashlib
 import os
+
+# Mock external optional dependencies (telegram, dotenv, google, httpx) if not installed in local environment
+class MockTelegramModule(types.ModuleType):
+    def __getattr__(self, name):
+        mock_obj = MagicMock()
+        setattr(self, name, mock_obj)
+        return mock_obj
+
+for pkg_name in [
+    "dotenv",
+    "telegram",
+    "telegram.constants",
+    "telegram.error",
+    "telegram.ext",
+    "google",
+    "google.oauth2",
+    "googleapiclient",
+    "httpx",
+]:
+    if pkg_name not in sys.modules:
+        mod = MockTelegramModule(pkg_name)
+        mod.__path__ = []
+        sys.modules[pkg_name] = mod
+
+sys.modules["telegram.error"].TelegramError = Exception
+sys.modules["telegram.error"].BadRequest = Exception
+sys.modules["telegram.error"].Forbidden = Exception
 
 from app.services.pdf_service import PdfService
 from app.localization.messages import get_message, MESSAGES

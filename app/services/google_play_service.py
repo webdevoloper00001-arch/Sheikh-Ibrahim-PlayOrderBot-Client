@@ -16,9 +16,15 @@ import re
 import socket
 from typing import Any, Dict, List, Optional, Set, Union
 
-from google.oauth2 import service_account
-from googleapiclient.discovery import Resource, build
-from googleapiclient.errors import HttpError
+try:
+    from google.oauth2 import service_account
+    from googleapiclient.discovery import Resource, build
+    from googleapiclient.errors import HttpError
+except ImportError:
+    service_account = None
+    Resource = None
+    build = None
+    HttpError = Exception
 
 logger = logging.getLogger("PlayOrderBot.Services.GooglePlay")
 

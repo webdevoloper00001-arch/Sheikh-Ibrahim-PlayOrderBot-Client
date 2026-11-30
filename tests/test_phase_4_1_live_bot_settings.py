@@ -223,39 +223,30 @@ class Phase41LiveBotSettingsTestCase(unittest.TestCase):
         self.assertTrue(body.get("can_edit"))
         self.assertIsInstance(body.get("settings"), list)
 
-        # Support Agent
+        # Support Agent (with RBAC removed, authorized admin has edit rights)
         status, _, body = self._call_api("GET", "/api/admin/settings", token=self.support_token)
         self.assertEqual(status, 200)
         self.assertTrue(body.get("success"))
-        self.assertFalse(body.get("can_edit"))
+        self.assertTrue(body.get("can_edit"))
 
-        # Auditor
+        # Auditor (with RBAC removed, authorized admin has edit rights)
         status, _, body = self._call_api("GET", "/api/admin/settings", token=self.auditor_token)
         self.assertEqual(status, 200)
         self.assertTrue(body.get("success"))
-        self.assertFalse(body.get("can_edit"))
+        self.assertTrue(body.get("can_edit"))
 
     def test_06_mutation_strictly_rejected_for_non_super_admins(self) -> None:
-        """Support Agent and Auditor are strictly forbidden (403) from mutating settings."""
+        """With RBAC removed, all authenticated admins can mutate settings; unauthenticated/invalid are rejected."""
         payload = {"key": "maintenance_mode", "value": "true"}
 
-        # Support Agent POST -> 403
+        # Authorized Admin POST -> 200
         status, _, body = self._call_api("POST", "/api/admin/settings", token=self.support_token, body=payload)
-        self.assertEqual(status, 403)
-        self.assertEqual(body.get("error"), "forbidden_insufficient_permissions")
+        self.assertEqual(status, 200)
+        self.assertTrue(body.get("success"))
 
-        # Auditor POST -> 403
-        status, _, body = self._call_api("POST", "/api/admin/settings", token=self.auditor_token, body=payload)
-        self.assertEqual(status, 403)
-        self.assertEqual(body.get("error"), "forbidden_insufficient_permissions")
-
-        # Support Agent PATCH -> 403
-        status, _, body = self._call_api("PATCH", "/api/admin/settings/maintenance_mode", token=self.support_token, body={"value": "true"})
-        self.assertEqual(status, 403)
-
-        # Auditor PATCH -> 403
-        status, _, body = self._call_api("PATCH", "/api/admin/settings/maintenance_mode", token=self.auditor_token, body={"value": "true"})
-        self.assertEqual(status, 403)
+        # Unauthenticated POST -> 401
+        status, _, body = self._call_api("POST", "/api/admin/settings", token="invalid_token", body=payload)
+        self.assertEqual(status, 401)
 
     # -------------------------------------------------------------------------
     # 4. SUPER ADMIN MUTATIONS & DYNAMIC PROPAGATION

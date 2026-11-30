@@ -226,6 +226,22 @@ class PayoutService:
                 None,
             )
 
+        # Global maximum withdrawal threshold check
+        global_max_paisa = 2500000
+        if self.firestore_repo is not None:
+            try:
+                raw_max = self.firestore_repo.get_setting("max_payout_bdt_paisa")
+                if raw_max is not None and str(raw_max).isdigit():
+                    global_max_paisa = int(raw_max)
+            except Exception:
+                pass
+        if global_max_paisa > 0 and amount_paisa > global_max_paisa:
+            return (
+                False,
+                f"MAX_PAYOUT_ERROR: Maximum single withdrawal limit is {global_max_paisa / 100:.2f} BDT.",
+                None,
+            )
+
         clean_idem = str(idempotency_key).strip() if idempotency_key else None
         active = self.get_user_active_payout(user_id)
         if active:

@@ -37,7 +37,7 @@ class SettingsDAO:
     BASE_COLLECTION = "settings"
     _cached_settings: Optional[Dict[str, Dict[str, Any]]] = None
     _cached_at: float = 0.0
-    CACHE_TTL: float = 60.0  # 60s in-memory cache to eliminate redundant full collection reads
+    CACHE_TTL: float = 2.0  # 2s in-memory cache to ensure near-instant multi-instance/worker propagation
 
     @classmethod
     def invalidate_cache(cls) -> None:

@@ -353,6 +353,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "withdraw_error_wallet": "❌ সঠিক ১১ ডিজিটের বাংলাদেশি মোবাইল নম্বর প্রদান করুন।",
 
         "maintenance_notice": "🚧 **সিস্টেম রক্ষণাবেক্ষণ চলছে**\n\nসাময়িক সময়ের জন্য নতুন অর্ডার জমা ও উত্তোলন বন্ধ রয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।",
+        "order_submissions_paused": "⏸️ **অর্ডার সাবমিশন স্থগিত**\n\nঅর্ডার সাবমিশন বর্তমানে অ্যাডমিন দ্বারা স্থগিত রাখা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।",
+        "withdrawals_paused": "⏸️ **ব্যালেন্স উত্তোলন স্থগিত**\n\nব্যালেন্স উত্তোলন বর্তমানে অ্যাডমিন দ্বারা স্থগিত রাখা হয়েছে। অনুগ্রহ করে কিছুক্ষণ পর আবার চেষ্টা করুন।",
+        "ref_withdraw_amount_above_max": (
+            "⚠️ **সর্বোচ্চ উত্তোলন সীমা অতিক্রম করেছে!**\n\n"
+            "• একবারে সর্বোচ্চ উত্তোলন সীমা: `{max_payout_bdt}` BDT\n\n"
+            "অনুগ্রহ করে সর্বোচ্চ সীমার মধ্যে উত্তোলনের আবেদন করুন।"
+        ),
 
         # Reference UI Clone Strings (Noman006Bot) - Bengali
         "btn_ref_submit_order": "🧾 Submit Order ID",
@@ -910,6 +917,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "withdraw_error_wallet": "❌ Please enter a valid 11-digit Bangladeshi mobile number.",
 
         "maintenance_notice": "🚧 **System Maintenance in Progress**\n\nNew order submissions and withdrawal requests are temporarily paused. Please try again shortly.",
+        "order_submissions_paused": "⏸️ **Order Submissions Paused**\n\nOrder submissions are currently paused by administration. Please try again shortly.",
+        "withdrawals_paused": "⏸️ **Withdrawals Paused**\n\nWithdrawal requests are currently paused by administration. Please try again shortly.",
+        "ref_withdraw_amount_above_max": (
+            "⚠️ **Maximum Withdrawal Limit Exceeded!**\n\n"
+            "• Maximum single withdrawal limit: `{max_payout_bdt}` BDT\n\n"
+            "Please enter an amount within the allowed limit."
+        ),
 
         # Reference UI Clone Strings (Noman006Bot)
         "btn_ref_submit_order": "🧾 Submit Order ID",
@@ -1523,6 +1537,9 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "cellfin_deleted_success": "✅ CellFin (IBBL) 已成功删除。",
 
         "maintenance_notice": "🚧 **系统维护中**\n\n系统正在维护升级，新订单提交与提现功能暂时关闭，请稍后再试。",
+        "order_submissions_paused": "⏸️ **订单提交暂停**\n\n管理员已暂时关闭订单提交功能，请稍后再试。",
+        "withdrawals_paused": "⏸️ **提现功能暂停**\n\n管理员已暂时关闭提现功能，请稍后再试。",
+        "ref_withdraw_amount_above_max": "⚠️ **超过单次最大提现限额！**\n\n• 单次最大提现限额：`{max_payout_bdt}` BDT\n\n请输入限额内的提现金额。",
 
         "empty_list": "📭 暂无记录。",
         "action_cancelled": "❌ 当前操作已取消。",
