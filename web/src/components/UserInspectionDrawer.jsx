@@ -591,19 +591,19 @@ export function UserInspectionDrawer({
     const gpcNum = customGpcRateInput !== '' ? parseFloat(customGpcRateInput) : null;
     const couponNum = customCouponRateInput !== '' ? parseFloat(customCouponRateInput) : null;
 
-    if (rateNum !== null && (isNaN(rateNum) || rateNum < 0)) {
-      setRateError('Please enter a valid numeric rate for general rate.');
+    if (rateNum !== null && (isNaN(rateNum) || rateNum <= 0)) {
+      setRateError('Please enter a valid positive numeric rate for general rate.');
       return;
     }
-    if (gpcNum !== null && (isNaN(gpcNum) || gpcNum < 0)) {
-      setRateError('Please enter a valid numeric rate for GPC rate.');
+    if (gpcNum !== null && (isNaN(gpcNum) || gpcNum <= 0)) {
+      setRateError('Please enter a valid positive numeric rate for GPC rate.');
       return;
     }
-    if (couponNum !== null && (isNaN(couponNum) || couponNum < 0)) {
-      setRateError('Please enter a valid numeric rate for Coupon rate.');
+    if (couponNum !== null && (isNaN(couponNum) || couponNum <= 0)) {
+      setRateError('Please enter a valid positive numeric rate for Coupon rate.');
       return;
     }
-    if (gpcNum === null && couponNum === null) {
+    if (gpcNum === null && couponNum === null && rateNum === null) {
       setRateError('Please enter at least one custom rate value.');
       return;
     }
@@ -615,13 +615,15 @@ export function UserInspectionDrawer({
       const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
         method: 'POST',
         body: JSON.stringify({
+          custom_rate_bdt: rateNum,
           custom_gpc_rate_bdt: gpcNum,
           custom_coupon_rate_bdt: couponNum,
-          enabled: customRateEnabled,
+          enabled: true, // Saving custom rates activates them for this user
         }),
       });
       if (data && (data.success || data.ok)) {
-        setRateSuccess('User-specific custom rates updated successfully.');
+        setCustomRateEnabled(true);
+        setRateSuccess('User-specific custom rates updated and activated successfully.');
         fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {
@@ -638,6 +640,10 @@ export function UserInspectionDrawer({
   const handleToggleCustomRate = async () => {
     if (!canonicalUserId) return;
     const nextEnabled = !customRateEnabled;
+    const gpcNum = customGpcRateInput !== '' ? parseFloat(customGpcRateInput) : (profile?.custom_gpc_rate_bdt != null ? parseFloat(profile.custom_gpc_rate_bdt) : null);
+    const couponNum = customCouponRateInput !== '' ? parseFloat(customCouponRateInput) : (profile?.custom_coupon_rate_bdt != null ? parseFloat(profile.custom_coupon_rate_bdt) : null);
+    const rateNum = customRateInput !== '' ? parseFloat(customRateInput) : (profile?.custom_rate_bdt != null ? parseFloat(profile.custom_rate_bdt) : null);
+
     setIsSavingRate(true);
     setRateError(null);
     setRateSuccess(null);
@@ -645,12 +651,15 @@ export function UserInspectionDrawer({
       const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
         method: 'POST',
         body: JSON.stringify({
+          custom_rate_bdt: rateNum,
+          custom_gpc_rate_bdt: gpcNum,
+          custom_coupon_rate_bdt: couponNum,
           enabled: nextEnabled,
         }),
       });
       if (data && (data.success || data.ok)) {
         setCustomRateEnabled(nextEnabled);
-        setRateSuccess(`Custom rate ${nextEnabled ? 'enabled' : 'disabled'} for this user.`);
+        setRateSuccess(`Custom rates ${nextEnabled ? 'enabled' : 'disabled'} for this user.`);
         fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {

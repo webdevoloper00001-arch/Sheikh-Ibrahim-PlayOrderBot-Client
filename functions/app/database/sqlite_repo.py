@@ -529,6 +529,7 @@ class SQLiteRepository(BaseRepository):
             if telegram_id is not None:
                 try:
                     cls._user_profile_cache.pop(int(telegram_id), None)
+                    cls._user_profile_cache.pop(str(telegram_id), None)
                 except Exception:
                     pass
             else:
@@ -1013,6 +1014,8 @@ class SQLiteRepository(BaseRepository):
         if doc_id not in self._mock_data["users"]:
             self._mock_data["users"][doc_id] = {"id": int(telegram_id), "telegram_id": int(telegram_id)}
         self._mock_data["users"][doc_id].update(fields)
+        self._persist_doc("users", doc_id, self._mock_data["users"][doc_id])
+        self.invalidate_users_cache(telegram_id=int(telegram_id))
 
     def set_user_display_name(self, telegram_id: int, display_name: str) -> None:
         """Sets user display name."""

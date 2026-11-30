@@ -347,11 +347,10 @@ class OrderService:
                 pass
         return 8000 if norm_type == "GPC" else 7000
 
-    def get_effective_user_rate(self, user_id: Any, default_paisa: Optional[int] = None, item_type: Optional[str] = None) -> int:
-        """Returns the user-specific custom rate in paisa if configured and enabled, else live default_paisa."""
-        resolved_default = default_paisa if default_paisa is not None else self.get_default_reward_paisa(item_type)
+    def get_custom_user_rate(self, user_id: Any, item_type: Optional[str] = None) -> Optional[int]:
+        """Returns the user-specific custom rate in paisa ONLY IF configured and enabled, else None."""
         if not user_id:
-            return resolved_default
+            return None
         try:
             repo = self.firestore_repo
             if repo and hasattr(repo, "get_user"):
@@ -359,21 +358,37 @@ class OrderService:
                 if isinstance(u, dict) and u.get("custom_rate_enabled"):
                     if item_type:
                         itype_str = str(item_type).upper()
-                        if "COUPON" in itype_str and u.get("custom_coupon_rate_bdt"):
-                            c_val = float(u["custom_coupon_rate_bdt"])
+                        if "COUPON" in itype_str and u.get("custom_coupon_rate_bdt") is not None:
+                            try:
+                                c_val = float(u["custom_coupon_rate_bdt"])
+                                if c_val > 0:
+                                    return int(round(c_val * 100))
+                            except (ValueError, TypeError):
+                                pass
+                        elif "GPC" in itype_str and u.get("custom_gpc_rate_bdt") is not None:
+                            try:
+                                c_val = float(u["custom_gpc_rate_bdt"])
+                                if c_val > 0:
+                                    return int(round(c_val * 100))
+                            except (ValueError, TypeError):
+                                pass
+                    if u.get("custom_rate_bdt") is not None:
+                        try:
+                            c_val = float(u["custom_rate_bdt"])
                             if c_val > 0:
                                 return int(round(c_val * 100))
-                        elif "GPC" in itype_str and u.get("custom_gpc_rate_bdt"):
-                            c_val = float(u["custom_gpc_rate_bdt"])
-                            if c_val > 0:
-                                return int(round(c_val * 100))
-                    if u.get("custom_rate_bdt"):
-                        c_val = float(u["custom_rate_bdt"])
-                        if c_val > 0:
-                            return int(round(c_val * 100))
+                        except (ValueError, TypeError):
+                            pass
         except Exception as exc:
             logger.debug("Failed checking user custom rate for user %s: %s", user_id, exc)
-        return resolved_default
+        return None
+
+    def get_effective_user_rate(self, user_id: Any, default_paisa: Optional[int] = None, item_type: Optional[str] = None) -> int:
+        """Returns the user-specific custom rate in paisa if configured and enabled, else live default_paisa."""
+        custom_val = self.get_custom_user_rate(user_id, item_type=item_type)
+        if custom_val is not None and custom_val > 0:
+            return custom_val
+        return default_paisa if default_paisa is not None else self.get_default_reward_paisa(item_type)
 
     def submit_order(
         self,
@@ -397,7 +412,8 @@ class OrderService:
         authoritatively verifies with Google Play and atomically credits the user reward upon success.
         Returns: (success: bool, message: str, order_data: dict | None)
         """
-        reward_amount_paisa = self.get_effective_user_rate(user_id, default_paisa=reward_amount_paisa)
+        effective_item_type = item_type if item_type is not None else "OTHER"
+        reward_amount_paisa = self.get_effective_user_rate(user_id, default_paisa=reward_amount_paisa, item_type=effective_item_type)
         if is_user_suspended(user_id, db=self.db, firestore_repo=self.firestore_repo):
             logger.warning("Blocked order submission for suspended user_id=%s", user_id)
             return False, "ACCOUNT_SUSPENDED: Account is suspended and cannot submit orders.", None
@@ -1552,7 +1568,7 @@ class OrderService:
                     )
 
             category_rate = self.gpc_coupon_service.get_rate(detected_category, order_currency)
-            user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None, item_type=detected_category)
+            user_custom_paisa = self.get_custom_user_rate(user_id, item_type=detected_category)
             if user_custom_paisa is not None and user_custom_paisa > 0:
                 category_rate = Decimal(str(user_custom_paisa)) / Decimal("100")
             applied_ratio = self.gpc_coupon_service.get_conversion_ratio(order_currency)
@@ -2786,7 +2802,7 @@ class OrderService:
                         except Exception:
                             pass
 
-                    user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None, item_type=item_type)
+                    user_custom_paisa = self.get_custom_user_rate(user_id, item_type=item_type)
                     if reward_amount_paisa is not None and reward_amount_paisa > 0:
                         final_paisa = reward_amount_paisa
                     elif user_custom_paisa is not None and user_custom_paisa > 0:
@@ -2949,7 +2965,7 @@ class OrderService:
                             except Exception:
                                 pass
 
-                        user_custom_paisa = self.get_effective_user_rate(user_id, default_paisa=None, item_type=item_type)
+                        user_custom_paisa = self.get_custom_user_rate(user_id, item_type=item_type)
                         if reward_amount_paisa is not None and reward_amount_paisa > 0:
                             final_paisa = reward_amount_paisa
                         elif user_custom_paisa is not None and user_custom_paisa > 0:

@@ -473,6 +473,49 @@ class PricingService:
                 pass
         return Decimal("80.00" if norm_type == "GPC" else "70.00")
 
+    def get_effective_user_rate(
+        self,
+        user_id: Any,
+        reward_type: str,
+        currency: str = "USD",
+        user_data: Optional[Dict[str, Any]] = None,
+    ) -> Decimal:
+        """
+        Retrieves the effective rate for a specific user.
+        If custom rate is configured and enabled on the user profile, returns that custom rate.
+        Otherwise falls back to the active global reward rate.
+        """
+        norm_type = "GPC" if (reward_type or "").strip().upper() == "GPC" else "Coupon"
+        u = user_data
+        if not u and user_id and self.firestore_repo and hasattr(self.firestore_repo, "get_user"):
+            try:
+                u = self.firestore_repo.get_user(user_id)
+            except Exception:
+                u = None
+        if isinstance(u, dict) and u.get("custom_rate_enabled"):
+            if norm_type == "GPC" and u.get("custom_gpc_rate_bdt") is not None:
+                try:
+                    r = Decimal(str(u["custom_gpc_rate_bdt"]))
+                    if r > Decimal("0"):
+                        return r
+                except Exception:
+                    pass
+            elif norm_type == "Coupon" and u.get("custom_coupon_rate_bdt") is not None:
+                try:
+                    r = Decimal(str(u["custom_coupon_rate_bdt"]))
+                    if r > Decimal("0"):
+                        return r
+                except Exception:
+                    pass
+            if u.get("custom_rate_bdt") is not None:
+                try:
+                    r = Decimal(str(u["custom_rate_bdt"]))
+                    if r > Decimal("0"):
+                        return r
+                except Exception:
+                    pass
+        return self.get_rate(norm_type, currency)
+
     def update_reward_rate(
         self,
         reward_type: str,
@@ -836,7 +879,9 @@ class PricingService:
         self,
         list_price: Decimal,
         category: str,
-        currency: str,
+        currency: str = "USD",
+        user_id: Optional[Any] = None,
+        user_rate: Optional[Decimal] = None,
     ) -> Tuple[Decimal, Decimal, Optional[str]]:
         """
         Calculates authoritative reward BDT and effective ratio, applying active pricing rules.
@@ -845,7 +890,12 @@ class PricingService:
         curr_norm = (currency or "USD").strip().upper()
         cat_norm = "GPC" if (category or "").strip().upper() == "GPC" else "Coupon"
         ratio = self.get_ratio(curr_norm)
-        base_rate = self.get_rate(cat_norm, curr_norm)
+        if user_rate is not None and user_rate > Decimal("0"):
+            base_rate = user_rate
+        elif user_id is not None:
+            base_rate = self.get_effective_user_rate(user_id, cat_norm, curr_norm)
+        else:
+            base_rate = self.get_rate(cat_norm, curr_norm)
 
         matching_rule = self.find_matching_rule(curr_norm, list_price, cat_norm)
         if matching_rule:

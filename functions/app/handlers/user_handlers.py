@@ -343,13 +343,40 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     gpc_rate = int(float(r_g_usd)) if float(r_g_usd).is_integer() else float(r_g_usd)
     coupon_rate = int(float(r_c_usd)) if float(r_c_usd).is_integer() else float(r_c_usd)
-    if profile.get("custom_rate_enabled") and profile.get("custom_rate_bdt"):
-        try:
-            cr = float(profile["custom_rate_bdt"])
-            if cr > 0:
-                coupon_rate = int(cr) if cr.is_integer() else cr
-        except (ValueError, TypeError):
-            pass
+    if profile.get("custom_rate_enabled"):
+        if profile.get("custom_gpc_rate_bdt") is not None:
+            try:
+                gr = float(profile["custom_gpc_rate_bdt"])
+                if gr > 0:
+                    gpc_rate = int(gr) if gr.is_integer() else gr
+                    rate_usa_gpc_usd = _fmt_rate_val(Decimal(str(gr)))
+            except (ValueError, TypeError):
+                pass
+        elif profile.get("custom_rate_bdt") is not None:
+            try:
+                gr = float(profile["custom_rate_bdt"])
+                if gr > 0:
+                    gpc_rate = int(gr) if gr.is_integer() else gr
+                    rate_usa_gpc_usd = _fmt_rate_val(Decimal(str(gr)))
+            except (ValueError, TypeError):
+                pass
+
+        if profile.get("custom_coupon_rate_bdt") is not None:
+            try:
+                cr = float(profile["custom_coupon_rate_bdt"])
+                if cr > 0:
+                    coupon_rate = int(cr) if cr.is_integer() else cr
+                    rate_coupon_usd = _fmt_rate_val(Decimal(str(cr)))
+            except (ValueError, TypeError):
+                pass
+        elif profile.get("custom_rate_bdt") is not None:
+            try:
+                cr = float(profile["custom_rate_bdt"])
+                if cr > 0:
+                    coupon_rate = int(cr) if cr.is_integer() else cr
+                    rate_coupon_usd = _fmt_rate_val(Decimal(str(cr)))
+            except (ValueError, TypeError):
+                pass
     binance_rate = ss.get_int("binance_usdt_bdt_rate", 129) if ss else 129
 
     def _fmt_ratio(key: str, default: Any = 1) -> str:
@@ -919,11 +946,17 @@ async def show_rewards_rates(update: Update, context: ContextTypes.DEFAULT_TYPE)
         if repo and hasattr(repo, "get_user"):
             try:
                 u = repo.get_user(user.id)
-                if isinstance(u, dict) and u.get("custom_rate_enabled") and u.get("custom_rate_bdt"):
-                    c_rate = float(u["custom_rate_bdt"])
-                    if c_rate > 0:
-                        lbl = "⭐️ *Your Exclusive Custom Rate:* "
-                        text += f"\n\n{lbl}`{c_rate:.2f} BDT`"
+                if isinstance(u, dict) and u.get("custom_rate_enabled"):
+                    custom_items = []
+                    if u.get("custom_gpc_rate_bdt"):
+                        custom_items.append(f"• GPC Rate: `{float(u['custom_gpc_rate_bdt']):.2f} BDT`")
+                    if u.get("custom_coupon_rate_bdt"):
+                        custom_items.append(f"• Coupon Rate: `{float(u['custom_coupon_rate_bdt']):.2f} BDT`")
+                    elif u.get("custom_rate_bdt"):
+                        custom_items.append(f"• Custom Rate: `{float(u['custom_rate_bdt']):.2f} BDT`")
+                    if custom_items:
+                        lbl = "⭐️ *Your Exclusive Custom Rates:*\n" + "\n".join(custom_items)
+                        text += f"\n\n{lbl}"
             except Exception:
                 pass
 

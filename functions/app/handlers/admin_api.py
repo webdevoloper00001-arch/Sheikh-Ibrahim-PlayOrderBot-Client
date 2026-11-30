@@ -4500,17 +4500,52 @@ def handle_admin_api_request(
 
                     custom_rate_enabled = bool(user.get("custom_rate_enabled", False))
                     custom_rate_bdt_val = user.get("custom_rate_bdt")
+                    custom_gpc_val = user.get("custom_gpc_rate_bdt")
+                    custom_coupon_val = user.get("custom_coupon_rate_bdt")
                     cr_float = None
-                    if custom_rate_enabled and custom_rate_bdt_val is not None:
-                        try:
-                            cf = float(custom_rate_bdt_val)
-                            if cf > 0:
-                                cr_float = cf
-                        except (ValueError, TypeError):
-                            cr_float = None
 
-                    effective_gpc_rate = cr_float if cr_float is not None else default_gpc_usd
-                    effective_coupon_rate = cr_float if cr_float is not None else default_coupon_usd
+                    effective_gpc_rate = default_gpc_usd
+                    effective_coupon_rate = default_coupon_usd
+
+                    if custom_rate_enabled:
+                        if custom_gpc_val is not None:
+                            try:
+                                gf = float(custom_gpc_val)
+                                if gf > 0:
+                                    effective_gpc_rate = gf
+                            except (ValueError, TypeError):
+                                pass
+                        elif custom_rate_bdt_val is not None:
+                            try:
+                                cf = float(custom_rate_bdt_val)
+                                if cf > 0:
+                                    effective_gpc_rate = cf
+                            except (ValueError, TypeError):
+                                pass
+
+                        if custom_coupon_val is not None:
+                            try:
+                                cpf = float(custom_coupon_val)
+                                if cpf > 0:
+                                    effective_coupon_rate = cpf
+                            except (ValueError, TypeError):
+                                pass
+                        elif custom_rate_bdt_val is not None:
+                            try:
+                                cf = float(custom_rate_bdt_val)
+                                if cf > 0:
+                                    effective_coupon_rate = cf
+                            except (ValueError, TypeError):
+                                pass
+
+                        if custom_rate_bdt_val is not None:
+                            try:
+                                cf = float(custom_rate_bdt_val)
+                                if cf > 0:
+                                    cr_float = cf
+                            except (ValueError, TypeError):
+                                pass
+
                     calc_bot_reward_bdt = round((avail_gpc * effective_gpc_rate) + (avail_coupon * effective_coupon_rate), 2)
 
                     financial_summary = {
@@ -4813,6 +4848,8 @@ def handle_admin_api_request(
                             "effective_coupon_rate": effective_coupon_rate,
                             "custom_rate_enabled": custom_rate_enabled,
                             "custom_rate_bdt": cr_float,
+                            "custom_gpc_rate_bdt": float(custom_gpc_val) if custom_gpc_val is not None else None,
+                            "custom_coupon_rate_bdt": float(custom_coupon_val) if custom_coupon_val is not None else None,
                             "default_gpc_usd": default_gpc_usd,
                             "default_coupon_usd": default_coupon_usd,
                         },
@@ -5096,64 +5133,98 @@ def handle_admin_api_request(
                 coupon_float = None
 
                 if not is_reset:
-                    if raw_rate is not None and str(raw_rate).strip() != "":
-                        try:
-                            rate_float = round(float(raw_rate), 2)
-                            if rate_float <= 0 or rate_float > 100000.0:
+                    # 1. Custom General / Master Rate
+                    if "custom_rate_bdt" in json_payload or "rate_bdt" in json_payload:
+                        if raw_rate is not None and str(raw_rate).strip() != "":
+                            try:
+                                rate_float = round(float(raw_rate), 2)
+                                if rate_float <= 0 or rate_float > 100000.0:
+                                    return (
+                                        400,
+                                        base_headers,
+                                        json.dumps({"success": False, "error": "invalid_rate", "message": "Custom rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                    )
+                            except (ValueError, TypeError):
                                 return (
                                     400,
                                     base_headers,
-                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom rate must be a valid numeric value."}).encode("utf-8"),
                                 )
-                        except (ValueError, TypeError):
-                            return (
-                                400,
-                                base_headers,
-                                json.dumps({"success": False, "error": "invalid_rate", "message": "Custom rate must be a valid numeric value."}).encode("utf-8"),
-                            )
+                    else:
+                        ex_r = user.get("custom_rate_bdt")
+                        if ex_r is not None:
+                            try:
+                                rate_float = round(float(ex_r), 2)
+                            except (ValueError, TypeError):
+                                rate_float = None
 
-                    if raw_gpc is not None and str(raw_gpc).strip() != "":
-                        try:
-                            gpc_float = round(float(raw_gpc), 2)
-                            if gpc_float <= 0 or gpc_float > 100000.0:
+                    # 2. Custom GPC Rate
+                    if "custom_gpc_rate_bdt" in json_payload:
+                        if raw_gpc is not None and str(raw_gpc).strip() != "":
+                            try:
+                                gpc_float = round(float(raw_gpc), 2)
+                                if gpc_float <= 0 or gpc_float > 100000.0:
+                                    return (
+                                        400,
+                                        base_headers,
+                                        json.dumps({"success": False, "error": "invalid_rate", "message": "Custom GPC rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                    )
+                            except (ValueError, TypeError):
                                 return (
                                     400,
                                     base_headers,
-                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom GPC rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom GPC rate must be a valid numeric value."}).encode("utf-8"),
                                 )
-                        except (ValueError, TypeError):
-                            return (
-                                400,
-                                base_headers,
-                                json.dumps({"success": False, "error": "invalid_rate", "message": "Custom GPC rate must be a valid numeric value."}).encode("utf-8"),
-                            )
+                    else:
+                        ex_g = user.get("custom_gpc_rate_bdt")
+                        if ex_g is not None:
+                            try:
+                                gpc_float = round(float(ex_g), 2)
+                            except (ValueError, TypeError):
+                                gpc_float = None
 
-                    if raw_coupon is not None and str(raw_coupon).strip() != "":
-                        try:
-                            coupon_float = round(float(raw_coupon), 2)
-                            if coupon_float <= 0 or coupon_float > 100000.0:
+                    # 3. Custom Coupon Rate
+                    if "custom_coupon_rate_bdt" in json_payload:
+                        if raw_coupon is not None and str(raw_coupon).strip() != "":
+                            try:
+                                coupon_float = round(float(raw_coupon), 2)
+                                if coupon_float <= 0 or coupon_float > 100000.0:
+                                    return (
+                                        400,
+                                        base_headers,
+                                        json.dumps({"success": False, "error": "invalid_rate", "message": "Custom Coupon rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                    )
+                            except (ValueError, TypeError):
                                 return (
                                     400,
                                     base_headers,
-                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom Coupon rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom Coupon rate must be a valid numeric value."}).encode("utf-8"),
                                 )
-                        except (ValueError, TypeError):
-                            return (
-                                400,
-                                base_headers,
-                                json.dumps({"success": False, "error": "invalid_rate", "message": "Custom Coupon rate must be a valid numeric value."}).encode("utf-8"),
-                            )
+                    else:
+                        ex_c = user.get("custom_coupon_rate_bdt")
+                        if ex_c is not None:
+                            try:
+                                coupon_float = round(float(ex_c), 2)
+                            except (ValueError, TypeError):
+                                coupon_float = None
 
                 has_any_rate = rate_float is not None or gpc_float is not None or coupon_float is not None
-                if not has_any_rate:
-                    enabled = False
+                if "enabled" in json_payload:
+                    enabled = bool(json_payload.get("enabled"))
+                else:
+                    enabled = bool(user.get("custom_rate_enabled", False)) if not has_any_rate else True
+
+                final_enabled = bool(enabled and has_any_rate and not is_reset)
 
                 now_iso = _get_utc_now_str()
                 upd_fields = {
-                    "custom_rate_bdt": rate_float if enabled else None,
-                    "custom_gpc_rate_bdt": gpc_float if enabled else None,
-                    "custom_coupon_rate_bdt": coupon_float if enabled else None,
-                    "custom_rate_enabled": bool(enabled and has_any_rate),
+                    "custom_rate_bdt": rate_float if not is_reset else None,
+                    "custom_gpc_rate_bdt": gpc_float if not is_reset else None,
+                    "custom_coupon_rate_bdt": coupon_float if not is_reset else None,
+                    "custom_rate_paisa": int(round(rate_float * 100)) if (rate_float is not None and not is_reset) else None,
+                    "custom_gpc_rate_paisa": int(round(gpc_float * 100)) if (gpc_float is not None and not is_reset) else None,
+                    "custom_coupon_rate_paisa": int(round(coupon_float * 100)) if (coupon_float is not None and not is_reset) else None,
+                    "custom_rate_enabled": final_enabled,
                     "custom_rate_updated_at": now_iso,
                     "custom_rate_updated_by": auth_user_id,
                 }
@@ -5161,6 +5232,13 @@ def handle_admin_api_request(
                     repo.update_user(target_user_id, **upd_fields)
                 if hasattr(repo, "invalidate_user_cache"):
                     repo.invalidate_user_cache(target_user_id)
+                if hasattr(repo, "invalidate_users_cache"):
+                    repo.invalidate_users_cache(telegram_id=target_user_id)
+                try:
+                    from app.services.pricing_service import PricingService
+                    PricingService.invalidate_all_caches()
+                except Exception:
+                    pass
 
                 if aud_svc and hasattr(aud_svc, "log"):
                     try:
@@ -5173,10 +5251,10 @@ def handle_admin_api_request(
                             entity_id=str(target_user_id),
                             details={
                                 "target_user_id": target_user_id,
-                                "custom_rate_bdt": rate_float if enabled else None,
-                                "custom_gpc_rate_bdt": gpc_float if enabled else None,
-                                "custom_coupon_rate_bdt": coupon_float if enabled else None,
-                                "enabled": bool(enabled and has_any_rate),
+                                "custom_rate_bdt": rate_float if not is_reset else None,
+                                "custom_gpc_rate_bdt": gpc_float if not is_reset else None,
+                                "custom_coupon_rate_bdt": coupon_float if not is_reset else None,
+                                "enabled": final_enabled,
                             },
                             ip_address=headers.get("x-forwarded-for") or headers.get("X-Forwarded-For"),
                             user_agent=headers.get("user-agent") or headers.get("User-Agent"),
@@ -5190,11 +5268,11 @@ def handle_admin_api_request(
                     base_headers,
                     _safe_json_dumps({
                         "success": True,
-                        "message": f"User rates successfully {'updated' if enabled and has_any_rate else 'reset to global defaults'}.",
-                        "custom_rate_bdt": rate_float if enabled else None,
-                        "custom_gpc_rate_bdt": gpc_float if enabled else None,
-                        "custom_coupon_rate_bdt": coupon_float if enabled else None,
-                        "custom_rate_enabled": bool(enabled and has_any_rate),
+                        "message": f"User rates successfully {'updated and active' if final_enabled else ('reset to global defaults' if is_reset else 'updated (disabled)')}.",
+                        "custom_rate_bdt": rate_float if not is_reset else None,
+                        "custom_gpc_rate_bdt": gpc_float if not is_reset else None,
+                        "custom_coupon_rate_bdt": coupon_float if not is_reset else None,
+                        "custom_rate_enabled": final_enabled,
                         "custom_rate_updated_at": now_iso,
                     }),
                 )
