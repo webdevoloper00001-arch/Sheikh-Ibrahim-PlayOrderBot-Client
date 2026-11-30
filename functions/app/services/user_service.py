@@ -19,6 +19,26 @@ class UserService:
     _runtime_payment_methods: Dict[int, Dict[str, str]] = {}
     _runtime_display_names: Dict[int, str] = {}
 
+    @classmethod
+    def invalidate_user_cache(cls, telegram_id: Optional[int] = None) -> None:
+        """Invalidates in-memory runtime user caches."""
+        if telegram_id is not None:
+            try:
+                tid = int(telegram_id)
+                cls._runtime_users.pop(tid, None)
+                to_del = [uid for uid, u in cls._runtime_users_by_id.items() if u.get("telegram_id") == tid or u.get("id") == tid]
+                for uid in to_del:
+                    cls._runtime_users_by_id.pop(uid, None)
+                cls._runtime_payment_methods.pop(tid, None)
+            except Exception:
+                pass
+        else:
+            cls._runtime_users.clear()
+            cls._runtime_users_by_id.clear()
+            cls._runtime_payment_methods.clear()
+
+    invalidate_users_cache = invalidate_user_cache
+
     def __init__(self, db: Optional[Database] = None, firestore_repo: Optional[Any] = None) -> None:
         self.db = db
         self.firestore_repo = firestore_repo
@@ -1390,8 +1410,8 @@ def is_user_suspended(
         try:
             with db.get_connection() as conn:
                 row = conn.execute(
-                    "SELECT account_status FROM users WHERE id = ? LIMIT 1;",
-                    (uid,),
+                    "SELECT account_status FROM users WHERE id = ? OR telegram_id = ? LIMIT 1;",
+                    (uid, uid),
                 ).fetchone()
                 if row is not None:
                     return str(row["account_status"] or "").strip().upper() == "SUSPENDED"

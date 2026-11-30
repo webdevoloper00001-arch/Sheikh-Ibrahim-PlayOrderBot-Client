@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import re
 import threading
+import time
 from typing import Any, Callable, Dict, Optional, Set, Tuple
 import urllib.parse
 try:
@@ -204,15 +205,19 @@ DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@popshotchannel"
 DEFAULT_BOT_DISPLAY_NAME: str = "PlayOrderBot"
 
 _DYNAMIC_BOT_DISPLAY_NAME: Optional[str] = None
+_DYNAMIC_BOT_DISPLAY_NAME_TS: float = 0.0
+_DYNAMIC_BOT_DISPLAY_NAME_TTL: float = 2.0
 
 
 def set_bot_display_name(name: Optional[str]) -> None:
     """Sets the dynamic bot display name override in memory."""
-    global _DYNAMIC_BOT_DISPLAY_NAME
+    global _DYNAMIC_BOT_DISPLAY_NAME, _DYNAMIC_BOT_DISPLAY_NAME_TS
     if name and str(name).strip():
         _DYNAMIC_BOT_DISPLAY_NAME = str(name).strip()
+        _DYNAMIC_BOT_DISPLAY_NAME_TS = time.time()
     else:
         _DYNAMIC_BOT_DISPLAY_NAME = None
+        _DYNAMIC_BOT_DISPLAY_NAME_TS = 0.0
 
 
 def get_bot_display_name(settings_service: Any = None) -> str:
@@ -223,8 +228,9 @@ def get_bot_display_name(settings_service: Any = None) -> str:
     2. Environment variables: BOT_DISPLAY_NAME, BOT_NAME
     3. Default fallback: DEFAULT_BOT_DISPLAY_NAME ("PlayOrderBot")
     """
-    global _DYNAMIC_BOT_DISPLAY_NAME
-    if _DYNAMIC_BOT_DISPLAY_NAME:
+    global _DYNAMIC_BOT_DISPLAY_NAME, _DYNAMIC_BOT_DISPLAY_NAME_TS
+    now = time.time()
+    if _DYNAMIC_BOT_DISPLAY_NAME and (now - _DYNAMIC_BOT_DISPLAY_NAME_TS) < _DYNAMIC_BOT_DISPLAY_NAME_TTL:
         return _DYNAMIC_BOT_DISPLAY_NAME
 
     if settings_service is not None:
@@ -232,24 +238,37 @@ def get_bot_display_name(settings_service: Any = None) -> str:
             val = settings_service.get("bot_display_name") or settings_service.get("BOT_DISPLAY_NAME")
             if val and str(val).strip():
                 _DYNAMIC_BOT_DISPLAY_NAME = str(val).strip()
+                _DYNAMIC_BOT_DISPLAY_NAME_TS = now
                 return _DYNAMIC_BOT_DISPLAY_NAME
         except Exception:
             pass
 
     try:
-        db_file = os.getenv("SQLITE_DB_PATH", "playorderbot.db")
-        if os.path.exists(db_file):
-            import sqlite3
-            conn = sqlite3.connect(db_file, timeout=2.0)
-            cur = conn.cursor()
-            cur.execute(
-                "SELECT value FROM settings WHERE key IN ('bot_display_name', 'BOT_DISPLAY_NAME') AND value IS NOT NULL AND value != '' LIMIT 1;"
-            )
-            row = cur.fetchone()
-            conn.close()
-            if row and row[0] and str(row[0]).strip():
-                _DYNAMIC_BOT_DISPLAY_NAME = str(row[0]).strip()
-                return _DYNAMIC_BOT_DISPLAY_NAME
+        custom_db = os.getenv("SQLITE_DB_PATH")
+        candidates = []
+        if custom_db:
+            candidates.append(custom_db)
+        candidates.extend([
+            os.path.join(os.getcwd(), "data", "playorderbot.db"),
+            os.path.join(os.path.dirname(__file__), "data", "playorderbot.db"),
+            os.path.join(os.getcwd(), "playorderbot.db"),
+            "data/playorderbot.db",
+            "playorderbot.db",
+        ])
+        for db_file in candidates:
+            if db_file and os.path.exists(db_file) and os.path.getsize(db_file) > 0:
+                import sqlite3
+                conn = sqlite3.connect(db_file, timeout=2.0)
+                cur = conn.cursor()
+                cur.execute(
+                    "SELECT value FROM settings WHERE key IN ('bot_display_name', 'BOT_DISPLAY_NAME', 'bot_name', 'BOT_NAME') AND value IS NOT NULL AND value != '' LIMIT 1;"
+                )
+                row = cur.fetchone()
+                conn.close()
+                if row and row[0] and str(row[0]).strip():
+                    _DYNAMIC_BOT_DISPLAY_NAME = str(row[0]).strip()
+                    _DYNAMIC_BOT_DISPLAY_NAME_TS = now
+                    return _DYNAMIC_BOT_DISPLAY_NAME
     except Exception:
         pass
 

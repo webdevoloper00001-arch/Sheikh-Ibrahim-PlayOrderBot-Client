@@ -264,6 +264,8 @@ def create_application(
     application.bot_data["audit_service"] = audit_service
     application.bot_data["support_service"] = support_service
     application.bot_data["channel_service"] = channel_service
+    if channel_service is not None and hasattr(channel_service, "set_settings_service"):
+        channel_service.set_settings_service(settings_service)
     application.bot_data["payment_method_service"] = payment_method_service
     from app.services.tutorial_service import TutorialService
     application.bot_data["tutorial_service"] = TutorialService(

@@ -352,10 +352,20 @@ class OrderService:
         if not user_id:
             return None
         try:
+            u = None
             repo = self.firestore_repo
             if repo and hasattr(repo, "get_user"):
                 u = repo.get_user(user_id)
-                if isinstance(u, dict) and u.get("custom_rate_enabled"):
+            if not u and self.db is not None:
+                try:
+                    with self.db.get_connection() as conn:
+                        cur = conn.execute("SELECT * FROM users WHERE telegram_id = ? OR id = ? LIMIT 1;", (user_id, user_id))
+                        r = cur.fetchone()
+                        if r:
+                            u = dict(r)
+                except Exception:
+                    pass
+            if isinstance(u, dict) and u.get("custom_rate_enabled"):
                     if item_type:
                         itype_str = str(item_type).upper()
                         if "COUPON" in itype_str and u.get("custom_coupon_rate_bdt") is not None:

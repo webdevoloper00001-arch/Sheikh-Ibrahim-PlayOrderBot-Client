@@ -157,7 +157,7 @@ class PricingService:
 
     def list_currencies(self, active_only: bool = False) -> List[Dict[str, Any]]:
         """Lists all configured currencies with their conversion ratios and status."""
-        if self._cached_currencies is None:
+        if self._cached_currencies is None or self._cached_epoch < PricingService._cache_epoch:
             raw = self._get_raw_setting(CURRENCIES_CONFIG_KEY)
             if raw:
                 try:
@@ -166,6 +166,7 @@ class PricingService:
                     self._cached_currencies = [dict(c) for c in DEFAULT_CURRENCIES]
             else:
                 self._cached_currencies = [dict(c) for c in DEFAULT_CURRENCIES]
+            self._cached_epoch = PricingService._cache_epoch
 
         items = self._cached_currencies or []
         if active_only:
@@ -661,7 +662,7 @@ class PricingService:
 
     def list_pricing_rules(self, active_only: bool = False) -> List[Dict[str, Any]]:
         """Lists configured pricing rules."""
-        if self._cached_rules is None:
+        if self._cached_rules is None or self._cached_epoch < PricingService._cache_epoch:
             raw = self._get_raw_setting(PRICING_RULES_CONFIG_KEY)
             if raw:
                 try:
@@ -670,6 +671,7 @@ class PricingService:
                     self._cached_rules = []
             else:
                 self._cached_rules = []
+            self._cached_epoch = PricingService._cache_epoch
 
         rules = self._cached_rules or []
         if active_only:

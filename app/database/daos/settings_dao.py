@@ -155,12 +155,14 @@ class SettingsDAO:
         if active_client is not None:
             try:
                 self.get_collection_ref(active_client).document(clean_key).set(payload)
+                SettingsDAO.invalidate_cache()
                 return payload
             except Exception as exc:
                 logger.error("SettingsDAO.set error for key '%s': %s", clean_key, exc)
                 raise
 
         self._mock_storage[clean_key] = payload
+        SettingsDAO.invalidate_cache()
         return payload
 
     def get_all(self, client: Optional[Any] = None) -> Dict[str, Dict[str, Any]]:

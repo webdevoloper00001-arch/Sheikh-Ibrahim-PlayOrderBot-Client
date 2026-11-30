@@ -620,9 +620,11 @@ class SettingsService:
             except Exception as e:
                 logger.debug("Failed preparing reward_rates_config for gpc in settings_service.set: %s", e)
 
-        elif clean_k in ("bot_display_name", "bot_name"):
+        elif clean_k in ("bot_display_name", "bot_name", "BOT_DISPLAY_NAME", "BOT_NAME"):
             sync_map["bot_display_name"] = val_str
             sync_map["BOT_DISPLAY_NAME"] = val_str
+            sync_map["bot_name"] = val_str
+            sync_map["BOT_NAME"] = val_str
             try:
                 from config import set_bot_display_name
                 set_bot_display_name(val_str)
@@ -670,7 +672,7 @@ class SettingsService:
             except Exception as exc:
                 logger.warning("Failed to persist setting in SQLite db: %s", exc)
 
-        # Invalidate DAO and Pricing caches
+        # Invalidate DAO, Pricing, and Payment Method caches
         try:
             from app.database.daos.settings_dao import SettingsDAO
             SettingsDAO.invalidate_cache()
@@ -680,6 +682,12 @@ class SettingsService:
         try:
             from app.services.pricing_service import PricingService
             PricingService.invalidate_all_caches()
+        except Exception:
+            pass
+
+        try:
+            from app.services.payment_method_service import PaymentMethodService
+            PaymentMethodService.invalidate_all_caches()
         except Exception:
             pass
 
@@ -916,6 +924,8 @@ class SettingsService:
             clean_key = "rate_gpc_bdt"
         elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
             clean_key = "rate_coupon_bdt"
+
+        prev_val = self.get(clean_key, "")
 
         # Retrieve current version to increment
         current_version = 0

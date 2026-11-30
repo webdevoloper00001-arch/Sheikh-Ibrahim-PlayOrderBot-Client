@@ -5056,6 +5056,8 @@ def handle_admin_api_request(
                     repo.invalidate_users_cache(target_user_id)
                 elif hasattr(repo, "invalidate_user_cache"):
                     repo.invalidate_user_cache(target_user_id)
+                if hasattr(usr_svc, "invalidate_user_cache"):
+                    usr_svc.invalidate_user_cache(target_user_id)
 
                 # Audit event resolution (Canonical USER_STATUS_CHANGE matching existing contract)
                 audit_action = "USER_STATUS_CHANGE"
@@ -5230,10 +5232,12 @@ def handle_admin_api_request(
                 }
                 if hasattr(repo, "update_user"):
                     repo.update_user(target_user_id, **upd_fields)
-                if hasattr(repo, "invalidate_user_cache"):
-                    repo.invalidate_user_cache(target_user_id)
                 if hasattr(repo, "invalidate_users_cache"):
-                    repo.invalidate_users_cache(telegram_id=target_user_id)
+                    repo.invalidate_users_cache(target_user_id)
+                elif hasattr(repo, "invalidate_user_cache"):
+                    repo.invalidate_user_cache(target_user_id)
+                if hasattr(usr_svc, "invalidate_user_cache"):
+                    usr_svc.invalidate_user_cache(target_user_id)
                 try:
                     from app.services.pricing_service import PricingService
                     PricingService.invalidate_all_caches()
@@ -5384,6 +5388,10 @@ def handle_admin_api_request(
                     repo.update_user(target_user_id, **upd_fields)
                 if hasattr(repo, "invalidate_user_cache"):
                     repo.invalidate_user_cache(target_user_id)
+                if hasattr(repo, "invalidate_users_cache"):
+                    repo.invalidate_users_cache(target_user_id)
+                if hasattr(usr_svc, "invalidate_user_cache"):
+                    usr_svc.invalidate_user_cache(target_user_id)
 
                 if aud_svc and hasattr(aud_svc, "log"):
                     try:
@@ -5629,6 +5637,8 @@ def handle_admin_api_request(
                     repo.invalidate_users_cache(target_user_id)
                 elif hasattr(repo, "invalidate_user_cache"):
                     repo.invalidate_user_cache(target_user_id)
+                if hasattr(usr_svc, "invalidate_user_cache"):
+                    usr_svc.invalidate_user_cache(target_user_id)
 
                 updated_bal = repo.get_user_balance(target_user_id) if hasattr(repo, "get_user_balance") else None
                 if not isinstance(updated_bal, dict):

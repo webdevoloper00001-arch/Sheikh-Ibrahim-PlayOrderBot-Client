@@ -49,33 +49,81 @@ class ChannelService:
         channel_url: Optional[str] = None,
         channel_id: Optional[str] = None,
         cache_ttl_seconds: int = 45,
+        settings_service: Optional[Any] = None,
     ) -> None:
+        self.settings_service = settings_service
+        self._channel_url = ""
+        self._channel_username = ""
         if channel_url and not channel_username:
             try:
                 norm_url, derived_user = parse_telegram_channel_url(channel_url)
-                self.channel_url = norm_url
-                self.channel_username = derived_user
+                self._channel_url = norm_url
+                self._channel_username = derived_user
             except Exception:
-                self.channel_url = channel_url.strip()
+                self._channel_url = channel_url.strip()
                 raw_user = (channel_username or self.DEFAULT_CHANNEL_USERNAME).strip()
                 if not raw_user.startswith("@") and not raw_user.startswith("-"):
                     raw_user = f"@{raw_user}"
-                self.channel_username = raw_user
+                self._channel_username = raw_user
         else:
             raw_user = (channel_username or self.DEFAULT_CHANNEL_USERNAME).strip()
             if not raw_user.startswith("@") and not raw_user.startswith("-"):
                 raw_user = f"@{raw_user}"
-            self.channel_username = raw_user
-            self.channel_url = (channel_url or f"https://t.me/{self.channel_username.lstrip('@')}").strip()
+            self._channel_username = raw_user
+            self._channel_url = (channel_url or f"https://t.me/{self._channel_username.lstrip('@')}").strip()
 
         self.channel_id = channel_id.strip() if channel_id else None
         self.cache_ttl = cache_ttl_seconds
         # user_id -> (is_member: bool, timestamp: float, status_str: str)
         self._cache: Dict[int, Tuple[bool, float, str]] = {}
 
+    def set_settings_service(self, settings_service: Any) -> None:
+        """Injects or updates settings_service for dynamic channel URL/username lookups."""
+        self.settings_service = settings_service
+
+    @property
+    def channel_url(self) -> str:
+        if self.settings_service is not None:
+            try:
+                val = self.settings_service.get("official_channel_url") or self.settings_service.get("channel_url")
+                if val and str(val).strip():
+                    return str(val).strip()
+            except Exception:
+                pass
+        return self._channel_url
+
+    @channel_url.setter
+    def channel_url(self, val: str) -> None:
+        self._channel_url = str(val).strip() if val else ""
+
+    @property
+    def channel_username(self) -> str:
+        if self.settings_service is not None:
+            try:
+                val = self.settings_service.get("official_channel_username") or self.settings_service.get("channel_username")
+                if val and str(val).strip():
+                    u = str(val).strip()
+                    if not u.startswith("@") and not u.startswith("-"):
+                        u = f"@{u}"
+                    return u
+            except Exception:
+                pass
+        return self._channel_username
+
+    @channel_username.setter
+    def channel_username(self, val: str) -> None:
+        self._channel_username = str(val).strip() if val else ""
+
     @property
     def target_chat_id(self) -> str:
         """Returns the identifier used for Telegram getChatMember."""
+        if self.settings_service is not None:
+            try:
+                val = self.settings_service.get("official_channel_id") or self.settings_service.get("channel_id")
+                if val and str(val).strip():
+                    return str(val).strip()
+            except Exception:
+                pass
         return self.channel_id or self.channel_username
 
     def invalidate_cache(self, user_id: int) -> None:

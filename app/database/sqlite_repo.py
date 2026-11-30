@@ -486,11 +486,11 @@ class SQLiteRepository(BaseRepository):
     idempotency protection, and zero external Firebase cloud dependencies.
     """
 
-    ORDERS_CACHE_TTL: float = 30.0
-    WITHDRAWALS_CACHE_TTL: float = 30.0
-    USERS_CACHE_TTL: float = 30.0
-    DISPUTES_CACHE_TTL: float = 30.0
-    USER_PROFILE_CACHE_TTL: float = 30.0
+    ORDERS_CACHE_TTL: float = 2.0
+    WITHDRAWALS_CACHE_TTL: float = 2.0
+    USERS_CACHE_TTL: float = 2.0
+    DISPUTES_CACHE_TTL: float = 2.0
+    USER_PROFILE_CACHE_TTL: float = 1.0
 
     _orders_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
     _withdrawals_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
@@ -3518,6 +3518,11 @@ class SQLiteRepository(BaseRepository):
         }
         if reason:
             payload["reason"] = str(reason).strip()
+        try:
+            from app.database.daos.settings_dao import SettingsDAO
+            SettingsDAO.invalidate_cache()
+        except Exception:
+            pass
         if not self.use_mock and self.client is not None:
             self.client.collection("settings").document(key).set(payload)
             return payload
