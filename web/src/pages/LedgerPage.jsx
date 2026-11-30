@@ -541,7 +541,7 @@ export function LedgerPage() {
                           size="sm"
                           variant="ghost"
                           onClick={() => handleOpenDetail(entryCode)}
-                          className="text-xs text-brand-600 hover:text-brand-700"
+                          className="text-xs text-brand-600 hover:text-brand-700 hover:bg-brand-50 font-semibold"
                         >
                           <Eye className="w-3.5 h-3.5 mr-1" />
                           View

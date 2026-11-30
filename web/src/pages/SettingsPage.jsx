@@ -346,6 +346,7 @@ export function SettingsPage() {
             )}
             <Button
               size="sm"
+              variant="success"
               icon={Save}
               onClick={handleSaveSettings}
               isLoading={isSaving}

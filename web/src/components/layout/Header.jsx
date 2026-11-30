@@ -39,8 +39,8 @@ export function Header({
           <h2 className="text-base font-bold text-slate-900 tracking-tight">
             {currentMod.name}
           </h2>
-          <Badge variant="primary" size="sm" className="hidden sm:inline-flex">
-            Phase 5 Foundation
+          <Badge variant="primary" size="sm" className="hidden sm:inline-flex font-medium">
+            Live Console
           </Badge>
         </div>
       </div>

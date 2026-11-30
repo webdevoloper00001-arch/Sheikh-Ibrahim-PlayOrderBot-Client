@@ -693,6 +693,7 @@ export function WithdrawalsPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          className="text-brand-600 hover:text-brand-700 hover:bg-brand-50 font-semibold"
                           onClick={() => handleOpenDetail(w.payout_code)}
                         >
                           <Eye className="w-3.5 h-3.5 mr-1" />

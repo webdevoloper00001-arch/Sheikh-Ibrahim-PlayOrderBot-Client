@@ -277,8 +277,8 @@ export function DashboardPage({ onNavigate }) {
       value: overview.pending_payouts_count || 0,
       subtext: `৳${(overview.pending_payouts_bdt || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT pending`,
       icon: Wallet,
-      color: 'text-rose-600',
-      bg: 'bg-rose-50',
+      color: 'text-amber-600',
+      bg: 'bg-amber-50',
       action: () => onNavigate?.('withdrawals'),
     },
     {

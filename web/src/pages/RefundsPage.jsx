@@ -641,6 +641,7 @@ export function RefundsPage() {
                         <Button
                           size="xs"
                           variant="ghost"
+                          className="text-brand-600 hover:text-brand-700 hover:bg-brand-50 font-semibold"
                           onClick={() => handleOpenDetail(d)}
                         >
                           Inspect

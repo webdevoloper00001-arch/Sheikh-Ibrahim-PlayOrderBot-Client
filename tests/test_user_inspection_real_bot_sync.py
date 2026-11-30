@@ -226,7 +226,7 @@ class TestUserInspectionRealBotSync(unittest.TestCase):
         expected_hashes = {
             os.path.join(self.project_root, "app", "handlers", "user_handlers.py"): "88A498DD75D7F721EE4DDAD12A7CE3E1EF01213C1F1283392BB0F8FB00EC752F",
             os.path.join(self.project_root, "app", "localization", "messages.py"): "6A70791BD8C85855049C337C0143FD034F30636668181A9E07EAEAAA3964A9B3",
-            os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "538B2779FB2A9076A43636B28FE688B9CBBE2B9D85A2B27EC4D69E4266126287",
+            os.path.join(self.project_root, "web", "src", "pages", "WithdrawalsPage.jsx"): "D1513B41781DFF5E9D410EA8BFDA6B7D219FF3397EC20BAF160D44A921E37A18",
             os.path.join(self.project_root, "web", "src", "api", "client.js"): "B7E0E710ABE2B1CE33BEBAB9B7AEADD199352A2D880708CD676330543DD28EB0",
         }
         for file_path, expected_hash in expected_hashes.items():

@@ -419,6 +419,7 @@ export function UsersPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          className="text-brand-600 hover:text-brand-700 hover:bg-brand-50 font-semibold"
                           onClick={(e) => {
                             e.stopPropagation();
                             if (resolvedUserId) handleOpenUser(resolvedUserId);

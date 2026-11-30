@@ -684,6 +684,7 @@ export function OrdersPage() {
                         <Button
                           size="sm"
                           variant="ghost"
+                          className="text-brand-600 hover:text-brand-700 hover:bg-brand-50 font-semibold"
                           onClick={() => handleOpenDetail(order.order_code)}
                         >
                           <Eye className="w-3.5 h-3.5 mr-1" />
