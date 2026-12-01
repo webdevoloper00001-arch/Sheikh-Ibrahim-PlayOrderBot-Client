@@ -1367,6 +1367,33 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
 
     threading.Thread(target=_bg_registration_verifier, name="bg-webhook-verifier", daemon=True).start()
 
+    # Background live refund watcher: polls Google Play Voided Purchases API + live orders.get continuously
+    def _bg_refund_watcher() -> None:
+        import time
+        if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
+            return
+        try:
+            interval = max(10.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "30")))
+        except ValueError:
+            interval = 30.0
+        time.sleep(8.0)
+        logger.info("Background immediate refund watcher started (interval=%ss).", interval)
+        while True:
+            try:
+                bd = getattr(app, "bot_data", None) or {}
+                ord_svc = bd.get("order_service")
+                if ord_svc is not None and hasattr(ord_svc, "reconcile_voided_purchases"):
+                    gp_svc = getattr(ord_svc, "google_play_service", None)
+                    if gp_svc is not None and gp_svc.has_credentials():
+                        stats = ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=40)
+                        if stats.get("refunded", 0) > 0:
+                            logger.info("Background refund watcher detected & processed %s refund(s).", stats.get("refunded"))
+            except Exception as r_exc:
+                logger.warning("Background refund watcher iteration error: %s", r_exc)
+            time.sleep(interval)
+
+    threading.Thread(target=_bg_refund_watcher, name="bg-refund-watcher", daemon=True).start()
+
     try:
         server.serve_forever()
     finally:

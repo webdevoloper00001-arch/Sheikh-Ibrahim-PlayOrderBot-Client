@@ -207,6 +207,7 @@ def create_application(
         firestore_repo=firestore_repo,
         payment_method_service=payment_method_service,
         settings_service=settings_service,
+        order_service=order_service,
     )
 
     # Configure resilient HTTP request timeouts for Telegram Bot API
@@ -393,6 +394,31 @@ def main() -> None:
 
     # Start lightweight HTTP health-check server for container platforms
     health_server = start_health_server(host="0.0.0.0", port=app_config.port)
+
+    # Start background immediate refund watcher thread for polling mode
+    def _polling_refund_watcher() -> None:
+        import time as _time
+        if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
+            return
+        try:
+            interval = max(10.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "30")))
+        except ValueError:
+            interval = 30.0
+        _time.sleep(8.0)
+        logger.info("Polling mode immediate refund watcher started (interval=%ss).", interval)
+        while True:
+            try:
+                ord_svc = application.bot_data.get("order_service")
+                if ord_svc is not None and hasattr(ord_svc, "reconcile_voided_purchases"):
+                    gp_svc = getattr(ord_svc, "google_play_service", None)
+                    if gp_svc is not None and gp_svc.has_credentials():
+                        ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=40)
+            except Exception as exc:
+                logger.warning("Polling refund watcher error: %s", exc)
+            _time.sleep(interval)
+
+    import threading as _threading
+    _threading.Thread(target=_polling_refund_watcher, name="polling-refund-watcher", daemon=True).start()
 
     logger.info("PlayOrderBot successfully initialized. Starting polling loop...")
     try:

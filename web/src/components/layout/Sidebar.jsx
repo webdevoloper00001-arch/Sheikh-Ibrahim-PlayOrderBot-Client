@@ -11,7 +11,6 @@ import {
   BarChart3,
   Sliders,
   ShieldCheck,
-  History,
   LogOut,
   Shield,
   Coins,
@@ -29,7 +28,6 @@ export const MODULES = [
   { id: 'broadcast', name: 'Broadcast', icon: Megaphone },
   { id: 'reports', name: 'Reports & Analytics', icon: BarChart3 },
   { id: 'settings', name: 'Bot Settings', icon: Sliders },
-  { id: 'audit-trail', name: 'Audit Trail', icon: History },
 ];
 
 export function Sidebar({

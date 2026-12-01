@@ -450,14 +450,14 @@ export function DashboardPage({ onNavigate }) {
               <Card className="h-full flex flex-col">
                 <CardHeader
                   title="Recent Activity"
-                  subtitle="Live audit trail of operations"
+                  subtitle="Latest platform operations"
                   action={
                     <button
                       type="button"
-                      onClick={() => onNavigate?.('audit-trail')}
+                      onClick={() => onNavigate?.('orders')}
                       className="text-xs font-semibold text-brand-600 hover:text-brand-700"
                     >
-                      Audit Trail
+                      View Orders
                     </button>
                   }
                 />

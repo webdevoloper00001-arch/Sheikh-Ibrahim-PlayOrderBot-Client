@@ -1784,6 +1784,15 @@ class OrderService:
             return True, "VERIFIED", dict(order_dict)
 
         elif verify_res.status in (VerificationStatus.INVALID_PURCHASE, VerificationStatus.PURCHASE_CANCELED):
+            s_det = verify_res.sanitized_details if isinstance(verify_res.sanitized_details, dict) else {}
+            is_explicit_refund = (
+                bool(s_det.get("is_refunded"))
+                or bool(s_det.get("has_refund_details"))
+                or str(verify_res.order_state or "").strip().upper() in ("REFUNDED", "PARTIALLY_REFUNDED", "PENDING_REFUND", "VOIDED")
+                or "refund" in str(verify_res.message or "").lower()
+            )
+            sub_st = "REFUNDED" if is_explicit_refund else "REJECTED"
+            ver_st = "GOOGLE_API_REFUNDED" if is_explicit_refund else "GOOGLE_API_FAILED"
             order_dict = {
                 "id": len(self._runtime_orders) + 1,
                 "order_code": order_code,
@@ -1795,9 +1804,12 @@ class OrderService:
                 "purchase_token_hash": tok_hash,
                 "product_description": f"Product: {verify_res.product_id or 'Unknown'}",
                 "purchase_date": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
-                "submission_status": "REJECTED",
-                "verification_status": "GOOGLE_API_FAILED",
+                "submission_status": sub_st,
+                "verification_status": ver_st,
                 "financial_status": "NOT_ELIGIBLE",
+                "reward_amount_minor": 0,
+                "is_refunded": is_explicit_refund,
+                "refund_source": "GOOGLE_PLAY_VERIFY" if is_explicit_refund else None,
                 "review_note": f"Rejected by Google Play: {verify_res.message}",
                 "verification_data": v_data,
                 "verified_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
@@ -3355,7 +3367,20 @@ class OrderService:
                 order_data = self.firestore_repo.get_order_by_code(order_code)
                 if ok:
                     if order_data:
+                        self._runtime_orders[order_code] = dict(order_data)
                         uid = order_data.get("user_id") or order_data.get("telegram_id")
+                        if hasattr(self.firestore_repo, "invalidate_orders_cache"):
+                            self.firestore_repo.invalidate_orders_cache()
+                        if hasattr(self.firestore_repo, "invalidate_disputes_cache"):
+                            self.firestore_repo.invalidate_disputes_cache()
+                        if uid and hasattr(self.firestore_repo, "invalidate_users_cache"):
+                            self.firestore_repo.invalidate_users_cache(int(uid))
+                        try:
+                            from app.services.user_service import UserService
+                            if uid:
+                                UserService.invalidate_user_cache(int(uid))
+                        except Exception:
+                            pass
                         user_balance = self.firestore_repo.get_balance(int(uid)) if uid else None
                         self._notify_refund_to_user(order_data, user_balance)
                     return True, "ORDER_REFUNDED", order_data
@@ -3557,13 +3582,166 @@ class OrderService:
         )
         return ok, status_msg, updated_order
 
+    _user_refund_check_ts: Dict[int, float] = {}
+
+    def sync_order_refund_status(
+        self,
+        order_code_or_id: str,
+        order_obj: Optional[Dict[str, Any]] = None,
+    ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+        """
+        Immediately checks a single order directly against Google Play orders.get (verify_order_by_id).
+        If Google Play reports the order as refunded, partially refunded, voided, or canceled,
+        triggers process_order_refund() immediately with zero delay.
+        Returns: (refund_triggered: bool, status_msg: str, updated_order: dict | None)
+        """
+        if not self.google_play_service or not self.google_play_service.has_credentials():
+            return False, "UNCONFIGURED", order_obj
+
+        target_order = dict(order_obj) if isinstance(order_obj, dict) else None
+        if target_order is None and self.firestore_repo is not None:
+            target_order = self.firestore_repo.get_order_by_code(order_code_or_id)
+            if not target_order:
+                target_order = self.firestore_repo.get_order_by_normalized_id(str(order_code_or_id).strip().upper())
+        if target_order is None:
+            target_order = self._runtime_orders.get(order_code_or_id)
+
+        if not target_order:
+            return False, "ORDER_NOT_FOUND", None
+
+        if (
+            str(target_order.get("submission_status") or "").upper() == "REFUNDED"
+            or str(target_order.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED")
+            or target_order.get("is_refunded") is True
+        ):
+            return False, "ALREADY_REFUNDED", target_order
+
+        gpa_id = str(
+            target_order.get("order_id_normalized")
+            or target_order.get("google_play_order_id")
+            or ""
+        ).strip().upper()
+        order_code = target_order.get("order_code")
+        if not gpa_id or not gpa_id.startswith("GPA.") or not order_code:
+            return False, "SKIPPED_NON_GPA", target_order
+
+        try:
+            verify_res = self.google_play_service.verify_order_by_id(gpa_id)
+        except Exception as exc:
+            logger.debug("Live refund check error for order %s (%s): %s", order_code, gpa_id, exc)
+            return False, f"CHECK_ERROR: {exc}", target_order
+
+        if not verify_res or not hasattr(verify_res, "status"):
+            return False, "NO_RESULT", target_order
+
+        v_status = getattr(verify_res, "status", None)
+        v_state = str(getattr(verify_res, "order_state", "") or "").strip().upper()
+        s_det = getattr(verify_res, "sanitized_details", None)
+        s_det = s_det if isinstance(s_det, dict) else {}
+        v_msg = str(getattr(verify_res, "message", "") or "")
+
+        is_refund_detected = (
+            v_status == VerificationStatus.PURCHASE_CANCELED
+            or bool(s_det.get("is_refunded"))
+            or bool(s_det.get("has_refund_details"))
+            or v_state in ("REFUNDED", "PARTIALLY_REFUNDED", "PENDING_REFUND", "CANCELED", "CANCELLED", "VOIDED")
+            or (v_status == VerificationStatus.INVALID_PURCHASE and ("refund" in v_msg.lower() or "cancel" in v_msg.lower() or "void" in v_msg.lower()))
+        )
+
+        if is_refund_detected:
+            reason_str = f"Google Play live refund check ({v_state or v_status.value}): {v_msg or 'Order refunded/canceled'}"
+            ok, res_msg, updated = self.process_order_refund(
+                order_code=order_code,
+                admin_telegram_id=0,
+                reason=reason_str,
+                refund_source="GOOGLE_PLAY_LIVE_CHECK",
+            )
+            return ok, res_msg, updated
+
+        return False, "STILL_VALID", target_order
+
+    def check_user_orders_for_refunds(
+        self,
+        user_id: int,
+        max_orders: int = 25,
+        min_interval_seconds: float = 0.0,
+    ) -> Dict[str, Any]:
+        """
+        Immediately checks a user's recent APPROVED/CREDITED orders directly against Google Play
+        so any newly refunded order is detected and deducted BEFORE withdrawals or profile displays.
+        """
+        import time as _time
+
+        if not self.google_play_service or not self.google_play_service.has_credentials():
+            return {"checked": 0, "refunded": 0, "refunded_orders": [], "status": "UNCONFIGURED"}
+
+        try:
+            uid = int(user_id)
+        except (TypeError, ValueError):
+            return {"checked": 0, "refunded": 0, "refunded_orders": [], "status": "INVALID_USER"}
+
+        now_ts = _time.time()
+        last_ts = self._user_refund_check_ts.get(uid, 0.0)
+        if min_interval_seconds > 0 and (now_ts - last_ts) < min_interval_seconds:
+            return {"checked": 0, "refunded": 0, "refunded_orders": [], "status": "THROTTLED"}
+        self._user_refund_check_ts[uid] = now_ts
+
+        # Gather user's active approved/credited orders (newest first)
+        candidate_orders: List[Dict[str, Any]] = []
+        try:
+            all_u_orders = self.get_all_submitted_orders(user_id=uid, telegram_id=uid)
+            for o in all_u_orders:
+                if not isinstance(o, dict):
+                    continue
+                sub_st = str(o.get("submission_status") or "").upper()
+                fin_st = str(o.get("financial_status") or "").upper()
+                if o.get("is_refunded") is True or sub_st == "REFUNDED" or fin_st in ("REVERSED", "REFUNDED"):
+                    continue
+                if sub_st == "APPROVED" or fin_st == "CREDITED":
+                    candidate_orders.append(o)
+        except Exception as exc:
+            logger.debug("check_user_orders_for_refunds order fetch error for uid=%s: %s", uid, exc)
+
+        candidate_orders.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
+        to_check = candidate_orders[:max(1, max_orders)]
+
+        checked = 0
+        refunded = 0
+        refunded_orders: List[str] = []
+        for ord_item in to_check:
+            code = ord_item.get("order_code")
+            if not code:
+                continue
+            checked += 1
+            triggered, _, _ = self.sync_order_refund_status(code, order_obj=ord_item)
+            if triggered:
+                refunded += 1
+                refunded_orders.append(str(code))
+
+        if refunded > 0:
+            logger.info(
+                "Immediate per-user refund sync caught %d refunded order(s) for user %s: %s",
+                refunded,
+                uid,
+                refunded_orders,
+            )
+
+        return {
+            "checked": checked,
+            "refunded": refunded,
+            "refunded_orders": refunded_orders,
+            "status": "COMPLETED",
+        }
+
     def reconcile_voided_purchases(
         self,
         start_time_millis: Optional[int] = None,
+        also_verify_recent_orders: bool = True,
+        max_live_verify: int = 50,
     ) -> Dict[str, Any]:
         """
-        Polls Google Play Voided Purchases API and reconciles any orders
-        that were refunded or voided since the last reconciliation run.
+        Polls Google Play Voided Purchases API AND optionally live-verifies recent APPROVED/CREDITED
+        orders via orders.get so refunds are caught immediately without waiting for voidedpurchases lag.
         """
         if not self.google_play_service or not self.google_play_service.has_credentials():
             logger.info("Google Play service credentials not configured; skipping voided purchases reconciliation.")
@@ -3572,6 +3750,8 @@ class OrderService:
                 "refunded": 0,
                 "skipped": 0,
                 "unmatched": 0,
+                "live_checked": 0,
+                "live_refunded": 0,
                 "status": "UNCONFIGURED",
             }
 
@@ -3586,6 +3766,8 @@ class OrderService:
                 "refunded": 0,
                 "skipped": 0,
                 "unmatched": 0,
+                "live_checked": 0,
+                "live_refunded": 0,
                 "error": str(exc),
             }
 
@@ -3640,15 +3822,61 @@ class OrderService:
             else:
                 skipped += 1
 
+        # Step 2: Live orders.get check on recent APPROVED/CREDITED orders to catch immediate refunds
+        # before Google Play Voided Purchases API propagates them.
+        live_checked = 0
+        live_refunded = 0
+        if also_verify_recent_orders and hasattr(self.google_play_service, "verify_order_by_id"):
+            recent_orders: List[Dict[str, Any]] = []
+            try:
+                if self.firestore_repo is not None:
+                    if hasattr(self.firestore_repo, "list_all_orders"):
+                        recent_orders = self.firestore_repo.list_all_orders(limit=max_live_verify * 2) or []
+                    elif hasattr(self.firestore_repo, "list_orders"):
+                        recent_orders = self.firestore_repo.list_orders(limit=max_live_verify * 2) or []
+                    elif hasattr(self.firestore_repo, "list_orders_paginated"):
+                        paged = self.firestore_repo.list_orders_paginated(limit=max_live_verify * 2)
+                        if isinstance(paged, dict):
+                            recent_orders = paged.get("orders") or paged.get("items") or []
+                        elif isinstance(paged, tuple):
+                            recent_orders = paged[0] or []
+                if not recent_orders and self._runtime_orders:
+                    recent_orders = [dict(o) for o in self._runtime_orders.values()]
+            except Exception as list_exc:
+                logger.debug("reconcile_voided_purchases recent orders fetch note: %s", list_exc)
+
+            active_approved = [
+                o for o in recent_orders
+                if isinstance(o, dict)
+                and not o.get("is_refunded")
+                and str(o.get("submission_status") or "").upper() == "APPROVED"
+                and str(o.get("financial_status") or "").upper() == "CREDITED"
+                and str(o.get("order_id_normalized") or "").strip().upper().startswith("GPA.")
+            ]
+            active_approved.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
+            for ord_item in active_approved[:max(1, max_live_verify)]:
+                code = ord_item.get("order_code")
+                if not code:
+                    continue
+                live_checked += 1
+                triggered, _, _ = self.sync_order_refund_status(code, order_obj=ord_item)
+                if triggered:
+                    live_refunded += 1
+                    refunded += 1
+
         logger.info(
-            "Voided purchases reconciliation completed: checked=%d, refunded=%d, skipped=%d, unmatched=%d",
+            "Voided purchases & live refund reconciliation completed: checked=%d, live_checked=%d, refunded=%d (live=%d), skipped=%d, unmatched=%d",
             checked,
+            live_checked,
             refunded,
+            live_refunded,
             skipped,
             unmatched,
         )
         return {
             "checked": checked,
+            "live_checked": live_checked,
+            "live_refunded": live_refunded,
             "refunded": refunded,
             "skipped": skipped,
             "unmatched": unmatched,

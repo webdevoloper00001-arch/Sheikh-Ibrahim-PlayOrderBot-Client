@@ -411,6 +411,14 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     ratio_jpy = _fmt_ratio("JPY", 100)
     ratio_aud = _fmt_ratio("AUD", 1.4)
 
+    # Immediate lightweight refund sync before rendering profile balances
+    os_svc_prof = context.bot_data.get("order_service")
+    if os_svc_prof is not None and hasattr(os_svc_prof, "check_user_orders_for_refunds"):
+        try:
+            os_svc_prof.check_user_orders_for_refunds(user_id, max_orders=15, min_interval_seconds=15.0)
+        except Exception:
+            pass
+
     # 3. Available and Refunded Product Balances
     product_balances = us.get_user_product_balances(user_id)
     available_gpc_val = product_balances.get("available_gpc", 0)
@@ -2750,6 +2758,14 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
 
         # B. Check available balance and minimum threshold (50 BDT)
+        # Immediate pre-withdrawal Google Play refund sync so refunded orders are deducted before showing balance
+        os_svc_w = context.bot_data.get("order_service")
+        if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
+            try:
+                os_svc_w.check_user_orders_for_refunds(uid, max_orders=25, min_interval_seconds=0.0)
+            except Exception:
+                pass
+
         bal = ls.get_user_balance(uid)
         avail_paisa = bal.get("available_paisa", 0)
         ss: Optional[SettingsService] = context.bot_data.get("settings_service")
@@ -3008,6 +3024,14 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 await query.edit_message_text(msg)
                 return
 
+        # Immediate pre-withdrawal Google Play refund sync so refunded orders are deducted before showing balance
+        os_svc_w = context.bot_data.get("order_service")
+        if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
+            try:
+                os_svc_w.check_user_orders_for_refunds(uid, max_orders=25, min_interval_seconds=0.0)
+            except Exception:
+                pass
+
         bal = ls.get_user_balance(uid)
         avail_paisa = bal.get("available_paisa", 0)
         avail_bdt = avail_paisa / 100.0
@@ -3126,6 +3150,14 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 return
 
             # Check balance again
+            # Immediate pre-withdrawal Google Play refund sync so refunded orders are deducted before reserving funds
+            os_svc_w = context.bot_data.get("order_service")
+            if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
+                try:
+                    os_svc_w.check_user_orders_for_refunds(uid, max_orders=25, min_interval_seconds=0.0)
+                except Exception:
+                    pass
+
             bal = ls.get_user_balance(uid)
             avail_paisa = bal.get("available_paisa", 0)
             if amt_paisa > avail_paisa:

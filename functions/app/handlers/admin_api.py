@@ -1870,9 +1870,18 @@ def _resolve_admin_services(
     if ord_svc is None:
         ord_svc = OrderService(firestore_repo=repo, settings_service=set_svc)
     if pay_svc is None:
-        pay_svc = PayoutService(firestore_repo=repo, payment_method_service=pm_svc, ledger_service=led_svc, settings_service=set_svc)
-    elif getattr(pay_svc, "settings_service", None) is None and set_svc is not None:
-        pay_svc.settings_service = set_svc
+        pay_svc = PayoutService(
+            firestore_repo=repo,
+            payment_method_service=pm_svc,
+            ledger_service=led_svc,
+            settings_service=set_svc,
+            order_service=ord_svc,
+        )
+    else:
+        if getattr(pay_svc, "settings_service", None) is None and set_svc is not None:
+            pay_svc.settings_service = set_svc
+        if getattr(pay_svc, "order_service", None) is None and ord_svc is not None:
+            pay_svc.order_service = ord_svc
     if usr_svc is None:
         usr_svc = UserService(firestore_repo=repo)
 

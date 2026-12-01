@@ -54,12 +54,14 @@ class PayoutService:
         firestore_repo: Optional[Any] = None,
         payment_method_service: Optional[Any] = None,
         settings_service: Optional[Any] = None,
+        order_service: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.ledger_service = ledger_service
         self.firestore_repo = firestore_repo
         self._payment_method_service = payment_method_service
         self.settings_service = settings_service
+        self.order_service = order_service
 
     def get_binance_usdt_rate(self) -> Decimal:
         """Resolves the live configured Binance USDT/BDT conversion rate dynamically."""
@@ -268,6 +270,13 @@ class PayoutService:
                 "ACCOUNT_SUSPENDED: Account is suspended and cannot request withdrawals.",
                 None,
             )
+
+        # Pre-withdrawal immediate Google Play refund check to prevent withdrawing recently refunded funds
+        if self.order_service is not None and hasattr(self.order_service, "check_user_orders_for_refunds"):
+            try:
+                self.order_service.check_user_orders_for_refunds(user_id, max_orders=25, min_interval_seconds=0.0)
+            except Exception as ref_exc:
+                logger.debug("Pre-withdrawal refund check skipped/error for user %s: %s", user_id, ref_exc)
 
         if self.payment_method_service:
             r_key = self.payment_method_service.resolve_rail_key(payment_method)

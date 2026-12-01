@@ -2810,6 +2810,16 @@ class SQLiteRepository(BaseRepository):
             reward_minor = int(o.get("reward_amount_minor", 0))
 
             if f_status != "CREDITED" or reward_minor <= 0:
+                uid_uncred = int(o.get("user_id") or o.get("telegram_id") or 0)
+                prev_sub = str(o.get("submission_status") or "").upper()
+                if prev_sub in ("PENDING_VERIFICATION", "PENDING") and reward_minor > 0 and uid_uncred:
+                    b_cur = self.get_user_balance(uid_uncred)
+                    cur_pend = int(b_cur.get("pending_paisa", 0))
+                    new_pend = max(0, cur_pend - reward_minor)
+                    self.update_balances(uid_uncred, pending_paisa=new_pend, updated_at=now_str)
+                    if str(uid_uncred) in self._mock_data.get("balances", {}):
+                        self._mock_data["balances"][str(uid_uncred)]["pending_paisa"] = new_pend
+                        self._mock_data["balances"][str(uid_uncred)]["updated_at"] = now_str
                 o["submission_status"] = "REFUNDED"
                 o["financial_status"] = "NOT_ELIGIBLE" if f_status != "CREDITED" else "REVERSED"
                 o["is_refunded"] = True
@@ -2821,6 +2831,24 @@ class SQLiteRepository(BaseRepository):
                 o["reviewed_at"] = now_str
                 o["review_note"] = review_note
                 o["updated_at"] = now_str
+                if self.db is not None:
+                    try:
+                        with self.db.transaction() as conn:
+                            conn.execute(
+                                """
+                                UPDATE orders
+                                SET submission_status = 'REFUNDED',
+                                    financial_status = ?,
+                                    reviewed_by = ?,
+                                    reviewed_at = ?,
+                                    review_note = ?,
+                                    updated_at = ?
+                                WHERE order_code = ?;
+                                """,
+                                (o["financial_status"], int(admin_telegram_id), now_str, review_note, now_str, order_code),
+                            )
+                    except Exception as db_exc:
+                        logger.warning("DB sync error in atomic_refund_order uncredited (%s): %s", order_code, db_exc)
                 self._sync_refund_to_dispute(
                     order_code=order_code,
                     admin_telegram_id=admin_telegram_id,
@@ -2829,6 +2857,10 @@ class SQLiteRepository(BaseRepository):
                     deducted_paisa=0,
                     unrecovered_paisa=0,
                 )
+                self.invalidate_orders_cache()
+                self.invalidate_disputes_cache()
+                if uid_uncred:
+                    self.invalidate_users_cache(uid_uncred)
                 return True, "REFUNDED_UNCREDITED"
 
             uid = int(o["user_id"])
@@ -2966,6 +2998,11 @@ class SQLiteRepository(BaseRepository):
             self.invalidate_orders_cache()
             self.invalidate_disputes_cache()
             self.invalidate_users_cache(uid)
+            try:
+                from app.services.user_service import UserService
+                UserService.invalidate_user_cache(uid)
+            except Exception:
+                pass
             return True, "SUCCESS"
 
     # -------------------------------------------------------------------------

@@ -425,6 +425,57 @@ class GooglePlayService:
             logger.error("Failed to consume purchase for package=%s, sku=%s: %s", package_name, product_id, exc)
             return False
 
+    @staticmethod
+    def detect_refund_in_order_response(response: Optional[Dict[str, Any]]) -> Tuple[bool, str]:
+        """
+        Inspects a Google Play Monetization Orders API (orders.get) response for any refund or
+        cancellation/voided indicator across top-level state, refundDetails, orderHistory events,
+        totalRefundedAmount, and per-line-item refund details.
+        Returns: (is_refunded: bool, reason: str)
+        """
+        if not isinstance(response, dict):
+            return False, ""
+
+        state_upper = str(response.get("state") or "").strip().upper()
+        if state_upper in ("REFUNDED", "PARTIALLY_REFUNDED", "PENDING_REFUND", "VOIDED"):
+            return True, f"Google Play order state is {state_upper}"
+
+        if response.get("refundDetails"):
+            return True, "Google Play order contains refundDetails"
+
+        order_history = response.get("orderHistory")
+        if isinstance(order_history, dict):
+            if order_history.get("refundEvents"):
+                return True, "Google Play orderHistory contains refundEvents"
+            if order_history.get("partialRefundEvents"):
+                return True, "Google Play orderHistory contains partialRefundEvents"
+            if order_history.get("cancellationEvent"):
+                return True, "Google Play orderHistory contains cancellationEvent"
+
+        for amt_key in ("totalRefundedAmount", "refundedAmount"):
+            amt_obj = response.get(amt_key)
+            if isinstance(amt_obj, dict):
+                try:
+                    units = int(amt_obj.get("units") or 0)
+                    nanos = int(amt_obj.get("nanos") or 0)
+                    if units > 0 or nanos > 0:
+                        return True, f"Google Play order has positive {amt_key}"
+                except (ValueError, TypeError):
+                    pass
+
+        line_items = response.get("lineItems") or []
+        if isinstance(line_items, list):
+            for idx, item in enumerate(line_items):
+                if not isinstance(item, dict):
+                    continue
+                if item.get("refundDetails"):
+                    return True, f"Google Play lineItem[{idx}] contains refundDetails"
+                li_state = str(item.get("state") or "").strip().upper()
+                if li_state in ("REFUNDED", "PARTIALLY_REFUNDED", "PENDING_REFUND", "VOIDED"):
+                    return True, f"Google Play lineItem[{idx}] state is {li_state}"
+
+        return False, ""
+
     def verify_order_by_id(
         self,
         order_id: str,
@@ -629,17 +680,20 @@ class GooglePlayService:
                 sanitized_details=sanitized_details,
             )
 
-        # Check refund details
-        if refund_details:
-            logger.warning("Order %s has refund details recorded on Google Play.", norm_id)
+        # Check all refund indicators (top-level state, refundDetails, orderHistory events, lineItems, totalRefundedAmount)
+        is_refunded_resp, refund_reason_str = self.detect_refund_in_order_response(response)
+        if is_refunded_resp:
+            sanitized_details["is_refunded"] = True
+            sanitized_details["refund_reason"] = refund_reason_str
+            logger.warning("Order %s detected as refunded on Google Play: %s", norm_id, refund_reason_str)
             return VerificationResult(
                 status=VerificationStatus.INVALID_PURCHASE,
-                message="Google Play reported this order as refunded.",
+                message=f"Google Play reported this order as refunded ({refund_reason_str}).",
                 order_id=api_order_id or norm_id,
                 package_name=matched_pkg,
                 product_id=product_id,
                 purchase_token=purchase_token,
-                order_state=order_state,
+                order_state=order_state or "REFUNDED",
                 sanitized_details=sanitized_details,
             )
 
@@ -789,31 +843,41 @@ class GooglePlayService:
 
         for pkg in packages_to_check:
             try:
-                request_params: Dict[str, Any] = {
-                    "packageName": pkg,
-                    "maxResults": min(max_results, 1000),
-                }
-                if start_time_millis is not None:
-                    request_params["startTime"] = str(start_time_millis)
-                if end_time_millis is not None:
-                    request_params["endTime"] = str(end_time_millis)
-                if token:
-                    request_params["token"] = token
-                if type_ is not None:
-                    request_params["type"] = type_
+                page_token = token
+                pages_fetched = 0
+                max_pages = 10
+                while pages_fetched < max_pages:
+                    request_params: Dict[str, Any] = {
+                        "packageName": pkg,
+                        "maxResults": min(max_results, 1000),
+                    }
+                    if start_time_millis is not None:
+                        request_params["startTime"] = str(start_time_millis)
+                    if end_time_millis is not None:
+                        request_params["endTime"] = str(end_time_millis)
+                    if page_token:
+                        request_params["token"] = page_token
+                    if type_ is not None:
+                        request_params["type"] = type_
 
-                voided_resource = client.purchases().voidedpurchases()
-                response = voided_resource.list(**request_params).execute()
+                    voided_resource = client.purchases().voidedpurchases()
+                    response = voided_resource.list(**request_params).execute()
 
-                items = response.get("voidedPurchases") or []
-                for item in items:
-                    item_copy = dict(item)
-                    item_copy.setdefault("packageName", pkg)
-                    all_voided.append(item_copy)
+                    items = response.get("voidedPurchases") or []
+                    for item in items:
+                        item_copy = dict(item)
+                        item_copy.setdefault("packageName", pkg)
+                        all_voided.append(item_copy)
 
-                token_pag = response.get("tokenPagination") or {}
-                if token_pag.get("nextPageToken"):
-                    next_page_token = token_pag["nextPageToken"]
+                    token_pag = response.get("tokenPagination") or {}
+                    next_tok = token_pag.get("nextPageToken")
+                    pages_fetched += 1
+                    if next_tok and next_tok != page_token:
+                        page_token = next_tok
+                        next_page_token = next_tok
+                    else:
+                        next_page_token = next_tok
+                        break
 
             except HttpError as http_err:
                 logger.error(
@@ -937,7 +1001,28 @@ class GooglePlayService:
                 "raw": data_json,
             }
 
-        # 4. Generic or unrecognized notification
+        # 4. Subscription revocation notification (notificationType: 12 = SUBSCRIPTION_REVOKED)
+        if "subscriptionNotification" in data_json:
+            sub = data_json["subscriptionNotification"]
+            notification_type = sub.get("notificationType")
+            purchase_token = sub.get("purchaseToken")
+            subscription_id = sub.get("subscriptionId")
+            order_id = sub.get("orderId")
+            is_revoked = notification_type == 12
+            return {
+                "event_type": "SUBSCRIPTION_REVOKED" if is_revoked else f"SUBSCRIPTION_EVENT_{notification_type}",
+                "is_test": False,
+                "is_refund": is_revoked,
+                "notification_type": notification_type,
+                "order_id": order_id,
+                "purchase_token": purchase_token,
+                "sku": subscription_id,
+                "package_name": package_name,
+                "event_time_millis": event_time_millis,
+                "raw": data_json,
+            }
+
+        # 5. Generic or unrecognized notification
         return {
             "event_type": "UNKNOWN",
             "is_test": False,
