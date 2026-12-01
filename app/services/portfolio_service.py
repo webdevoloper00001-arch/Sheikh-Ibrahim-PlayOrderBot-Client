@@ -166,13 +166,14 @@ def extract_order_listed_usd_cents(
                     return parsed
                 saw_explicit_zero = True
 
-    # Check nested sanitized_details if present from GooglePlayService verification
-    details = ord_dict.get("sanitized_details")
-    if isinstance(details, dict):
-        for k in ("list_price", "total_price"):
-            parsed = _parse_usd_to_cents(details.get(k))
-            if parsed is not None and parsed > 0:
-                return parsed
+    # Check nested sanitized_details / calculation_metadata if present
+    for nested_key in ("sanitized_details", "calculation_metadata"):
+        details = ord_dict.get(nested_key)
+        if isinstance(details, dict):
+            for k in ("listed_price_usd", "list_price", "total_price"):
+                parsed = _parse_usd_to_cents(details.get(k))
+                if parsed is not None and parsed > 0:
+                    return parsed
 
     # Optional pricing catalog fallback by product_id / sku
     if pricing_catalog and not saw_explicit_zero:
@@ -393,7 +394,12 @@ class PortfolioService:
 
         p = str(period or "this_month").strip().lower()
         if p in ("today",):
-            return ("today", f"Today ({today_start.strftime('%Y-%m-%d')})", today_start, today_end)
+            return (
+                "today",
+                f"Today ({today_start.strftime('%Y-%m-%d')}, Orders from 1:00 PM BST)",
+                today_start,
+                today_end,
+            )
         if p in ("7d", "last_7_days", "7days", "week"):
             s = today_start - timedelta(days=6)
             return ("7d", f"Last 7 Days ({s.strftime('%Y-%m-%d')} to {today_start.strftime('%Y-%m-%d')})", s, today_end)
@@ -444,14 +450,42 @@ class PortfolioService:
 
     @staticmethod
     def _order_bd_dt(ord_dict: Dict[str, Any]) -> Optional[datetime]:
+        """
+        Resolves the authoritative purchase/order timestamp in Asia/Dhaka (`UTC+06:00`),
+        preferring Google Play `purchase_date` / `purchase_time_millis` / `purchased_at`
+        before falling back to `created_at` / `submitted_at` / `verified_at` / `timestamp`.
+        """
         raw = (
-            ord_dict.get("created_at")
+            ord_dict.get("purchase_date")
+            or ord_dict.get("purchase_time_millis")
+            or ord_dict.get("purchased_at")
+            or ord_dict.get("created_at")
             or ord_dict.get("submitted_at")
             or ord_dict.get("verified_at")
             or ord_dict.get("timestamp")
         )
         dt = parse_iso_or_sql_dt(raw)
         return dt.astimezone(BD_TZ) if dt else None
+
+    @staticmethod
+    def _is_before_today_1300_cutoff(ord_dict: Dict[str, Any], dt_bd: Optional[datetime], today_cutoff_1300_bd: datetime) -> bool:
+        """
+        Enforces today's 13:00:00 (1:00 PM Asia/Dhaka) cutoff for today's purchases/orders:
+        - Excludes any purchase/order occurring on today's BD date strictly before 13:00:00 BST.
+        - Counts purchases/orders occurring at or after 13:00:00 BST today (and historical days).
+        """
+        today_date = today_cutoff_1300_bd.date()
+        if dt_bd is not None and dt_bd.date() == today_date and dt_bd < today_cutoff_1300_bd:
+            return True
+        # Also verify explicit purchase_date if separate from fallback timestamp
+        raw_p = ord_dict.get("purchase_date") or ord_dict.get("purchase_time_millis") or ord_dict.get("purchased_at")
+        if raw_p is not None:
+            p_utc = parse_iso_or_sql_dt(raw_p)
+            if p_utc is not None:
+                p_bd = p_utc.astimezone(BD_TZ)
+                if p_bd.date() == today_date and p_bd < today_cutoff_1300_bd:
+                    return True
+        return False
 
     @staticmethod
     def _withdrawal_bd_dt(w_dict: Dict[str, Any]) -> Optional[datetime]:
@@ -589,6 +623,7 @@ class PortfolioService:
                     cur_y += 1
 
         base_now = (now_utc or datetime.now(timezone.utc)).astimezone(BD_TZ)
+        today_cutoff_1300_bd = base_now.replace(hour=13, minute=0, second=0, microsecond=0)
         if not monthly_buckets:
             y_iter = base_now.year
             m_iter = base_now.month - 11
@@ -621,6 +656,10 @@ class PortfolioService:
         for o in all_orders:
             dt_bd = self._order_bd_dt(o)
             if (s_dt or e_dt) and dt_bd is None:
+                continue
+
+            # Enforce today's 13:00:00 (1:00 PM Asia/Dhaka) cutoff for today's purchases/orders
+            if self._is_before_today_1300_cutoff(o, dt_bd, today_cutoff_1300_bd):
                 continue
 
             in_period = True
@@ -823,6 +862,8 @@ class PortfolioService:
             "period_label": period_label,
             "start_date": s_dt.strftime("%Y-%m-%d") if s_dt else None,
             "end_date": e_dt.strftime("%Y-%m-%d") if e_dt else None,
+            "today_order_cutoff_bst": today_cutoff_1300_bd.strftime("%Y-%m-%d %H:%M:%S"),
+            "timezone": "Asia/Dhaka",
             "generated_at": get_bd_time_str(),
             "summary": {
                 # GPC (USD Listed Price)

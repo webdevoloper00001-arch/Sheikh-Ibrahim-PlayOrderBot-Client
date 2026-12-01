@@ -230,7 +230,7 @@ export function AdminPortfolioPage() {
           </h2>
           <p className="text-xs text-slate-500 mt-1">
             {portfolio?.period_label
-              ? `${portfolio.period_label} • GPC & Coupon USD listed price volume alongside BDT disbursements & standing (Asia/Dhaka UTC+6).`
+              ? `${portfolio.period_label} • GPC & Coupon USD listed price volume and BDT payouts (Asia/Dhaka UTC+6, today's order cutoff 1:00 PM BST).`
               : 'GPC & Coupon USD listed price volume, disbursed BDT by payment method, pending obligations, and time-series portfolio standing.'}
           </p>
         </div>
