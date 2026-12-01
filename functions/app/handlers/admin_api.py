@@ -2024,6 +2024,7 @@ def handle_admin_api_request(
         "/api/admin/settings",
         "/api/admin/payment-methods",
         "/api/admin/video-tutorials",
+        "/api/admin/portfolio",
         "/api/admin/reports",
         "/api/admin/broadcast",
         "/api/admin/roles",
@@ -8337,6 +8338,46 @@ def handle_admin_api_request(
                 base_headers,
                 json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
             )
+
+    # -------------------------------------------------------------------------
+    # Admin Portfolio Analytics Endpoints (/api/admin/portfolio)
+    # -------------------------------------------------------------------------
+    if norm_path == "/api/admin/portfolio" or norm_path.startswith("/api/admin/portfolio/"):
+        if norm_method != "GET":
+            return (
+                405,
+                base_headers,
+                json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+            )
+        from app.services.portfolio_service import PortfolioService
+        port_svc = PortfolioService(firestore_repo=repo)
+        period_param = query_params.get("period", ["this_month"])[0]
+        start_param = query_params.get("start_date", [None])[0] or query_params.get("startDate", [None])[0]
+        end_param = query_params.get("end_date", [None])[0] or query_params.get("endDate", [None])[0]
+        fmt_param = (query_params.get("format", [""])[0] or "").strip().lower()
+
+        portfolio_data = port_svc.get_portfolio(
+            period=period_param,
+            start_date=start_param,
+            end_date=end_param,
+        )
+
+        if norm_path == "/api/admin/portfolio/export-csv" or fmt_param == "csv":
+            csv_text = port_svc.export_portfolio_csv(portfolio_data)
+            csv_headers = dict(base_headers)
+            csv_headers["Content-Type"] = "text/csv; charset=utf-8"
+            csv_headers["Content-Disposition"] = f'attachment; filename="admin_portfolio_{portfolio_data.get("period", "report")}.csv"'
+            return (
+                200,
+                csv_headers,
+                csv_text.encode("utf-8"),
+            )
+
+        return (
+            200,
+            base_headers,
+            _safe_json_dumps(portfolio_data),
+        )
 
     # -------------------------------------------------------------------------
     # Phase 4.4: Reports & Analytics Endpoints (/api/admin/reports)

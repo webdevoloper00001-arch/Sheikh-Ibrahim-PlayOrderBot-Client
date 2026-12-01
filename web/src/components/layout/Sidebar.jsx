@@ -5,7 +5,7 @@ import {
   Users,
   Wallet,
   CreditCard,
-  BookOpen,
+  Briefcase,
   RotateCcw,
   Megaphone,
   BarChart3,
@@ -19,12 +19,12 @@ import {
 
 export const MODULES = [
   { id: 'dashboard', name: 'Dashboard', icon: LayoutDashboard },
+  { id: 'portfolio', name: 'Admin Portfolio', icon: Briefcase },
   { id: 'orders', name: 'Orders', icon: ShoppingCart },
   { id: 'users', name: 'Users', icon: Users },
   { id: 'withdrawals', name: 'Withdrawals', icon: Wallet },
   { id: 'payment-methods', name: 'Payment Methods', icon: CreditCard },
   { id: 'currency-pricing', name: 'Currency & Pricing', icon: Coins },
-  { id: 'ledger', name: 'Financial Ledger', icon: BookOpen },
   { id: 'refunds', name: 'Refunds', icon: RotateCcw },
   { id: 'broadcast', name: 'Broadcast', icon: Megaphone },
   { id: 'video-tutorials', name: 'Video Tutorials', icon: PlayCircle },

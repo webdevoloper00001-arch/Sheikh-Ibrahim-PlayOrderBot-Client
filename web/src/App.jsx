@@ -14,7 +14,7 @@ import { UsersPage } from './pages/UsersPage';
 import { WithdrawalsPage } from './pages/WithdrawalsPage';
 import { PaymentMethodsPage } from './pages/PaymentMethodsPage';
 import { CurrencyPricingPage } from './pages/CurrencyPricingPage';
-import { LedgerPage } from './pages/LedgerPage';
+import { AdminPortfolioPage } from './pages/AdminPortfolioPage';
 import { RefundsPage } from './pages/RefundsPage';
 import { BroadcastPage } from './pages/BroadcastPage';
 import { VideoTutorialsPage } from './pages/VideoTutorialsPage';
@@ -101,8 +101,8 @@ export function App() {
         return <PaymentMethodsPage />;
       case 'currency-pricing':
         return <CurrencyPricingPage />;
-      case 'ledger':
-        return <LedgerPage />;
+      case 'portfolio':
+        return <AdminPortfolioPage />;
       case 'refunds':
         return <RefundsPage />;
       case 'broadcast':
