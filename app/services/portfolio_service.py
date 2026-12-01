@@ -1,10 +1,11 @@
 """
 PlayOrderBot Client — Authoritative Admin Portfolio Analytics Service.
 
-Computes exact integer-paisa (`1 BDT = 100 paisa`) financial & operational portfolio aggregations:
-1. GPC & Coupon counts and reward volumes (net active vs refunded/reversed separated accurately).
+Computes exact portfolio aggregations without mutating or deleting any records:
+1. GPC & Coupon counts and USD listed price volumes in exact integer USD cents (`1 USD = 100 cents`),
+   separating active/verified USD listed volume from refunded/reversed USD listed volume.
 2. Paid/disbursed BDT (`PAID` / completed payouts), pending payout obligations, user wallet balances,
-   unrecovered negative balances, and net balance standing.
+   unrecovered negative balances, and net balance standing in exact integer paisa (`1 BDT = 100 paisa`).
 3. Per-payment-method disbursed BDT, pending BDT, transaction counts, and volume share across
    `bKash`, `Nagad`, `Rocket`, `Upay`, `CellFin`, `Bank`, `Binance`, and any custom rails.
 4. Time-series breakdown supporting `today`, `7d` (`last_7_days`), `this_month`, `monthly`
@@ -18,9 +19,10 @@ from __future__ import annotations
 
 import csv
 from datetime import datetime, timedelta, timezone
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import io
 import logging
+import re
 from typing import Any, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
 
@@ -55,6 +57,42 @@ PENDING_WITHDRAWAL_STATUSES = {
 }
 APPROVED_ORDER_STATUSES = {"VERIFIED", "COMPLETED", "APPROVED"}
 
+USD_LISTED_PRICE_FIELDS: Tuple[str, ...] = (
+    "listed_price_usd",
+    "list_price",
+    "exact_list_price",
+    "usd_price",
+    "price_usd",
+    "product_price_usd",
+    "rounded_amount",
+    "order_value_usd",
+    "amount_usd",
+    "total_price",
+)
+
+USD_REFUNDED_PRICE_FIELDS: Tuple[str, ...] = (
+    "reversed_usd",
+    "refunded_usd",
+    "listed_price_usd",
+    "list_price",
+    "exact_list_price",
+    "usd_price",
+    "price_usd",
+    "product_price_usd",
+    "rounded_amount",
+    "order_value_usd",
+    "amount_usd",
+    "total_price",
+)
+
+
+def _cents_to_usd_str(cents: int) -> str:
+    return f"{Decimal(int(cents)) / Decimal(100):.2f}"
+
+
+def _cents_to_usd_float(cents: int) -> float:
+    return round(int(cents) / 100.0, 2)
+
 
 def _paisa_to_bdt_str(paisa: int) -> str:
     return f"{Decimal(int(paisa)) / Decimal(100):.2f}"
@@ -62,6 +100,111 @@ def _paisa_to_bdt_str(paisa: int) -> str:
 
 def _paisa_to_bdt_float(paisa: int) -> float:
     return round(int(paisa) / 100.0, 2)
+
+
+def _parse_usd_to_cents(raw_val: Any) -> Optional[int]:
+    """Parses a numeric or string USD value (e.g. 4.99, '$4.99', '10 USD') into integer cents."""
+    if raw_val is None or isinstance(raw_val, bool):
+        return None
+    if isinstance(raw_val, (int, float, Decimal)):
+        try:
+            dec = Decimal(str(raw_val))
+            if not dec.is_finite() or dec < 0:
+                return None
+            return int((dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        except (InvalidOperation, ValueError, TypeError):
+            return None
+    s = str(raw_val).strip()
+    if not s:
+        return None
+    # Strip currency symbols/codes like '$', 'USD', commas
+    cleaned = re.sub(r"(?i)usd|\$|,", "", s).strip()
+    if not cleaned:
+        return None
+    try:
+        dec = Decimal(cleaned)
+        if not dec.is_finite() or dec < 0:
+            return None
+        return int((dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, ValueError, TypeError):
+        return None
+
+
+def extract_order_listed_usd_cents(
+    ord_dict: Dict[str, Any],
+    pricing_catalog: Optional[Dict[str, int]] = None,
+) -> int:
+    """
+    Extracts an order's USD listed price in integer cents (`1 USD = 100 cents`).
+    Priority:
+    1. Explicit integer cents fields (`listed_price_cents`, `list_price_cents`, `usd_cents`).
+    2. Order USD listed price fields (`listed_price_usd`, `list_price`, `exact_list_price`,
+       `usd_price`, `price_usd`, `product_price_usd`, `rounded_amount`, `order_value_usd`,
+       `amount_usd`, `total_price`).
+    3. Optional pricing catalog lookup by `product_id` / `sku`.
+    4. Safe fallback `0` if missing, invalid, or zero (never crashes).
+    """
+    if not isinstance(ord_dict, dict):
+        return 0
+
+    for ck in ("listed_price_cents", "list_price_cents", "usd_cents"):
+        cv = ord_dict.get(ck)
+        if cv is not None and not isinstance(cv, bool):
+            try:
+                ci = int(cv)
+                if ci > 0:
+                    return ci
+            except (ValueError, TypeError):
+                pass
+
+    saw_explicit_zero = False
+    for k in USD_LISTED_PRICE_FIELDS:
+        if k in ord_dict and ord_dict.get(k) is not None:
+            parsed = _parse_usd_to_cents(ord_dict.get(k))
+            if parsed is not None:
+                if parsed > 0:
+                    return parsed
+                saw_explicit_zero = True
+
+    # Check nested sanitized_details if present from GooglePlayService verification
+    details = ord_dict.get("sanitized_details")
+    if isinstance(details, dict):
+        for k in ("list_price", "total_price"):
+            parsed = _parse_usd_to_cents(details.get(k))
+            if parsed is not None and parsed > 0:
+                return parsed
+
+    # Optional pricing catalog fallback by product_id / sku
+    if pricing_catalog and not saw_explicit_zero:
+        prod_id = str(ord_dict.get("product_id") or ord_dict.get("sku") or "").strip().lower()
+        if prod_id and prod_id in pricing_catalog:
+            return max(0, int(pricing_catalog[prod_id]))
+
+    return 0
+
+
+def extract_order_refund_usd_cents(
+    ord_dict: Dict[str, Any],
+    pricing_catalog: Optional[Dict[str, int]] = None,
+) -> int:
+    """Extracts refunded/reversed USD listed value in integer cents."""
+    if not isinstance(ord_dict, dict):
+        return 0
+    for ck in ("reversed_usd_cents", "refunded_usd_cents"):
+        cv = ord_dict.get(ck)
+        if cv is not None and not isinstance(cv, bool):
+            try:
+                ci = int(cv)
+                if ci > 0:
+                    return ci
+            except (ValueError, TypeError):
+                pass
+    for k in USD_REFUNDED_PRICE_FIELDS:
+        if k in ord_dict and ord_dict.get(k) is not None:
+            parsed = _parse_usd_to_cents(ord_dict.get(k))
+            if parsed is not None and parsed > 0:
+                return parsed
+    return extract_order_listed_usd_cents(ord_dict, pricing_catalog=pricing_catalog)
 
 
 def normalize_payment_method(raw_method: Any) -> Tuple[str, str]:
@@ -87,45 +230,8 @@ def normalize_payment_method(raw_method: Any) -> Tuple[str, str]:
     return (low, raw)
 
 
-def extract_order_reward_paisa(ord_dict: Dict[str, Any]) -> int:
-    """Extracts order reward in integer paisa without float drift."""
-    for k in ("reward_amount_paisa", "reward_amount_minor", "reward_paisa", "amount_paisa", "amount_minor"):
-        v = ord_dict.get(k)
-        if v is not None:
-            try:
-                iv = int(v)
-                if iv > 0:
-                    return iv
-            except (ValueError, TypeError):
-                pass
-    for k in ("reward_amount_bdt", "amount_bdt", "reward_amount", "amount"):
-        v = ord_dict.get(k)
-        if v is not None:
-            try:
-                dec = Decimal(str(v).strip())
-                iv = int((dec * Decimal("100")).to_integral_value())
-                if iv > 0:
-                    return iv
-            except (InvalidOperation, ValueError, TypeError):
-                pass
-    return 0
-
-
-def extract_order_refund_paisa(ord_dict: Dict[str, Any]) -> int:
-    """Extracts refunded/reversed amount in integer paisa."""
-    rev = ord_dict.get("reversed_paisa")
-    if rev is not None:
-        try:
-            iv = int(rev)
-            if iv > 0:
-                return iv
-        except (ValueError, TypeError):
-            pass
-    return extract_order_reward_paisa(ord_dict)
-
-
 def extract_withdrawal_paisa(w_dict: Dict[str, Any]) -> int:
-    """Extracts withdrawal amount in integer paisa."""
+    """Extracts withdrawal amount in integer paisa (`1 BDT = 100 paisa`)."""
     for k in ("amount_paisa", "amount_minor", "payout_amount_paisa", "payout_amount_minor"):
         v = w_dict.get(k)
         if v is not None:
@@ -251,6 +357,24 @@ class PortfolioService:
             return [dict(v) for v in (mock_data.get("balances") or {}).values() if isinstance(v, dict)]
         return []
 
+    def _fetch_pricing_catalog(self) -> Dict[str, int]:
+        """Optional SKU/product_id -> listed USD cents fallback map if catalog entries exist."""
+        catalog: Dict[str, int] = {}
+        if self.repo is None:
+            return catalog
+        mock_data = getattr(self.repo, "_mock_data", None)
+        if isinstance(mock_data, dict):
+            raw_cat = mock_data.get("pricing_catalog") or mock_data.get("products") or {}
+            if isinstance(raw_cat, dict):
+                for k, v in raw_cat.items():
+                    if isinstance(v, dict):
+                        cents = _parse_usd_to_cents(
+                            v.get("listed_price_usd") or v.get("list_price") or v.get("usd_price") or v.get("price_usd")
+                        )
+                        if cents and cents > 0:
+                            catalog[str(k).strip().lower()] = cents
+        return catalog
+
     @staticmethod
     def resolve_period_bounds(
         period: Optional[str] = None,
@@ -277,7 +401,6 @@ class PortfolioService:
             s = today_start.replace(day=1)
             return ("this_month", f"This Month ({s.strftime('%B %Y')})", s, today_end)
         if p in ("monthly", "month_by_month", "12m", "yearly"):
-            # Last 12 calendar months including current month
             year = today_start.year
             month = today_start.month - 11
             while month <= 0:
@@ -288,7 +411,6 @@ class PortfolioService:
         if p in ("all", "all_time", "lifetime"):
             return ("all", "All Time", None, None)
 
-        # Custom date range (or explicit start_date / end_date)
         s_dt: Optional[datetime] = None
         e_dt: Optional[datetime] = None
         if start_date:
@@ -317,7 +439,6 @@ class PortfolioService:
             e_lbl = e_dt.strftime("%Y-%m-%d") if e_dt else today_start.strftime("%Y-%m-%d")
             return ("custom", f"Custom Range ({s_lbl} to {e_lbl})", s_dt, e_dt or today_end)
 
-        # Fallback default: This Month
         s = today_start.replace(day=1)
         return ("this_month", f"This Month ({s.strftime('%B %Y')})", s, today_end)
 
@@ -360,13 +481,13 @@ class PortfolioService:
             "date": key,
             "label": label,
             "gpc_count": 0,
-            "gpc_paisa": 0,
+            "gpc_usd_cents": 0,
             "coupon_count": 0,
-            "coupon_paisa": 0,
+            "coupon_usd_cents": 0,
             "refunded_count": 0,
-            "refunded_paisa": 0,
+            "refunded_usd_cents": 0,
             "net_items_count": 0,
-            "net_reward_paisa": 0,
+            "net_usd_cents": 0,
             "paid_count": 0,
             "paid_paisa": 0,
             "pending_count": 0,
@@ -376,14 +497,14 @@ class PortfolioService:
     @staticmethod
     def _finalize_bucket(b: Dict[str, Any]) -> Dict[str, Any]:
         out = dict(b)
-        out["gpc_bdt"] = _paisa_to_bdt_str(out["gpc_paisa"])
-        out["gpc_bdt_num"] = _paisa_to_bdt_float(out["gpc_paisa"])
-        out["coupon_bdt"] = _paisa_to_bdt_str(out["coupon_paisa"])
-        out["coupon_bdt_num"] = _paisa_to_bdt_float(out["coupon_paisa"])
-        out["refunded_bdt"] = _paisa_to_bdt_str(out["refunded_paisa"])
-        out["refunded_bdt_num"] = _paisa_to_bdt_float(out["refunded_paisa"])
-        out["net_reward_bdt"] = _paisa_to_bdt_str(out["net_reward_paisa"])
-        out["net_reward_bdt_num"] = _paisa_to_bdt_float(out["net_reward_paisa"])
+        out["gpc_usd"] = _cents_to_usd_str(out["gpc_usd_cents"])
+        out["gpc_usd_num"] = _cents_to_usd_float(out["gpc_usd_cents"])
+        out["coupon_usd"] = _cents_to_usd_str(out["coupon_usd_cents"])
+        out["coupon_usd_num"] = _cents_to_usd_float(out["coupon_usd_cents"])
+        out["refunded_usd"] = _cents_to_usd_str(out["refunded_usd_cents"])
+        out["refunded_usd_num"] = _cents_to_usd_float(out["refunded_usd_cents"])
+        out["net_usd"] = _cents_to_usd_str(out["net_usd_cents"])
+        out["net_usd_num"] = _cents_to_usd_float(out["net_usd_cents"])
         out["paid_bdt"] = _paisa_to_bdt_str(out["paid_paisa"])
         out["paid_bdt_num"] = _paisa_to_bdt_float(out["paid_paisa"])
         out["pending_bdt"] = _paisa_to_bdt_str(out["pending_paisa"])
@@ -397,7 +518,7 @@ class PortfolioService:
         end_date: Optional[str] = None,
         now_utc: Optional[datetime] = None,
     ) -> Dict[str, Any]:
-        """Computes the complete Admin Portfolio analytics payload in exact integer paisa."""
+        """Computes the complete Admin Portfolio payload (GPC/Coupon in USD listed price; payouts/wallets in BDT)."""
         norm_period, period_label, s_dt, e_dt = self.resolve_period_bounds(
             period=period,
             start_date=start_date,
@@ -408,8 +529,9 @@ class PortfolioService:
         all_orders = self._fetch_orders()
         all_withdrawals = self._fetch_withdrawals()
         all_balances = self._fetch_balances()
+        pricing_catalog = self._fetch_pricing_catalog()
 
-        # Live platform balance & pending payout standing (across entire system)
+        # Live platform balance & pending payout standing (exact integer paisa, 1 BDT = 100 paisa)
         avail_user_balance_paisa = 0
         outstanding_recovery_paisa = 0
         for b in all_balances:
@@ -442,7 +564,7 @@ class PortfolioService:
                 live_pending_payout_paisa += amt
                 live_pending_payout_count += 1
 
-        # Pre-seed daily & monthly buckets for smooth time-series tables/bars
+        # Pre-seed daily & monthly buckets
         daily_buckets: Dict[str, Dict[str, Any]] = {}
         monthly_buckets: Dict[str, Dict[str, Any]] = {}
 
@@ -455,7 +577,6 @@ class PortfolioService:
                     daily_buckets[d_key] = self._empty_bucket(d_key, cur_d.strftime("%b %d, %Y"))
                     cur_d += timedelta(days=1)
 
-            # Seed monthly buckets across [s_dt, e_dt]
             cur_y, cur_m = s_dt.year, s_dt.month
             end_y, end_m = e_dt.year, e_dt.month
             while (cur_y, cur_m) <= (end_y, end_m):
@@ -467,7 +588,6 @@ class PortfolioService:
                     cur_m = 1
                     cur_y += 1
 
-        # Also build full 12-month trailing monthly view so Month-by-Month tab always has rich history
         base_now = (now_utc or datetime.now(timezone.utc)).astimezone(BD_TZ)
         if not monthly_buckets:
             y_iter = base_now.year
@@ -484,21 +604,20 @@ class PortfolioService:
                     m_iter = 1
                     y_iter += 1
 
-        # Period KPI accumulators (exact integer paisa)
+        # Period USD listed price accumulators (integer cents, 1 USD = 100 cents)
         gpc_count = 0
-        gpc_reward_paisa = 0
+        gpc_usd_cents = 0
         gpc_refunded_count = 0
-        gpc_refunded_paisa = 0
+        gpc_refunded_usd_cents = 0
 
         coupon_count = 0
-        coupon_reward_paisa = 0
+        coupon_usd_cents = 0
         coupon_refunded_count = 0
-        coupon_refunded_paisa = 0
+        coupon_refunded_usd_cents = 0
 
         pending_orders_count = 0
         rejected_orders_count = 0
 
-        # Aggregate orders
         for o in all_orders:
             dt_bd = self._order_bd_dt(o)
             if (s_dt or e_dt) and dt_bd is None:
@@ -515,25 +634,24 @@ class PortfolioService:
             approved_active = is_order_approved_active(o)
             sub_st = str(o.get("submission_status") or o.get("status") or "").upper()
 
-            # Populate monthly_buckets whenever within monthly_buckets window (or if period == 'all')
             if dt_bd:
                 m_key = dt_bd.strftime("%Y-%m")
                 if norm_period in ("monthly", "all") or in_period:
                     mb = monthly_buckets.setdefault(m_key, self._empty_bucket(m_key, dt_bd.strftime("%B %Y")))
                     if refunded:
-                        r_p = extract_order_refund_paisa(o)
+                        r_cents = extract_order_refund_usd_cents(o, pricing_catalog=pricing_catalog)
                         mb["refunded_count"] += 1
-                        mb["refunded_paisa"] += r_p
+                        mb["refunded_usd_cents"] += r_cents
                     elif approved_active:
-                        rew_p = extract_order_reward_paisa(o)
+                        lp_cents = extract_order_listed_usd_cents(o, pricing_catalog=pricing_catalog)
                         if itype == "COUPON":
                             mb["coupon_count"] += 1
-                            mb["coupon_paisa"] += rew_p
+                            mb["coupon_usd_cents"] += lp_cents
                         else:
                             mb["gpc_count"] += 1
-                            mb["gpc_paisa"] += rew_p
+                            mb["gpc_usd_cents"] += lp_cents
                         mb["net_items_count"] += 1
-                        mb["net_reward_paisa"] += rew_p
+                        mb["net_usd_cents"] += lp_cents
 
             if not in_period:
                 continue
@@ -545,39 +663,39 @@ class PortfolioService:
                 db = None
 
             if refunded:
-                ref_p = extract_order_refund_paisa(o)
+                ref_cents = extract_order_refund_usd_cents(o, pricing_catalog=pricing_catalog)
                 if itype == "COUPON":
                     coupon_refunded_count += 1
-                    coupon_refunded_paisa += ref_p
+                    coupon_refunded_usd_cents += ref_cents
                 else:
                     gpc_refunded_count += 1
-                    gpc_refunded_paisa += ref_p
+                    gpc_refunded_usd_cents += ref_cents
                 if db is not None:
                     db["refunded_count"] += 1
-                    db["refunded_paisa"] += ref_p
+                    db["refunded_usd_cents"] += ref_cents
             elif approved_active:
-                rew_p = extract_order_reward_paisa(o)
+                lp_cents = extract_order_listed_usd_cents(o, pricing_catalog=pricing_catalog)
                 if itype == "COUPON":
                     coupon_count += 1
-                    coupon_reward_paisa += rew_p
+                    coupon_usd_cents += lp_cents
                     if db is not None:
                         db["coupon_count"] += 1
-                        db["coupon_paisa"] += rew_p
+                        db["coupon_usd_cents"] += lp_cents
                 else:
                     gpc_count += 1
-                    gpc_reward_paisa += rew_p
+                    gpc_usd_cents += lp_cents
                     if db is not None:
                         db["gpc_count"] += 1
-                        db["gpc_paisa"] += rew_p
+                        db["gpc_usd_cents"] += lp_cents
                 if db is not None:
                     db["net_items_count"] += 1
-                    db["net_reward_paisa"] += rew_p
+                    db["net_usd_cents"] += lp_cents
             elif sub_st in ("REJECTED", "ORDER_EXPIRED", "NOT_ELIGIBLE", "CANCELLED", "INVALID"):
                 rejected_orders_count += 1
             else:
                 pending_orders_count += 1
 
-        # Method breakdown accumulators (pre-seeded with all 7 canonical rails)
+        # Method breakdown accumulators (exact BDT paisa)
         method_map: Dict[str, Dict[str, Any]] = {}
         for m_key, m_label in CANONICAL_METHODS:
             method_map[m_key] = {
@@ -596,7 +714,6 @@ class PortfolioService:
         period_pending_paisa = 0
         period_pending_count = 0
 
-        # Aggregate withdrawals
         for w in all_withdrawals:
             st = str(w.get("status") or "").upper()
             if st not in PAID_WITHDRAWAL_STATUSES and st not in PENDING_WITHDRAWAL_STATUSES:
@@ -666,20 +783,19 @@ class PortfolioService:
             m_entry["total_count"] += 1
             m_entry["total_paisa"] += amt
 
-        # Combined order/reward totals
+        # Combined USD listed totals
         total_items_count = gpc_count + coupon_count
         total_refunded_count = gpc_refunded_count + coupon_refunded_count
         total_gross_items_count = total_items_count + total_refunded_count
 
-        total_reward_paisa = gpc_reward_paisa + coupon_reward_paisa
-        total_refunded_paisa = gpc_refunded_paisa + coupon_refunded_paisa
-        total_gross_reward_paisa = total_reward_paisa + total_refunded_paisa
+        total_usd_cents = gpc_usd_cents + coupon_usd_cents
+        total_refunded_usd_cents = gpc_refunded_usd_cents + coupon_refunded_usd_cents
+        total_gross_usd_cents = total_usd_cents + total_refunded_usd_cents
 
+        # BDT obligations & standing
         total_obligations_paisa = avail_user_balance_paisa + live_pending_payout_paisa
         net_standing_paisa = total_obligations_paisa - outstanding_recovery_paisa
-        period_net_delta_paisa = total_reward_paisa - period_paid_paisa
 
-        # Finalize method breakdown
         methods_list: List[Dict[str, Any]] = []
         by_method: Dict[str, Dict[str, Any]] = {}
         for m_key, m_entry in method_map.items():
@@ -697,8 +813,6 @@ class PortfolioService:
             methods_list.append(formatted)
             by_method[m_key] = formatted
 
-        # Sort daily & monthly rows chronologically (descending for table readability & ascending copy if needed;
-        # chronological ascending works great for charts/bars while frontend can display newest-first or chronological)
         daily_rows = [self._finalize_bucket(daily_buckets[k]) for k in sorted(daily_buckets.keys())]
         monthly_rows = [self._finalize_bucket(monthly_buckets[k]) for k in sorted(monthly_buckets.keys())]
 
@@ -711,43 +825,45 @@ class PortfolioService:
             "end_date": e_dt.strftime("%Y-%m-%d") if e_dt else None,
             "generated_at": get_bd_time_str(),
             "summary": {
-                # GPC
+                # GPC (USD Listed Price)
                 "gpc_count": gpc_count,
-                "gpc_reward_paisa": gpc_reward_paisa,
-                "gpc_reward_bdt": _paisa_to_bdt_str(gpc_reward_paisa),
-                "gpc_reward_bdt_num": _paisa_to_bdt_float(gpc_reward_paisa),
+                "gpc_usd_cents": gpc_usd_cents,
+                "gpc_usd": _cents_to_usd_str(gpc_usd_cents),
+                "gpc_usd_num": _cents_to_usd_float(gpc_usd_cents),
                 "gpc_refunded_count": gpc_refunded_count,
-                "gpc_refunded_paisa": gpc_refunded_paisa,
-                "gpc_refunded_bdt": _paisa_to_bdt_str(gpc_refunded_paisa),
+                "gpc_refunded_usd_cents": gpc_refunded_usd_cents,
+                "gpc_refunded_usd": _cents_to_usd_str(gpc_refunded_usd_cents),
+                "gpc_refunded_usd_num": _cents_to_usd_float(gpc_refunded_usd_cents),
                 "gpc_gross_count": gpc_count + gpc_refunded_count,
-                "gpc_gross_paisa": gpc_reward_paisa + gpc_refunded_paisa,
-                "gpc_gross_bdt": _paisa_to_bdt_str(gpc_reward_paisa + gpc_refunded_paisa),
-                # Coupon
+                "gpc_gross_usd_cents": gpc_usd_cents + gpc_refunded_usd_cents,
+                "gpc_gross_usd": _cents_to_usd_str(gpc_usd_cents + gpc_refunded_usd_cents),
+                # Coupon (USD Listed Price)
                 "coupon_count": coupon_count,
-                "coupon_reward_paisa": coupon_reward_paisa,
-                "coupon_reward_bdt": _paisa_to_bdt_str(coupon_reward_paisa),
-                "coupon_reward_bdt_num": _paisa_to_bdt_float(coupon_reward_paisa),
+                "coupon_usd_cents": coupon_usd_cents,
+                "coupon_usd": _cents_to_usd_str(coupon_usd_cents),
+                "coupon_usd_num": _cents_to_usd_float(coupon_usd_cents),
                 "coupon_refunded_count": coupon_refunded_count,
-                "coupon_refunded_paisa": coupon_refunded_paisa,
-                "coupon_refunded_bdt": _paisa_to_bdt_str(coupon_refunded_paisa),
+                "coupon_refunded_usd_cents": coupon_refunded_usd_cents,
+                "coupon_refunded_usd": _cents_to_usd_str(coupon_refunded_usd_cents),
+                "coupon_refunded_usd_num": _cents_to_usd_float(coupon_refunded_usd_cents),
                 "coupon_gross_count": coupon_count + coupon_refunded_count,
-                "coupon_gross_paisa": coupon_reward_paisa + coupon_refunded_paisa,
-                "coupon_gross_bdt": _paisa_to_bdt_str(coupon_reward_paisa + coupon_refunded_paisa),
-                # Combined Rewards & Refunds
+                "coupon_gross_usd_cents": coupon_usd_cents + coupon_refunded_usd_cents,
+                "coupon_gross_usd": _cents_to_usd_str(coupon_usd_cents + coupon_refunded_usd_cents),
+                # Combined Net & Reversed USD Listed Volume
                 "total_items_count": total_items_count,
                 "total_gross_items_count": total_gross_items_count,
                 "total_refunded_count": total_refunded_count,
-                "total_reward_paisa": total_reward_paisa,
-                "total_reward_bdt": _paisa_to_bdt_str(total_reward_paisa),
-                "total_reward_bdt_num": _paisa_to_bdt_float(total_reward_paisa),
-                "total_gross_reward_paisa": total_gross_reward_paisa,
-                "total_gross_reward_bdt": _paisa_to_bdt_str(total_gross_reward_paisa),
-                "total_refunded_paisa": total_refunded_paisa,
-                "total_refunded_bdt": _paisa_to_bdt_str(total_refunded_paisa),
-                "total_refunded_bdt_num": _paisa_to_bdt_float(total_refunded_paisa),
+                "total_usd_cents": total_usd_cents,
+                "total_usd": _cents_to_usd_str(total_usd_cents),
+                "total_usd_num": _cents_to_usd_float(total_usd_cents),
+                "total_gross_usd_cents": total_gross_usd_cents,
+                "total_gross_usd": _cents_to_usd_str(total_gross_usd_cents),
+                "total_refunded_usd_cents": total_refunded_usd_cents,
+                "total_refunded_usd": _cents_to_usd_str(total_refunded_usd_cents),
+                "total_refunded_usd_num": _cents_to_usd_float(total_refunded_usd_cents),
                 "pending_orders_count": pending_orders_count,
                 "rejected_orders_count": rejected_orders_count,
-                # Paid & Pending Payouts (Period + Live Standing)
+                # Paid & Pending Payouts (Exact BDT Paisa)
                 "paid_count": period_paid_count,
                 "paid_paisa": period_paid_paisa,
                 "paid_bdt": _paisa_to_bdt_str(period_paid_paisa),
@@ -762,7 +878,7 @@ class PortfolioService:
                 "pending_payout_paisa": live_pending_payout_paisa,
                 "pending_payout_bdt": _paisa_to_bdt_str(live_pending_payout_paisa),
                 "pending_payout_bdt_num": _paisa_to_bdt_float(live_pending_payout_paisa),
-                # Live Balance Standing
+                # Live BDT Balance Standing
                 "available_user_balance_paisa": avail_user_balance_paisa,
                 "available_user_balance_bdt": _paisa_to_bdt_str(avail_user_balance_paisa),
                 "outstanding_recovery_paisa": outstanding_recovery_paisa,
@@ -771,8 +887,6 @@ class PortfolioService:
                 "total_obligations_bdt": _paisa_to_bdt_str(total_obligations_paisa),
                 "net_standing_paisa": net_standing_paisa,
                 "net_standing_bdt": _paisa_to_bdt_str(net_standing_paisa),
-                "period_net_delta_paisa": period_net_delta_paisa,
-                "period_net_delta_bdt": _paisa_to_bdt_str(period_net_delta_paisa),
             },
             "method_breakdown": methods_list,
             "by_method": by_method,
@@ -782,7 +896,7 @@ class PortfolioService:
 
     @staticmethod
     def export_portfolio_csv(portfolio: Dict[str, Any]) -> str:
-        """Generates a clean multi-section CSV export of the Admin Portfolio report."""
+        """Generates a clean multi-section CSV export (GPC/Coupon in USD listed price; payouts/wallets in BDT)."""
         buf = io.StringIO()
         writer = csv.writer(buf)
         summary = portfolio.get("summary") or {}
@@ -792,19 +906,24 @@ class PortfolioService:
         writer.writerow(["Generated At (BST)", portfolio.get("generated_at", "")])
         writer.writerow([])
 
-        writer.writerow(["=== Summary KPIs ==="])
+        writer.writerow(["=== Order Listed Volume KPIs (USD) ==="])
+        writer.writerow(["Metric", "Count", "Listed Volume (USD)", "USD Cents"])
+        writer.writerow(["Active GPC Listed Volume", summary.get("gpc_count", 0), f"${summary.get('gpc_usd', '0.00')}", summary.get("gpc_usd_cents", 0)])
+        writer.writerow(["Active Coupon Listed Volume", summary.get("coupon_count", 0), f"${summary.get('coupon_usd', '0.00')}", summary.get("coupon_usd_cents", 0)])
+        writer.writerow(["Combined Net Listed Volume", summary.get("total_items_count", 0), f"${summary.get('total_usd', '0.00')}", summary.get("total_usd_cents", 0)])
+        writer.writerow(["Reversed / Refunded Listed Volume", summary.get("total_refunded_count", 0), f"${summary.get('total_refunded_usd', '0.00')}", summary.get("total_refunded_usd_cents", 0)])
+        writer.writerow([])
+
+        writer.writerow(["=== Payout & Balance Standing KPIs (BDT) ==="])
         writer.writerow(["Metric", "Count", "Amount (BDT)", "Amount (Paisa)"])
-        writer.writerow(["Active GPC Rewards", summary.get("gpc_count", 0), summary.get("gpc_reward_bdt", "0.00"), summary.get("gpc_reward_paisa", 0)])
-        writer.writerow(["Active Coupon Rewards", summary.get("coupon_count", 0), summary.get("coupon_reward_bdt", "0.00"), summary.get("coupon_reward_paisa", 0)])
-        writer.writerow(["Combined Active Rewards", summary.get("total_items_count", 0), summary.get("total_reward_bdt", "0.00"), summary.get("total_reward_paisa", 0)])
-        writer.writerow(["Refunded / Reversed Orders", summary.get("total_refunded_count", 0), summary.get("total_refunded_bdt", "0.00"), summary.get("total_refunded_paisa", 0)])
         writer.writerow(["Total Paid / Disbursed (Period)", summary.get("paid_count", 0), summary.get("paid_bdt", "0.00"), summary.get("paid_paisa", 0)])
+        writer.writerow(["All-Time Paid / Disbursed", summary.get("lifetime_paid_count", 0), summary.get("lifetime_paid_bdt", "0.00"), summary.get("lifetime_paid_paisa", 0)])
         writer.writerow(["Live Pending Payout Obligations", summary.get("pending_payout_count", 0), summary.get("pending_payout_bdt", "0.00"), summary.get("pending_payout_paisa", 0)])
         writer.writerow(["Available User Wallet Balances", "-", summary.get("available_user_balance_bdt", "0.00"), summary.get("available_user_balance_paisa", 0)])
         writer.writerow(["Net Balance Standing", "-", summary.get("net_standing_bdt", "0.00"), summary.get("net_standing_paisa", 0)])
         writer.writerow([])
 
-        writer.writerow(["=== Payment Method Breakdown ==="])
+        writer.writerow(["=== Payment Method Breakdown (BDT) ==="])
         writer.writerow(["Method", "Paid Count", "Paid (BDT)", "Pending Count", "Pending (BDT)", "Paid Share (%)"])
         for m in portfolio.get("method_breakdown") or []:
             writer.writerow([
@@ -818,36 +937,38 @@ class PortfolioService:
         writer.writerow([])
 
         writer.writerow(["=== Month-by-Month Breakdown ==="])
-        writer.writerow(["Month", "GPC Count", "GPC (BDT)", "Coupon Count", "Coupon (BDT)", "Refunded Count", "Refunded (BDT)", "Net Reward (BDT)", "Paid Count", "Paid (BDT)"])
+        writer.writerow(["Month", "GPC Count", "GPC Listed (USD)", "Coupon Count", "Coupon Listed (USD)", "Reversed Count", "Reversed (USD)", "Net Listed (USD)", "Paid Count", "Paid (BDT)", "Pending (BDT)"])
         for row in portfolio.get("monthly_rows") or []:
             writer.writerow([
                 row.get("label"),
                 row.get("gpc_count", 0),
-                row.get("gpc_bdt", "0.00"),
+                f"${row.get('gpc_usd', '0.00')}",
                 row.get("coupon_count", 0),
-                row.get("coupon_bdt", "0.00"),
+                f"${row.get('coupon_usd', '0.00')}",
                 row.get("refunded_count", 0),
-                row.get("refunded_bdt", "0.00"),
-                row.get("net_reward_bdt", "0.00"),
+                f"${row.get('refunded_usd', '0.00')}",
+                f"${row.get('net_usd', '0.00')}",
                 row.get("paid_count", 0),
                 row.get("paid_bdt", "0.00"),
+                row.get("pending_bdt", "0.00"),
             ])
         writer.writerow([])
 
         writer.writerow(["=== Day-by-Day Breakdown ==="])
-        writer.writerow(["Date", "GPC Count", "GPC (BDT)", "Coupon Count", "Coupon (BDT)", "Refunded Count", "Refunded (BDT)", "Net Reward (BDT)", "Paid Count", "Paid (BDT)"])
+        writer.writerow(["Date", "GPC Count", "GPC Listed (USD)", "Coupon Count", "Coupon Listed (USD)", "Reversed Count", "Reversed (USD)", "Net Listed (USD)", "Paid Count", "Paid (BDT)", "Pending (BDT)"])
         for row in portfolio.get("daily_rows") or []:
             writer.writerow([
                 row.get("date"),
                 row.get("gpc_count", 0),
-                row.get("gpc_bdt", "0.00"),
+                f"${row.get('gpc_usd', '0.00')}",
                 row.get("coupon_count", 0),
-                row.get("coupon_bdt", "0.00"),
+                f"${row.get('coupon_usd', '0.00')}",
                 row.get("refunded_count", 0),
-                row.get("refunded_bdt", "0.00"),
-                row.get("net_reward_bdt", "0.00"),
+                f"${row.get('refunded_usd', '0.00')}",
+                f"${row.get('net_usd', '0.00')}",
                 row.get("paid_count", 0),
                 row.get("paid_bdt", "0.00"),
+                row.get("pending_bdt", "0.00"),
             ])
 
         return buf.getvalue()

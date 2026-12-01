@@ -3,10 +3,11 @@ Comprehensive Unit & Integration Tests for:
 1. Financial Ledger Removal from Admin Panel UI & Routing (`Sidebar.jsx` & `App.jsx`) while
    preserving backend ledger persistence and keeping `web/src/api/client.js` 100% untouched.
 2. Admin Portfolio Module (`PortfolioService`, `GET /api/admin/portfolio`, `AdminPortfolioPage.jsx`):
-   - Exact integer paisa (`1 BDT = 100 paisa`) GPC & Coupon count and volume aggregations
-     with refunded/reversed amounts accurately separated.
-   - Paid/disbursed BDT (`PAID`), pending payout obligations, user wallet balances, unrecovered
-     recovery balances, and net balance standing.
+   - Exact USD listed price (`1 USD = 100 cents`) GPC & Coupon count and volume aggregations
+     (`list_price`, `listed_price_usd`, `usd_price`, `price_usd`, catalog fallback, and safe
+     missing/zero fallback) with refunded/reversed USD amounts accurately separated.
+   - Paid/disbursed BDT (`PAID`, `1 BDT = 100 paisa`), pending payout obligations, user wallet
+     balances, unrecovered recovery balances, and net balance standing.
    - Payment method breakdown (`bKash`, `Nagad`, `Rocket`, `Upay`, `CellFin`, `Bank`, `Binance`).
    - Period filters (`today`, `7d`, `this_month`, `monthly`, and `custom` `start_date`..`end_date`)
      returning `daily_rows` and `monthly_rows`, plus CSV export.
@@ -21,7 +22,7 @@ import os
 import sys
 import types
 import unittest
-from typing import Any, Dict, Optional, Tuple
+from typing import Dict, Tuple
 from unittest.mock import MagicMock
 
 
@@ -52,7 +53,7 @@ from app.database.firestore_repo import FirestoreRepository
 from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
 from app.services.audit_service import AuditService
 from app.services.ledger_service import LedgerService
-from app.services.portfolio_service import PortfolioService
+from app.services.portfolio_service import PortfolioService, extract_order_listed_usd_cents
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 EXPECTED_CLIENT_JS_SHA256 = "B7E0E710ABE2B1CE33BEBAB9B7AEADD199352A2D880708CD676330543DD28EB0"
@@ -73,12 +74,11 @@ class TestFinancialLedgerRemovalAndPortfolioUI(unittest.TestCase):
         self.assertNotIn("case 'ledger':", app_src)
         self.assertNotIn("<LedgerPage", app_src)
 
-        # Admin Portfolio added cleanly
         self.assertIn("{ id: 'portfolio', name: 'Admin Portfolio'", sidebar)
         self.assertIn("case 'portfolio':", app_src)
         self.assertIn("<AdminPortfolioPage />", app_src)
 
-    def test_02_admin_portfolio_page_controls_and_client_js_untouched(self):
+    def test_02_admin_portfolio_page_usd_and_bdt_controls_and_client_js_untouched(self):
         page_src = _read("web/src/pages/AdminPortfolioPage.jsx")
         for expected in (
             "Admin Portfolio",
@@ -88,27 +88,46 @@ class TestFinancialLedgerRemovalAndPortfolioUI(unittest.TestCase):
             "Monthly",
             "Custom Date Range",
             "Export CSV",
-            "GPC Reward Volume",
-            "Coupon Reward Volume",
+            "GPC Listed Volume (USD)",
+            "Coupon Listed Volume (USD)",
+            "Combined Net Volume (USD)",
+            "${summary.gpc_usd",
+            "${summary.coupon_usd",
+            "${summary.total_usd",
             "Total Paid (Disbursed)",
+            "৳{summary.paid_bdt",
             "Pending Payouts",
             "Net Balance Standing",
             "Payment Method Breakdown",
+            "GPC (USD)",
+            "Coupon (USD)",
+            "Net Listed (USD)",
             "Day-Wise",
             "Month-by-Month",
             "/api/admin/portfolio",
         ):
             self.assertIn(expected, page_src, f"Missing '{expected}' in AdminPortfolioPage.jsx")
 
+        # Ensure old BDT reward labels for GPC/Coupon are no longer present
+        self.assertNotIn("GPC Reward Volume", page_src)
+        self.assertNotIn("Coupon Reward Volume", page_src)
+        self.assertNotIn("৳{summary.gpc_reward_bdt", page_src)
+
         with open(os.path.join(PROJECT_ROOT, "web", "src", "api", "client.js"), "rb") as fh:
             digest = hashlib.sha256(fh.read()).hexdigest().upper()
         self.assertEqual(digest, EXPECTED_CLIENT_JS_SHA256)
 
 
-class TestAdminPortfolioBackendAnalytics(unittest.TestCase):
+class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
     def setUp(self) -> None:
         self.repo = FirestoreRepository(use_mock=True)
+        # Pricing catalog fallback for orders referencing SKU only
+        self.repo._mock_data["pricing_catalog"] = {
+            "sku_pack_10": {"listed_price_usd": "9.99"},
+        }
         # Seed deterministic orders across Nov 2026 and Dec 2026 (BST)
+        # Note: orders deliberately carry BOTH USD listed price AND BDT reward_amount_minor
+        # to prove PortfolioService aggregates USD listed price (NOT BDT reward paisa!).
         self.repo._mock_data["orders"] = {
             "ORD-GPC-1": {
                 "id": "ORD-GPC-1",
@@ -117,7 +136,8 @@ class TestAdminPortfolioBackendAnalytics(unittest.TestCase):
                 "item_type": "GPC",
                 "submission_status": "APPROVED",
                 "financial_status": "CREDITED",
-                "reward_amount_minor": 7000,  # 70.00 BDT
+                "list_price": 4.99,          # $4.99 USD listed price (499 cents)
+                "reward_amount_minor": 35000,  # 350.00 BDT reward — must NOT be used as GPC volume
                 "created_at": "2026-12-01T06:00:00Z",  # 2026-12-01 12:00 BST
             },
             "ORD-GPC-2": {
@@ -127,7 +147,8 @@ class TestAdminPortfolioBackendAnalytics(unittest.TestCase):
                 "item_type": "GPC",
                 "submission_status": "APPROVED",
                 "financial_status": "CREDITED",
-                "reward_amount_minor": 8500,  # 85.00 BDT
+                "product_id": "sku_pack_10",  # $9.99 USD via pricing_catalog fallback (999 cents)
+                "reward_amount_minor": 70000,
                 "created_at": "2026-11-28T06:00:00Z",  # 2026-11-28 12:00 BST (in 7d, in Nov)
             },
             "ORD-GPC-REF": {
@@ -138,8 +159,9 @@ class TestAdminPortfolioBackendAnalytics(unittest.TestCase):
                 "submission_status": "REFUNDED",
                 "financial_status": "REVERSED",
                 "is_refunded": True,
-                "reward_amount_minor": 7000,
-                "reversed_paisa": 7000,  # 70.00 BDT refunded
+                "listed_price_usd": "$1.99",  # $1.99 USD refunded (199 cents)
+                "reward_amount_minor": 14000,
+                "reversed_paisa": 14000,
                 "created_at": "2026-12-01T07:00:00Z",
             },
             "ORD-CPN-1": {
@@ -149,8 +171,20 @@ class TestAdminPortfolioBackendAnalytics(unittest.TestCase):
                 "item_type": "COUPON",
                 "submission_status": "APPROVED",
                 "financial_status": "CREDITED",
-                "reward_amount_minor": 6000,  # 60.00 BDT
+                "usd_price": "2.50",         # $2.50 USD listed price (250 cents)
+                "reward_amount_minor": 15000,
                 "created_at": "2026-12-01T08:00:00Z",
+            },
+            "ORD-CPN-MISSING-USD": {
+                "id": "ORD-CPN-MISSING-USD",
+                "order_code": "ORD-CPN-MISSING-USD",
+                "user_id": 5002,
+                "item_type": "COUPON",
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                # Missing USD price fields -> must safely contribute $0.00 (0 cents) without crashing
+                "reward_amount_minor": 6000,
+                "created_at": "2026-12-01T08:15:00Z",
             },
             "ORD-REJ-1": {
                 "id": "ORD-REJ-1",
@@ -159,7 +193,7 @@ class TestAdminPortfolioBackendAnalytics(unittest.TestCase):
                 "item_type": "GPC",
                 "submission_status": "REJECTED",
                 "financial_status": "NOT_ELIGIBLE",
-                "reward_amount_minor": 0,
+                "price_usd": 50.00,  # Rejected -> must NOT count in active or refunded USD volume
                 "created_at": "2026-12-01T08:30:00Z",
             },
         }
@@ -241,33 +275,52 @@ class TestAdminPortfolioBackendAnalytics(unittest.TestCase):
             audit_service=self.audit_svc,
         )
 
-    def test_01_portfolio_service_exact_paisa_period_and_method_aggregations(self):
+    def test_01_usd_extractor_handles_all_field_variants_and_missing_values_safely(self):
+        self.assertEqual(extract_order_listed_usd_cents({"listed_price_usd": 4.99}), 499)
+        self.assertEqual(extract_order_listed_usd_cents({"list_price": "0.99"}), 99)
+        self.assertEqual(extract_order_listed_usd_cents({"usd_price": "$12.50"}), 1250)
+        self.assertEqual(extract_order_listed_usd_cents({"price_usd": "5 USD"}), 500)
+        self.assertEqual(extract_order_listed_usd_cents({"listed_price_usd": 0}), 0)
+        self.assertEqual(extract_order_listed_usd_cents({"listed_price_usd": None, "invalid": "abc"}), 0)
+        self.assertEqual(extract_order_listed_usd_cents({}), 0)
+
+    def test_02_portfolio_service_usd_listed_volume_and_bdt_payout_aggregations(self):
         svc = PortfolioService(firestore_repo=self.repo)
 
-        # 1. Today (2026-12-01 BST): ORD-GPC-1 (7000), ORD-CPN-1 (6000), ORD-GPC-REF (7000 refunded)
-        #    Paid today: bKash (10000) + Rocket (5000) = 15000 paisa; Pending: Nagad (6000)
+        # 1. Today (2026-12-01 BST):
+        #    GPC active: ORD-GPC-1 ($4.99 = 499 cents, count=1)
+        #    GPC refunded: ORD-GPC-REF ($1.99 = 199 cents, count=1)
+        #    Coupon active: ORD-CPN-1 ($2.50 = 250 cents) + ORD-CPN-MISSING-USD ($0.00 = 0 cents) -> count=2, 250 cents
+        #    Combined Net USD: $4.99 + $2.50 = $7.49 (749 cents)
+        #    Paid BDT today: bKash (10000) + Rocket (5000) = 15000 paisa (150.00 BDT)
         res_today = svc.get_portfolio(period="today", now_utc=self.fixed_now)
         s = res_today["summary"]
         self.assertEqual(s["gpc_count"], 1)
-        self.assertEqual(s["gpc_reward_paisa"], 7000)
-        self.assertEqual(s["gpc_reward_bdt"], "70.00")
+        self.assertEqual(s["gpc_usd_cents"], 499)
+        self.assertEqual(s["gpc_usd"], "4.99")
         self.assertEqual(s["gpc_refunded_count"], 1)
-        self.assertEqual(s["gpc_refunded_paisa"], 7000)
-        self.assertEqual(s["coupon_count"], 1)
-        self.assertEqual(s["coupon_reward_paisa"], 6000)
-        self.assertEqual(s["total_items_count"], 2)
-        self.assertEqual(s["total_reward_paisa"], 13000)
-        self.assertEqual(s["total_refunded_paisa"], 7000)
+        self.assertEqual(s["gpc_refunded_usd_cents"], 199)
+        self.assertEqual(s["gpc_refunded_usd"], "1.99")
+
+        self.assertEqual(s["coupon_count"], 2)
+        self.assertEqual(s["coupon_usd_cents"], 250)
+        self.assertEqual(s["coupon_usd"], "2.50")
+
+        self.assertEqual(s["total_items_count"], 3)
+        self.assertEqual(s["total_usd_cents"], 749)
+        self.assertEqual(s["total_usd"], "7.49")
+        self.assertEqual(s["total_refunded_usd_cents"], 199)
+        self.assertEqual(s["total_refunded_usd"], "1.99")
         self.assertEqual(s["rejected_orders_count"], 1)
 
+        # BDT Payouts & Standing remain exact in integer paisa
         self.assertEqual(s["paid_count"], 2)
         self.assertEqual(s["paid_paisa"], 15000)
         self.assertEqual(s["paid_bdt"], "150.00")
-        self.assertEqual(s["lifetime_paid_paisa"], 20000)  # includes Nov Upay 5000
+        self.assertEqual(s["lifetime_paid_paisa"], 20000)
         self.assertEqual(s["pending_payout_paisa"], 6000)
         self.assertEqual(s["available_user_balance_paisa"], 15000)
         self.assertEqual(s["outstanding_recovery_paisa"], 2000)
-        # net_standing = (15000 + 6000) - 2000 = 19000 paisa
         self.assertEqual(s["net_standing_paisa"], 19000)
         self.assertEqual(s["net_standing_bdt"], "190.00")
 
@@ -276,50 +329,51 @@ class TestAdminPortfolioBackendAnalytics(unittest.TestCase):
         self.assertEqual(by_m["rocket"]["paid_paisa"], 5000)
         self.assertEqual(by_m["nagad"]["pending_paisa"], 6000)
 
-        # 2. Last 7 Days (2026-11-25 to 2026-12-01): includes ORD-GPC-2 (8500) & PAY-UP-1 (5000)
+        # 2. Last 7 Days (includes ORD-GPC-2 = $9.99 via catalog fallback + PAY-UP-1 = 50.00 BDT)
         res_7d = svc.get_portfolio(period="7d", now_utc=self.fixed_now)
         self.assertEqual(len(res_7d["daily_rows"]), 7)
         self.assertEqual(res_7d["summary"]["gpc_count"], 2)
-        self.assertEqual(res_7d["summary"]["gpc_reward_paisa"], 15500)
+        self.assertEqual(res_7d["summary"]["gpc_usd_cents"], 499 + 999)  # 1498 cents = $14.98
+        self.assertEqual(res_7d["summary"]["gpc_usd"], "14.98")
+        self.assertEqual(res_7d["summary"]["total_usd"], "17.48")
         self.assertEqual(res_7d["summary"]["paid_paisa"], 20000)
         self.assertEqual(res_7d["by_method"]["upay"]["paid_paisa"], 5000)
 
-        # 3. Monthly (12-month history): check both 2026-11 and 2026-12 buckets exist
+        # 3. Monthly (12-month history): check 2026-11 and 2026-12 USD & BDT buckets
         res_monthly = svc.get_portfolio(period="monthly", now_utc=self.fixed_now)
         m_map = {r["key"]: r for r in res_monthly["monthly_rows"]}
-        self.assertIn("2026-11", m_map)
-        self.assertIn("2026-12", m_map)
-        self.assertEqual(m_map["2026-11"]["gpc_paisa"], 8500)
-        self.assertEqual(m_map["2026-11"]["paid_paisa"], 5000)
-        self.assertEqual(m_map["2026-12"]["net_reward_paisa"], 13000)
-        self.assertEqual(m_map["2026-12"]["paid_paisa"], 15000)
+        self.assertEqual(m_map["2026-11"]["gpc_usd"], "9.99")
+        self.assertEqual(m_map["2026-11"]["paid_bdt"], "50.00")
+        self.assertEqual(m_map["2026-12"]["net_usd"], "7.49")
+        self.assertEqual(m_map["2026-12"]["paid_bdt"], "150.00")
 
-        # 4. Custom Date Range (only Nov 2026: 2026-11-01 to 2026-11-30)
+        # 4. Custom Date Range (Nov 2026 only)
         res_custom = svc.get_portfolio(
             period="custom",
             start_date="2026-11-01",
             end_date="2026-11-30",
             now_utc=self.fixed_now,
         )
-        self.assertEqual(res_custom["summary"]["gpc_reward_paisa"], 8500)
-        self.assertEqual(res_custom["summary"]["coupon_reward_paisa"], 0)
-        self.assertEqual(res_custom["summary"]["paid_paisa"], 5000)
+        self.assertEqual(res_custom["summary"]["gpc_usd"], "9.99")
+        self.assertEqual(res_custom["summary"]["coupon_usd"], "0.00")
+        self.assertEqual(res_custom["summary"]["paid_bdt"], "50.00")
 
-    def test_02_admin_api_portfolio_json_csv_and_backend_ledger_preserved(self):
-        # JSON endpoint
+    def test_03_admin_api_portfolio_json_csv_and_backend_ledger_preserved(self):
         st, _, body = self._call("/api/admin/portfolio?period=all")
         self.assertEqual(st, 200)
         parsed = json.loads(body.decode("utf-8"))
         self.assertTrue(parsed.get("success"))
-        self.assertEqual(parsed["summary"]["total_reward_paisa"], 21500)
-        self.assertEqual(parsed["summary"]["paid_paisa"], 20000)
+        self.assertEqual(parsed["summary"]["total_usd"], "17.48")
+        self.assertEqual(parsed["summary"]["paid_bdt"], "200.00")
 
-        # CSV export endpoint
+        # CSV export formats GPC/Coupon in USD ($) and payouts in BDT
         st_csv, hdrs_csv, csv_bytes = self._call("/api/admin/portfolio?period=all&format=csv")
         self.assertEqual(st_csv, 200)
         self.assertIn("text/csv", hdrs_csv.get("Content-Type", ""))
         csv_text = csv_bytes.decode("utf-8")
-        self.assertIn("Admin Portfolio Statement", csv_text)
+        self.assertIn("Order Listed Volume KPIs (USD)", csv_text)
+        self.assertIn("$14.98", csv_text)
+        self.assertIn("$2.50", csv_text)
         self.assertIn("Rocket", csv_text)
         self.assertIn("Upay", csv_text)
 

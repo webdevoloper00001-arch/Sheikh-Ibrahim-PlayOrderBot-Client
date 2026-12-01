@@ -117,12 +117,15 @@ export function AdminPortfolioPage() {
 
   const activeSeriesRows = seriesView === 'monthly' ? monthlyRows : dailyRows;
 
-  const maxSeriesValue = useMemo(() => {
-    let maxVal = 100; // minimum scale in paisa (1 BDT)
+  // Independent max scales so USD ($X.XX) and BDT (৳X.XX) bars each render proportionally
+  const { maxUsdCents, maxPaidPaisa } = useMemo(() => {
+    let maxU = 100; // min $1.00 scale
+    let maxB = 100; // min ৳1.00 scale
     for (const r of activeSeriesRows) {
-      maxVal = Math.max(maxVal, Number(r.net_reward_paisa || 0), Number(r.paid_paisa || 0));
+      maxU = Math.max(maxU, Number(r.net_usd_cents || 0));
+      maxB = Math.max(maxB, Number(r.paid_paisa || 0));
     }
-    return maxVal;
+    return { maxUsdCents: maxU, maxPaidPaisa: maxB };
   }, [activeSeriesRows]);
 
   const handleExportCsv = () => {
@@ -135,12 +138,16 @@ export function AdminPortfolioPage() {
     pushRow(['Generated At (BST)', portfolio.generated_at || '']);
     lines.push('');
 
-    pushRow(['Summary KPIs']);
+    pushRow(['Order Listed Volume KPIs (USD)']);
+    pushRow(['Metric', 'Count', 'Listed Volume (USD)', 'USD Cents']);
+    pushRow(['Active GPC Listed Volume', summary.gpc_count ?? 0, `$${summary.gpc_usd ?? '0.00'}`, summary.gpc_usd_cents ?? 0]);
+    pushRow(['Active Coupon Listed Volume', summary.coupon_count ?? 0, `$${summary.coupon_usd ?? '0.00'}`, summary.coupon_usd_cents ?? 0]);
+    pushRow(['Combined Net Listed Volume', summary.total_items_count ?? 0, `$${summary.total_usd ?? '0.00'}`, summary.total_usd_cents ?? 0]);
+    pushRow(['Reversed / Refunded Listed Volume', summary.total_refunded_count ?? 0, `$${summary.total_refunded_usd ?? '0.00'}`, summary.total_refunded_usd_cents ?? 0]);
+    lines.push('');
+
+    pushRow(['Payout & Balance Standing KPIs (BDT)']);
     pushRow(['Metric', 'Count', 'Amount (BDT)', 'Amount (Paisa)']);
-    pushRow(['Active GPC Volume', summary.gpc_count ?? 0, summary.gpc_reward_bdt ?? '0.00', summary.gpc_reward_paisa ?? 0]);
-    pushRow(['Active Coupon Volume', summary.coupon_count ?? 0, summary.coupon_reward_bdt ?? '0.00', summary.coupon_reward_paisa ?? 0]);
-    pushRow(['Combined Active Rewards', summary.total_items_count ?? 0, summary.total_reward_bdt ?? '0.00', summary.total_reward_paisa ?? 0]);
-    pushRow(['Refunded / Reversed Orders', summary.total_refunded_count ?? 0, summary.total_refunded_bdt ?? '0.00', summary.total_refunded_paisa ?? 0]);
     pushRow(['Total Paid / Disbursed (Period)', summary.paid_count ?? 0, summary.paid_bdt ?? '0.00', summary.paid_paisa ?? 0]);
     pushRow(['All-Time Paid / Disbursed', summary.lifetime_paid_count ?? 0, summary.lifetime_paid_bdt ?? '0.00', summary.lifetime_paid_paisa ?? 0]);
     pushRow(['Live Pending Payout Obligations', summary.pending_payout_count ?? 0, summary.pending_payout_bdt ?? '0.00', summary.pending_payout_paisa ?? 0]);
@@ -148,7 +155,7 @@ export function AdminPortfolioPage() {
     pushRow(['Net Balance Standing', '-', summary.net_standing_bdt ?? '0.00', summary.net_standing_paisa ?? 0]);
     lines.push('');
 
-    pushRow(['Payment Method Breakdown']);
+    pushRow(['Payment Method Breakdown (BDT)']);
     pushRow(['Method', 'Paid Count', 'Paid (BDT)', 'Pending Count', 'Pending (BDT)', 'Total (BDT)', 'Paid Share (%)']);
     methods.forEach((m) => {
       pushRow([
@@ -164,17 +171,17 @@ export function AdminPortfolioPage() {
     lines.push('');
 
     pushRow(['Month-by-Month Breakdown']);
-    pushRow(['Month', 'GPC Count', 'GPC (BDT)', 'Coupon Count', 'Coupon (BDT)', 'Refunded Count', 'Refunded (BDT)', 'Net Reward (BDT)', 'Paid Count', 'Paid (BDT)', 'Pending (BDT)']);
+    pushRow(['Month', 'GPC Count', 'GPC Listed (USD)', 'Coupon Count', 'Coupon Listed (USD)', 'Reversed Count', 'Reversed (USD)', 'Net Listed (USD)', 'Paid Count', 'Paid (BDT)', 'Pending (BDT)']);
     monthlyRows.forEach((r) => {
       pushRow([
         r.label,
         r.gpc_count ?? 0,
-        r.gpc_bdt ?? '0.00',
+        `$${r.gpc_usd ?? '0.00'}`,
         r.coupon_count ?? 0,
-        r.coupon_bdt ?? '0.00',
+        `$${r.coupon_usd ?? '0.00'}`,
         r.refunded_count ?? 0,
-        r.refunded_bdt ?? '0.00',
-        r.net_reward_bdt ?? '0.00',
+        `$${r.refunded_usd ?? '0.00'}`,
+        `$${r.net_usd ?? '0.00'}`,
         r.paid_count ?? 0,
         r.paid_bdt ?? '0.00',
         r.pending_bdt ?? '0.00',
@@ -183,17 +190,17 @@ export function AdminPortfolioPage() {
     lines.push('');
 
     pushRow(['Day-by-Day Breakdown']);
-    pushRow(['Date', 'GPC Count', 'GPC (BDT)', 'Coupon Count', 'Coupon (BDT)', 'Refunded Count', 'Refunded (BDT)', 'Net Reward (BDT)', 'Paid Count', 'Paid (BDT)', 'Pending (BDT)']);
+    pushRow(['Date', 'GPC Count', 'GPC Listed (USD)', 'Coupon Count', 'Coupon Listed (USD)', 'Reversed Count', 'Reversed (USD)', 'Net Listed (USD)', 'Paid Count', 'Paid (BDT)', 'Pending (BDT)']);
     dailyRows.forEach((r) => {
       pushRow([
         r.date,
         r.gpc_count ?? 0,
-        r.gpc_bdt ?? '0.00',
+        `$${r.gpc_usd ?? '0.00'}`,
         r.coupon_count ?? 0,
-        r.coupon_bdt ?? '0.00',
+        `$${r.coupon_usd ?? '0.00'}`,
         r.refunded_count ?? 0,
-        r.refunded_bdt ?? '0.00',
-        r.net_reward_bdt ?? '0.00',
+        `$${r.refunded_usd ?? '0.00'}`,
+        `$${r.net_usd ?? '0.00'}`,
         r.paid_count ?? 0,
         r.paid_bdt ?? '0.00',
         r.pending_bdt ?? '0.00',
@@ -223,8 +230,8 @@ export function AdminPortfolioPage() {
           </h2>
           <p className="text-xs text-slate-500 mt-1">
             {portfolio?.period_label
-              ? `${portfolio.period_label} • Exact paisa-level GPC, Coupon, payout, and payment method breakdown (Asia/Dhaka UTC+6).`
-              : 'GPC & Coupon reward volume, disbursed BDT by payment method, pending obligations, and time-series portfolio standing.'}
+              ? `${portfolio.period_label} • GPC & Coupon USD listed price volume alongside BDT disbursements & standing (Asia/Dhaka UTC+6).`
+              : 'GPC & Coupon USD listed price volume, disbursed BDT by payment method, pending obligations, and time-series portfolio standing.'}
           </p>
         </div>
 
@@ -328,74 +335,74 @@ export function AdminPortfolioPage() {
 
       {isLoading ? (
         <div className="py-16 flex justify-center">
-          <LoadingSpinner size="lg" text="Computing exact paisa portfolio metrics..." />
+          <LoadingSpinner size="lg" text="Computing USD listed volume and BDT payout metrics..." />
         </div>
       ) : (
         <>
           {/* KPI Summary Grid */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {/* 1. GPC Volume */}
+            {/* 1. GPC Listed Volume (USD) */}
             <Card className="border-indigo-200 bg-indigo-50/20">
               <CardBody className="p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-indigo-700">GPC Reward Volume</span>
+                  <span className="text-xs font-semibold text-indigo-700">GPC Listed Volume (USD)</span>
                   <Layers className="w-4 h-4 text-indigo-500" />
                 </div>
                 <p className="text-2xl font-bold text-slate-900 mt-1.5 font-mono">
-                  ৳{summary.gpc_reward_bdt ?? '0.00'}
+                  ${summary.gpc_usd ?? '0.00'}
                 </p>
                 <div className="flex items-center justify-between text-[11px] mt-1.5 text-slate-600">
                   <span>
-                    <strong>{summary.gpc_count ?? 0}</strong> active GPC orders
+                    <strong>{summary.gpc_count ?? 0}</strong> active GPC (USD listed)
                   </span>
                   {(summary.gpc_refunded_count || 0) > 0 && (
                     <span className="text-rose-600 font-medium">
-                      Refunded: {summary.gpc_refunded_count} (৳{summary.gpc_refunded_bdt})
+                      Reversed: {summary.gpc_refunded_count} (${summary.gpc_refunded_usd})
                     </span>
                   )}
                 </div>
               </CardBody>
             </Card>
 
-            {/* 2. Coupon Volume */}
+            {/* 2. Coupon Listed Volume (USD) */}
             <Card className="border-violet-200 bg-violet-50/20">
               <CardBody className="p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-violet-700">Coupon Reward Volume</span>
+                  <span className="text-xs font-semibold text-violet-700">Coupon Listed Volume (USD)</span>
                   <TrendingUp className="w-4 h-4 text-violet-500" />
                 </div>
                 <p className="text-2xl font-bold text-slate-900 mt-1.5 font-mono">
-                  ৳{summary.coupon_reward_bdt ?? '0.00'}
+                  ${summary.coupon_usd ?? '0.00'}
                 </p>
                 <div className="flex items-center justify-between text-[11px] mt-1.5 text-slate-600">
                   <span>
-                    <strong>{summary.coupon_count ?? 0}</strong> active Coupon orders
+                    <strong>{summary.coupon_count ?? 0}</strong> active Coupon (USD listed)
                   </span>
                   {(summary.coupon_refunded_count || 0) > 0 && (
                     <span className="text-rose-600 font-medium">
-                      Refunded: {summary.coupon_refunded_count} (৳{summary.coupon_refunded_bdt})
+                      Reversed: {summary.coupon_refunded_count} (${summary.coupon_refunded_usd})
                     </span>
                   )}
                 </div>
               </CardBody>
             </Card>
 
-            {/* 3. Combined Net Rewards & Refund Separation */}
+            {/* 3. Combined Net Listed Volume (USD) & Reversed Separation */}
             <Card className="border-slate-200">
               <CardBody className="p-4">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-700">Combined Net Rewards</span>
+                  <span className="text-xs font-semibold text-slate-700">Combined Net Volume (USD)</span>
                   <RotateCcw className="w-4 h-4 text-slate-400" />
                 </div>
                 <p className="text-2xl font-bold text-slate-900 mt-1.5 font-mono">
-                  ৳{summary.total_reward_bdt ?? '0.00'}
+                  ${summary.total_usd ?? '0.00'}
                 </p>
                 <div className="flex items-center justify-between text-[11px] mt-1.5 text-slate-500">
                   <span>
-                    <strong>{summary.total_items_count ?? 0}</strong> total items
+                    <strong>{summary.total_items_count ?? 0}</strong> active items (USD listed)
                   </span>
                   <span className="text-rose-600">
-                    Reversed: {summary.total_refunded_count ?? 0} (৳{summary.total_refunded_bdt ?? '0.00'})
+                    Reversed: {summary.total_refunded_count ?? 0} (${summary.total_refunded_usd ?? '0.00'})
                   </span>
                 </div>
               </CardBody>
@@ -420,7 +427,7 @@ export function AdminPortfolioPage() {
               </CardBody>
             </Card>
 
-            {/* 5. Pending Payout Obligations */}
+            {/* 5. Pending Payout Obligations (BDT) */}
             <Card className="border-amber-200 bg-amber-50/20">
               <CardBody className="p-4">
                 <div className="flex items-center justify-between">
@@ -439,7 +446,7 @@ export function AdminPortfolioPage() {
               </CardBody>
             </Card>
 
-            {/* 6. Net Balance Standing */}
+            {/* 6. Net Balance Standing (BDT) */}
             <Card className="border-slate-200 bg-slate-50/60">
               <CardBody className="p-4">
                 <div className="flex items-center justify-between">
@@ -461,7 +468,7 @@ export function AdminPortfolioPage() {
             </Card>
           </div>
 
-          {/* Payment Method Breakdown */}
+          {/* Payment Method Breakdown (BDT) */}
           <Card>
             <CardHeader
               title="Payment Method Breakdown"
@@ -533,7 +540,7 @@ export function AdminPortfolioPage() {
           <Card>
             <CardHeader
               title={seriesView === 'monthly' ? 'Month-by-Month Portfolio Breakdown' : 'Day-by-Day Portfolio Breakdown'}
-              subtitle="GPC & Coupon reward generation vs disbursed BDT across Asia/Dhaka calendar boundaries"
+              subtitle="GPC & Coupon USD listed price volume vs disbursed BDT across Asia/Dhaka calendar boundaries"
               action={
                 <div className="flex items-center gap-1 bg-slate-100 p-1 rounded-lg">
                   <button
@@ -569,14 +576,14 @@ export function AdminPortfolioPage() {
               </div>
             ) : (
               <>
-                {/* Visual Comparison Bars (Top 14 rows for crisp scanning) */}
+                {/* Visual Comparison Bars */}
                 <div className="p-4 border-b border-slate-100 bg-slate-50/40 space-y-2.5">
                   <div className="flex items-center justify-between text-[11px] text-slate-500">
                     <span className="font-semibold text-slate-700">Visual Volume Comparison</span>
                     <div className="flex items-center gap-4">
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-sm bg-indigo-500 inline-block" />
-                        Net Rewards (GPC + Coupon)
+                        Net Listed Volume (USD)
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500 inline-block" />
@@ -587,8 +594,8 @@ export function AdminPortfolioPage() {
 
                   <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
                     {activeSeriesRows.slice(0, 14).map((row) => {
-                      const rewPct = Math.min(100, Math.round((Number(row.net_reward_paisa || 0) / maxSeriesValue) * 100));
-                      const paidPct = Math.min(100, Math.round((Number(row.paid_paisa || 0) / maxSeriesValue) * 100));
+                      const usdPct = Math.min(100, Math.round((Number(row.net_usd_cents || 0) / maxUsdCents) * 100));
+                      const paidPct = Math.min(100, Math.round((Number(row.paid_paisa || 0) / maxPaidPaisa) * 100));
                       return (
                         <div key={`bar-${row.key}`} className="grid grid-cols-12 items-center gap-2 text-xs">
                           <div className="col-span-3 sm:col-span-2 font-mono text-[11px] text-slate-600 truncate" title={row.label}>
@@ -596,16 +603,16 @@ export function AdminPortfolioPage() {
                           </div>
                           <div className="col-span-6 sm:col-span-7 space-y-1">
                             <div className="w-full h-1.5 bg-slate-200/70 rounded-full overflow-hidden">
-                              <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${rewPct}%` }} />
+                              <div className="h-full bg-indigo-500 rounded-full" style={{ width: `${usdPct}%` }} />
                             </div>
                             <div className="w-full h-1.5 bg-slate-200/70 rounded-full overflow-hidden">
                               <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${paidPct}%` }} />
                             </div>
                           </div>
                           <div className="col-span-3 text-right font-mono text-[11px] text-slate-700 whitespace-nowrap">
-                            <span className="text-indigo-700 font-semibold">৳{row.net_reward_bdt}</span>
+                            <span className="text-indigo-700 font-semibold">${row.net_usd ?? '0.00'}</span>
                             <span className="text-slate-300 mx-1">/</span>
-                            <span className="text-emerald-700 font-semibold">৳{row.paid_bdt}</span>
+                            <span className="text-emerald-700 font-semibold">৳{row.paid_bdt ?? '0.00'}</span>
                           </div>
                         </div>
                       );
@@ -618,10 +625,10 @@ export function AdminPortfolioPage() {
                   <TableHead>
                     <tr>
                       <TableCell isHeader>{seriesView === 'monthly' ? 'Month' : 'Date'}</TableCell>
-                      <TableCell isHeader className="text-right">GPC</TableCell>
-                      <TableCell isHeader className="text-right">Coupon</TableCell>
-                      <TableCell isHeader className="text-right">Refunded</TableCell>
-                      <TableCell isHeader className="text-right">Net Reward (BDT)</TableCell>
+                      <TableCell isHeader className="text-right">GPC (USD)</TableCell>
+                      <TableCell isHeader className="text-right">Coupon (USD)</TableCell>
+                      <TableCell isHeader className="text-right">Reversed (USD)</TableCell>
+                      <TableCell isHeader className="text-right">Net Listed (USD)</TableCell>
                       <TableCell isHeader className="text-right">Paid Payouts (BDT)</TableCell>
                       <TableCell isHeader className="text-right">Pending (BDT)</TableCell>
                     </tr>
@@ -633,27 +640,27 @@ export function AdminPortfolioPage() {
                           {seriesView === 'monthly' ? row.label : row.date}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs text-slate-700">
-                          <div>৳{row.gpc_bdt}</div>
+                          <div>${row.gpc_usd ?? '0.00'}</div>
                           <span className="text-[10px] text-slate-400">{row.gpc_count} items</span>
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs text-slate-700">
-                          <div>৳{row.coupon_bdt}</div>
+                          <div>${row.coupon_usd ?? '0.00'}</div>
                           <span className="text-[10px] text-slate-400">{row.coupon_count} items</span>
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs">
                           {row.refunded_count > 0 ? (
                             <span className="text-rose-600 font-medium">
-                              -৳{row.refunded_bdt} ({row.refunded_count})
+                              -${row.refunded_usd ?? '0.00'} ({row.refunded_count})
                             </span>
                           ) : (
                             <span className="text-slate-300">—</span>
                           )}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs font-bold text-indigo-700">
-                          ৳{row.net_reward_bdt}
+                          ${row.net_usd ?? '0.00'}
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs font-bold text-emerald-700">
-                          <div>৳{row.paid_bdt}</div>
+                          <div>৳{row.paid_bdt ?? '0.00'}</div>
                           <span className="text-[10px] text-slate-400 font-normal">{row.paid_count} paid</span>
                         </TableCell>
                         <TableCell className="text-right font-mono text-xs text-amber-700">
