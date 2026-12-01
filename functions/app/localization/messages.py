@@ -316,6 +316,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
         ),
+        "order_before_today_2pm_bst": (
+            "❌ Order Not Accepted (Before 2:00 PM BST Cutoff)\n\n"
+            "• Purchase Time: {purchase_time_bst}\n"
+            "• Required Cutoff: Today at 2:00 PM BST (14:00:00 Asia/Dhaka)\n\n"
+            "Orders purchased before 2:00 PM BST today are not accepted. "
+            "Only orders purchased from 2:00 PM BST today onward are accepted."
+        ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
             "Google Play reported that this purchase payment has not finalized yet. "
@@ -897,6 +904,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
         ),
+        "order_before_today_2pm_bst": (
+            "❌ Order Not Accepted (Before 2:00 PM BST Cutoff)\n\n"
+            "• Purchase Time: {purchase_time_bst}\n"
+            "• Required Cutoff: Today at 2:00 PM BST (14:00:00 Asia/Dhaka)\n\n"
+            "Orders purchased before 2:00 PM BST today are not accepted. "
+            "Only orders purchased from 2:00 PM BST today onward are accepted."
+        ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"
             "Google Play reported that this purchase payment has not finalized yet. "
@@ -1404,6 +1418,13 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "Purchase Date: {purchase_date}\n"
             "Expiration Date: {expiration_date}\n\n"
             "This Google Play order is older than the allowed 30-day period and cannot be accepted."
+        ),
+        "order_before_today_2pm_bst": (
+            "❌ Order Not Accepted (Before 2:00 PM BST Cutoff)\n\n"
+            "• Purchase Time: {purchase_time_bst}\n"
+            "• Required Cutoff: Today at 2:00 PM BST (14:00:00 Asia/Dhaka)\n\n"
+            "Orders purchased before 2:00 PM BST today are not accepted. "
+            "Only orders purchased from 2:00 PM BST today onward are accepted."
         ),
         "order_pending_api": (
             "⏳ **Purchase is Pending**\n\n"

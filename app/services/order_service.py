@@ -11,6 +11,7 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import uuid
+from zoneinfo import ZoneInfo
 from app.database.connection import Database
 from app.services.ledger_service import LedgerService
 from app.services.gpc_coupon_service import GpcCouponService
@@ -27,6 +28,32 @@ logger = logging.getLogger("PlayOrderBot.Services.Order")
 
 MAX_SCREENSHOT_BYTES = 20 * 1024 * 1024  # 20 MB
 VALID_SCREENSHOT_EXTENSIONS = (".jpg", ".jpeg", ".png", ".webp", ".pdf")
+
+try:
+    BD_TZ = ZoneInfo("Asia/Dhaka")
+except Exception:
+    BD_TZ = timezone(timedelta(hours=6), name="BST")
+
+
+def check_today_2pm_bst_cutoff(
+    purchase_dt: datetime,
+    now_dt: Optional[datetime] = None,
+) -> Tuple[bool, datetime, datetime]:
+    """
+    Checks whether `purchase_dt` is before today's 14:00:00 (2:00 PM) Asia/Dhaka (UTC+06:00) cutoff.
+    Returns: (is_before_cutoff: bool, purchase_bst: datetime, today_2pm_bst: datetime)
+    """
+    if now_dt is None:
+        now_dt = datetime.now(timezone.utc)
+    elif now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    if purchase_dt.tzinfo is None:
+        purchase_dt = purchase_dt.replace(tzinfo=timezone.utc)
+
+    now_bst = now_dt.astimezone(BD_TZ)
+    purchase_bst = purchase_dt.astimezone(BD_TZ)
+    today_2pm_bst = now_bst.replace(hour=14, minute=0, second=0, microsecond=0)
+    return (purchase_bst < today_2pm_bst), purchase_bst, today_2pm_bst
 
 
 
@@ -557,9 +584,12 @@ class OrderService:
 
         # 4. Process Verification Outcomes
         if verify_res.status == VerificationStatus.VERIFIED:
+            details_dict = verify_res.sanitized_details if isinstance(verify_res.sanitized_details, dict) else {}
             raw_purchase_time = (
                 verify_res.purchase_time_millis
-                or (verify_res.sanitized_details.get("purchase_time_millis") if verify_res.sanitized_details else None)
+                or details_dict.get("purchase_time_millis")
+                or details_dict.get("purchased_at")
+                or details_dict.get("purchase_date")
             )
             purchase_dt = parse_purchase_datetime(raw_purchase_time)
             v_data = json.dumps(verify_res.sanitized_details) if verify_res.sanitized_details else None
@@ -612,6 +642,31 @@ class OrderService:
                 return False, "PURCHASE_BEFORE_COMMON_START", dict(order_dict)
 
             now_curr = self.get_now()
+            is_before_2pm_bst, purchase_bst, today_2pm_bst = check_today_2pm_bst_cutoff(purchase_utc, now_curr)
+            if is_before_2pm_bst:
+                order_dict["purchase_date"] = p_date_str
+                order_dict["purchase_time_bst"] = purchase_bst.strftime("%Y-%m-%d %I:%M:%S %p BST")
+                order_dict["submission_status"] = "REJECTED"
+                order_dict["verification_status"] = "PURCHASE_BEFORE_TODAY_2PM_BST"
+                order_dict["financial_status"] = "NOT_ELIGIBLE"
+                order_dict["reward_amount_minor"] = 0
+                order_dict["review_note"] = (
+                    f"Order purchased before 2:00 PM BST today "
+                    f"(purchased: {purchase_bst.strftime('%Y-%m-%d %H:%M:%S BST')}, "
+                    f"cutoff: {today_2pm_bst.strftime('%Y-%m-%d 14:00:00 BST')})"
+                )
+                order_dict["verification_data"] = v_data
+                order_dict["updated_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+                if self.firestore_repo is not None:
+                    try:
+                        self.firestore_repo.create_order(order_dict)
+                        self._runtime_orders[order_code] = order_dict
+                    except Exception as exc:
+                        self._runtime_orders.pop(order_code, None)
+                        logger.error("Firestore create_order failed: %s", exc)
+                        return False, f"PERSISTENCE_ERROR: {exc}", None
+                return False, "PURCHASE_BEFORE_TODAY_2PM_BST", dict(order_dict)
+
             is_future = purchase_utc > (now_curr + timedelta(seconds=60))
             is_expired, expiration_dt = check_order_expiration(purchase_utc, now_curr, days=30)
             exp_date_str = expiration_dt.strftime("%Y-%m-%d %H:%M:%S")
@@ -1102,9 +1157,12 @@ class OrderService:
         v_data = json.dumps(verify_res.sanitized_details) if verify_res.sanitized_details else None
 
         if verify_res.status == VerificationStatus.VERIFIED:
+            details_dict = verify_res.sanitized_details if isinstance(verify_res.sanitized_details, dict) else {}
             raw_purchase_time = (
                 verify_res.purchase_time_millis
-                or (verify_res.sanitized_details.get("purchase_time_millis") if verify_res.sanitized_details else None)
+                or details_dict.get("purchase_time_millis")
+                or details_dict.get("purchased_at")
+                or details_dict.get("purchase_date")
             )
             purchase_dt = parse_purchase_datetime(raw_purchase_time)
 
@@ -1279,8 +1337,93 @@ class OrderService:
                 )
                 return False, "PURCHASE_BEFORE_COMMON_START", dict(order_dict)
 
-            # Condition 2: Must be purchased within 30 days of submission
+            # Condition 1b: Must be purchased at or after 14:00:00 (2:00 PM) Asia/Dhaka today
             now_dt = self.get_now()
+            is_before_2pm_bst, purchase_bst, today_2pm_bst = check_today_2pm_bst_cutoff(purchase_utc, now_dt)
+            if is_before_2pm_bst:
+                bst_str = purchase_bst.strftime("%Y-%m-%d %I:%M:%S %p BST")
+                cutoff_str = today_2pm_bst.strftime("%Y-%m-%d 14:00:00 BST")
+                note_2pm = f"Order purchased before 2:00 PM BST today (purchased: {bst_str}, cutoff: {cutoff_str})"
+                order_dict = {
+                    "id": len(self._runtime_orders) + 1,
+                    "order_code": order_code,
+                    "user_id": user_id,
+                    "application_package": verify_res.package_name,
+                    "developer_reference": "GooglePlay",
+                    "order_id_normalized": normalized_id,
+                    "product_id": verify_res.product_id,
+                    "purchase_token_hash": tok_hash,
+                    "product_description": f"Product: {verify_res.product_id or 'Unknown'}",
+                    "purchase_date": purchase_date_str,
+                    "purchase_time_bst": bst_str,
+                    "expiration_date": None,
+                    "expire_at": None,
+                    "is_expired": False,
+                    "submission_status": "REJECTED",
+                    "verification_status": "PURCHASE_BEFORE_TODAY_2PM_BST",
+                    "financial_status": "NOT_ELIGIBLE",
+                    "reward_amount_minor": 0,
+                    "review_note": note_2pm,
+                    "verification_data": v_data,
+                    "verified_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+                    "created_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+                    "updated_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+                }
+                self._runtime_orders[order_code] = order_dict
+
+                if self.firestore_repo is not None:
+                    try:
+                        self.firestore_repo.create_order(order_dict)
+                    except Exception as exc:
+                        logger.error("Firestore create_order failed: %s", exc)
+                        return False, f"PERSISTENCE_ERROR: {exc}", None
+
+                if self.db is not None:
+                    try:
+                        with self.db.transaction() as conn:
+                            cursor = conn.execute(
+                                """
+                                INSERT INTO orders (
+                                    order_code, user_id, application_package, developer_reference,
+                                    order_id_normalized, product_id, purchase_token_hash,
+                                    product_description, purchase_date,
+                                    submission_status, verification_status, financial_status,
+                                    review_note, verification_data, verified_at
+                                ) VALUES (
+                                    ?, ?, ?, 'GooglePlay',
+                                    ?, ?, ?,
+                                    ?, ?,
+                                    'REJECTED', 'PURCHASE_BEFORE_TODAY_2PM_BST', 'NOT_ELIGIBLE',
+                                    ?, ?, CURRENT_TIMESTAMP
+                                );
+                                """,
+                                (
+                                    order_code,
+                                    user_id,
+                                    verify_res.package_name,
+                                    normalized_id,
+                                    verify_res.product_id,
+                                    tok_hash,
+                                    f"Product: {verify_res.product_id or 'Unknown'}",
+                                    purchase_date_str,
+                                    note_2pm,
+                                    v_data,
+                                ),
+                            )
+                            order_dict["id"] = cursor.lastrowid
+                    except Exception as exc:
+                        logger.warning("DB rejected before 2pm BST fallback: %s", exc)
+
+                logger.warning(
+                    "Order %s (%s) rejected: PURCHASE_BEFORE_TODAY_2PM_BST (purchased_bst=%s, cutoff_bst=%s)",
+                    order_code,
+                    normalized_id,
+                    bst_str,
+                    cutoff_str,
+                )
+                return False, "PURCHASE_BEFORE_TODAY_2PM_BST", dict(order_dict)
+
+            # Condition 2: Must be purchased within 30 days of submission
             is_future = purchase_utc > (now_dt + timedelta(seconds=60))
             is_expired, expiration_dt = check_order_expiration(purchase_utc, now_dt, days=30)
             expiration_date_str = expiration_dt.strftime("%Y-%m-%d %H:%M:%S")

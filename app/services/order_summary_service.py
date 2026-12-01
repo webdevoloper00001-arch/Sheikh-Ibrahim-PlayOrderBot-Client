@@ -211,7 +211,14 @@ def generate_order_summary(
     ).strip().upper()
 
     is_approved = raw_status in ("APPROVED", "VERIFIED", "CREDITED", "AUTO_CREDITED") or is_credit_successful
-    is_rejected = raw_status in ("REJECTED", "REJECTED_BY_API", "ORDER_EXPIRED", "PURCHASE_BEFORE_COMMON_START", "DATE_UNVERIFIABLE")
+    is_rejected = raw_status in (
+        "REJECTED",
+        "REJECTED_BY_API",
+        "ORDER_EXPIRED",
+        "PURCHASE_BEFORE_COMMON_START",
+        "PURCHASE_BEFORE_TODAY_2PM_BST",
+        "DATE_UNVERIFIABLE",
+    )
     is_review_pending = raw_status in ("PENDING_REVIEW", "UNDER_REVIEW", "MANUAL_REVIEW_QUEUED", "PURCHASE_PENDING", "GPC_PENDING_VERIFICATION", "PENDING_VERIFICATION")
     is_refunded = raw_status in ("REFUNDED", "REFUND_RECONCILED")
 

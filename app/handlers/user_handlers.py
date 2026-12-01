@@ -1378,7 +1378,14 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         )
 
         if not success:
-            if "ORDER_EXPIRED" in msg:
+            if "PURCHASE_BEFORE_TODAY_2PM_BST" in msg:
+                p_bst = (
+                    (order_row.get("purchase_time_bst") or order_row.get("purchase_date"))
+                    if (order_row and isinstance(order_row, dict))
+                    else "N/A"
+                )
+                err_text = get_message("order_before_today_2pm_bst", lang, purchase_time_bst=p_bst)
+            elif "ORDER_EXPIRED" in msg:
                 p_date = order_row.get("purchase_date") if (order_row and isinstance(order_row, dict)) else "N/A"
                 e_date = (order_row.get("expiration_date") or order_row.get("expire_at")) if (order_row and isinstance(order_row, dict)) else "N/A"
                 err_text = get_message("order_expired", lang, purchase_date=p_date, expiration_date=e_date)
@@ -2033,6 +2040,8 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                     if not gpc_receipt_pending:
                         gpc_receipt_pending = (oid_item, order_data)
                     batch_results.append(f"{idx}. `{norm_id}`:\n   ⚠️ GPC receipt screenshot required")
+                elif not ok and "PURCHASE_BEFORE_TODAY_2PM_BST" in status_tag:
+                    batch_results.append(f"{idx}. `{norm_id}`:\n   ❌ Not accepted (Purchased before 2:00 PM BST today)")
                 elif not ok and "ORDER_EXPIRED" in status_tag:
                     batch_results.append(f"{idx}. `{norm_id}`:\n   ❌ Expired (outside 60-day window)")
                 elif not ok and "REJECTED" in status_tag:
@@ -2126,6 +2135,22 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                 )
                 reply_markup = get_gpc_screenshot_keyboard(lang, count=0)
                 await _safe_reply_text(update.effective_message, prompt_msg, reply_markup=reply_markup, parse_mode="Markdown")
+                return
+
+            if "PURCHASE_BEFORE_TODAY_2PM_BST" in status_tag:
+                p_bst = (
+                    (order_data.get("purchase_time_bst") or order_data.get("purchase_date"))
+                    if (order_data and isinstance(order_data, dict))
+                    else "N/A"
+                )
+                cutoff_msg = get_message("order_before_today_2pm_bst", lang, purchase_time_bst=p_bst)
+                context.user_data["awaiting_order_id"] = True
+                await _safe_reply_text(
+                    update.effective_message,
+                    cutoff_msg + "\n\n💡 Send another Order ID to continue, or tap Main Menu to exit.",
+                    reply_markup=get_reference_reply_keyboard(lang),
+                    parse_mode=None,
+                )
                 return
 
             if "ORDER_EXPIRED" in status_tag:
@@ -2506,7 +2531,14 @@ async def gpc_screenshot_action_callback(update: Update, context: ContextTypes.D
                 parse_mode="Markdown",
             )
         else:
-            if "ORDER_EXPIRED" in status_tag:
+            if "PURCHASE_BEFORE_TODAY_2PM_BST" in status_tag:
+                p_bst = (
+                    (order_data.get("purchase_time_bst") or order_data.get("purchase_date"))
+                    if (order_data and isinstance(order_data, dict))
+                    else "N/A"
+                )
+                fail_msg = get_message("order_before_today_2pm_bst", lang, purchase_time_bst=p_bst)
+            elif "ORDER_EXPIRED" in status_tag:
                 p_date = order_data.get("purchase_date") if (order_data and isinstance(order_data, dict)) else "N/A"
                 e_date = (order_data.get("expiration_date") or order_data.get("expire_at")) if (order_data and isinstance(order_data, dict)) else "N/A"
                 fail_msg = get_message("order_expired", lang, purchase_date=p_date, expiration_date=e_date)

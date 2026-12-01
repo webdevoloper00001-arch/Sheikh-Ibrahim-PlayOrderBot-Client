@@ -469,6 +469,7 @@ class PdfService:
             "REJECTED",
             "FAILED",
             "PURCHASE_BEFORE_COMMON_START",
+            "PURCHASE_BEFORE_TODAY_2PM_BST",
             "FUTURE_PURCHASE_DATE",
             "INSUFFICIENT_EVIDENCE",
             "UNVERIFIABLE",
