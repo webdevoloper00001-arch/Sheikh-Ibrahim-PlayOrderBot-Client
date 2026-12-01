@@ -162,6 +162,8 @@ export function UserInspectionDrawer({
   const [userDailyLimits, setUserDailyLimits] = useState({
     bkash: '',
     nagad: '',
+    rocket: '',
+    upay: '',
     cellfin: '',
     binance: '',
     bank: '',
@@ -370,7 +372,7 @@ export function UserInspectionDrawer({
       setUserMinWithdrawal('');
       setUserMaxWithdrawal('');
       setUserOverallDailyLimit('');
-      setUserDailyLimits({ bkash: '', nagad: '', cellfin: '', binance: '', bank: '' });
+      setUserDailyLimits({ bkash: '', nagad: '', rocket: '', upay: '', cellfin: '', binance: '', bank: '' });
       setLimitsError(null);
       setLimitsSuccess(null);
       setActivityFilter('all');
@@ -404,6 +406,8 @@ export function UserInspectionDrawer({
       setUserDailyLimits({
         bkash: dLimits.bkash ?? dLimits.bkash_personal ?? '',
         nagad: dLimits.nagad ?? dLimits.nagad_personal ?? '',
+        rocket: dLimits.rocket ?? dLimits.rocket_personal ?? '',
+        upay: dLimits.upay ?? dLimits.upay_personal ?? '',
         cellfin: dLimits.cellfin ?? dLimits.cellfin_ibbl ?? '',
         binance: dLimits.binance ?? dLimits.binance_usdt ?? '',
         bank: dLimits.bank ?? dLimits.bank_transfer ?? '',
@@ -760,7 +764,7 @@ export function UserInspectionDrawer({
         setUserMinWithdrawal('');
         setUserMaxWithdrawal('');
         setUserOverallDailyLimit('');
-        setUserDailyLimits({ bkash: '', nagad: '', cellfin: '', binance: '', bank: '' });
+        setUserDailyLimits({ bkash: '', nagad: '', rocket: '', upay: '', cellfin: '', binance: '', bank: '' });
         fetchFullProfile(canonicalUserId);
         onUserUpdated?.();
       } else {
@@ -875,13 +879,15 @@ export function UserInspectionDrawer({
 
   const todayCountsByMethod = useMemo(() => {
     const todayStr = new Date().toISOString().split('T')[0];
-    const counts = { bkash: 0, nagad: 0, cellfin: 0, binance: 0, bank: 0 };
+    const counts = { bkash: 0, nagad: 0, rocket: 0, upay: 0, cellfin: 0, binance: 0, bank: 0 };
     for (const w of withdrawalsList) {
       const createdAt = String(w.created_at || w.timestamp || '');
       if (createdAt.startsWith(todayStr)) {
         const m = String(w.method || w.payment_method || '').toLowerCase();
         if (m.includes('bkash')) counts.bkash++;
         else if (m.includes('nagad')) counts.nagad++;
+        else if (m.includes('rocket')) counts.rocket++;
+        else if (m.includes('upay')) counts.upay++;
         else if (m.includes('cellfin') || m.includes('ibbl')) counts.cellfin++;
         else if (m.includes('binance') || m.includes('usdt')) counts.binance++;
         else if (m.includes('bank')) counts.bank++;
@@ -1696,10 +1702,12 @@ export function UserInspectionDrawer({
                         <label className="text-[10px] uppercase font-bold text-slate-500 block mb-1.5">
                           Per-Method Daily Limit Overrides (0 = Unlimited / Global)
                         </label>
-                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                           {[
                             { key: 'bkash', label: 'bKash' },
                             { key: 'nagad', label: 'Nagad' },
+                            { key: 'rocket', label: 'Rocket' },
+                            { key: 'upay', label: 'Upay' },
                             { key: 'cellfin', label: 'Cellfin' },
                             { key: 'binance', label: 'Binance' },
                             { key: 'bank', label: 'Bank' },
@@ -2180,6 +2188,46 @@ export function UserInspectionDrawer({
                                 {typeof paymentMethods.nagad === 'string'
                                   ? paymentMethods.nagad
                                   : (paymentMethods.nagad?.account_number || paymentMethods.nagad?.number || 'N/A')}
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-slate-400">Mobile Financial</span>
+                          </div>
+                        )}
+
+                        {/* Rocket */}
+                        {paymentMethods.rocket && (
+                          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-purple-700">Rocket</span>
+                                <Badge variant="neutral" size="sm">
+                                  {typeof paymentMethods.rocket === 'object' ? (paymentMethods.rocket.account_type || 'Personal') : 'Personal'}
+                                </Badge>
+                              </div>
+                              <div className="font-mono text-sm font-bold text-slate-900 mt-1">
+                                {typeof paymentMethods.rocket === 'string'
+                                  ? paymentMethods.rocket
+                                  : (paymentMethods.rocket?.account_number || paymentMethods.rocket?.number || 'N/A')}
+                              </div>
+                            </div>
+                            <span className="text-[11px] text-slate-400">Mobile Financial (DBBL)</span>
+                          </div>
+                        )}
+
+                        {/* Upay */}
+                        {paymentMethods.upay && (
+                          <div className="p-4 bg-slate-50 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="font-bold text-sky-700">Upay</span>
+                                <Badge variant="neutral" size="sm">
+                                  {typeof paymentMethods.upay === 'object' ? (paymentMethods.upay.account_type || 'Personal') : 'Personal'}
+                                </Badge>
+                              </div>
+                              <div className="font-mono text-sm font-bold text-slate-900 mt-1">
+                                {typeof paymentMethods.upay === 'string'
+                                  ? paymentMethods.upay
+                                  : (paymentMethods.upay?.account_number || paymentMethods.upay?.number || 'N/A')}
                               </div>
                             </div>
                             <span className="text-[11px] text-slate-400">Mobile Financial</span>

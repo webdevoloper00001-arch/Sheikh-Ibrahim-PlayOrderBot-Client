@@ -11,8 +11,10 @@ from app.common.interfaces import (
     IPaymentRailAdapter,
     NagadRailAdapter,
     PaymentRailRegistry,
+    RocketRailAdapter,
     TelegramIdentityProvider,
     TelegramNotificationDispatcher,
+    UpayRailAdapter,
     get_payment_rail_adapter,
 )
 
@@ -24,6 +26,8 @@ __all__ = [
     "IPaymentRailAdapter",
     "BkashRailAdapter",
     "NagadRailAdapter",
+    "RocketRailAdapter",
+    "UpayRailAdapter",
     "BankRailAdapter",
     "BinanceRailAdapter",
     "PaymentRailRegistry",

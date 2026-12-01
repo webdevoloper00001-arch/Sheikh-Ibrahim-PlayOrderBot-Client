@@ -785,6 +785,39 @@ class ReportingService:
                 "date": get_bd_time_str(dt_utc) if dt_utc else "N/A",
             })
 
+        method_breakdown: Dict[str, Dict[str, Any]] = {}
+        for w in withdrawals:
+            amt = self._extract_withdrawal_paisa(w)
+            raw_m = str(w.get("payment_method") or w.get("method") or "bKash").strip()
+            m_low = raw_m.lower()
+            if "bkash" in m_low:
+                canon_m = "bKash"
+            elif "nagad" in m_low:
+                canon_m = "Nagad"
+            elif "rocket" in m_low:
+                canon_m = "Rocket"
+            elif "upay" in m_low:
+                canon_m = "Upay"
+            elif "cellfin" in m_low or "ibbl" in m_low:
+                canon_m = "CellFin"
+            elif "binance" in m_low or "usdt" in m_low:
+                canon_m = "Binance"
+            elif "bank" in m_low:
+                canon_m = "Bank"
+            else:
+                canon_m = raw_m or "Other"
+            entry = method_breakdown.setdefault(canon_m, {"count": 0, "amount_paisa": 0})
+            entry["count"] += 1
+            entry["amount_paisa"] += amt
+        method_breakdown_formatted = {
+            k: {
+                "count": v["count"],
+                "amount_paisa": v["amount_paisa"],
+                "amount_bdt": f"{v['amount_paisa'] / 100:.2f}",
+            }
+            for k, v in method_breakdown.items()
+        }
+
         return {
             "report_type": "withdrawals_settlement",
             "title": "Withdrawal Settlement & Payout Report",
@@ -794,6 +827,7 @@ class ReportingService:
                 "pending_withdrawals": len(pending),
                 "total_payout_bdt": f"{total_payout_paisa / 100:.2f}",
                 "settled_payout_bdt": f"{completed_paisa / 100:.2f}",
+                "method_breakdown": method_breakdown_formatted,
             },
             "columns": ["Withdrawal ID", "Method", "Amount (BDT)", "Status", "User", "Date (BST)"],
             "rows": rows,

@@ -813,7 +813,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "withdraw_methods_info": (
             "💳 **Supported Withdrawal Methods**\n\n"
-            "{bot_name} supports 4 payout methods for disbursing approved user earnings:\n\n"
+            "{bot_name} supports the following payout methods for disbursing approved user earnings:\n\n"
             "1. **bKash 📱**\n"
             "• Required Information: 11-digit Personal bKash mobile number (e.g., `01XXXXXXXXX`).\n"
             "• Account Type: Personal account only (Agent or Merchant numbers are not supported).\n"
@@ -822,16 +822,21 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "• Required Information: 11-digit Personal Nagad mobile number (e.g., `01XXXXXXXXX`).\n"
             "• Account Type: Personal account only (Agent or Merchant numbers are not supported).\n"
             "• Currency: BDT.\n\n"
-            "3. **Binance UID ⭐ Preferred**\n"
+            "3. **Rocket (DBBL) 📱**\n"
+            "• Required Information: 11- or 12-digit Personal Rocket account number (e.g., `01XXXXXXXXX` or `01XXXXXXXXXX`).\n"
+            "• Account Type: Personal account only.\n"
+            "• Currency: BDT.\n\n"
+            "4. **Upay 📱**\n"
+            "• Required Information: 11-digit Personal Upay mobile number (e.g., `01XXXXXXXXX`).\n"
+            "• Account Type: Personal account only.\n"
+            "• Currency: BDT.\n\n"
+            "5. **CellFin (IBBL) & Bank Transfer 🏦**\n"
+            "• Required Information: Verified CellFin mobile + account name or Bank account details.\n"
+            "• Currency: BDT.\n\n"
+            "6. **Binance UID ⭐ (USDT)**\n"
             "• Required Information: Binance Numeric User ID (UID) and Binance account username.\n"
             "• Payout Rule: Disbursed at {binance_rate} BDT per 1 USDT from pending payment balance.\n"
             "• Advantage: Instant, zero-fee direct internal Binance transfer.\n\n"
-            "4. **USDT BEP20 💎 (BNB Smart Chain)**\n"
-            "• Required Information: Valid BEP20-compatible USDT deposit address (starts with `0x...`).\n"
-            "• ⚠️ **CRITICAL NETWORK REQUIREMENT:**\n"
-            "  - Supported Network: **BEP20 (BNB Smart Chain / BSC) ONLY**.\n"
-            "  - **TRC20 (Tron) and ERC20 (Ethereum) are STRICTLY NOT SUPPORTED.**\n"
-            "  - Submitting a TRC20 or ERC20 address will result in irreversible transaction failure and permanent loss of funds.\n\n"
             "ℹ️ *Note: This screen is for informational purposes only. To submit a withdrawal request, please use the **Withdraw** option from the Main Menu.*"
         ),
 
@@ -1080,7 +1085,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "ref_withdraw_no_saved_methods": (
             "⚠️ **No Saved Payment Method Found!**\n\n"
-            "To withdraw funds, you must have at least one active payment method (bKash, Nagad, Bank, or Binance) saved.\n\n"
+            "To withdraw funds, you must have at least one active payment method (bKash, Nagad, Rocket, Upay, CellFin, Bank, or Binance) saved.\n\n"
             "Please use the 💳 **Payment Method** option in the main menu to add your payment method."
         ),
         "ref_withdraw_prompt_amount": (
@@ -1151,7 +1156,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         ),
         "ref_tutorial_11_text": (
             "🎬 **Tutorial #11: How to Withdraw Your Balance**\n\n"
-            "1. Save your preferred payment method under **💳 Payment Method** (Binance UID, bKash, Nagad, CellFin, Bank).\n"
+            "1. Save your preferred payment method under **💳 Payment Method** (Binance UID, bKash, Nagad, Rocket, Upay, CellFin, Bank).\n"
             "2. Tap **💰 Withdraw Balance**.\n"
             "3. You will join the payment queue with a real FIFO position number (#N).\n"
             "4. The admin pays out requests sequentially in queue order.\n"

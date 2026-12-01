@@ -174,7 +174,7 @@ def mask_payment_details(method: str, wallet: str) -> str:
         return ""
     m = method.strip().lower()
     w = wallet.strip()
-    if m in ("bkash", "nagad"):
+    if m in ("bkash", "nagad", "rocket", "upay"):
         if len(w) >= 8:
             return f"{w[:3]}****{w[-4:]}"
         elif len(w) > 4:
@@ -513,6 +513,26 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     if nagad_num:
         nagad_block = f"**Nagad**\nAccount Number: `{nagad_num}`"
         payment_sections.append(nagad_block)
+
+    # C2. Rocket Block (displayed if saved)
+    rocket_num = (methods.get("rocket") or "").strip()
+    if not rocket_num and profile.get("default_payment_method") in ("Rocket", "rocket"):
+        rocket_num = (profile.get("default_wallet_number") or "").strip()
+    if rocket_num in ("Not set", "Not Added"):
+        rocket_num = ""
+    if rocket_num:
+        rocket_block = f"**Rocket**\nAccount Number: `{rocket_num}`"
+        payment_sections.append(rocket_block)
+
+    # C3. Upay Block (displayed if saved)
+    upay_num = (methods.get("upay") or "").strip()
+    if not upay_num and profile.get("default_payment_method") in ("Upay", "upay"):
+        upay_num = (profile.get("default_wallet_number") or "").strip()
+    if upay_num in ("Not set", "Not Added"):
+        upay_num = ""
+    if upay_num:
+        upay_block = f"**Upay**\nAccount Number: `{upay_num}`"
+        payment_sections.append(upay_block)
 
     # D. Bank Block (displayed if saved)
     has_bank = bool(bank_acct or methods.get("bank") or methods.get("bank_account_number"))
@@ -1123,6 +1143,10 @@ async def show_payment_method(update: Update, context: ContextTypes.DEFAULT_TYPE
             InlineKeyboardButton("Nagad 📱", callback_data="w_method:Nagad"),
         ],
         [
+            InlineKeyboardButton("Rocket 📱", callback_data="w_method:Rocket"),
+            InlineKeyboardButton("Upay 📱", callback_data="w_method:Upay"),
+        ],
+        [
             InlineKeyboardButton(get_message("btn_main_menu", lang), callback_data="menu:main"),
         ],
     ])
@@ -1585,6 +1609,10 @@ async def start_withdrawal(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             InlineKeyboardButton("Nagad 📱", callback_data="w_method:Nagad"),
         ],
         [
+            InlineKeyboardButton("Rocket 📱", callback_data="w_method:Rocket"),
+            InlineKeyboardButton("Upay 📱", callback_data="w_method:Upay"),
+        ],
+        [
             InlineKeyboardButton("CellFin (IBBL) 🏦", callback_data="w_method:CellFin"),
             InlineKeyboardButton("Bank Transfer 🏛️", callback_data="w_method:Bank"),
         ],
@@ -1627,7 +1655,13 @@ async def withdraw_wallet_received(update: Update, context: ContextTypes.DEFAULT
 
     method = str(context.user_data.get("withdraw_method", "bKash")).strip()
     m_lower = method.lower()
-    if m_lower in ("bkash", "nagad"):
+    if m_lower == "rocket":
+        if not ps.validate_rocket_number(wallet):
+            await update.effective_message.reply_text(
+                "❌ Please provide a valid 11- or 12-digit Rocket account number."
+            )
+            return WITHDRAW_WALLET
+    elif m_lower in ("bkash", "nagad", "upay"):
         if not ps.validate_wallet_number(wallet):
             await update.effective_message.reply_text(get_message("withdraw_error_wallet", lang))
             return WITHDRAW_WALLET
@@ -2820,6 +2854,8 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
         active_rails = {
             "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
             "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+            "rocket": pm_svc.is_rail_active("rocket") if pm_svc else True,
+            "upay": pm_svc.is_rail_active("upay") if pm_svc else True,
             "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
             "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
             "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
@@ -2828,6 +2864,8 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
         raw_saved = {
             "bkash": bool(methods.get("bkash")),
             "nagad": bool(methods.get("nagad")),
+            "rocket": bool(methods.get("rocket")),
+            "upay": bool(methods.get("upay")),
             "cellfin": bool(methods.get("cellfin_mobile_number") or methods.get("cellfin")),
             "bank": bool(bank_acct or methods.get("bank") or methods.get("bank_account_number")),
             "binance": bool(methods.get("binance_uid")),
@@ -2960,6 +2998,12 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         elif selected_key == "nagad" and methods.get("nagad"):
             method_name = "Nagad"
             wallet = methods["nagad"]
+        elif selected_key == "rocket" and methods.get("rocket"):
+            method_name = "Rocket"
+            wallet = methods["rocket"]
+        elif selected_key == "upay" and methods.get("upay"):
+            method_name = "Upay"
+            wallet = methods["upay"]
         elif selected_key == "cellfin" and (methods.get("cellfin_mobile_number") or methods.get("cellfin")):
             method_name = "CellFin (IBBL)"
             mob = methods.get("cellfin_mobile_number") or methods.get("cellfin")
@@ -3796,6 +3840,8 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
 
     has_bkash = bool(methods.get("bkash"))
     has_nagad = bool(methods.get("nagad"))
+    has_rocket = bool(methods.get("rocket"))
+    has_upay = bool(methods.get("upay"))
     cellfin_mob = (methods.get("cellfin_mobile_number") or methods.get("cellfin") or "").strip()
     cellfin_name = (methods.get("cellfin_account_name") or "").strip()
     has_cellfin = bool(cellfin_mob and cellfin_mob not in ("Not set", "Not Added"))
@@ -3866,6 +3912,20 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
             ng_lines.append(allowance_info)
         saved_sections.append("\n".join(ng_lines))
 
+    if has_rocket:
+        rk_lines = [f"Rocket: `{methods['rocket']}`"]
+        allowance_info = _format_method_daily_allowance("rocket")
+        if allowance_info:
+            rk_lines.append(allowance_info)
+        saved_sections.append("\n".join(rk_lines))
+
+    if has_upay:
+        up_lines = [f"Upay: `{methods['upay']}`"]
+        allowance_info = _format_method_daily_allowance("upay")
+        if allowance_info:
+            up_lines.append(allowance_info)
+        saved_sections.append("\n".join(up_lines))
+
     if has_cellfin:
         if cellfin_name:
             cf_lines = [f"CellFin (IBBL): `{cellfin_mob}` ({cellfin_name})"]
@@ -3902,6 +3962,8 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
     active_rails = {
         "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
         "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+        "rocket": pm_svc.is_rail_active("rocket") if pm_svc else True,
+        "upay": pm_svc.is_rail_active("upay") if pm_svc else True,
         "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
         "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
         "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
@@ -3910,6 +3972,8 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
     reply_markup = get_payment_method_keyboard(
         has_bkash=has_bkash,
         has_nagad=has_nagad,
+        has_rocket=has_rocket,
+        has_upay=has_upay,
         has_cellfin=has_cellfin,
         has_bank=has_bank,
         has_binance=has_binance,
@@ -3977,6 +4041,8 @@ async def ref_payment_method_callback(update: Update, context: ContextTypes.DEFA
     rail_keys = {
         "pay_method:bkash": "bkash",
         "pay_method:nagad": "nagad",
+        "pay_method:rocket": "rocket",
+        "pay_method:upay": "upay",
         "pay_method:cellfin": "cellfin",
         "pay_method:bank": "bank",
         "pay_method:binance": "binance",
@@ -4214,6 +4280,8 @@ async def ref_payment_method_callback(update: Update, context: ContextTypes.DEFA
     prompts = {
         "bkash": "Please enter your personal 11-digit bKash mobile number (e.g. `01712345678`).\n\n*Note:* Merchant or Agent accounts are strictly not accepted.",
         "nagad": "Please enter your personal 11-digit Nagad mobile number (e.g. `01812345678`).",
+        "rocket": "Please enter your personal 11- or 12-digit Rocket (DBBL) account number (e.g. `01712345678` or `017123456789`).",
+        "upay": "Please enter your personal 11-digit Upay mobile number (e.g. `01912345678`).",
         "binance": "Please enter your Binance details in this format:\n`Binance UID, Binance Username`",
     }
 
@@ -4411,11 +4479,22 @@ async def ref_handle_payment_method_input(update: Update, context: ContextTypes.
 
     ok = True
     err_str = ""
-    if target in ("bkash", "nagad"):
+    if target == "rocket":
+        cleaned = re.sub(r"[\s\-]", "", raw_text)
+        if not re.match(r"^01[3-9]\d{8,9}$", cleaned):
+            await update.effective_message.reply_text(
+                "❌ Invalid Rocket number. Please enter a valid 11- or 12-digit personal Bangladeshi Rocket number (e.g. `01712345678` or `017123456789`):",
+                parse_mode="Markdown",
+            )
+            return
+        ok, err_str = us.set_user_payment_method(user.id, target, cleaned)
+
+    elif target in ("bkash", "nagad", "upay"):
         cleaned = re.sub(r"[\s\-]", "", raw_text)
         if not re.match(r"^01[3-9]\d{8}$", cleaned):
+            display_lbl = {"bkash": "bKash", "nagad": "Nagad", "upay": "Upay"}.get(target, target.capitalize())
             await update.effective_message.reply_text(
-                f"❌ Invalid {target} number. Please enter a valid 11-digit personal Bangladeshi mobile number (e.g. `01712345678`):",
+                f"❌ Invalid {display_lbl} number. Please enter a valid 11-digit personal Bangladeshi mobile number (e.g. `01712345678`):",
                 parse_mode="Markdown",
             )
             return
@@ -4798,17 +4877,34 @@ async def ref_handle_contact_admin(update: Update, context: ContextTypes.DEFAULT
     await show_contact_admin(update, context)
 
 
+def _get_tutorial_service(context: Optional[ContextTypes.DEFAULT_TYPE]) -> Any:
+    """Resolves or initializes TutorialService from bot_data."""
+    from app.services.tutorial_service import TutorialService
+    if context and getattr(context, "bot_data", None):
+        ts = context.bot_data.get("tutorial_service")
+        if ts is None:
+            ss = context.bot_data.get("settings_service")
+            fr = context.bot_data.get("firestore_repo")
+            cfg = context.bot_data.get("config")
+            ts = TutorialService(settings_service=ss, firestore_repo=fr, config=cfg)
+            context.bot_data["tutorial_service"] = ts
+        return ts
+    return TutorialService()
+
+
 async def ref_handle_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """9. Help screen entrypoint."""
+    """9. Help screen entrypoint with dynamic Admin-managed video tutorials."""
     lang = get_user_lang(update, context)
     text = get_message("ref_help_text", lang)
-    reply_markup = get_help_tutorial_keyboard(lang)
+    ts = _get_tutorial_service(context)
+    active_tutorials = ts.list_tutorials(active_only=True) if ts else []
+    reply_markup = get_help_tutorial_keyboard(lang, tutorials=active_tutorials)
     if update.effective_message:
         await update.effective_message.reply_text(text, reply_markup=reply_markup, parse_mode="Markdown")
 
 
 async def ref_help_tutorial_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handles tutorial button clicks under Help."""
+    """Handles dynamic & fallback tutorial button clicks under Help."""
     query = update.callback_query
     if not query or not query.data:
         return
@@ -4816,14 +4912,33 @@ async def ref_help_tutorial_callback(update: Update, context: ContextTypes.DEFAU
 
     lang = get_user_lang(update, context)
     data = query.data
+    user = update.effective_user
+    chat_id = query.message.chat_id if query.message else (user.id if user else 0)
 
     back_markup = InlineKeyboardMarkup([[
         InlineKeyboardButton(get_message("btn_back_to_help", lang), callback_data="help:main"),
     ]])
 
+    if data.startswith("help:vid:"):
+        tutorial_id = data.split("help:vid:", 1)[1].strip()
+        ts = _get_tutorial_service(context)
+        ok, _ = await ts.send_specific_tutorial(
+            bot=context.bot,
+            chat_id=chat_id,
+            tutorial_id=tutorial_id,
+            lang=lang,
+            reply_markup=back_markup,
+        )
+        if not ok:
+            await query.edit_message_text(
+                "🎥 **Video Tutorial Unavailable**\n\nThis video tutorial is currently unavailable or disabled. Please choose another tutorial from the Help menu.",
+                reply_markup=back_markup,
+                parse_mode="Markdown",
+            )
+        return
+
     if data == "help:video":
         from app.services.tutorial_service import send_tutorial_video
-        chat_id = query.message.chat_id if query.message else user.id
         ok, _ = await send_tutorial_video(
             bot=context.bot,
             chat_id=chat_id,
@@ -4857,9 +4972,11 @@ async def ref_help_tutorial_callback(update: Update, context: ContextTypes.DEFAU
             parse_mode="Markdown",
         )
     elif data == "help:main":
+        ts = _get_tutorial_service(context)
+        active_tutorials = ts.list_tutorials(active_only=True) if ts else []
         await query.edit_message_text(
             get_message("ref_help_text", lang),
-            reply_markup=get_help_tutorial_keyboard(lang),
+            reply_markup=get_help_tutorial_keyboard(lang, tutorials=active_tutorials),
             parse_mode="Markdown",
         )
 
@@ -4888,6 +5005,8 @@ async def ref_handle_menu_text_message(update: Update, context: ContextTypes.DEF
         active_rails = {
             "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
             "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+            "rocket": pm_svc.is_rail_active("rocket") if pm_svc else True,
+            "upay": pm_svc.is_rail_active("upay") if pm_svc else True,
             "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
             "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
             "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
@@ -4896,6 +5015,8 @@ async def ref_handle_menu_text_message(update: Update, context: ContextTypes.DEF
         kb = get_payment_method_keyboard(
             has_bkash=False,
             has_nagad=False,
+            has_rocket=False,
+            has_upay=False,
             has_cellfin=False,
             has_bank=False,
             has_binance=False,

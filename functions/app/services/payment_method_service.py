@@ -149,6 +149,8 @@ class PaymentMethodService:
     RAIL_ALIASES: Dict[str, List[str]] = {
         "bkash": ["bkash", "bkash_personal", "bkash_payout"],
         "nagad": ["nagad", "nagad_personal", "nagad_payout"],
+        "rocket": ["rocket", "rocket_personal", "rocket_payout", "dbbl_rocket"],
+        "upay": ["upay", "upay_personal", "upay_payout"],
         "cellfin": ["cellfin", "cellfin_ibbl", "cellfin_payout", "ibbl"],
         "binance": ["binance", "binance_usdt", "binance_pay", "usdt"],
         "bank": ["bank", "bank_transfer", "bank_account", "beftn"],
@@ -161,6 +163,10 @@ class PaymentMethodService:
             return "bkash"
         if "nagad" in raw:
             return "nagad"
+        if "rocket" in raw:
+            return "rocket"
+        if "upay" in raw:
+            return "upay"
         if "cellfin" in raw or "ibbl" in raw:
             return "cellfin"
         if "binance" in raw or "usdt" in raw:
@@ -248,6 +254,30 @@ class PaymentMethodService:
                 "daily_withdrawal_limit": 0,
                 "max_daily_withdrawals": 0,
             },
+            "rocket": {
+                "id": "rocket_personal",
+                "name": "Rocket Personal Payout",
+                "type": "MANUAL",
+                "status": "active",
+                "min_amount_paisa": 5000,
+                "max_amount_paisa": 2500000,
+                "fee_pct": 0.0,
+                "daily_limit_count": 0,
+                "daily_withdrawal_limit": 0,
+                "max_daily_withdrawals": 0,
+            },
+            "upay": {
+                "id": "upay_personal",
+                "name": "Upay Personal Payout",
+                "type": "MANUAL",
+                "status": "active",
+                "min_amount_paisa": 5000,
+                "max_amount_paisa": 2500000,
+                "fee_pct": 0.0,
+                "daily_limit_count": 0,
+                "daily_withdrawal_limit": 0,
+                "max_daily_withdrawals": 0,
+            },
             "cellfin": {
                 "id": "cellfin_ibbl",
                 "name": "Cellfin / Islami Bank (IBBL) Payout",
@@ -306,7 +336,7 @@ class PaymentMethodService:
     def get_all_active_rails(self) -> Dict[str, Dict[str, Any]]:
         """Returns a mapping of all active system payout rails."""
         active_map: Dict[str, Dict[str, Any]] = {}
-        for rk in ("bkash", "nagad", "cellfin", "binance", "bank"):
+        for rk in ("bkash", "nagad", "rocket", "upay", "cellfin", "binance", "bank"):
             if self.is_rail_active(rk):
                 active_map[rk] = self.get_rail_config(rk)
         return active_map

@@ -58,6 +58,8 @@ export function PaymentMethodsPage() {
     const s = `${id} ${name}`.toLowerCase();
     if (s.includes('bkash')) return 'bg-pink-100 text-pink-700 border-pink-200';
     if (s.includes('nagad')) return 'bg-orange-100 text-orange-700 border-orange-200';
+    if (s.includes('rocket')) return 'bg-purple-100 text-purple-700 border-purple-200';
+    if (s.includes('upay')) return 'bg-sky-100 text-sky-700 border-sky-200';
     if (s.includes('cellfin') || s.includes('ibbl')) return 'bg-emerald-100 text-emerald-700 border-emerald-200';
     if (s.includes('binance') || s.includes('usdt')) return 'bg-amber-100 text-amber-800 border-amber-300';
     if (s.includes('bank')) return 'bg-blue-100 text-blue-700 border-blue-200';
@@ -264,7 +266,7 @@ export function PaymentMethodsPage() {
         <SummaryCard
           title="Configured Rails"
           value={methods.length || 0}
-          subtext="bKash, Nagad, Cellfin, Binance"
+          subtext="bKash, Nagad, Rocket, Upay, Cellfin, Binance"
           icon={CreditCard}
           color="text-indigo-600"
           bg="bg-indigo-50"
@@ -345,7 +347,7 @@ export function PaymentMethodsPage() {
             <CreditCard className="w-10 h-10 text-slate-300 mx-auto mb-3" />
             <p className="text-sm font-medium text-slate-700">No Payout Rails Configured</p>
             <p className="text-xs text-slate-500 mt-1">
-              Configure payout rails like bKash, Nagad, Cellfin, or Binance USDT to allow user rewards disbursements.
+              Configure payout rails like bKash, Nagad, Rocket, Upay, Cellfin, or Binance USDT to allow user rewards disbursements.
             </p>
             {canEdit && (
               <div className="flex items-center justify-center gap-3 mt-4">

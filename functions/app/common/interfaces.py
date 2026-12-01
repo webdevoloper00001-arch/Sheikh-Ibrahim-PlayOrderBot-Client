@@ -295,6 +295,70 @@ class NagadRailAdapter:
         return f"{amt:.2f} {currency}"
 
 
+class RocketRailAdapter:
+    """Rocket (DBBL) Mobile Financial Service rail adapter."""
+
+    @property
+    def rail_name(self) -> str:
+        return "rocket"
+
+    @property
+    def display_name(self) -> str:
+        return "Rocket"
+
+    def validate_account(self, account_number: str) -> Tuple[bool, Optional[str]]:
+        clean = re.sub(r"[\s\-]", "", str(account_number or "").strip())
+        if not clean:
+            return False, "Rocket account number cannot be empty"
+        if not re.match(r"^01[3-9]\d{8,9}$", clean):
+            return False, "Rocket number must be an 11- or 12-digit Bangladeshi mobile/account number starting with 01[3-9]"
+        return True, None
+
+    def mask_account(self, account_number: str) -> str:
+        clean = re.sub(r"[\s\-]", "", str(account_number or "").strip())
+        if len(clean) >= 11:
+            return f"{clean[:3]}****{clean[-4:]}"
+        if len(clean) >= 8:
+            return f"{clean[:3]}***{clean[-4:]}"
+        return "***"
+
+    def format_amount(self, amount_minor: int, currency: str = "BDT") -> str:
+        amt = Decimal(amount_minor) / Decimal("100")
+        return f"{amt:.2f} {currency}"
+
+
+class UpayRailAdapter:
+    """Upay Mobile Financial Service rail adapter."""
+
+    @property
+    def rail_name(self) -> str:
+        return "upay"
+
+    @property
+    def display_name(self) -> str:
+        return "Upay"
+
+    def validate_account(self, account_number: str) -> Tuple[bool, Optional[str]]:
+        clean = re.sub(r"[\s\-]", "", str(account_number or "").strip())
+        if not clean:
+            return False, "Upay wallet number cannot be empty"
+        if not re.match(r"^01[3-9]\d{8}$", clean):
+            return False, "Upay number must be an 11-digit Bangladeshi mobile number starting with 01[3-9]"
+        return True, None
+
+    def mask_account(self, account_number: str) -> str:
+        clean = re.sub(r"[\s\-]", "", str(account_number or "").strip())
+        if len(clean) >= 11:
+            return f"{clean[:3]}****{clean[-4:]}"
+        if len(clean) >= 8:
+            return f"{clean[:3]}***{clean[-4:]}"
+        return "***"
+
+    def format_amount(self, amount_minor: int, currency: str = "BDT") -> str:
+        amt = Decimal(amount_minor) / Decimal("100")
+        return f"{amt:.2f} {currency}"
+
+
 class BankRailAdapter:
     """Traditional Bank Transfer rail adapter."""
 
@@ -373,6 +437,8 @@ class PaymentRailRegistry:
         self._adapters: Dict[str, IPaymentRailAdapter] = {
             "bkash": BkashRailAdapter(),
             "nagad": NagadRailAdapter(),
+            "rocket": RocketRailAdapter(),
+            "upay": UpayRailAdapter(),
             "bank": BankRailAdapter(),
             "binance": BinanceRailAdapter(),
         }

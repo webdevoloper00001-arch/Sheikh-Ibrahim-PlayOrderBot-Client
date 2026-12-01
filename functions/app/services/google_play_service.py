@@ -14,7 +14,7 @@ import logging
 from pathlib import Path
 import re
 import socket
-from typing import Any, Dict, List, Optional, Set, Union
+from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 try:
     from google.oauth2 import service_account

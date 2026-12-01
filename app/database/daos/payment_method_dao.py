@@ -58,6 +58,34 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "updated_at": "2026-01-01 00:00:00",
     },
     {
+        "id": "rocket_personal",
+        "name": "Rocket Personal Payout",
+        "type": "MANUAL",
+        "status": "active",
+        "fee_pct": 0.0,
+        "min_amount_paisa": 5000,
+        "max_amount_paisa": 2500000,
+        "daily_limit_count": 0,
+        "instructions": "Admin disburses rewards directly to user's registered Rocket (DBBL) personal number.",
+        "display_order": 3,
+        "created_at": "2026-01-01 00:00:00",
+        "updated_at": "2026-01-01 00:00:00",
+    },
+    {
+        "id": "upay_personal",
+        "name": "Upay Personal Payout",
+        "type": "MANUAL",
+        "status": "active",
+        "fee_pct": 0.0,
+        "min_amount_paisa": 5000,
+        "max_amount_paisa": 2500000,
+        "daily_limit_count": 0,
+        "instructions": "Admin disburses rewards directly to user's registered Upay personal number.",
+        "display_order": 4,
+        "created_at": "2026-01-01 00:00:00",
+        "updated_at": "2026-01-01 00:00:00",
+    },
+    {
         "id": "cellfin_ibbl",
         "name": "Cellfin / Islami Bank (IBBL) Payout",
         "type": "MANUAL",
@@ -67,7 +95,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "max_amount_paisa": 5000000,
         "daily_limit_count": 0,
         "instructions": "Admin disburses rewards via Cellfin account or direct IBBL banking transfer.",
-        "display_order": 3,
+        "display_order": 5,
         "created_at": "2026-01-01 00:00:00",
         "updated_at": "2026-01-01 00:00:00",
     },
@@ -81,7 +109,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "max_amount_paisa": 5000000,
         "daily_limit_count": 0,
         "instructions": "Admin transfers USDT payout to user's Binance Pay ID or BEP20 deposit address.",
-        "display_order": 4,
+        "display_order": 6,
         "created_at": "2026-01-01 00:00:00",
         "updated_at": "2026-01-01 00:00:00",
     },
@@ -95,7 +123,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "max_amount_paisa": 5000000,
         "daily_limit_count": 0,
         "instructions": "Admin disburses rewards directly to user's registered bank account via BEFTN/NPSB.",
-        "display_order": 5,
+        "display_order": 7,
         "created_at": "2026-01-01 00:00:00",
         "updated_at": "2026-01-01 00:00:00",
     },
@@ -188,8 +216,10 @@ class PaymentMethodDAO:
             try:
                 col_ref = self.get_collection_ref(active_client)
                 docs = list(col_ref.stream())
+                existing_ids = set()
                 results = []
                 for doc in docs:
+                    existing_ids.add(doc.id)
                     data = doc.to_dict() or {}
                     data["id"] = doc.id
                     if not data.get("is_deleted", False):
@@ -199,6 +229,17 @@ class PaymentMethodDAO:
                     PaymentMethodDAO._cached_methods = [dict(m) for m in seeded]
                     PaymentMethodDAO._cached_at = time.time()
                     return seeded
+                # Backfill newly introduced default rails (e.g. rocket_personal, upay_personal)
+                # only if their ID is completely absent (never resurrecting soft-deleted rails)
+                for item in DEFAULT_SYSTEM_PAYMENT_METHODS:
+                    if item["id"] not in existing_ids:
+                        seed_data = dict(item)
+                        seed_data["is_deleted"] = False
+                        try:
+                            col_ref.document(item["id"]).set(seed_data, merge=True)
+                        except Exception as seed_exc:
+                            logger.debug("Non-fatal backfill of default method %s skipped: %s", item["id"], seed_exc)
+                        results.append(seed_data)
                 sorted_results = sorted(results, key=lambda x: x.get("display_order", 99))
                 PaymentMethodDAO._cached_methods = [dict(m) for m in sorted_results]
                 PaymentMethodDAO._cached_at = time.time()

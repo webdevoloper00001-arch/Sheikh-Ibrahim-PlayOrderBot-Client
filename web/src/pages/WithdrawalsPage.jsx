@@ -62,6 +62,12 @@ function PaymentMethodBadge({ method }) {
   } else if (lower === 'nagad') {
     label = 'Nagad';
     styleClass = 'bg-orange-50 text-orange-700 border-orange-200 font-semibold';
+  } else if (lower === 'rocket' || lower.includes('rocket')) {
+    label = 'Rocket';
+    styleClass = 'bg-purple-50 text-purple-700 border-purple-200 font-semibold';
+  } else if (lower === 'upay' || lower.includes('upay')) {
+    label = 'Upay';
+    styleClass = 'bg-sky-50 text-sky-700 border-sky-200 font-semibold';
   } else if (lower === 'bank') {
     label = 'Bank';
     styleClass = 'bg-blue-50 text-blue-700 border-blue-200 font-semibold';
@@ -210,8 +216,20 @@ function AccountRevealControl({ payoutCode, maskedAccount, variant = 'table' }) 
   );
 }
 
+const METHOD_FILTERS = [
+  { key: 'ALL', label: 'All Methods' },
+  { key: 'bkash', label: 'bKash' },
+  { key: 'nagad', label: 'Nagad' },
+  { key: 'rocket', label: 'Rocket' },
+  { key: 'upay', label: 'Upay' },
+  { key: 'cellfin', label: 'CellFin' },
+  { key: 'bank', label: 'Bank' },
+  { key: 'binance', label: 'Binance' },
+];
+
 export function WithdrawalsPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
+  const [methodFilter, setMethodFilter] = useState('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
 
@@ -585,6 +603,24 @@ export function WithdrawalsPage() {
             </form>
           </div>
 
+          {/* Payment Method Quick Filter Pills */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            {METHOD_FILTERS.map((mf) => (
+              <button
+                key={mf.key}
+                type="button"
+                onClick={() => setMethodFilter(mf.key)}
+                className={`px-2.5 py-1 text-[11px] font-semibold rounded-md border transition-colors ${
+                  methodFilter === mf.key
+                    ? 'bg-slate-900 text-white border-slate-900'
+                    : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50 hover:text-slate-900'
+                }`}
+              >
+                {mf.label}
+              </button>
+            ))}
+          </div>
+
           {/* Active Filter Chips */}
           <ActiveFilterBar
             filters={[
@@ -592,6 +628,12 @@ export function WithdrawalsPage() {
                 label: 'Status',
                 value: STATUS_TABS.find((t) => t.key === statusFilter)?.label || statusFilter,
                 onClear: () => { setStatusFilter('ALL'); setOffset(0); },
+                active: true,
+              },
+              methodFilter !== 'ALL' && {
+                label: 'Method',
+                value: METHOD_FILTERS.find((m) => m.key === methodFilter)?.label || methodFilter,
+                onClear: () => setMethodFilter('ALL'),
                 active: true,
               },
               searchTerm && {
@@ -603,6 +645,7 @@ export function WithdrawalsPage() {
             ].filter(Boolean)}
             onReset={() => {
               setStatusFilter('ALL');
+              setMethodFilter('ALL');
               setSearchInput('');
               setSearchTerm('');
               setOffset(0);
@@ -611,23 +654,42 @@ export function WithdrawalsPage() {
         </div>
 
         {/* Withdrawals Table */}
-        {loading ? (
-          <div className="py-16 flex justify-center">
-            <LoadingSpinner size="lg" text="Retrieving payout requests from database..." />
-          </div>
-        ) : (!Array.isArray(withdrawals) || withdrawals.length === 0) ? (
-          <EmptyState
-            title="No withdrawals found"
-            description={searchTerm ? `No withdrawals matched "${searchTerm}".` : 'No payout requests in this queue.'}
-            actionLabel="Reset Filters"
-            onAction={() => {
-              setStatusFilter('ALL');
-              setSearchInput('');
-              setSearchTerm('');
-              setOffset(0);
-            }}
-          />
-        ) : (
+        {(() => {
+          const displayedWithdrawals = !Array.isArray(withdrawals)
+            ? []
+            : methodFilter === 'ALL'
+              ? withdrawals
+              : withdrawals.filter((w) => {
+                  const m = String(w.payment_method || w.method || '').toLowerCase();
+                  if (methodFilter === 'cellfin') return m.includes('cellfin') || m.includes('ibbl');
+                  if (methodFilter === 'binance') return m.includes('binance') || m.includes('usdt');
+                  if (methodFilter === 'bank') return m.includes('bank') && !m.includes('cellfin');
+                  return m.includes(methodFilter);
+                });
+          if (loading) {
+            return (
+              <div className="py-16 flex justify-center">
+                <LoadingSpinner size="lg" text="Retrieving payout requests from database..." />
+              </div>
+            );
+          }
+          if (displayedWithdrawals.length === 0) {
+            return (
+              <EmptyState
+                title="No withdrawals found"
+                description={searchTerm ? `No withdrawals matched "${searchTerm}".` : 'No payout requests in this queue.'}
+                actionLabel="Reset Filters"
+                onAction={() => {
+                  setStatusFilter('ALL');
+                  setMethodFilter('ALL');
+                  setSearchInput('');
+                  setSearchTerm('');
+                  setOffset(0);
+                }}
+              />
+            );
+          }
+          return (
           <>
             <Table>
               <TableHead>
@@ -643,7 +705,7 @@ export function WithdrawalsPage() {
                 </tr>
               </TableHead>
               <TableBody>
-                {withdrawals.map((w, index) => {
+                {displayedWithdrawals.map((w, index) => {
                   const amtBdt = ((w.amount_minor || 0) / 100);
                   const isPending = ['REQUESTED', 'UNDER_REVIEW', 'APPROVED', 'PROCESSING', 'PENDING'].includes(w.status);
                   return (
@@ -745,7 +807,8 @@ export function WithdrawalsPage() {
               </div>
             </div>
           </>
-        )}
+          );
+        })()}
       </Card>
 
       {/* Payout Detail & Processing Modal */}

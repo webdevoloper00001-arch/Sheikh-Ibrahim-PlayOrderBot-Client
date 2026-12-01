@@ -14,6 +14,7 @@ import {
   LogOut,
   Shield,
   Coins,
+  PlayCircle,
 } from 'lucide-react';
 
 export const MODULES = [
@@ -26,6 +27,7 @@ export const MODULES = [
   { id: 'ledger', name: 'Financial Ledger', icon: BookOpen },
   { id: 'refunds', name: 'Refunds', icon: RotateCcw },
   { id: 'broadcast', name: 'Broadcast', icon: Megaphone },
+  { id: 'video-tutorials', name: 'Video Tutorials', icon: PlayCircle },
   { id: 'reports', name: 'Reports & Analytics', icon: BarChart3 },
   { id: 'settings', name: 'Bot Settings', icon: Sliders },
 ];

@@ -281,6 +281,8 @@ async def verify_channel_join_callback(update: Update, context: ContextTypes.DEF
             active_rails = {
                 "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
                 "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+                "rocket": pm_svc.is_rail_active("rocket") if pm_svc else True,
+                "upay": pm_svc.is_rail_active("upay") if pm_svc else True,
                 "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
                 "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
                 "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
@@ -289,6 +291,8 @@ async def verify_channel_join_callback(update: Update, context: ContextTypes.DEF
             kb = get_payment_method_keyboard(
                 has_bkash=False,
                 has_nagad=False,
+                has_rocket=False,
+                has_upay=False,
                 has_cellfin=False,
                 has_bank=False,
                 has_binance=False,

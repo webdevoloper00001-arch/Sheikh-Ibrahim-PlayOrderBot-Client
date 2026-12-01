@@ -17,6 +17,7 @@ import { CurrencyPricingPage } from './pages/CurrencyPricingPage';
 import { LedgerPage } from './pages/LedgerPage';
 import { RefundsPage } from './pages/RefundsPage';
 import { BroadcastPage } from './pages/BroadcastPage';
+import { VideoTutorialsPage } from './pages/VideoTutorialsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
@@ -106,6 +107,8 @@ export function App() {
         return <RefundsPage />;
       case 'broadcast':
         return <BroadcastPage adminUser={adminUser} />;
+      case 'video-tutorials':
+        return <VideoTutorialsPage />;
       case 'reports':
         return <ReportsPage />;
       case 'settings':

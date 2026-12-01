@@ -95,6 +95,8 @@ def get_payment_method_keyboard(
     lang: str = "en",
     active_rails: Optional[Dict[str, bool]] = None,
     is_onboarding: bool = False,
+    has_rocket: bool = False,
+    has_upay: bool = False,
 ) -> InlineKeyboardMarkup:
     """Builds inline keyboard for Payment Method management with live active/disabled rail indicators."""
     def _lbl(base_name: str, key: str, has_val: bool) -> str:
@@ -110,6 +112,8 @@ def get_payment_method_keyboard(
     cellfin_label = _lbl("CellFin (IBBL)", "cellfin", has_cellfin)
     bkash_label = _lbl("bKash", "bkash", has_bkash)
     nagad_label = _lbl("Nagad", "nagad", has_nagad)
+    rocket_label = _lbl("Rocket", "rocket", has_rocket)
+    upay_label = _lbl("Upay", "upay", has_upay)
     bank_label = _lbl("Bank", "bank", has_bank)
     binance_label = _lbl("Binance", "binance", has_binance)
 
@@ -117,6 +121,10 @@ def get_payment_method_keyboard(
         [
             InlineKeyboardButton(bkash_label, callback_data="pay_method:bkash"),
             InlineKeyboardButton(nagad_label, callback_data="pay_method:nagad"),
+        ],
+        [
+            InlineKeyboardButton(rocket_label, callback_data="pay_method:rocket"),
+            InlineKeyboardButton(upay_label, callback_data="pay_method:upay"),
         ],
         [
             InlineKeyboardButton(cellfin_label, callback_data="pay_method:cellfin"),
@@ -142,6 +150,8 @@ def get_withdraw_methods_selection_keyboard(
     active_methods = [
         ("bkash", "bKash"),
         ("nagad", "Nagad"),
+        ("rocket", "Rocket"),
+        ("upay", "Upay"),
         ("cellfin", "CellFin (IBBL)"),
         ("bank", "Bank"),
         ("binance", "Binance"),
@@ -211,22 +221,43 @@ def get_payment_history_pagination_keyboard(
     return InlineKeyboardMarkup(buttons)
 
 
-def get_help_tutorial_keyboard(lang: str = "en") -> InlineKeyboardMarkup:
-    """Builds inline keyboard for Help tutorials including Video Tutorial."""
-    video_label = get_message("btn_video_tutorial", lang)
-    if not video_label or video_label == "btn_video_tutorial":
-        video_label = "🎥 Video Tutorial"
+def get_help_tutorial_keyboard(
+    lang: str = "en",
+    tutorials: Optional[List[Dict[str, Any]]] = None,
+) -> InlineKeyboardMarkup:
+    """
+    Builds inline keyboard for Help tutorials.
+    - When Admin-managed active video tutorials exist, renders a dynamic button for each active
+      tutorial in display_order (`help:vid:<id>`).
+    - Falls back to the default static Video Tutorial + Tutorial #1 / #11 buttons when none are configured.
+    """
+    buttons: List[List[InlineKeyboardButton]] = []
+    active_list = [
+        t for t in (tutorials or [])
+        if isinstance(t, dict) and t.get("id") and t.get("title") and t.get("is_active", True) and not t.get("is_deleted", False)
+    ]
+    if active_list:
+        for tut in active_list:
+            t_title = str(tut["title"]).strip()
+            if len(t_title) > 54:
+                t_title = t_title[:51] + "..."
+            buttons.append([
+                InlineKeyboardButton(f"🎥 {t_title}", callback_data=f"help:vid:{tut['id']}"),
+            ])
+    else:
+        video_label = get_message("btn_video_tutorial", lang)
+        if not video_label or video_label == "btn_video_tutorial":
+            video_label = "🎥 Video Tutorial"
+        buttons.append([
+            InlineKeyboardButton(video_label, callback_data="help:video"),
+        ])
+
     tut1_label = "🎬 Tutorial #1"
     tut11_label = "🎬 Tutorial #11"
-    buttons = [
-        [
-            InlineKeyboardButton(video_label, callback_data="help:video"),
-        ],
-        [
-            InlineKeyboardButton(tut1_label, callback_data="help:tut1"),
-            InlineKeyboardButton(tut11_label, callback_data="help:tut11"),
-        ],
-    ]
+    buttons.append([
+        InlineKeyboardButton(tut1_label, callback_data="help:tut1"),
+        InlineKeyboardButton(tut11_label, callback_data="help:tut11"),
+    ])
     return InlineKeyboardMarkup(buttons)
 
 

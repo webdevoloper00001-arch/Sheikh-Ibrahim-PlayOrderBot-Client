@@ -154,10 +154,21 @@ class LedgerDAO:
                 ]
             elif etype == "PAYOUT_COMPLETED":
                 channel = str(d.get("payment_method") or "bKash").strip().lower()
+                pool_chan_map = {
+                    "bkash": "bKash",
+                    "nagad": "Nagad",
+                    "rocket": "Rocket",
+                    "upay": "Upay",
+                    "cellfin": "Cellfin",
+                    "ibbl": "Cellfin",
+                    "bank": "Bank",
+                    "binance": "Binance",
+                    "usdt": "Binance",
+                }
                 pool_chan = "bKash"
-                for c in ("bkash", "nagad", "rocket", "bank", "binance"):
+                for c, canonical_pool in pool_chan_map.items():
                     if c in channel:
-                        pool_chan = c.capitalize()
+                        pool_chan = canonical_pool
                         break
                 m_pool = f"Asset:MerchantPool:{pool_chan}"
                 payout_amt = amt if amt > 0 else abs(int(d.get("payout_amount_minor") or 0))

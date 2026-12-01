@@ -364,6 +364,8 @@ class UserService:
             "pay_id": "",
             "bkash": "",
             "nagad": "",
+            "rocket": "",
+            "upay": "",
             "cellfin": "",
             "cellfin_account_name": "",
             "cellfin_mobile_number": "",
@@ -425,6 +427,10 @@ class UserService:
                             methods["bkash"] = wallet
                         elif "nagad" in meth:
                             methods["nagad"] = wallet
+                        elif "rocket" in meth:
+                            methods["rocket"] = wallet
+                        elif "upay" in meth:
+                            methods["upay"] = wallet
                         elif "cellfin" in meth:
                             methods["cellfin"] = wallet
                         elif "bank" in meth:
@@ -468,7 +474,7 @@ class UserService:
             methods = self.get_user_payment_methods(tid)
             if methods:
                 for key in (
-                    "bkash", "nagad", "cellfin", "cellfin_mobile_number",
+                    "bkash", "nagad", "rocket", "upay", "cellfin", "cellfin_mobile_number",
                     "bank", "bank_account_number", "binance", "binance_uid",
                     "binance_pay_id", "pay_id"
                 ):

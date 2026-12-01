@@ -252,14 +252,16 @@ class TestPaymentMethodsAndDailyLimits(unittest.TestCase):
         self.assertEqual(rail_cfg.get("daily_limit_count"), 5)
 
     def test_auto_seed_default_payment_methods(self):
-        """Unconfigured or empty storage automatically seeds 5 standard payout rails."""
+        """Unconfigured or empty storage automatically seeds 7 standard payout rails (including Rocket & Upay)."""
         fresh_repo = FirestoreRepository(use_mock=True)
         fresh_pm_svc = PaymentMethodService(firestore_repo=fresh_repo)
         methods = fresh_pm_svc.list_methods()
-        self.assertEqual(len(methods), 5)
+        self.assertEqual(len(methods), 7)
         method_ids = {m.get("id") for m in methods}
         self.assertIn("bkash_personal", method_ids)
         self.assertIn("nagad_personal", method_ids)
+        self.assertIn("rocket_personal", method_ids)
+        self.assertIn("upay_personal", method_ids)
         self.assertIn("cellfin_ibbl", method_ids)
         self.assertIn("binance_usdt", method_ids)
         self.assertIn("bank_transfer", method_ids)

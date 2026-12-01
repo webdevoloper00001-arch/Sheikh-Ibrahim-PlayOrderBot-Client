@@ -97,6 +97,12 @@ class PayoutService:
         cleaned = re.sub(r"[\s\-]", "", wallet.strip())
         return bool(re.match(r"^01[3-9]\d{8}$", cleaned))
 
+    @staticmethod
+    def validate_rocket_number(wallet: str) -> bool:
+        """Validates 11- or 12-digit Bangladeshi Rocket (DBBL) mobile/account numbers (e.g. 017xxxxxxxx or 017xxxxxxxxx)."""
+        cleaned = re.sub(r"[\s\-]", "", wallet.strip())
+        return bool(re.match(r"^01[3-9]\d{8,9}$", cleaned))
+
     def count_user_payouts_today(self, user_id: int, payment_method: Optional[str] = None) -> int:
         """
         Counts the number of withdrawal payouts requested by a user today (UTC date)
@@ -430,7 +436,16 @@ class PayoutService:
                     None,
                 )
 
-        if payment_method in ("bKash", "Nagad") or str(payment_method).strip().lower() in ("cellfin", "cellfin (ibbl)"):
+        pm_lower = str(payment_method or "").strip().lower()
+        if pm_lower == "rocket" or "rocket" in pm_lower:
+            mob = recipient_wallet.split("(")[0].strip() if "(" in recipient_wallet else recipient_wallet.strip()
+            if not self.validate_rocket_number(mob):
+                return (
+                    False,
+                    "INVALID_WALLET: Please provide a valid 11- or 12-digit Bangladeshi Rocket number.",
+                    None,
+                )
+        elif pm_lower in ("bkash", "nagad", "upay", "cellfin", "cellfin (ibbl)") or payment_method in ("bKash", "Nagad", "Upay"):
             mob = recipient_wallet.split("(")[0].strip() if "(" in recipient_wallet else recipient_wallet.strip()
             if not self.validate_wallet_number(mob):
                 return (

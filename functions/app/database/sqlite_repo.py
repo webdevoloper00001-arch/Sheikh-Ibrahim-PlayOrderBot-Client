@@ -654,6 +654,7 @@ class SQLiteRepository(BaseRepository):
             "payment_methods",
             "settings",
             "system_payment_methods",
+            "video_tutorials",
             "broadcast_campaigns",
             "admin_accounts",
             "support_records",
@@ -1033,6 +1034,8 @@ class SQLiteRepository(BaseRepository):
         default_methods = {
             "bkash": None,
             "nagad": None,
+            "rocket": None,
+            "upay": None,
             "cellfin": None,
             "cellfin_account_name": None,
             "cellfin_mobile_number": None,
@@ -1064,6 +1067,8 @@ class SQLiteRepository(BaseRepository):
         field_map = {
             "bkash": "bkash",
             "nagad": "nagad",
+            "rocket": "rocket",
+            "upay": "upay",
             "cellfin": "cellfin",
             "cellfin_account_name": "cellfin_account_name",
             "cellfin_mobile_number": "cellfin_mobile_number",

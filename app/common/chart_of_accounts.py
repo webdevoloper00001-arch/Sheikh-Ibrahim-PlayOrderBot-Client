@@ -93,6 +93,34 @@ STANDARD_ACCOUNTS: Dict[str, AccountDefinition] = {
         normal_balance=NormalBalance.DEBIT,
         description="Rocket merchant cash pool alias.",
     ),
+    "Asset:MerchantPool:Upay": AccountDefinition(
+        code="1135",
+        name="Asset:MerchantPool:Upay",
+        category=AccountCategory.ASSET,
+        normal_balance=NormalBalance.DEBIT,
+        description="Upay merchant disbursement pool holding platform operational funds.",
+    ),
+    "Asset:Cash:Upay": AccountDefinition(
+        code="1135",
+        name="Asset:Cash:Upay",
+        category=AccountCategory.ASSET,
+        normal_balance=NormalBalance.DEBIT,
+        description="Upay merchant cash pool alias.",
+    ),
+    "Asset:MerchantPool:Cellfin": AccountDefinition(
+        code="1138",
+        name="Asset:MerchantPool:Cellfin",
+        category=AccountCategory.ASSET,
+        normal_balance=NormalBalance.DEBIT,
+        description="Cellfin (IBBL) merchant disbursement pool holding platform operational funds.",
+    ),
+    "Asset:Cash:Cellfin": AccountDefinition(
+        code="1138",
+        name="Asset:Cash:Cellfin",
+        category=AccountCategory.ASSET,
+        normal_balance=NormalBalance.DEBIT,
+        description="Cellfin (IBBL) merchant cash pool alias.",
+    ),
     "Asset:MerchantPool:Bank": AccountDefinition(
         code="1140",
         name="Asset:MerchantPool:Bank",
@@ -229,12 +257,32 @@ def get_merchant_pool_account(channel: str) -> str:
         "bkash": "Asset:MerchantPool:bKash",
         "nagad": "Asset:MerchantPool:Nagad",
         "rocket": "Asset:MerchantPool:Rocket",
+        "upay": "Asset:MerchantPool:Upay",
+        "cellfin": "Asset:MerchantPool:Cellfin",
+        "cellfin (ibbl)": "Asset:MerchantPool:Cellfin",
+        "ibbl": "Asset:MerchantPool:Cellfin",
         "bank": "Asset:MerchantPool:Bank",
         "binance": "Asset:MerchantPool:Binance",
         "binance_pay": "Asset:MerchantPool:Binance",
         "usdt": "Asset:MerchantPool:Binance",
     }
-    return mapping.get(norm, "Asset:MerchantPool:bKash")
+    if norm in mapping:
+        return mapping[norm]
+    if "bkash" in norm:
+        return "Asset:MerchantPool:bKash"
+    if "nagad" in norm:
+        return "Asset:MerchantPool:Nagad"
+    if "rocket" in norm:
+        return "Asset:MerchantPool:Rocket"
+    if "upay" in norm:
+        return "Asset:MerchantPool:Upay"
+    if "cellfin" in norm or "ibbl" in norm:
+        return "Asset:MerchantPool:Cellfin"
+    if "binance" in norm or "usdt" in norm:
+        return "Asset:MerchantPool:Binance"
+    if "bank" in norm:
+        return "Asset:MerchantPool:Bank"
+    return "Asset:MerchantPool:bKash"
 
 
 def get_account_definition(account_name: str) -> Optional[AccountDefinition]:

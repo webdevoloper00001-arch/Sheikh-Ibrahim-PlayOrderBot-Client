@@ -2023,6 +2023,7 @@ def handle_admin_api_request(
         "/api/admin/dispute",
         "/api/admin/settings",
         "/api/admin/payment-methods",
+        "/api/admin/video-tutorials",
         "/api/admin/reports",
         "/api/admin/broadcast",
         "/api/admin/roles",
@@ -8065,6 +8066,219 @@ def handle_admin_api_request(
                     _safe_json_dumps({
                         "success": True,
                         "message": f"Payment method '{method_id}' deleted successfully.",
+                    }),
+                )
+
+            return (
+                405,
+                base_headers,
+                json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+            )
+
+    # -------------------------------------------------------------------------
+    # Video Tutorials Management Endpoints (/api/admin/video-tutorials)
+    # -------------------------------------------------------------------------
+    if norm_path == "/api/admin/video-tutorials" or norm_path.startswith("/api/admin/video-tutorials/"):
+        tut_svc = services.get("tutorial_service")
+        if tut_svc is None:
+            from app.services.tutorial_service import TutorialService
+            tut_svc = TutorialService(
+                settings_service=set_svc,
+                firestore_repo=repo,
+                audit_service=aud_svc,
+            )
+
+        # GET /api/admin/video-tutorials
+        # POST /api/admin/video-tutorials
+        if norm_path == "/api/admin/video-tutorials":
+            if norm_method == "GET":
+                active_only_param = query_params.get("active_only", ["false"])[0].lower() in ("true", "1")
+                tutorials = tut_svc.list_tutorials(active_only=active_only_param)
+                all_non_deleted = tut_svc.list_tutorials(active_only=False)
+                active_count = sum(1 for t in all_non_deleted if t.get("is_active", True))
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "tutorials": tutorials,
+                        "total": len(tutorials),
+                        "active_count": active_count,
+                        "inactive_count": max(0, len(all_non_deleted) - active_count),
+                    }),
+                )
+
+            if norm_method == "POST":
+                ok, err_msg, created = tut_svc.create_tutorial(
+                    payload=json_payload,
+                    actor_id=f"admin_{auth_user_id}",
+                )
+                if not ok:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "validation_error",
+                            "message": err_msg,
+                        }).encode("utf-8"),
+                    )
+                return (
+                    201,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": "Video tutorial created successfully.",
+                        "tutorial": created,
+                    }),
+                )
+
+            return (
+                405,
+                base_headers,
+                json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+            )
+
+        # PUT / POST /api/admin/video-tutorials/reorder
+        if norm_path == "/api/admin/video-tutorials/reorder":
+            if norm_method in ("PUT", "POST", "PATCH"):
+                ordered_ids = json_payload.get("ordered_ids") or json_payload.get("ids") or []
+                ok, err_msg, updated_list = tut_svc.reorder_tutorials(
+                    ordered_ids=ordered_ids,
+                    actor_id=f"admin_{auth_user_id}",
+                )
+                if not ok:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "reorder_failed",
+                            "message": err_msg,
+                        }).encode("utf-8"),
+                    )
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": "Video tutorials reordered successfully.",
+                        "tutorials": updated_list,
+                    }),
+                )
+            return (
+                405,
+                base_headers,
+                json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+            )
+
+        # Parameterized: /api/admin/video-tutorials/{id} or /api/admin/video-tutorials/{id}/toggle
+        sub_path = norm_path[len("/api/admin/video-tutorials/"):].strip("/")
+        parts = [p for p in sub_path.split("/") if p]
+        if len(parts) == 2 and parts[1] == "toggle":
+            tutorial_id = parts[0]
+            if norm_method in ("POST", "PATCH", "PUT"):
+                is_active_val = json_payload.get("is_active") if "is_active" in json_payload else None
+                ok, err_msg, updated = tut_svc.toggle_tutorial(
+                    tutorial_id=tutorial_id,
+                    is_active=is_active_val,
+                    actor_id=f"admin_{auth_user_id}",
+                )
+                if not ok:
+                    status_code = 404 if "not found" in err_msg.lower() else 400
+                    return (
+                        status_code,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "toggle_failed",
+                            "message": err_msg,
+                        }).encode("utf-8"),
+                    )
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": f"Video tutorial '{tutorial_id}' status updated.",
+                        "tutorial": updated,
+                    }),
+                )
+            return (
+                405,
+                base_headers,
+                json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+            )
+
+        if len(parts) == 1:
+            tutorial_id = parts[0]
+            if norm_method == "GET":
+                tut = tut_svc.get_tutorial(tutorial_id)
+                if not tut:
+                    return (
+                        404,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "not_found",
+                            "message": f"Video tutorial '{tutorial_id}' not found.",
+                        }).encode("utf-8"),
+                    )
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({"success": True, "tutorial": tut}),
+                )
+
+            if norm_method in ("PUT", "PATCH"):
+                ok, err_msg, updated = tut_svc.update_tutorial(
+                    tutorial_id=tutorial_id,
+                    payload=json_payload,
+                    actor_id=f"admin_{auth_user_id}",
+                )
+                if not ok:
+                    status_code = 404 if "not found" in err_msg.lower() else 400
+                    return (
+                        status_code,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "update_failed",
+                            "message": err_msg,
+                        }).encode("utf-8"),
+                    )
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": "Video tutorial updated successfully.",
+                        "tutorial": updated,
+                    }),
+                )
+
+            if norm_method == "DELETE":
+                ok, err_msg = tut_svc.delete_tutorial(
+                    tutorial_id=tutorial_id,
+                    actor_id=f"admin_{auth_user_id}",
+                )
+                if not ok:
+                    status_code = 404 if "not found" in err_msg.lower() else 400
+                    return (
+                        status_code,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "delete_failed",
+                            "message": err_msg,
+                        }).encode("utf-8"),
+                    )
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": "Video tutorial archived successfully.",
                     }),
                 )
 

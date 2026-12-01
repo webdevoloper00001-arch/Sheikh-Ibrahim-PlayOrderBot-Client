@@ -32,7 +32,7 @@ const CATEGORIES = [
   { id: 'order_performance', title: 'Order Performance & Verification', desc: 'Google Play auto-verification rates, processing time, rejection stats.' },
   { id: 'gpc_vs_coupon', title: 'GPC vs Coupon Volume', desc: 'Comparative volume, discount efficiency, and redemption margins.' },
   { id: 'user_activity', title: 'User Registration & KYC Activity', desc: 'New user onboarding, active accounts, and compliance flags.' },
-  { id: 'withdrawals_settlement', title: 'Withdrawal Settlement Report', desc: 'Completed and pending payouts across bKash, Nagad, Cellfin, and USDT.' },
+  { id: 'withdrawals_settlement', title: 'Withdrawal Settlement Report', desc: 'Completed and pending payouts across bKash, Nagad, Rocket, Upay, Cellfin, and USDT.' },
   { id: 'ledger_reconciliation', title: 'Double-Entry Ledger Reconciliation', desc: 'Immutable balance validation and 0-paisa discrepancy audit.' },
 ];
 

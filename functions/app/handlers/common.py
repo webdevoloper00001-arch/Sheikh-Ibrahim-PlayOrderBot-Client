@@ -151,6 +151,8 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> N
         active_rails = {
             "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
             "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+            "rocket": pm_svc.is_rail_active("rocket") if pm_svc else True,
+            "upay": pm_svc.is_rail_active("upay") if pm_svc else True,
             "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
             "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
             "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
@@ -228,6 +230,8 @@ async def menu_handler(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         active_rails = {
             "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
             "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+            "rocket": pm_svc.is_rail_active("rocket") if pm_svc else True,
+            "upay": pm_svc.is_rail_active("upay") if pm_svc else True,
             "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
             "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
             "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
@@ -416,6 +420,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
                 active_rails = {
                     "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
                     "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+                    "rocket": pm_svc.is_rail_active("rocket") if pm_svc else True,
+                    "upay": pm_svc.is_rail_active("upay") if pm_svc else True,
                     "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
                     "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
                     "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
@@ -461,6 +467,8 @@ async def callback_router(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             active_rails = {
                 "bkash": pm_svc.is_rail_active("bkash") if pm_svc else True,
                 "nagad": pm_svc.is_rail_active("nagad") if pm_svc else True,
+                "rocket": pm_svc.is_rail_active("rocket") if pm_svc else True,
+                "upay": pm_svc.is_rail_active("upay") if pm_svc else True,
                 "cellfin": pm_svc.is_rail_active("cellfin") if pm_svc else True,
                 "bank": pm_svc.is_rail_active("bank") if pm_svc else True,
                 "binance": pm_svc.is_rail_active("binance") if pm_svc else True,
