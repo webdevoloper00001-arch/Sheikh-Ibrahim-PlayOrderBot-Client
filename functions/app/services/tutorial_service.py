@@ -24,9 +24,12 @@ from datetime import datetime, timezone
 import inspect
 import json
 import logging
+import mimetypes
 import os
+import re
+import tempfile
 import uuid
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from app.localization.messages import get_message
 
@@ -34,8 +37,12 @@ logger = logging.getLogger("PlayOrderBot.Services.TutorialService")
 
 TUTORIAL_VIDEO_SETTING_KEY = "tutorial_video_file_id"
 TUTORIAL_VIDEO_PATH_KEY = "tutorial_video_path"
+TUTORIAL_STORAGE_CHAT_SETTING_KEY = "tutorial_storage_chat_id"
 VIDEO_TUTORIALS_COLLECTION = "video_tutorials"
 VIDEO_TUTORIALS_SETTINGS_KEY = "video_tutorials_json"
+
+ALLOWED_VIDEO_EXTENSIONS = (".mp4", ".mov", ".webm", ".mkv", ".m4v", ".avi")
+MAX_TUTORIAL_VIDEO_BYTES = 50 * 1024 * 1024  # 50 MB Telegram Bot API sendVideo limit
 
 
 def _utc_now_str() -> str:
@@ -85,6 +92,111 @@ def _normalize_tutorial(raw: Dict[str, Any], doc_id: Optional[str] = None) -> Di
 def _is_direct_video_url(url: str) -> bool:
     low = (url or "").strip().lower().split("?", 1)[0]
     return low.endswith((".mp4", ".mov", ".webm", ".m4v"))
+
+
+def derive_title_from_filename(filename: str) -> str:
+    """Derives a clean human-readable tutorial title from an uploaded video filename."""
+    base = os.path.basename(str(filename or "").strip())
+    stem, _ = os.path.splitext(base)
+    cleaned = re.sub(r"[_\-]+", " ", stem)
+    cleaned = re.sub(r"\s+", " ", cleaned).strip()
+    if not cleaned:
+        return ""
+    if cleaned.islower():
+        cleaned = cleaned.title()
+    return cleaned[:120]
+
+
+def parse_multipart_video_upload(
+    headers: Dict[str, str],
+    body_bytes: bytes,
+) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
+    """
+    Parses an RFC 7578 `multipart/form-data` request body without relying on `cgi`
+    (compatible with Python 3.9 through 3.14+).
+    Returns (ok, error_message, {"filename", "content_type", "file_bytes", "fields"}).
+    """
+    if not body_bytes:
+        return False, "Empty upload payload. Please select a video file from your device.", None
+
+    content_type_hdr = ""
+    for hk, hv in (headers or {}).items():
+        if str(hk).lower() == "content-type":
+            content_type_hdr = str(hv or "")
+            break
+
+    if "multipart/form-data" not in content_type_hdr.lower():
+        return False, "Upload request must use multipart/form-data encoding.", None
+
+    m_boundary = re.search(r'boundary=(?:"([^"]+)"|([^;\s]+))', content_type_hdr, flags=re.IGNORECASE)
+    if not m_boundary:
+        return False, "Missing multipart boundary in Content-Type header.", None
+
+    boundary_str = m_boundary.group(1) or m_boundary.group(2)
+    delimiter = b"--" + boundary_str.encode("utf-8")
+
+    parts = body_bytes.split(delimiter)
+    fields: Dict[str, str] = {}
+    file_info: Optional[Dict[str, Any]] = None
+
+    for raw_part in parts[1:]:
+        if raw_part.startswith(b"--"):
+            break
+        # Strip leading CRLF / LF after boundary line
+        if raw_part.startswith(b"\r\n"):
+            part = raw_part[2:]
+        elif raw_part.startswith(b"\n"):
+            part = raw_part[1:]
+        else:
+            part = raw_part
+
+        # Strip trailing CRLF / LF right before the next boundary
+        if part.endswith(b"\r\n"):
+            part = part[:-2]
+        elif part.endswith(b"\n"):
+            part = part[:-1]
+
+        if b"\r\n\r\n" in part:
+            hdr_bytes, content = part.split(b"\r\n\r\n", 1)
+        elif b"\n\n" in part:
+            hdr_bytes, content = part.split(b"\n\n", 1)
+        else:
+            continue
+
+        hdr_text = hdr_bytes.decode("utf-8", errors="replace")
+        disp_line = ""
+        part_ctype = "application/octet-stream"
+        for line in hdr_text.splitlines():
+            low_l = line.lower()
+            if low_l.startswith("content-disposition:"):
+                disp_line = line
+            elif low_l.startswith("content-type:"):
+                part_ctype = line.split(":", 1)[1].strip()
+
+        if not disp_line:
+            continue
+
+        m_name = re.search(r'\bname="([^"]*)"', disp_line)
+        field_name = m_name.group(1) if m_name else ""
+        m_fn = re.search(r'\bfilename="([^"]*)"', disp_line)
+
+        if m_fn is not None:
+            raw_filename = os.path.basename(m_fn.group(1).strip()) or "tutorial.mp4"
+            if file_info is None or field_name in ("video", "file"):
+                file_info = {
+                    "field_name": field_name or "video",
+                    "filename": raw_filename,
+                    "content_type": part_ctype,
+                    "file_bytes": content,
+                }
+        elif field_name:
+            fields[field_name] = content.decode("utf-8", errors="replace").strip()
+
+    if not file_info:
+        return False, "No video file field found in multipart upload.", None
+
+    file_info["fields"] = fields
+    return True, "", file_info
 
 
 class TutorialService:
@@ -452,6 +564,260 @@ class TutorialService:
         return True, ""
 
     # -------------------------------------------------------------------------
+    # LOCAL VIDEO UPLOAD -> TELEGRAM FILE_ID GENERATION
+    # -------------------------------------------------------------------------
+
+    def _resolve_upload_chat_candidates(
+        self,
+        admin_user_id: Optional[int] = None,
+        admin_ids: Optional[Iterable[int]] = None,
+        explicit_chat_id: Optional[str] = None,
+    ) -> List[str]:
+        candidates: List[str] = []
+
+        def _add(val: Any) -> None:
+            s = str(val or "").strip()
+            if s and s != "0" and s not in candidates:
+                candidates.append(s)
+
+        _add(explicit_chat_id)
+
+        if self.settings_service:
+            try:
+                _add(self.settings_service.get(TUTORIAL_STORAGE_CHAT_SETTING_KEY, ""))
+            except Exception:
+                pass
+        if self.firestore_repo and hasattr(self.firestore_repo, "get_setting"):
+            try:
+                _add(self.firestore_repo.get_setting(TUTORIAL_STORAGE_CHAT_SETTING_KEY))
+            except Exception:
+                pass
+        _add(os.environ.get("TUTORIAL_STORAGE_CHAT_ID", ""))
+
+        if admin_user_id is not None:
+            try:
+                if int(admin_user_id) > 0:
+                    _add(int(admin_user_id))
+            except (ValueError, TypeError):
+                pass
+
+        if admin_ids:
+            for aid in admin_ids:
+                try:
+                    if int(aid) > 0:
+                        _add(int(aid))
+                except (ValueError, TypeError):
+                    pass
+
+        raw_env_admins = os.environ.get("TELEGRAM_ADMIN_IDS", "")
+        for tok in re.split(r"[,\s]+", raw_env_admins):
+            if tok.strip().lstrip("-").isdigit() and int(tok.strip()) != 0:
+                _add(tok.strip())
+
+        return candidates
+
+    def upload_video_for_file_id(
+        self,
+        file_bytes: bytes,
+        filename: str,
+        content_type: str = "video/mp4",
+        admin_user_id: Optional[int] = None,
+        admin_ids: Optional[Iterable[int]] = None,
+        explicit_chat_id: Optional[str] = None,
+        bot_token: Optional[str] = None,
+        bot: Optional[Any] = None,
+        actor_id: str = "ADMIN",
+    ) -> Tuple[int, Dict[str, Any]]:
+        """
+        Validates a local video upload from the Admin Panel, writes a temporary file cleanly,
+        uploads it via Telegram Bot API `sendVideo` to obtain a permanent bot-scoped `file_id`,
+        and always cleans up the temporary file on completion or error.
+        Returns (http_status_code, response_dict).
+        """
+        if not file_bytes or len(file_bytes) == 0:
+            return 400, {
+                "ok": False,
+                "success": False,
+                "error": "empty_file",
+                "message": "Selected video file is empty (0 bytes).",
+            }
+
+        if len(file_bytes) > MAX_TUTORIAL_VIDEO_BYTES:
+            return 413, {
+                "ok": False,
+                "success": False,
+                "error": "file_too_large",
+                "message": "Video file exceeds the 50 MB Telegram Bot API upload limit. Please compress the video or use a Video URL.",
+            }
+
+        safe_name = os.path.basename(str(filename or "tutorial.mp4").strip()) or "tutorial.mp4"
+        _, ext = os.path.splitext(safe_name)
+        ext_low = ext.lower()
+        ctype_low = str(content_type or "").strip().lower()
+
+        is_valid_ext = ext_low in ALLOWED_VIDEO_EXTENSIONS
+        is_valid_mime = ctype_low.startswith("video/")
+        if not is_valid_ext and not is_valid_mime:
+            allowed_str = ", ".join(ALLOWED_VIDEO_EXTENSIONS)
+            return 400, {
+                "ok": False,
+                "success": False,
+                "error": "invalid_file_type",
+                "message": f"Unsupported file format '{ext_low or ctype_low}'. Allowed video formats: {allowed_str}.",
+            }
+
+        if not ext_low:
+            ext_low = ".mp4"
+            safe_name = f"{safe_name}.mp4"
+
+        resolved_mime = ctype_low if ctype_low.startswith("video/") else (mimetypes.guess_type(safe_name)[0] or "video/mp4")
+        suggested_title = derive_title_from_filename(safe_name)
+        b_name = _get_bot_name()
+        upload_caption = f"🎬 Uploaded Video Tutorial Asset: {safe_name} ({b_name})"
+
+        resolved_token = (
+            bot_token
+            or (getattr(self.config, "bot_token", None) if self.config else None)
+            or os.environ.get("TELEGRAM_BOT_TOKEN", "")
+            or os.environ.get("BOT_TOKEN", "")
+        )
+        resolved_token = str(resolved_token or "").strip()
+
+        chat_candidates = self._resolve_upload_chat_candidates(
+            admin_user_id=admin_user_id,
+            admin_ids=admin_ids,
+            explicit_chat_id=explicit_chat_id,
+        )
+
+        if not resolved_token and bot is None:
+            return 503, {
+                "ok": False,
+                "success": False,
+                "error": "bot_token_missing",
+                "message": "TELEGRAM_BOT_TOKEN is not configured on this server. Configure TELEGRAM_BOT_TOKEN or enter a Video URL / File ID manually.",
+            }
+
+        if not chat_candidates:
+            return 400, {
+                "ok": False,
+                "success": False,
+                "error": "target_chat_missing",
+                "message": "No admin Telegram chat ID or TUTORIAL_STORAGE_CHAT_ID is configured to receive the video upload.",
+            }
+
+        tmp_path: Optional[str] = None
+        try:
+            with tempfile.NamedTemporaryFile(prefix="pob_tut_", suffix=ext_low, delete=False) as tf:
+                tf.write(file_bytes)
+                tf.flush()
+                tmp_path = tf.name
+
+            last_err = "Telegram Bot API rejected video upload."
+
+            # Path A: Official Telegram HTTP Bot API sendVideo using TELEGRAM_BOT_TOKEN
+            if resolved_token:
+                api_url = f"https://api.telegram.org/bot{resolved_token}/sendVideo"
+                for target_chat in chat_candidates:
+                    try:
+                        import httpx
+                        with open(tmp_path, "rb") as vf:
+                            files = {"video": (safe_name, vf, resolved_mime)}
+                            data = {
+                                "chat_id": str(target_chat),
+                                "caption": upload_caption[:1024],
+                                "supports_streaming": "true",
+                                "disable_notification": "true",
+                            }
+                            with httpx.Client(timeout=120.0) as client:
+                                resp = client.post(api_url, data=data, files=files)
+                        payload = resp.json() if resp.content else {}
+                        if resp.status_code == 200 and payload.get("ok"):
+                            result = payload.get("result") or {}
+                            media_obj = result.get("video") or result.get("animation") or result.get("document") or {}
+                            file_id = str(media_obj.get("file_id") or "").strip()
+                            if file_id:
+                                self._record_audit(
+                                    actor_id,
+                                    "VIDEO_TUTORIAL_ASSET_UPLOADED",
+                                    safe_name,
+                                    {"file_id": file_id, "file_size": len(file_bytes), "chat_id": str(target_chat)},
+                                )
+                                return 200, {
+                                    "ok": True,
+                                    "success": True,
+                                    "file_id": file_id,
+                                    "file_unique_id": media_obj.get("file_unique_id"),
+                                    "filename": safe_name,
+                                    "suggested_title": suggested_title,
+                                    "file_size": int(media_obj.get("file_size") or len(file_bytes)),
+                                    "duration": media_obj.get("duration"),
+                                    "width": media_obj.get("width"),
+                                    "height": media_obj.get("height"),
+                                    "mime_type": media_obj.get("mime_type") or resolved_mime,
+                                    "message": "Video uploaded to Telegram and File ID generated successfully.",
+                                }
+                        desc = str(payload.get("description") or f"HTTP {resp.status_code}")
+                        last_err = f"Telegram API error (chat {target_chat}): {desc}"
+                    except Exception as exc:
+                        last_err = f"Telegram upload error: {type(exc).__name__}"
+                        logger.warning("sendVideo upload attempt to chat %s failed: %s", target_chat, type(exc).__name__)
+
+            # Path B: Injected bot instance fallback (e.g. unit tests or active PTB bot)
+            if bot is not None and hasattr(bot, "send_video"):
+                for target_chat in chat_candidates:
+                    try:
+                        with open(tmp_path, "rb") as vf:
+                            res = bot.send_video(
+                                chat_id=target_chat,
+                                video=vf,
+                                caption=upload_caption[:1024],
+                                supports_streaming=True,
+                                disable_notification=True,
+                            )
+                            if inspect.isawaitable(res):
+                                import asyncio
+                                try:
+                                    msg = asyncio.run(res)
+                                except RuntimeError:
+                                    loop = asyncio.new_event_loop()
+                                    try:
+                                        msg = loop.run_until_complete(res)
+                                    finally:
+                                        loop.close()
+                            else:
+                                msg = res
+                        media_obj = getattr(msg, "video", None) or getattr(msg, "document", None)
+                        fid = getattr(media_obj, "file_id", None) if media_obj else None
+                        if fid:
+                            return 200, {
+                                "ok": True,
+                                "success": True,
+                                "file_id": str(fid),
+                                "file_unique_id": getattr(media_obj, "file_unique_id", None),
+                                "filename": safe_name,
+                                "suggested_title": suggested_title,
+                                "file_size": len(file_bytes),
+                                "duration": getattr(media_obj, "duration", None),
+                                "mime_type": resolved_mime,
+                                "message": "Video uploaded to Telegram and File ID generated successfully.",
+                            }
+                    except Exception as exc:
+                        last_err = f"Bot send_video failed: {exc}"
+
+            return 502, {
+                "ok": False,
+                "success": False,
+                "error": "telegram_upload_failed",
+                "message": f"{last_err} Make sure the admin account has started a chat with the bot on Telegram (or set TUTORIAL_STORAGE_CHAT_ID).",
+            }
+        finally:
+            if tmp_path and os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except Exception as cleanup_exc:
+                    logger.debug("Temp video cleanup warning (%s): %s", tmp_path, cleanup_exc)
+
+    # -------------------------------------------------------------------------
     # DYNAMIC TUTORIAL DELIVERY FOR TELEGRAM BOT
     # -------------------------------------------------------------------------
 
@@ -506,7 +872,19 @@ class TutorialService:
                     msg = await res if inspect.isawaitable(res) else res
                     return True, msg
                 except Exception as inner_exc:
-                    logger.error("send_specific_tutorial file_id fallback failed (%s): %s", tutorial_id, inner_exc)
+                    logger.warning("send_specific_tutorial send_video fallback failed (%s): %s; trying send_document", tutorial_id, inner_exc)
+                    if hasattr(bot, "send_document"):
+                        try:
+                            res_doc = bot.send_document(
+                                chat_id=chat_id,
+                                document=file_id,
+                                caption=caption.replace("**", "").replace("*", ""),
+                                reply_markup=reply_markup,
+                            )
+                            msg_doc = await res_doc if inspect.isawaitable(res_doc) else res_doc
+                            return True, msg_doc
+                        except Exception as doc_exc:
+                            logger.error("send_specific_tutorial send_document fallback failed (%s): %s", tutorial_id, doc_exc)
 
         # 2. Deliver via video_url
         if video_url:

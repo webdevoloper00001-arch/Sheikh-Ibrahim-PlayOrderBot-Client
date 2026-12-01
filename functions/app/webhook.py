@@ -43,6 +43,7 @@ except ImportError:
 logger = logging.getLogger("PlayOrderBot.Webhook")
 
 MAX_WEBHOOK_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB safety cap
+MAX_VIDEO_UPLOAD_BODY_BYTES = 52 * 1024 * 1024  # 52 MiB cap for /api/admin/video-tutorials/upload (50 MB video + multipart headers)
 
 ADMIN_CSP_HEADER = (
     "default-src 'self'; "
@@ -1269,11 +1270,23 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
         except ValueError:
             content_len = 0
 
-        if content_len > MAX_WEBHOOK_BODY_BYTES:
+        raw_req_path = (getattr(self, "path", "/") or "/").split("?", 1)[0].rstrip("/")
+        max_allowed_bytes = (
+            MAX_VIDEO_UPLOAD_BODY_BYTES
+            if raw_req_path == "/api/admin/video-tutorials/upload"
+            else MAX_WEBHOOK_BODY_BYTES
+        )
+
+        if content_len > max_allowed_bytes:
             body = b""
             status = 413
             resp_headers = {"Content-Type": "application/json; charset=utf-8"}
-            resp_body = json.dumps({"error": "payload_too_large"}).encode("utf-8")
+            resp_body = json.dumps({
+                "ok": False,
+                "success": False,
+                "error": "payload_too_large",
+                "message": "Uploaded file exceeds the 50 MB Telegram Bot API video upload limit.",
+            }).encode("utf-8")
         else:
             body = self.rfile.read(content_len) if content_len > 0 else b""
             headers_dict = {k: v for k, v in self.headers.items()} if self.headers else {}

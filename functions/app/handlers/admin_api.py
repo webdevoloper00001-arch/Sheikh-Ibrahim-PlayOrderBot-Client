@@ -3077,7 +3077,12 @@ def handle_admin_api_request(
     # 3. Parse query parameters and JSON payload
     query_params = urllib.parse.parse_qs(urllib.parse.urlparse(path).query)
     json_payload: Dict[str, Any] = {}
-    if body_bytes:
+    req_ctype = ""
+    for _hk, _hv in (headers or {}).items():
+        if str(_hk).lower() == "content-type":
+            req_ctype = str(_hv or "").lower()
+            break
+    if body_bytes and "multipart/form-data" not in req_ctype:
         try:
             parsed = json.loads(body_bytes.decode("utf-8"))
             if isinstance(parsed, dict):
@@ -8137,6 +8142,51 @@ def handle_admin_api_request(
                 405,
                 base_headers,
                 json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+            )
+
+        # POST /api/admin/video-tutorials/upload — Upload local video file & extract Telegram file_id
+        if norm_path == "/api/admin/video-tutorials/upload":
+            if norm_method != "POST":
+                return (
+                    405,
+                    base_headers,
+                    json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                )
+            from app.services.tutorial_service import parse_multipart_video_upload
+            parsed_ok, parse_err, file_info = parse_multipart_video_upload(headers, body_bytes)
+            if not parsed_ok or not file_info:
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({
+                        "ok": False,
+                        "success": False,
+                        "error": "invalid_multipart_upload",
+                        "message": parse_err or "Invalid multipart video upload.",
+                    }).encode("utf-8"),
+                )
+
+            fields = file_info.get("fields") or {}
+            try:
+                from app.webhook import _bot_app as active_bot_app
+            except Exception:
+                active_bot_app = None
+            bot_instance = getattr(active_bot_app, "bot", None) if active_bot_app is not None else None
+            up_status, up_resp = tut_svc.upload_video_for_file_id(
+                file_bytes=file_info["file_bytes"],
+                filename=file_info["filename"],
+                content_type=file_info.get("content_type", "video/mp4"),
+                admin_user_id=auth_user_id,
+                admin_ids=admin_ids,
+                explicit_chat_id=fields.get("chat_id"),
+                bot_token=bot_token,
+                bot=bot_instance,
+                actor_id=f"admin_{auth_user_id}",
+            )
+            return (
+                up_status,
+                base_headers,
+                _safe_json_dumps(up_resp),
             )
 
         # PUT / POST /api/admin/video-tutorials/reorder

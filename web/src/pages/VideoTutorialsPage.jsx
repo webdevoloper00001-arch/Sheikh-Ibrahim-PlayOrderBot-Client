@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   PlayCircle,
   Plus,
@@ -14,6 +14,8 @@ import {
   Film,
   Link as LinkIcon,
   FileVideo,
+  Upload,
+  AlertCircle,
 } from 'lucide-react';
 import { Card, CardBody } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -23,7 +25,26 @@ import { Input } from '../components/common/Input';
 import { Modal } from '../components/common/Modal';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import { apiClient } from '../api/client';
+import { apiClient, getSessionToken, getCsrfToken } from '../api/client';
+
+const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB Telegram Bot API limit
+
+function formatFileSize(bytes) {
+  const n = Number(bytes || 0);
+  if (!n || n <= 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function titleFromFilename(name = '') {
+  const base = String(name).replace(/\.[^/.]+$/, '');
+  const clean = base.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!clean) return '';
+  return clean === clean.toLowerCase()
+    ? clean.replace(/\b\w/g, (ch) => ch.toUpperCase())
+    : clean;
+}
 
 const EMPTY_FORM = {
   title: '',
@@ -49,6 +70,14 @@ export function VideoTutorialsPage() {
   const [editingItem, setEditingItem] = useState(null);
   const [formState, setFormState] = useState(EMPTY_FORM);
   const [formError, setFormError] = useState(null);
+
+  // Local device video upload state
+  const fileInputRef = useRef(null);
+  const [selectedVideoFile, setSelectedVideoFile] = useState(null);
+  const [isUploadingVideo, setIsUploadingVideo] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadMeta, setUploadMeta] = useState(null);
+  const [uploadError, setUploadError] = useState(null);
 
   // Remove confirmation modal
   const [deleteTarget, setDeleteTarget] = useState(null);
@@ -96,6 +125,17 @@ export function VideoTutorialsPage() {
     });
   }, [tutorials, searchQuery]);
 
+  const resetUploadState = () => {
+    setSelectedVideoFile(null);
+    setIsUploadingVideo(false);
+    setUploadProgress(0);
+    setUploadMeta(null);
+    setUploadError(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = '';
+    }
+  };
+
   const openCreateModal = () => {
     setEditingItem(null);
     const nextOrder = tutorials.length > 0
@@ -103,6 +143,7 @@ export function VideoTutorialsPage() {
       : 1;
     setFormState({ ...EMPTY_FORM, display_order: String(nextOrder) });
     setFormError(null);
+    resetUploadState();
     setIsFormOpen(true);
   };
 
@@ -117,7 +158,115 @@ export function VideoTutorialsPage() {
       is_active: Boolean(item.is_active),
     });
     setFormError(null);
+    resetUploadState();
     setIsFormOpen(true);
+  };
+
+  const uploadLocalVideoFile = async (file) => {
+    if (!file) return;
+    setUploadError(null);
+    setUploadMeta(null);
+
+    if (file.size === 0) {
+      setUploadError('Selected video file is empty (0 bytes).');
+      return;
+    }
+    if (file.size > MAX_VIDEO_UPLOAD_BYTES) {
+      setUploadError('Video file exceeds the 50 MB Telegram Bot API upload limit. Please compress the video or paste an external Video URL.');
+      return;
+    }
+
+    // Pre-fill Tutorial Title from filename if currently empty
+    const derivedTitle = titleFromFilename(file.name);
+    if (derivedTitle) {
+      setFormState((prev) => (prev.title.trim() ? prev : { ...prev, title: derivedTitle }));
+    }
+
+    setIsUploadingVideo(true);
+    setUploadProgress(5);
+
+    try {
+      const formData = new FormData();
+      formData.append('video', file, file.name);
+
+      const token = getSessionToken();
+      const csrfToken = getCsrfToken();
+
+      const data = await new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('POST', '/api/admin/video-tutorials/upload', true);
+        xhr.withCredentials = true;
+        if (token) {
+          xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+        }
+        if (csrfToken) {
+          xhr.setRequestHeader('X-CSRF-Token', csrfToken);
+        }
+
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable && evt.total > 0) {
+            const pct = Math.min(95, Math.max(5, Math.round((evt.loaded / evt.total) * 95)));
+            setUploadProgress(pct);
+          }
+        };
+
+        xhr.onload = () => {
+          let parsed = {};
+          try {
+            parsed = JSON.parse(xhr.responseText || '{}');
+          } catch {
+            parsed = {};
+          }
+          if (xhr.status === 403 && parsed.error === 'password_verification_required') {
+            try {
+              window.dispatchEvent(new CustomEvent('admin:password_required'));
+            } catch {
+              // ignore
+            }
+          }
+          if (xhr.status >= 200 && xhr.status < 300 && (parsed.ok || parsed.success) && parsed.file_id) {
+            resolve(parsed);
+          } else {
+            reject(new Error(parsed.message || `Upload failed with HTTP ${xhr.status}`));
+          }
+        };
+
+        xhr.onerror = () => {
+          reject(new Error('Network error while uploading video file. Please check your connection and retry.'));
+        };
+
+        xhr.ontimeout = () => {
+          reject(new Error('Video upload timed out. Please try a smaller file or check your connection.'));
+        };
+        xhr.timeout = 180000;
+
+        xhr.send(formData);
+      });
+
+      setUploadProgress(100);
+      setUploadMeta({
+        filename: data.filename || file.name,
+        file_size: data.file_size || file.size,
+        duration: data.duration,
+        file_id: data.file_id,
+      });
+      setFormState((prev) => ({
+        ...prev,
+        file_id: data.file_id,
+        title: prev.title.trim() ? prev.title : (data.suggested_title || derivedTitle || prev.title),
+      }));
+    } catch (err) {
+      setUploadError(err?.message || 'Failed to upload video file to Telegram.');
+    } finally {
+      setIsUploadingVideo(false);
+    }
+  };
+
+  const handleDeviceFileSelected = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setSelectedVideoFile(file);
+    uploadLocalVideoFile(file);
   };
 
   const handleSaveTutorial = async (e) => {
@@ -504,7 +653,7 @@ export function VideoTutorialsPage() {
       {/* Create / Edit Tutorial Modal */}
       <Modal
         isOpen={isFormOpen}
-        onClose={() => !isSubmitting && setIsFormOpen(false)}
+        onClose={() => !isSubmitting && !isUploadingVideo && setIsFormOpen(false)}
         title={editingItem ? `Edit Video Tutorial` : 'Add Video Tutorial'}
         maxWidth="max-w-lg"
       >
@@ -526,27 +675,115 @@ export function VideoTutorialsPage() {
             placeholder="e.g. How to Submit Google Play Orders"
             helperText="Displayed as the button label in the Telegram bot Help menu."
             required
-            disabled={isSubmitting}
+            disabled={isSubmitting || isUploadingVideo}
           />
 
-          <Input
-            label="Video URL (YouTube, Google Drive, Telegram Link, or Direct MP4)"
-            id="tutorial-video-url"
-            value={formState.video_url}
-            onChange={(e) => setFormState({ ...formState, video_url: e.target.value })}
-            placeholder="https://..."
-            helperText="Provide a Video URL, a Telegram File ID below, or both."
-            disabled={isSubmitting}
-          />
+          {/* Local Video Upload from Device -> Automatic Telegram File ID */}
+          <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-slate-800 flex items-center gap-1.5">
+                  <FileVideo className="w-4 h-4 text-brand-600" />
+                  Upload Video File from Device
+                </p>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Select an MP4, MOV, WEBM, or MKV file (up to 50 MB) to automatically generate a Telegram File ID.
+                </p>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <input
+                  ref={fileInputRef}
+                  id="tutorial-device-video-input"
+                  type="file"
+                  accept="video/*,.mp4,.mov,.webm,.mkv,.m4v,.avi"
+                  onChange={handleDeviceFileSelected}
+                  className="hidden"
+                  disabled={isSubmitting || isUploadingVideo}
+                />
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  icon={Upload}
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={isSubmitting || isUploadingVideo}
+                >
+                  {isUploadingVideo ? 'Uploading...' : 'Upload from Device'}
+                </Button>
+              </div>
+            </div>
+
+            {isUploadingVideo && (
+              <div className="space-y-1 pt-1">
+                <div className="flex items-center justify-between text-[11px] text-brand-700 font-medium">
+                  <span className="truncate max-w-xs">
+                    Uploading {selectedVideoFile?.name || 'video'} to Telegram...
+                  </span>
+                  <span>{uploadProgress}%</span>
+                </div>
+                <div className="w-full h-1.5 bg-slate-200 rounded-full overflow-hidden">
+                  <div
+                    className="h-full bg-brand-600 transition-all duration-200"
+                    style={{ width: `${uploadProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {uploadMeta && !isUploadingVideo && (
+              <div className="flex items-start justify-between gap-2 rounded-md bg-emerald-50 border border-emerald-200 px-2.5 py-2 text-[11px] text-emerald-800">
+                <div className="flex items-start gap-1.5 min-w-0">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                  <div className="min-w-0">
+                    <p className="font-semibold truncate">
+                      Uploaded: {uploadMeta.filename} ({formatFileSize(uploadMeta.file_size)}
+                      {uploadMeta.duration ? ` • ${uploadMeta.duration}s` : ''})
+                    </p>
+                    <p className="text-emerald-700">
+                      Telegram File ID populated automatically below — ready to save!
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {uploadError && !isUploadingVideo && (
+              <div className="rounded-md bg-rose-50 border border-rose-200 px-2.5 py-2 text-[11px] text-rose-800 flex items-start justify-between gap-2">
+                <div className="flex items-start gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5 text-rose-600 shrink-0 mt-0.5" />
+                  <span>{uploadError}</span>
+                </div>
+                {selectedVideoFile && (
+                  <button
+                    type="button"
+                    onClick={() => uploadLocalVideoFile(selectedVideoFile)}
+                    className="font-semibold text-rose-700 hover:text-rose-900 underline shrink-0"
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
 
           <Input
-            label="Telegram Video File ID (Optional — Instant Native Streaming)"
+            label="Telegram Video File ID (Auto-filled on Upload or Enter Manually)"
             id="tutorial-file-id"
             value={formState.file_id}
             onChange={(e) => setFormState({ ...formState, file_id: e.target.value })}
             placeholder="e.g. BAACAgIAAxkBAAI..."
-            helperText="If set, Telegram delivers the video directly inside chat with zero external redirect."
-            disabled={isSubmitting}
+            helperText="Delivers native streaming video directly inside Telegram chat with zero external redirect."
+            disabled={isSubmitting || isUploadingVideo}
+          />
+
+          <Input
+            label="Video URL (Optional Fallback — YouTube, Google Drive, Telegram Link, or Direct MP4)"
+            id="tutorial-video-url"
+            value={formState.video_url}
+            onChange={(e) => setFormState({ ...formState, video_url: e.target.value })}
+            placeholder="https://..."
+            helperText="Optional external link if not uploading a local video file."
+            disabled={isSubmitting || isUploadingVideo}
           />
 
           <div>
@@ -592,12 +829,12 @@ export function VideoTutorialsPage() {
               type="button"
               variant="ghost"
               onClick={() => setIsFormOpen(false)}
-              disabled={isSubmitting}
+              disabled={isSubmitting || isUploadingVideo}
             >
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={isSubmitting}>
-              {isSubmitting ? 'Saving...' : editingItem ? 'Save Changes' : 'Create Tutorial'}
+            <Button type="submit" variant="primary" disabled={isSubmitting || isUploadingVideo}>
+              {isUploadingVideo ? 'Waiting for Upload...' : isSubmitting ? 'Saving...' : editingItem ? 'Save Changes' : 'Create Tutorial'}
             </Button>
           </div>
         </form>
