@@ -7,6 +7,7 @@ Credentials and secrets are strictly protected from accidental logging.
 """
 
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import logging
 import os
@@ -277,6 +278,188 @@ def get_bot_display_name(settings_service: Any = None) -> str:
         or os.getenv("BOT_NAME", "").strip()
         or DEFAULT_BOT_DISPLAY_NAME
     )
+
+
+DEFAULT_BINANCE_USDT_BDT_RATE: Decimal = Decimal("129")
+BINANCE_RATE_SETTING_KEYS: Tuple[str, ...] = (
+    "binance_usdt_bdt_rate",
+    "binance_rate",
+    "binance_usdt_rate",
+    "rate_binance_bdt",
+    "rate_binance_usdt_bdt",
+    "binance_rate_bdt",
+    "usdt_bdt_rate",
+    "BINANCE_USDT_BDT_RATE",
+)
+
+_DYNAMIC_BINANCE_RATE: Optional[Decimal] = None
+_DYNAMIC_BINANCE_RATE_TS: float = 0.0
+_DYNAMIC_BINANCE_RATE_TTL: float = 2.0
+
+
+def _parse_positive_decimal(raw: Any) -> Optional[Decimal]:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        dec = Decimal(s)
+        if dec > Decimal("0"):
+            return dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    except (InvalidOperation, ValueError, TypeError):
+        pass
+    return None
+
+
+def set_binance_usdt_bdt_rate(rate: Any) -> None:
+    """Sets or clears the dynamic Binance USDT/BDT conversion rate override in memory."""
+    global _DYNAMIC_BINANCE_RATE, _DYNAMIC_BINANCE_RATE_TS
+    if rate is None:
+        _DYNAMIC_BINANCE_RATE = None
+        _DYNAMIC_BINANCE_RATE_TS = 0.0
+        return
+    parsed = _parse_positive_decimal(rate)
+    if parsed is not None:
+        _DYNAMIC_BINANCE_RATE = parsed
+        _DYNAMIC_BINANCE_RATE_TS = time.time()
+
+
+def format_binance_rate(rate: Any) -> str:
+    """Formats a Binance BDT/USDT rate cleanly (e.g., 129.00 -> '129', 125.50 -> '125.5', 125.75 -> '125.75')."""
+    parsed = _parse_positive_decimal(rate)
+    if parsed is None:
+        parsed = DEFAULT_BINANCE_USDT_BDT_RATE
+    if parsed == parsed.to_integral_value():
+        return str(int(parsed))
+    s = format(parsed.normalize(), "f")
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def binance_rate_to_paisa(rate: Any) -> int:
+    """Converts a Binance BDT/USDT rate to integer paisa precision (1 BDT = 100 paisa)."""
+    parsed = _parse_positive_decimal(rate)
+    if parsed is None:
+        parsed = DEFAULT_BINANCE_USDT_BDT_RATE
+    return int((parsed * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+
+def get_binance_usdt_bdt_rate(
+    settings_service: Any = None,
+    firestore_repo: Any = None,
+    db: Any = None,
+) -> Decimal:
+    """
+    Returns the authoritative Binance USDT/BDT conversion rate dynamically as Decimal.
+    Hierarchy:
+    1. Live settings_service (if provided)
+    2. Live firestore_repo / SQLiteRepository (if provided)
+    3. Live SQLite db connection (if provided)
+    4. Short-TTL in-memory dynamic override (2.0s)
+    5. Persisted SQLite database fallback (data/playorderbot.db / SQLITE_DB_PATH)
+    6. Environment variable BINANCE_USDT_BDT_RATE
+    7. Default fallback: 129 BDT per 1 USDT
+    """
+    global _DYNAMIC_BINANCE_RATE, _DYNAMIC_BINANCE_RATE_TS
+    now = time.time()
+
+    if settings_service is not None:
+        try:
+            for k in BINANCE_RATE_SETTING_KEYS:
+                val = settings_service.get(k, "")
+                parsed = _parse_positive_decimal(val)
+                if parsed is not None:
+                    _DYNAMIC_BINANCE_RATE = parsed
+                    _DYNAMIC_BINANCE_RATE_TS = now
+                    return parsed
+            paisa_raw = settings_service.get("binance_usdt_bdt_rate_paisa", "")
+            if paisa_raw and str(paisa_raw).strip():
+                p_dec = _parse_positive_decimal(Decimal(str(paisa_raw).strip()) / Decimal("100"))
+                if p_dec is not None:
+                    _DYNAMIC_BINANCE_RATE = p_dec
+                    _DYNAMIC_BINANCE_RATE_TS = now
+                    return p_dec
+        except Exception:
+            pass
+
+    if firestore_repo is not None:
+        try:
+            for k in BINANCE_RATE_SETTING_KEYS:
+                val = firestore_repo.get_setting(k) if hasattr(firestore_repo, "get_setting") else None
+                parsed = _parse_positive_decimal(val)
+                if parsed is not None:
+                    _DYNAMIC_BINANCE_RATE = parsed
+                    _DYNAMIC_BINANCE_RATE_TS = now
+                    return parsed
+            if hasattr(firestore_repo, "get_setting"):
+                paisa_raw = firestore_repo.get_setting("binance_usdt_bdt_rate_paisa")
+                if paisa_raw and str(paisa_raw).strip():
+                    p_dec = _parse_positive_decimal(Decimal(str(paisa_raw).strip()) / Decimal("100"))
+                    if p_dec is not None:
+                        _DYNAMIC_BINANCE_RATE = p_dec
+                        _DYNAMIC_BINANCE_RATE_TS = now
+                        return p_dec
+        except Exception:
+            pass
+
+    if db is not None:
+        try:
+            with db.get_connection() as conn:
+                placeholders = ",".join("?" for _ in BINANCE_RATE_SETTING_KEYS)
+                cur = conn.execute(
+                    f"SELECT value FROM settings WHERE key IN ({placeholders}) AND value IS NOT NULL AND value != '' LIMIT 1;",
+                    BINANCE_RATE_SETTING_KEYS,
+                )
+                row = cur.fetchone()
+                if row:
+                    parsed = _parse_positive_decimal(row["value"] if isinstance(row, dict) or hasattr(row, "keys") else row[0])
+                    if parsed is not None:
+                        _DYNAMIC_BINANCE_RATE = parsed
+                        _DYNAMIC_BINANCE_RATE_TS = now
+                        return parsed
+        except Exception:
+            pass
+
+    if _DYNAMIC_BINANCE_RATE is not None and (now - _DYNAMIC_BINANCE_RATE_TS) < _DYNAMIC_BINANCE_RATE_TTL:
+        return _DYNAMIC_BINANCE_RATE
+
+    try:
+        custom_db = os.getenv("SQLITE_DB_PATH")
+        candidates = []
+        if custom_db:
+            candidates.append(custom_db)
+        candidates.extend([
+            os.path.join(os.getcwd(), "data", "playorderbot.db"),
+            os.path.join(os.path.dirname(__file__), "data", "playorderbot.db"),
+            os.path.join(os.getcwd(), "playorderbot.db"),
+            "data/playorderbot.db",
+            "playorderbot.db",
+        ])
+        for db_file in candidates:
+            if db_file and os.path.exists(db_file) and os.path.getsize(db_file) > 0:
+                import sqlite3
+                conn = sqlite3.connect(db_file, timeout=2.0)
+                cur = conn.cursor()
+                placeholders = ",".join("?" for _ in BINANCE_RATE_SETTING_KEYS)
+                cur.execute(
+                    f"SELECT value FROM settings WHERE key IN ({placeholders}) AND value IS NOT NULL AND value != '' LIMIT 1;",
+                    BINANCE_RATE_SETTING_KEYS,
+                )
+                row = cur.fetchone()
+                conn.close()
+                if row and row[0]:
+                    parsed = _parse_positive_decimal(row[0])
+                    if parsed is not None:
+                        _DYNAMIC_BINANCE_RATE = parsed
+                        _DYNAMIC_BINANCE_RATE_TS = now
+                        return parsed
+    except Exception:
+        pass
+
+    env_val = _parse_positive_decimal(os.getenv("BINANCE_USDT_BDT_RATE", ""))
+    if env_val is not None:
+        return env_val
+    return DEFAULT_BINANCE_USDT_BDT_RATE
 
 VALID_TELEGRAM_USERNAME_RE = re.compile(r"^[a-zA-Z0-9_]{3,32}$")
 RESERVED_TELEGRAM_ROUTES = {

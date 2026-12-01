@@ -20,14 +20,28 @@ logger = logging.getLogger("PlayOrderBot.Services.Payout")
 BINANCE_USDT_CONVERSION_RATE = Decimal("129")
 
 
-def calculate_binance_usdt(amount_bdt: Any) -> Decimal:
+def _is_binance_payment_method(payment_method: Any) -> bool:
+    """Returns True when payment method refers to Binance / USDT rail."""
+    m = str(payment_method or "").strip().lower()
+    return m in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in m
+
+
+def calculate_binance_usdt(amount_bdt: Any, rate_bdt: Optional[Any] = None) -> Decimal:
     """
-    Calculates USDT payout amount from BDT using the fixed rate: 129 BDT = 1 USDT.
-    Formula: USDT Amount = Eligible BDT Amount / 129
+    Calculates USDT payout amount from BDT using the active Binance rate (defaults to 129 BDT = 1 USDT).
+    Formula: USDT Amount = Eligible BDT Amount / Rate
     Rounds to 2 decimal places using ROUND_HALF_UP.
     """
     dec_bdt = Decimal(str(amount_bdt))
-    return (dec_bdt / BINANCE_USDT_CONVERSION_RATE).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    eff_rate = BINANCE_USDT_CONVERSION_RATE
+    if rate_bdt is not None:
+        try:
+            r_dec = Decimal(str(rate_bdt).strip())
+            if r_dec > Decimal("0"):
+                eff_rate = r_dec
+        except Exception:
+            pass
+    return (dec_bdt / eff_rate).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
 
 class PayoutService:
@@ -39,11 +53,27 @@ class PayoutService:
         ledger_service: Optional[LedgerService] = None,
         firestore_repo: Optional[Any] = None,
         payment_method_service: Optional[Any] = None,
+        settings_service: Optional[Any] = None,
     ) -> None:
         self.db = db
         self.ledger_service = ledger_service
         self.firestore_repo = firestore_repo
         self._payment_method_service = payment_method_service
+        self.settings_service = settings_service
+
+    def get_binance_usdt_rate(self) -> Decimal:
+        """Resolves the live configured Binance USDT/BDT conversion rate dynamically."""
+        from config import get_binance_usdt_bdt_rate
+        return get_binance_usdt_bdt_rate(
+            settings_service=self.settings_service,
+            firestore_repo=self.firestore_repo,
+            db=self.db,
+        )
+
+    def get_binance_usdt_rate_display(self) -> str:
+        """Returns clean display string for the live Binance USDT/BDT rate."""
+        from config import format_binance_rate
+        return format_binance_rate(self.get_binance_usdt_rate())
 
     @property
     def payment_method_service(self) -> Any:
@@ -413,11 +443,12 @@ class PayoutService:
         else:
             payout_code = f"PAY-{uuid.uuid4().hex[:8].upper()}"
 
-        is_binance = str(payment_method).strip().lower() == "binance"
+        is_binance = _is_binance_payment_method(payment_method)
         payout_currency = "USDT" if is_binance else "BDT"
         amount_bdt = Decimal(amount_paisa) / Decimal("100")
-        conversion_rate = 129.0 if is_binance else None
-        payout_amount_usdt = float(calculate_binance_usdt(amount_bdt)) if is_binance else None
+        binance_rate_dec = self.get_binance_usdt_rate() if is_binance else None
+        conversion_rate = float(binance_rate_dec) if is_binance and binance_rate_dec is not None else None
+        payout_amount_usdt = float(calculate_binance_usdt(amount_bdt, rate_bdt=binance_rate_dec)) if is_binance else None
 
         if self.firestore_repo is not None:
             try:
@@ -616,7 +647,7 @@ class PayoutService:
         tg_id = payout.get("telegram_id") or payout.get("user_id") or ""
         created_at = payout.get("created_at") or "N/A"
 
-        is_binance = str(payout.get("payment_method") or "").strip().lower() == "binance"
+        is_binance = _is_binance_payment_method(payout.get("payment_method"))
         lines = [
             f"📋 **Withdrawal Request {payout_code}**",
             f"• **User Name:** {user_name}",
@@ -624,12 +655,25 @@ class PayoutService:
             f"• **Amount:** {amt} BDT",
         ]
         if is_binance:
+            from config import format_binance_rate
+            raw_conv = payout.get("conversion_rate")
+            rate_dec = None
+            if raw_conv is not None:
+                try:
+                    c_dec = Decimal(str(raw_conv))
+                    if c_dec > Decimal("0"):
+                        rate_dec = c_dec
+                except Exception:
+                    pass
+            if rate_dec is None:
+                rate_dec = self.get_binance_usdt_rate()
             usdt_val = payout.get("payout_amount_usdt")
             if usdt_val is None:
                 amt_dec = Decimal(payout.get("amount_minor", 0)) / Decimal("100")
-                usdt_val = float(calculate_binance_usdt(amt_dec))
+                usdt_val = float(calculate_binance_usdt(amt_dec, rate_bdt=rate_dec))
+            rate_disp = format_binance_rate(rate_dec)
             lines.append("• **Payout Currency:** USDT")
-            lines.append(f"• **Calculated Payout:** {usdt_val:.2f} USDT (Rate: 129 BDT = 1 USDT)")
+            lines.append(f"• **Calculated Payout:** {usdt_val:.2f} USDT (Rate: {rate_disp} BDT = 1 USDT)")
         lines.extend([
             f"• **Payment Method:** {payout.get('payment_method', '')}",
             f"• **Wallet/Account:** `{payout.get('recipient_wallet', '')}`",

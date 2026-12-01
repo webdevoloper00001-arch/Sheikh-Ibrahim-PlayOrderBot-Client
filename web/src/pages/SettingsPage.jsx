@@ -824,8 +824,12 @@ export function SettingsPage() {
                     <CardBody className="space-y-4">
                       {categories.rates.items.map((item) => {
                         const isPaisa = item.key.endsWith('_paisa');
+                        const isBinanceRate = item.key === 'binance_usdt_bdt_rate';
+                        const numRate = parseFloat(editValues[item.key] || '0');
                         const displayEquiv = isPaisa
                           ? `(৳ ${(parseInt(editValues[item.key] || '0', 10) / 100).toFixed(2)} BDT)`
+                          : isBinanceRate && numRate > 0
+                          ? `1 USDT = ৳ ${numRate.toFixed(2)} BDT`
                           : '';
 
                         return (
@@ -836,14 +840,14 @@ export function SettingsPage() {
                                 {getRuntimeBadge(item.runtime_behavior, item.is_read_only)}
                               </label>
                               {displayEquiv && (
-                                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
+                                <span className={`text-xs font-semibold px-2 py-0.5 rounded-md border ${isBinanceRate ? 'text-amber-800 bg-amber-50 border-amber-200' : 'text-emerald-700 bg-emerald-50 border-emerald-200'}`}>
                                   {displayEquiv}
                                 </span>
                               )}
                             </div>
                             <input
                               type="number"
-                              step={item.data_type === 'float' ? '0.1' : '1'}
+                              step={item.data_type === 'float' ? '0.01' : '1'}
                               disabled={!canEdit || item.is_read_only}
                               value={editValues[item.key] || ''}
                               onChange={(e) => handleValueChange(item.key, e.target.value)}

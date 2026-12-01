@@ -57,6 +57,7 @@ export function CurrencyPricingPage() {
   const [rates, setRates] = useState({});
   const [gpcEditRate, setGpcEditRate] = useState('80');
   const [couponEditRate, setCouponEditRate] = useState('70');
+  const [binanceEditRate, setBinanceEditRate] = useState('129');
   const [rateReason, setRateReason] = useState('');
   const [isSavingRates, setIsSavingRates] = useState(false);
   const [previewImpact, setPreviewImpact] = useState(null);
@@ -115,6 +116,9 @@ export function CurrencyPricingPage() {
         setRates(ratesRes.rates || {});
         if (ratesRes.rates?.GPC?.rate_bdt) setGpcEditRate(String(ratesRes.rates.GPC.rate_bdt));
         if (ratesRes.rates?.Coupon?.rate_bdt) setCouponEditRate(String(ratesRes.rates.Coupon.rate_bdt));
+        if (ratesRes.binance_usdt_bdt_rate || ratesRes.binance_rate_bdt) {
+          setBinanceEditRate(String(ratesRes.binance_usdt_bdt_rate || ratesRes.binance_rate_bdt));
+        }
       }
       if (rulesRes && rulesRes.success) {
         setRules(rulesRes.rules || []);
@@ -269,6 +273,7 @@ export function CurrencyPricingPage() {
         {
           GPC: gpcEditRate,
           Coupon: couponEditRate,
+          Binance: binanceEditRate,
         },
         rateReason || 'Updated reward rates from control panel'
       );
@@ -676,7 +681,7 @@ export function CurrencyPricingPage() {
               </CardHeader>
               <CardBody>
                 <form onSubmit={handleSaveRates} className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-xs font-semibold text-slate-700 mb-1.5">
                         Google Play Card (GPC) Rate (BDT)
@@ -719,6 +724,28 @@ export function CurrencyPricingPage() {
                         />
                       </div>
                       <p className="text-[11px] text-slate-400 mt-1">Default rate: ৳70.00 BDT per Coupon</p>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-700 mb-1.5">
+                        Binance USDT/BDT Rate (BDT per 1 USDT)
+                      </label>
+                      <div className="relative">
+                        <span className="absolute left-3 top-1/2 -translate-y-1/2 text-amber-600 text-xs font-bold">৳</span>
+                        <input
+                          type="number"
+                          step="0.01"
+                          min="1"
+                          disabled={!canEdit}
+                          value={binanceEditRate}
+                          onChange={(e) => {
+                            setBinanceEditRate(e.target.value);
+                            handlePreviewImpact('Binance', e.target.value);
+                          }}
+                          className="w-full pl-7 pr-3 py-2 text-xs font-semibold rounded-lg border border-amber-200 bg-amber-50/30 focus:outline-hidden focus:ring-1 focus:ring-amber-500 focus:border-amber-500 disabled:bg-slate-50"
+                        />
+                      </div>
+                      <p className="text-[11px] text-slate-400 mt-1">Active Binance payout rate (1 USDT = ৳{binanceEditRate || '129'} BDT)</p>
                     </div>
                   </div>
 
@@ -780,16 +807,25 @@ export function CurrencyPricingPage() {
                     </div>
 
                     <div className="divide-y divide-slate-100 text-xs">
-                      {previewImpact.samples?.map((s) => (
-                        <div key={s.units} className="py-2 flex items-center justify-between">
-                          <span className="font-medium text-slate-600">{s.units} Unit(s)</span>
-                          <div className="flex items-center gap-2">
-                            <span className="text-slate-400 line-through">৳{s.current_bdt}</span>
-                            <ArrowRight className="w-3 h-3 text-slate-400" />
-                            <span className="font-bold text-slate-900">৳{s.new_bdt}</span>
+                      {previewImpact.samples?.map((s) => {
+                        const isUsdtOut = previewImpact.output_currency === 'USDT';
+                        return (
+                          <div key={s.units} className="py-2 flex items-center justify-between">
+                            <span className="font-medium text-slate-600">
+                              {isUsdtOut ? `৳${s.units} BDT` : `${s.units} Unit(s)`}
+                            </span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-slate-400 line-through">
+                                {isUsdtOut ? `${Number(s.current_bdt).toFixed(2)} USDT` : `৳${s.current_bdt}`}
+                              </span>
+                              <ArrowRight className="w-3 h-3 text-slate-400" />
+                              <span className="font-bold text-slate-900">
+                                {isUsdtOut ? `${Number(s.new_bdt).toFixed(2)} USDT` : `৳${s.new_bdt}`}
+                              </span>
+                            </div>
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ) : (

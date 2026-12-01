@@ -248,7 +248,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "• মুদ্রা: BDT (বাংলাদেশি টাকা)।\n\n"
             "৩. **Binance UID ⭐ প্রিফার্ড**\n"
             "• প্রয়োজনীয় তথ্য: বাইন্যান্সের নিউমেরিক ইউজার আইডি (UID) এবং বাইন্যান্স ইউজারনেম।\n"
-            "• উত্তোলনের নিয়ম: পেন্ডিং পেমেন্ট থেকে প্রতি ১ USDT এর জন্য ১২৯ BDT হিসাবে প্রদান।\n"
+            "• উত্তোলনের নিয়ম: পেন্ডিং পেমেন্ট থেকে প্রতি ১ USDT এর জন্য {binance_rate} BDT হিসাবে প্রদান।\n"
             "• সুবিধা: বাইন্যান্স পে-এর মাধ্যমে দ্রুত ও জিরো ফি-তে সরাসরি ট্রান্সফার।\n\n"
             "৪. **USDT BEP20 💎 (BNB Smart Chain)**\n"
             "• প্রয়োজনীয় তথ্য: BEP20 সাপোর্টেড USDT ডিপোজিট ওয়ালেট অ্যাড্রেস (`0x...` দিয়ে শুরু)।\n"
@@ -448,7 +448,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "⏳ আপনি পেমেন্ট কিউতে যুক্ত হয়েছেন।\n"
             "আপনার অবস্থান: **#{position}**\n"
             "মূল পরিমাণ: `{amount}` BDT\n"
-            "কনভার্সন রেট: `129 BDT = 1 USDT`\n"
+            "কনভার্সন রেট: `{binance_rate} BDT = 1 USDT`\n"
             "প্রদেয় পরিমাণ: **{amount_usdt} USDT**\n"
             "পেমেন্ট কারেন্সি: **USDT**\n"
             "পদ্ধতি: **{method}** ({wallet})\n\n"
@@ -528,7 +528,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_withdraw_confirm_summary_binance": (
             "📋 **উত্তোলন নিশ্চিতকরণ (Withdrawal Confirmation)**\n\n"
             "• উত্তোলনের পরিমাণ: **{amount_bdt} BDT**\n"
-            "• কনভার্সন রেট: **129 BDT = 1 USDT**\n"
+            "• কনভার্সন রেট: **{binance_rate} BDT = 1 USDT**\n"
             "• প্রদেয় পরিমাণ: **{amount_usdt} USDT**\n"
             "• পেমেন্ট কারেন্সি: **USDT**\n"
             "• নির্বাচিত মাধ্যম: **{method}**\n"
@@ -824,7 +824,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "• Currency: BDT.\n\n"
             "3. **Binance UID ⭐ Preferred**\n"
             "• Required Information: Binance Numeric User ID (UID) and Binance account username.\n"
-            "• Payout Rule: Disbursed at 129 BDT per 1 USDT from pending payment balance.\n"
+            "• Payout Rule: Disbursed at {binance_rate} BDT per 1 USDT from pending payment balance.\n"
             "• Advantage: Instant, zero-fee direct internal Binance transfer.\n\n"
             "4. **USDT BEP20 💎 (BNB Smart Chain)**\n"
             "• Required Information: Valid BEP20-compatible USDT deposit address (starts with `0x...`).\n"
@@ -1024,7 +1024,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "⏳ You have joined the payment queue.\n"
             "Your position: **#{position}**\n"
             "Original Amount: `{amount}` BDT\n"
-            "Conversion Rate: `129 BDT = 1 USDT`\n"
+            "Conversion Rate: `{binance_rate} BDT = 1 USDT`\n"
             "Calculated Payout: **{amount_usdt} USDT**\n"
             "Payout Currency: **USDT**\n"
             "Payment Method: **{method}** ({wallet})\n\n"
@@ -1102,7 +1102,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_withdraw_confirm_summary_binance": (
             "📋 **Withdrawal Confirmation**\n\n"
             "• Withdrawal Amount: **{amount_bdt} BDT**\n"
-            "• Conversion Rate: **129 BDT = 1 USDT**\n"
+            "• Conversion Rate: **{binance_rate} BDT = 1 USDT**\n"
             "• Calculated Payout Amount: **{amount_usdt} USDT**\n"
             "• Payout Currency: **USDT**\n"
             "• Selected Method: **{method}**\n"
@@ -1522,7 +1522,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
         "ref_withdraw_confirm_summary_binance": (
             "📋 **提现确认 (Withdrawal Confirmation)**\n\n"
             "• 提现金额: **{amount_bdt} BDT**\n"
-            "• 汇率: **129 BDT = 1 USDT**\n"
+            "• 汇率: **{binance_rate} BDT = 1 USDT**\n"
             "• 实际到账金额: **{amount_usdt} USDT**\n"
             "• 结算币种: **USDT**\n"
             "• 收款渠道: **{method}**\n"
@@ -1544,7 +1544,7 @@ MESSAGES: Dict[str, Dict[str, str]] = {
             "⏳ 您已加入打款队列。\n"
             "当前排队位次: **#{position}**\n"
             "原扣减金额: `{amount}` BDT\n"
-            "兑换汇率: `129 BDT = 1 USDT`\n"
+            "兑换汇率: `{binance_rate} BDT = 1 USDT`\n"
             "到账金额: **{amount_usdt} USDT**\n"
             "结算币种: **USDT**\n"
             "收款渠道: **{method}** ({wallet})\n\n"
@@ -1890,6 +1890,12 @@ class _SafeDict(dict):
             except Exception:
                 import os
                 return os.getenv("BOT_DISPLAY_NAME", "").strip() or os.getenv("BOT_NAME", "").strip() or "PlayOrderBot"
+        if key in ("binance_rate", "binance_usdt_bdt_rate"):
+            try:
+                from config import get_binance_usdt_bdt_rate, format_binance_rate
+                return format_binance_rate(get_binance_usdt_bdt_rate())
+            except Exception:
+                return "129"
         return f"{{{key}}}"
 
 
@@ -1908,7 +1914,12 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
     if key in ("profile_card", "ref_profile_card"):
         kwargs.setdefault("gpc_rate", 80)
         kwargs.setdefault("coupon_rate", 70)
-        kwargs.setdefault("binance_rate", 129)
+        if "binance_rate" not in kwargs:
+            try:
+                from config import get_binance_usdt_bdt_rate, format_binance_rate
+                kwargs["binance_rate"] = format_binance_rate(get_binance_usdt_bdt_rate())
+            except Exception:
+                kwargs["binance_rate"] = "129"
         kwargs.setdefault("ratio_usd", "1")
         kwargs.setdefault("ratio_hkd", "8")
         kwargs.setdefault("ratio_chf", "1")
@@ -2011,7 +2022,7 @@ def get_message(key: str, lang: str = "bn", **kwargs: Any) -> str:
         kwargs.setdefault("current_total_bdt", tot_b)
         kwargs.setdefault("total_balance", tot_b)
 
-    if "{bot_name}" in template or "{bot_display_name}" in template or kwargs:
+    if "{bot_name}" in template or "{bot_display_name}" in template or "{binance_rate}" in template or kwargs:
         try:
             return template.format_map(_SafeDict(kwargs))
         except Exception:

@@ -99,7 +99,26 @@ RATE_ALIAS_MAP: Dict[str, str] = {
     "rate_gpc_eur": "rate_eur_gpc_eur",
     "rate_gpc_jpy": "rate_jpy_gpc_jpy",
     "rate_gpc_aud": "rate_aud_gpc_aud",
+    "binance_usdt_bdt_rate": "binance_usdt_bdt_rate",
+    "binance_rate": "binance_usdt_bdt_rate",
+    "binance_usdt_rate": "binance_usdt_bdt_rate",
+    "rate_binance_bdt": "binance_usdt_bdt_rate",
+    "rate_binance_usdt_bdt": "binance_usdt_bdt_rate",
+    "binance_rate_bdt": "binance_usdt_bdt_rate",
+    "usdt_bdt_rate": "binance_usdt_bdt_rate",
+    "BINANCE_USDT_BDT_RATE": "binance_usdt_bdt_rate",
 }
+
+BINANCE_RATE_ALIAS_KEYS: Tuple[str, ...] = (
+    "binance_usdt_bdt_rate",
+    "binance_rate",
+    "binance_usdt_rate",
+    "rate_binance_bdt",
+    "rate_binance_usdt_bdt",
+    "binance_rate_bdt",
+    "usdt_bdt_rate",
+    "BINANCE_USDT_BDT_RATE",
+)
 
 SETTING_DEFINITIONS: Dict[str, Dict[str, Any]] = {
     # 0. General Bot Configuration
@@ -336,6 +355,10 @@ class SettingsService:
             self.get_bot_display_name()
         except Exception:
             pass
+        try:
+            self.get_binance_usdt_rate()
+        except Exception:
+            pass
 
     def get_bot_display_name(self) -> str:
         """Returns the authoritative dynamic bot display name."""
@@ -347,6 +370,49 @@ class SettingsService:
         env_val = os.getenv("BOT_DISPLAY_NAME", "").strip() or os.getenv("BOT_NAME", "").strip() or "PlayOrderBot"
         set_bot_display_name(env_val)
         return env_val
+
+    def get_binance_usdt_rate(self) -> Decimal:
+        """Returns the authoritative live Binance USDT/BDT conversion rate as Decimal (2 decimal precision)."""
+        from config import DEFAULT_BINANCE_USDT_BDT_RATE, set_binance_usdt_bdt_rate
+        raw = self.get("binance_usdt_bdt_rate", "")
+        if raw and str(raw).strip():
+            try:
+                dec = Decimal(str(raw).strip())
+                if dec > Decimal("0"):
+                    q = dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    set_binance_usdt_bdt_rate(q)
+                    return q
+            except (InvalidOperation, ValueError, TypeError):
+                pass
+        paisa_raw = self.get("binance_usdt_bdt_rate_paisa", "")
+        if paisa_raw and str(paisa_raw).strip():
+            try:
+                p_int = int(Decimal(str(paisa_raw).strip()))
+                if p_int > 0:
+                    q = (Decimal(p_int) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    set_binance_usdt_bdt_rate(q)
+                    return q
+            except (InvalidOperation, ValueError, TypeError):
+                pass
+        env_raw = os.getenv("BINANCE_USDT_BDT_RATE", "").strip()
+        if env_raw:
+            try:
+                dec = Decimal(env_raw)
+                if dec > Decimal("0"):
+                    return dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            except (InvalidOperation, ValueError, TypeError):
+                pass
+        return DEFAULT_BINANCE_USDT_BDT_RATE
+
+    def get_binance_usdt_rate_paisa(self) -> int:
+        """Returns the authoritative Binance USDT/BDT rate in integer paisa (1 BDT = 100 paisa)."""
+        rate_dec = self.get_binance_usdt_rate()
+        return int((rate_dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+
+    def get_binance_usdt_rate_display(self) -> str:
+        """Returns clean display string for Binance USDT/BDT rate (e.g. '129', '125.5', '125.75')."""
+        from config import format_binance_rate
+        return format_binance_rate(self.get_binance_usdt_rate())
 
     # -------------------------------------------------------------------------
     # BASIC ACCESSORS (100% Backward Compatible)
@@ -365,6 +431,12 @@ class SettingsService:
             for k in ("rate_coupon_bdt", "rate_coupon_usd", "profile_rate_coupon_bdt", "rate_coupon", key):
                 if k not in candidates:
                     candidates.append(k)
+        elif key != "binance_usdt_bdt_rate_paisa" and (canon == "binance_usdt_bdt_rate" or key in BINANCE_RATE_ALIAS_KEYS or ("binance" in key.lower() and "rate" in key.lower() and not key.lower().endswith("_paisa"))):
+            for k in BINANCE_RATE_ALIAS_KEYS:
+                if k not in candidates:
+                    candidates.append(k)
+            if key not in candidates:
+                candidates.append(key)
         else:
             candidates.append(key)
             if canon and canon != key and canon not in candidates:
@@ -480,10 +552,14 @@ class SettingsService:
         return default
 
     def get_int(self, key: str, default: int = 0) -> int:
+        raw = self.get(key, str(default))
         try:
-            return int(self.get(key, str(default)))
+            return int(raw)
         except ValueError:
-            return default
+            try:
+                return int(Decimal(str(raw).strip()))
+            except (InvalidOperation, ValueError, TypeError):
+                return default
 
     def get_float(self, key: str, default: float = 0.0) -> float:
         try:
@@ -619,6 +695,28 @@ class SettingsService:
                 sync_map["reward_rates_config"] = json.dumps(cfg_obj)
             except Exception as e:
                 logger.debug("Failed preparing reward_rates_config for gpc in settings_service.set: %s", e)
+
+        elif clean_k in BINANCE_RATE_ALIAS_KEYS or clean_k == "binance_usdt_bdt_rate_paisa" or canon == "binance_usdt_bdt_rate":
+            try:
+                from config import format_binance_rate, set_binance_usdt_bdt_rate
+                if clean_k == "binance_usdt_bdt_rate_paisa":
+                    paisa_int = int(Decimal(val_str))
+                    rate_dec = (Decimal(paisa_int) / Decimal("100")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                else:
+                    rate_dec = Decimal(val_str).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    paisa_int = int((rate_dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                if rate_dec <= Decimal("0"):
+                    raise ValueError("Binance rate must be positive.")
+                rate_str = format_binance_rate(rate_dec)
+                paisa_str = str(paisa_int)
+                for bk in BINANCE_RATE_ALIAS_KEYS:
+                    sync_map[bk] = rate_str
+                sync_map["binance_usdt_bdt_rate_paisa"] = paisa_str
+                set_binance_usdt_bdt_rate(rate_dec)
+            except Exception as e:
+                logger.warning("Failed normalizing binance rate in settings_service.set: %s", e)
+                sync_map["binance_usdt_bdt_rate"] = val_str
+                sync_map[clean_k] = val_str
 
         elif clean_k in ("bot_display_name", "bot_name", "BOT_DISPLAY_NAME", "BOT_NAME"):
             sync_map["bot_display_name"] = val_str
@@ -766,6 +864,8 @@ class SettingsService:
             clean_key = "rate_gpc_bdt"
         elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
             clean_key = "rate_coupon_bdt"
+        elif clean_key in BINANCE_RATE_ALIAS_KEYS:
+            clean_key = "binance_usdt_bdt_rate"
         elif clean_key in ("BOT_DISPLAY_NAME", "bot_name", "BOT_NAME"):
             clean_key = "bot_display_name"
 
@@ -841,6 +941,8 @@ class SettingsService:
             clean_key = "rate_gpc_bdt"
         elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
             clean_key = "rate_coupon_bdt"
+        elif clean_key in BINANCE_RATE_ALIAS_KEYS:
+            clean_key = "binance_usdt_bdt_rate"
         elif clean_key in ("BOT_DISPLAY_NAME", "bot_name", "BOT_NAME"):
             clean_key = "bot_display_name"
 
@@ -924,6 +1026,10 @@ class SettingsService:
             clean_key = "rate_gpc_bdt"
         elif clean_key in ("profile_rate_coupon_bdt", "rate_coupon_usd", "rate_coupon", "coupon"):
             clean_key = "rate_coupon_bdt"
+        elif clean_key in BINANCE_RATE_ALIAS_KEYS:
+            clean_key = "binance_usdt_bdt_rate"
+        elif clean_key in ("BOT_DISPLAY_NAME", "bot_name", "BOT_NAME"):
+            clean_key = "bot_display_name"
 
         prev_val = self.get(clean_key, "")
 

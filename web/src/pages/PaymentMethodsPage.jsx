@@ -109,6 +109,7 @@ export function PaymentMethodsPage() {
       min_amount_bdt: 50,
       max_amount_bdt: 25000,
       daily_limit_count: 0,
+      binance_usdt_bdt_rate: '',
       instructions: '',
       reason: '',
     });
@@ -132,6 +133,7 @@ export function PaymentMethodsPage() {
       min_amount_bdt: method.min_amount_paisa !== undefined && method.min_amount_paisa !== null ? Math.round(method.min_amount_paisa / 100) : 0,
       max_amount_bdt: method.max_amount_paisa !== undefined && method.max_amount_paisa !== null ? Math.round(method.max_amount_paisa / 100) : 25000,
       daily_limit_count: dailyCount,
+      binance_usdt_bdt_rate: method.binance_usdt_bdt_rate || method.conversion_rate_bdt || '',
       instructions: method.instructions || '',
       reason: '',
     });
@@ -165,6 +167,15 @@ export function PaymentMethodsPage() {
         instructions: formData.instructions.trim(),
         reason: formData.reason.trim() || (editingMethod ? 'Updated method' : 'Created method'),
       };
+
+      const targetIdLower = String(editingMethod ? editingMethod.id : formData.id || '').toLowerCase();
+      if ((targetIdLower.includes('binance') || targetIdLower.includes('usdt')) && formData.binance_usdt_bdt_rate !== '' && formData.binance_usdt_bdt_rate !== undefined) {
+        const parsedRate = parseFloat(formData.binance_usdt_bdt_rate);
+        if (!Number.isNaN(parsedRate) && parsedRate > 0) {
+          payload.binance_usdt_bdt_rate = String(parsedRate);
+          payload.conversion_rate_bdt = String(parsedRate);
+        }
+      }
 
       if (editingMethod) {
         await paymentMethodsApi.update(editingMethod.id, payload);
@@ -425,6 +436,13 @@ export function PaymentMethodsPage() {
                         <strong className="text-slate-700">{(m.daily_limit_count || m.daily_withdrawal_limit || m.max_daily_withdrawals) ? `${m.daily_limit_count || m.daily_withdrawal_limit || m.max_daily_withdrawals} / day` : 'Unlimited'}</strong>
                       </div>
                     </div>
+
+                    {(String(m.id || '').toLowerCase().includes('binance') || String(m.id || '').toLowerCase().includes('usdt')) && (m.binance_usdt_bdt_rate || m.conversion_rate_bdt) && (
+                      <div className="mt-2.5 flex items-center justify-between text-xs px-2.5 py-2 rounded border border-amber-200 bg-amber-50/70">
+                        <span className="text-amber-800 font-medium">Binance Conversion Rate</span>
+                        <strong className="text-amber-900">1 USDT = ৳{m.binance_usdt_bdt_rate || m.conversion_rate_bdt} BDT</strong>
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-4 pt-4 border-t border-slate-100 flex items-center justify-between">
@@ -595,6 +613,23 @@ export function PaymentMethodsPage() {
             helperText="Max withdrawals per day for this method. Enter 0 or leave empty for unlimited."
             disabled={!canEdit || isSubmitting}
           />
+
+          {(String(editingMethod ? editingMethod.id : formData.id || '').toLowerCase().includes('binance') ||
+            String(editingMethod ? editingMethod.id : formData.id || '').toLowerCase().includes('usdt')) && (
+            <Input
+              label="Binance Conversion Rate (BDT per 1 USDT)"
+              id="method-binance-rate"
+              type="number"
+              step="0.01"
+              min="1"
+              max="500"
+              value={formData.binance_usdt_bdt_rate ?? ''}
+              onChange={(e) => setFormData({ ...formData, binance_usdt_bdt_rate: e.target.value })}
+              placeholder="e.g. 129 or 125.5"
+              helperText="Live conversion rate used across bot withdrawal calculations and displays (1 USDT = X BDT)."
+              disabled={!canEdit || isSubmitting}
+            />
+          )}
 
           <div>
             <label htmlFor="method-instructions" className="block text-xs font-medium text-slate-700 mb-1">

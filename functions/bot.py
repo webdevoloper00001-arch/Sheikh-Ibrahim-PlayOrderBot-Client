@@ -182,9 +182,17 @@ def create_application(
         )
     settings_service = SettingsService(db, firestore_repo=firestore_repo)
     gpc_coupon_service = GpcCouponService(settings_service)
-    order_service = OrderService(db, ledger_service, google_play_service=google_play_service, gpc_coupon_service=gpc_coupon_service, firestore_repo=firestore_repo)
+    order_service = OrderService(db, ledger_service, google_play_service=google_play_service, gpc_coupon_service=gpc_coupon_service, firestore_repo=firestore_repo, settings_service=settings_service)
     audit_service = AuditService(db, firestore_repo=firestore_repo)
     support_service = SupportService(db, firestore_repo=firestore_repo)
+
+    from app.services.pricing_service import PricingService
+    pricing_service = PricingService(
+        firestore_repo=firestore_repo,
+        db=db,
+        audit_service=audit_service,
+        settings_service=settings_service,
+    )
 
     from app.services.payment_method_service import PaymentMethodService
     pm_dao = getattr(firestore_repo, "payment_method_dao", None)
@@ -198,6 +206,7 @@ def create_application(
         ledger_service,
         firestore_repo=firestore_repo,
         payment_method_service=payment_method_service,
+        settings_service=settings_service,
     )
 
     # Configure resilient HTTP request timeouts for Telegram Bot API
@@ -267,6 +276,7 @@ def create_application(
     if channel_service is not None and hasattr(channel_service, "set_settings_service"):
         channel_service.set_settings_service(settings_service)
     application.bot_data["payment_method_service"] = payment_method_service
+    application.bot_data["pricing_service"] = pricing_service
     from app.services.tutorial_service import TutorialService
     application.bot_data["tutorial_service"] = TutorialService(
         settings_service=settings_service,

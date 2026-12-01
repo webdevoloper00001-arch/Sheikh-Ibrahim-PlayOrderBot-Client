@@ -1868,9 +1868,11 @@ def _resolve_admin_services(
             pm_svc = None
 
     if ord_svc is None:
-        ord_svc = OrderService(firestore_repo=repo)
+        ord_svc = OrderService(firestore_repo=repo, settings_service=set_svc)
     if pay_svc is None:
-        pay_svc = PayoutService(firestore_repo=repo, payment_method_service=pm_svc, ledger_service=led_svc)
+        pay_svc = PayoutService(firestore_repo=repo, payment_method_service=pm_svc, ledger_service=led_svc, settings_service=set_svc)
+    elif getattr(pay_svc, "settings_service", None) is None and set_svc is not None:
+        pay_svc.settings_service = set_svc
     if usr_svc is None:
         usr_svc = UserService(firestore_repo=repo)
 
@@ -7780,6 +7782,24 @@ def handle_admin_api_request(
 
                 active_only_param = query_params.get("active_only", ["false"])[0].lower() in ("true", "1")
                 methods = pm_svc.list_methods(active_only=active_only_param)
+                try:
+                    from config import get_binance_usdt_bdt_rate, format_binance_rate, binance_rate_to_paisa
+                    b_rate_dec = get_binance_usdt_bdt_rate(settings_service=set_svc, firestore_repo=repo)
+                    b_rate_str = format_binance_rate(b_rate_dec)
+                    b_rate_paisa = binance_rate_to_paisa(b_rate_dec)
+                    enriched_methods = []
+                    for m in methods:
+                        m_copy = dict(m)
+                        mid_l = str(m_copy.get("id") or "").strip().lower()
+                        mname_l = str(m_copy.get("name") or "").strip().lower()
+                        if "binance" in mid_l or "usdt" in mid_l or "binance" in mname_l:
+                            m_copy["binance_usdt_bdt_rate"] = b_rate_str
+                            m_copy["conversion_rate_bdt"] = b_rate_str
+                            m_copy["conversion_rate_paisa"] = b_rate_paisa
+                        enriched_methods.append(m_copy)
+                    methods = enriched_methods
+                except Exception:
+                    pass
                 can_edit = is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids) or has_admin_permission(auth_user_id, "payment_methods:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
                 return (
                     200,
@@ -7932,6 +7952,35 @@ def handle_admin_api_request(
                     )
 
                 reason = str(json_payload.get("reason") or "Updated payment method via Admin Control Center").strip()
+                # If configuring Binance method with conversion_rate_bdt / binance_usdt_bdt_rate, sync to live settings
+                raw_bin_rate = (
+                    json_payload.get("binance_usdt_bdt_rate")
+                    if "binance_usdt_bdt_rate" in json_payload
+                    else json_payload.get("conversion_rate_bdt")
+                    if "conversion_rate_bdt" in json_payload
+                    else json_payload.get("binance_rate")
+                )
+                if raw_bin_rate is not None and str(raw_bin_rate).strip() != "" and ("binance" in method_id.lower() or "usdt" in method_id.lower()):
+                    r_ok, r_err, _ = set_svc.update_setting(
+                        key="binance_usdt_bdt_rate",
+                        value=raw_bin_rate,
+                        updated_by=f"admin_{auth_user_id}",
+                        reason=reason,
+                        audit_service=aud_svc,
+                        ip_address=headers.get("x-forwarded-for") or headers.get("X-Forwarded-For"),
+                        user_agent=headers.get("user-agent") or headers.get("User-Agent"),
+                    )
+                    if not r_ok:
+                        return (
+                            400,
+                            base_headers,
+                            json.dumps({
+                                "success": False,
+                                "error": "invalid_binance_rate",
+                                "message": r_err or "Invalid Binance USDT/BDT rate.",
+                            }).encode("utf-8"),
+                        )
+
                 ok, err_msg, updated = pm_svc.update_method(
                     method_id=method_id,
                     payload=json_payload,
@@ -7949,6 +7998,17 @@ def handle_admin_api_request(
                             "message": err_msg,
                         }).encode("utf-8"),
                     )
+
+                if isinstance(updated, dict) and ("binance" in method_id.lower() or "usdt" in method_id.lower()):
+                    try:
+                        from config import get_binance_usdt_bdt_rate, format_binance_rate, binance_rate_to_paisa
+                        b_dec = get_binance_usdt_bdt_rate(settings_service=set_svc, firestore_repo=repo)
+                        updated = dict(updated)
+                        updated["binance_usdt_bdt_rate"] = format_binance_rate(b_dec)
+                        updated["conversion_rate_bdt"] = format_binance_rate(b_dec)
+                        updated["conversion_rate_paisa"] = binance_rate_to_paisa(b_dec)
+                    except Exception:
+                        pass
 
                 return (
                     200,
@@ -8908,7 +8968,21 @@ def handle_admin_api_request(
         if norm_path == "/api/admin/pricing/rates":
             if norm_method == "GET":
                 rates = pricing_svc.get_reward_rates()
-                return (200, base_headers, _safe_json_dumps({"success": True, "rates": rates, "can_edit": can_edit}))
+                from config import format_binance_rate, binance_rate_to_paisa
+                b_dec = pricing_svc.get_binance_rate()
+                b_str = format_binance_rate(b_dec)
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "rates": rates,
+                        "binance_usdt_bdt_rate": b_str,
+                        "binance_rate_bdt": b_str,
+                        "binance_rate_paisa": binance_rate_to_paisa(b_dec),
+                        "can_edit": can_edit,
+                    }),
+                )
 
             if norm_method == "POST":
                 if not can_edit:
@@ -8936,11 +9010,44 @@ def handle_admin_api_request(
                         except ValueError as ve:
                             return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
 
+                elif "binance_usdt_bdt_rate" in json_payload or "binance_rate" in json_payload:
+                    b_val = json_payload.get("binance_usdt_bdt_rate", json_payload.get("binance_rate"))
+                    try:
+                        res = pricing_svc.update_binance_rate(b_val, admin_id=auth_user_id, reason=reason)
+                        updated_rates["Binance"] = res
+                    except ValueError as ve:
+                        return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
                 else:
                     return (400, base_headers, json.dumps({"success": False, "error": "invalid_payload", "message": "Must provide reward_type and rate_bdt, or rates object."}).encode("utf-8"))
 
+                # Optional top-level binance_usdt_bdt_rate alongside batch rates
+                if ("binance_usdt_bdt_rate" in json_payload or "binance_rate" in json_payload) and "Binance" not in updated_rates:
+                    b_val = json_payload.get("binance_usdt_bdt_rate", json_payload.get("binance_rate"))
+                    if b_val is not None and str(b_val).strip() != "":
+                        try:
+                            res = pricing_svc.update_binance_rate(b_val, admin_id=auth_user_id, reason=reason)
+                            updated_rates["Binance"] = res
+                        except ValueError as ve:
+                            return (400, base_headers, json.dumps({"success": False, "error": "validation_error", "message": str(ve)}).encode("utf-8"))
+
                 all_rates = pricing_svc.get_reward_rates()
-                return (200, base_headers, _safe_json_dumps({"success": True, "message": "Reward rates updated.", "updated": updated_rates, "rates": all_rates}))
+                from config import format_binance_rate, binance_rate_to_paisa
+                b_dec = pricing_svc.get_binance_rate()
+                b_str = format_binance_rate(b_dec)
+                return (
+                    200,
+                    base_headers,
+                    _safe_json_dumps({
+                        "success": True,
+                        "message": "Reward rates updated.",
+                        "updated": updated_rates,
+                        "rates": all_rates,
+                        "binance_usdt_bdt_rate": b_str,
+                        "binance_rate_bdt": b_str,
+                        "binance_rate_paisa": binance_rate_to_paisa(b_dec),
+                    }),
+                )
 
         # POST /api/admin/pricing/rates/preview
         if norm_path == "/api/admin/pricing/rates/preview" and norm_method == "POST":

@@ -87,6 +87,21 @@ def get_user_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
     return "en"
 
 
+def _get_live_binance_rate(context: Optional[ContextTypes.DEFAULT_TYPE] = None) -> tuple:
+    """Returns (rate_decimal, rate_display_str) for the live configured Binance USDT/BDT rate."""
+    from config import get_binance_usdt_bdt_rate, format_binance_rate
+    bd = getattr(context, "bot_data", None) if context else None
+    ss = bd.get("settings_service") if isinstance(bd, dict) else None
+    repo = bd.get("firestore_repo") if isinstance(bd, dict) else None
+    db = bd.get("db") if isinstance(bd, dict) else None
+    if repo is None and ss is not None:
+        repo = getattr(ss, "firestore_repo", None)
+    if db is None and ss is not None:
+        db = getattr(ss, "db", None)
+    rate_dec = get_binance_usdt_bdt_rate(settings_service=ss, firestore_repo=repo, db=db)
+    return rate_dec, format_binance_rate(rate_dec)
+
+
 async def _safe_reply_text(
     message: Any,
     text: str,
@@ -377,7 +392,7 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                     rate_coupon_usd = _fmt_rate_val(Decimal(str(cr)))
             except (ValueError, TypeError):
                 pass
-    binance_rate = ss.get_int("binance_usdt_bdt_rate", 129) if ss else 129
+    _, binance_rate = _get_live_binance_rate(context)
 
     def _fmt_ratio(key: str, default: Any = 1) -> str:
         ps = context.bot_data.get("pricing_service") if hasattr(context, "bot_data") and isinstance(context.bot_data, dict) else None
@@ -1662,26 +1677,27 @@ async def withdraw_wallet_received(update: Update, context: ContextTypes.DEFAULT
     context.user_data["withdraw_amount_paisa"] = available_paisa
 
     amount_bdt_dec = Decimal(available_paisa) / Decimal("100")
-    is_binance = str(method).strip().lower() == "binance"
+    is_binance = str(method).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(method).strip().lower()
     if is_binance:
-        usdt_val = (amount_bdt_dec / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        b_rate_dec, b_rate_disp = _get_live_binance_rate(context)
+        usdt_val = (amount_bdt_dec / b_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         summary = (
-            f"💸 **নিশ্চিতকরণ (Confirmation)**\n\n"
-            f"• উত্তোলনের পরিমাণ: **{amount_bdt_dec:.2f} BDT**\n"
-            f"• কনভার্সন রেট: **129 BDT = 1 USDT**\n"
-            f"• প্রদেয় পরিমাণ: **{usdt_val:.2f} USDT**\n"
-            f"• পেমেন্ট কারেন্সি: **USDT**\n"
-            f"• মাধ্যম: {method}\n"
-            f"• ওয়ালেট নম্বর: `{wallet}`\n\n"
-            f"উত্তোলন নিশ্চিত করতে নিচের বোতাম চাপুন:"
+            f"💸 **Confirmation**\n\n"
+            f"• Withdrawal Amount: **{amount_bdt_dec:.2f} BDT**\n"
+            f"• Conversion Rate: **{b_rate_disp} BDT = 1 USDT**\n"
+            f"• Calculated Payout: **{usdt_val:.2f} USDT**\n"
+            f"• Payout Currency: **USDT**\n"
+            f"• Method: {method}\n"
+            f"• Wallet / Account: `{wallet}`\n\n"
+            f"Press Confirm below to submit your withdrawal request:"
         )
     else:
         summary = (
-            f"💸 **নিশ্চিতকরণ (Confirmation)**\n\n"
-            f"• পরিমাণ: **{amount_bdt_dec:.2f} BDT**\n"
-            f"• মাধ্যম: {method}\n"
-            f"• ওয়ালেট নম্বর: `{wallet}`\n\n"
-            f"উত্তোলন নিশ্চিত করতে নিচের বোতাম চাপুন:"
+            f"💸 **Confirmation**\n\n"
+            f"• Amount: **{amount_bdt_dec:.2f} BDT**\n"
+            f"• Method: {method}\n"
+            f"• Wallet / Account: `{wallet}`\n\n"
+            f"Press Confirm below to submit your withdrawal request:"
         )
     reply_markup = InlineKeyboardMarkup([
         [
@@ -1748,26 +1764,27 @@ async def withdraw_amount_received(update: Update, context: ContextTypes.DEFAULT
 
     amount_bdt_dec = Decimal(amount_paisa) / Decimal("100")
     method_name = context.user_data.get('withdraw_method') or ""
-    is_binance = str(method_name).strip().lower() == "binance"
+    is_binance = str(method_name).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(method_name).strip().lower()
     if is_binance:
-        usdt_val = (amount_bdt_dec / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        b_rate_dec, b_rate_disp = _get_live_binance_rate(context)
+        usdt_val = (amount_bdt_dec / b_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         summary = (
-            f"💸 **নিশ্চিতকরণ (Confirmation)**\n\n"
-            f"• উত্তোলনের পরিমাণ: **{amount_bdt_dec:.2f} BDT**\n"
-            f"• কনভার্সন রেট: **129 BDT = 1 USDT**\n"
-            f"• প্রদেয় পরিমাণ: **{usdt_val:.2f} USDT**\n"
-            f"• পেমেন্ট কারেন্সি: **USDT**\n"
-            f"• মাধ্যম: {method_name}\n"
-            f"• ওয়ালেট নম্বর: `{context.user_data.get('withdraw_wallet')}`\n\n"
-            f"উত্তোলন নিশ্চিত করতে নিচের বোতাম চাপুন:"
+            f"💸 **Confirmation**\n\n"
+            f"• Withdrawal Amount: **{amount_bdt_dec:.2f} BDT**\n"
+            f"• Conversion Rate: **{b_rate_disp} BDT = 1 USDT**\n"
+            f"• Calculated Payout: **{usdt_val:.2f} USDT**\n"
+            f"• Payout Currency: **USDT**\n"
+            f"• Method: {method_name}\n"
+            f"• Wallet / Account: `{context.user_data.get('withdraw_wallet')}`\n\n"
+            f"Press Confirm below to submit your withdrawal request:"
         )
     else:
         summary = (
-            f"💸 **নিশ্চিতকরণ (Confirmation)**\n\n"
-            f"• পরিমাণ: **{amount_bdt_dec:.2f} BDT**\n"
-            f"• মাধ্যম: {method_name}\n"
-            f"• ওয়ালেট নম্বর: `{context.user_data.get('withdraw_wallet')}`\n\n"
-            f"উত্তোলন নিশ্চিত করতে নিচের বোতাম চাপুন:"
+            f"💸 **Confirmation**\n\n"
+            f"• Amount: **{amount_bdt_dec:.2f} BDT**\n"
+            f"• Method: {method_name}\n"
+            f"• Wallet / Account: `{context.user_data.get('withdraw_wallet')}`\n\n"
+            f"Press Confirm below to submit your withdrawal request:"
         )
     reply_markup = InlineKeyboardMarkup([
         [
@@ -3038,15 +3055,17 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
         # Display user's own destination details unmasked so user can verify before confirming
         display_wallet = (wallet or "").strip()
-        is_binance = str(method_name).strip().lower() == "binance"
+        is_binance = str(method_name).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(method_name).strip().lower()
         effective_min_bdt = rail_min_paisa / 100.0
         if is_binance:
-            usdt_val = (Decimal(str(f"{avail_bdt:.2f}")) / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            b_rate_dec, b_rate_disp = _get_live_binance_rate(context)
+            usdt_val = (Decimal(str(f"{avail_bdt:.2f}")) / b_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
             confirm_text = get_message(
                 "ref_withdraw_confirm_summary_binance",
                 lang,
                 amount_bdt=f"{avail_bdt:.2f}",
                 amount_usdt=f"{usdt_val:.2f}",
+                binance_rate=b_rate_disp,
                 method=method_name,
                 masked_wallet=display_wallet,
                 available_bdt=f"{avail_bdt:.2f}",
@@ -3161,15 +3180,29 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
             payout_id = payout.get("payout_code") or payout.get("id") if isinstance(payout, dict) else payout
             pos = ps.get_queue_position(payout_id)
             amt_bdt = f"{amt_paisa / 100:.2f}"
-            is_binance = str(method).strip().lower() == "binance"
+            is_binance = str(method).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(method).strip().lower()
             if is_binance:
-                usdt_val = (Decimal(amt_bdt) / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                from config import format_binance_rate
+                b_rate_dec, b_rate_disp = _get_live_binance_rate(context)
+                if isinstance(payout, dict) and payout.get("conversion_rate"):
+                    try:
+                        p_rate = Decimal(str(payout["conversion_rate"]))
+                        if p_rate > Decimal("0"):
+                            b_rate_dec = p_rate
+                            b_rate_disp = format_binance_rate(p_rate)
+                    except Exception:
+                        pass
+                if isinstance(payout, dict) and payout.get("payout_amount_usdt") is not None:
+                    usdt_val = Decimal(str(payout["payout_amount_usdt"])).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                else:
+                    usdt_val = (Decimal(amt_bdt) / b_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 success_msg = get_message(
                     "ref_withdraw_success_binance",
                     lang,
                     position=pos,
                     amount=amt_bdt,
                     amount_usdt=f"{usdt_val:.2f}",
+                    binance_rate=b_rate_disp,
                     method=method,
                     wallet=wallet,
                 )
@@ -3351,15 +3384,17 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
 
     # Display user's own destination details unmasked so user can verify before confirming
     display_wallet = (wallet or "").strip()
-    is_binance = str(method).strip().lower() == "binance"
+    is_binance = str(method).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(method).strip().lower()
     bdt_amount_str = f"{amount_paisa / 100.0:.2f}"
     if is_binance:
-        usdt_val = (Decimal(bdt_amount_str) / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        b_rate_dec, b_rate_disp = _get_live_binance_rate(context)
+        usdt_val = (Decimal(bdt_amount_str) / b_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         confirm_text = get_message(
             "ref_withdraw_confirm_summary_binance",
             lang,
             amount_bdt=bdt_amount_str,
             amount_usdt=f"{usdt_val:.2f}",
+            binance_rate=b_rate_disp,
             method=method,
             masked_wallet=display_wallet,
             available_bdt=f"{avail_bdt:.2f}",
@@ -3720,7 +3755,7 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
     lang = get_user_lang(update, context)
     us: UserService = context.bot_data["user_service"]
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
-    binance_rate = ss.get_int("binance_usdt_bdt_rate", 129) if ss else 129
+    _, binance_rate = _get_live_binance_rate(context)
 
     methods = us.get_user_payment_methods(user.id)
     raw_b_uid = (methods.get("binance_uid") or "").strip()
@@ -3752,7 +3787,7 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
         db = context.bot_data.get("db")
         if repo is not None or db is not None:
             try:
-                ps = PayoutService(db=db, firestore_repo=repo, payment_method_service=pm_svc)
+                ps = PayoutService(db=db, firestore_repo=repo, payment_method_service=pm_svc, settings_service=ss)
                 context.bot_data["payout_service"] = ps
             except Exception:
                 pass
@@ -4554,11 +4589,22 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
             pdate = get_bd_time_str(p.get("reviewed_at") or p.get("updated_at") or p.get("created_at"))
             amt = f"{p.get('amount_minor', 0) / 100:.2f}"
             meth = p.get("payment_method") or "bKash"
-            is_binance = str(meth).strip().lower() == "binance"
+            is_binance = str(meth).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(meth).strip().lower()
             if is_binance:
                 usdt_val = p.get("payout_amount_usdt")
                 if usdt_val is None:
-                    usdt_val = float((Decimal(amt) / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+                    raw_conv = p.get("conversion_rate")
+                    eff_rate_dec = None
+                    if raw_conv is not None:
+                        try:
+                            c_dec = Decimal(str(raw_conv))
+                            if c_dec > Decimal("0"):
+                                eff_rate_dec = c_dec
+                        except Exception:
+                            pass
+                    if eff_rate_dec is None:
+                        eff_rate_dec, _ = _get_live_binance_rate(context)
+                    usdt_val = float((Decimal(amt) / eff_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
                 amount_str = f"**{amt} BDT ({usdt_val:.2f} USDT)**"
             else:
                 amount_str = f"**{amt} BDT**"
@@ -4611,11 +4657,22 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
             pdate = get_bd_time_str(p.get("reviewed_at") or p.get("updated_at") or p.get("created_at"))
             amt = f"{p.get('amount_minor', 0) / 100:.2f}"
             meth = p.get("payment_method") or "bKash"
-            is_binance = str(meth).strip().lower() == "binance"
+            is_binance = str(meth).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(meth).strip().lower()
             if is_binance:
                 usdt_val = p.get("payout_amount_usdt")
                 if usdt_val is None:
-                    usdt_val = float((Decimal(amt) / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+                    raw_conv = p.get("conversion_rate")
+                    eff_rate_dec = None
+                    if raw_conv is not None:
+                        try:
+                            c_dec = Decimal(str(raw_conv))
+                            if c_dec > Decimal("0"):
+                                eff_rate_dec = c_dec
+                        except Exception:
+                            pass
+                    if eff_rate_dec is None:
+                        eff_rate_dec, _ = _get_live_binance_rate(context)
+                    usdt_val = float((Decimal(amt) / eff_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
                 amount_str = f"**{amt} BDT ({usdt_val:.2f} USDT)**"
             else:
                 amount_str = f"**{amt} BDT**"

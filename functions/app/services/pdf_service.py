@@ -994,12 +994,19 @@ class PdfService:
             pdate = get_bd_time_str(p.get("reviewed_at") or p.get("updated_at") or p.get("created_at"))
             amt = f"{p.get('amount_minor', 0) / 100:.2f}"
             meth = p.get("payment_method") or "bKash"
-            is_binance = str(meth).strip().lower() == "binance"
+            pm_l = str(meth).strip().lower()
+            is_binance = pm_l in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in pm_l
             if is_binance:
                 curr = p.get("payout_currency") or "USDT"
                 usdt_val = p.get("payout_amount_usdt")
                 if usdt_val is None:
-                    usdt_val = float(round((p.get("amount_minor", 0) / 100.0) / 129.0, 2))
+                    raw_rate = p.get("conversion_rate")
+                    if raw_rate is not None and float(raw_rate) > 0:
+                        eff_rate = float(raw_rate)
+                    else:
+                        from config import get_binance_usdt_bdt_rate
+                        eff_rate = float(get_binance_usdt_bdt_rate())
+                    usdt_val = float(round((p.get("amount_minor", 0) / 100.0) / eff_rate, 2))
                 amt = f"{usdt_val:.2f}"
             else:
                 curr = p.get("currency") or "BDT"

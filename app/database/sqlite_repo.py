@@ -1967,16 +1967,30 @@ class SQLiteRepository(BaseRepository):
         now_str = _get_utc_now_str()
         clean_idem = str(idempotency_key).strip() if idempotency_key else None
 
-        is_binance = str(payment_method).strip().lower() == "binance"
+        pm_lower = str(payment_method or "").strip().lower()
+        is_binance = pm_lower in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in pm_lower
         final_payout_curr = payout_currency or ("USDT" if is_binance else "BDT")
-        final_conv_rate = conversion_rate if conversion_rate is not None else (129.0 if is_binance else None)
-        if payout_amount_usdt is not None:
-            final_payout_usdt = float(payout_amount_usdt)
-        elif is_binance:
-            bdt_dec = Decimal(amount_minor) / Decimal("100")
-            final_payout_usdt = float((bdt_dec / Decimal("129")).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+        if is_binance:
+            rate_dec = None
+            if conversion_rate is not None:
+                try:
+                    c_dec = Decimal(str(conversion_rate))
+                    if c_dec > Decimal("0"):
+                        rate_dec = c_dec.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                except Exception:
+                    pass
+            if rate_dec is None:
+                from config import get_binance_usdt_bdt_rate
+                rate_dec = get_binance_usdt_bdt_rate(firestore_repo=self)
+            final_conv_rate = float(rate_dec)
+            if payout_amount_usdt is not None:
+                final_payout_usdt = float(payout_amount_usdt)
+            else:
+                bdt_dec = Decimal(amount_minor) / Decimal("100")
+                final_payout_usdt = float((bdt_dec / rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
         else:
-            final_payout_usdt = None
+            final_conv_rate = conversion_rate
+            final_payout_usdt = float(payout_amount_usdt) if payout_amount_usdt is not None else None
         if clean_idem:
             idem_hash = hashlib.sha256(f"{uid}:{clean_idem}".encode("utf-8")).hexdigest()[:12].upper()
             entry_code = f"TX-RSV-{idem_hash}"

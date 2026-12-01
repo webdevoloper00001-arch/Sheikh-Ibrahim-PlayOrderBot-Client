@@ -517,6 +517,87 @@ class PricingService:
                     pass
         return self.get_rate(norm_type, currency)
 
+    def get_binance_rate(self) -> Decimal:
+        """Returns the authoritative live Binance USDT/BDT conversion rate."""
+        from config import get_binance_usdt_bdt_rate
+        return get_binance_usdt_bdt_rate(
+            settings_service=self.settings_service,
+            firestore_repo=self.firestore_repo,
+            db=self.db,
+        )
+
+    def update_binance_rate(
+        self,
+        rate_bdt: Any,
+        admin_id: Any = 0,
+        reason: str = "",
+    ) -> Dict[str, Any]:
+        """Updates the authoritative Binance USDT/BDT conversion rate with integer paisa sync and full cache invalidation."""
+        from config import format_binance_rate, set_binance_usdt_bdt_rate
+        try:
+            r_dec = Decimal(str(rate_bdt).strip()).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if r_dec <= Decimal("0") or r_dec > Decimal("10000"):
+                raise ValueError("Binance USDT/BDT rate must be between 0.01 and 10000 BDT.")
+        except (InvalidOperation, ValueError, TypeError):
+            raise ValueError("Invalid Binance rate. Must be a positive decimal number.")
+
+        old_rate_dec = self.get_binance_rate()
+        old_rate = format_binance_rate(old_rate_dec)
+        new_rate_str = format_binance_rate(r_dec)
+        paisa_int = int((r_dec * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+        paisa_str = str(paisa_int)
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        if self.settings_service and hasattr(self.settings_service, "set"):
+            self.settings_service.set("binance_usdt_bdt_rate", new_rate_str, updated_by=str(admin_id), reason=reason)
+        else:
+            for alias_k in (
+                "binance_usdt_bdt_rate",
+                "binance_rate",
+                "binance_usdt_rate",
+                "rate_binance_bdt",
+                "rate_binance_usdt_bdt",
+                "binance_rate_bdt",
+                "usdt_bdt_rate",
+                "BINANCE_USDT_BDT_RATE",
+            ):
+                self._set_raw_setting(alias_k, new_rate_str, updated_by=str(admin_id))
+            self._set_raw_setting("binance_usdt_bdt_rate_paisa", paisa_str, updated_by=str(admin_id))
+            set_binance_usdt_bdt_rate(r_dec)
+
+        self.invalidate_cache()
+        try:
+            from app.database.daos.settings_dao import SettingsDAO
+            SettingsDAO.invalidate_cache()
+        except Exception:
+            pass
+        try:
+            from app.services.payment_method_service import PaymentMethodService
+            PaymentMethodService.invalidate_all_caches()
+        except Exception:
+            pass
+
+        self._log_audit(
+            admin_id=admin_id,
+            action="UPDATE_BINANCE_RATE",
+            entity_type="reward_rate",
+            entity_id="Binance",
+            details={
+                "previous_rate": old_rate,
+                "new_rate": new_rate_str,
+                "new_rate_paisa": paisa_int,
+                "reason": reason,
+            },
+        )
+        return {
+            "rate_bdt": new_rate_str,
+            "rate_paisa": paisa_int,
+            "status": "ACTIVE",
+            "name": "Binance USDT/BDT Rate",
+            "updated_at": now_iso,
+            "updated_by": str(admin_id or "ADMIN"),
+        }
+
     def update_reward_rate(
         self,
         reward_type: str,
@@ -524,8 +605,11 @@ class PricingService:
         admin_id: Any = 0,
         reason: str = "",
     ) -> Dict[str, Any]:
-        """Updates operational BDT reward rate for GPC or Coupon with atomic two-way synchronization."""
-        norm_type = "GPC" if (reward_type or "").strip().upper() == "GPC" else "Coupon"
+        """Updates operational BDT reward rate for GPC, Coupon, or Binance USDT/BDT with atomic two-way synchronization."""
+        raw_upper = (reward_type or "").strip().upper()
+        if raw_upper in ("BINANCE", "BINANCE_USDT", "USDT", "BINANCE_USDT_BDT_RATE", "BINANCE_RATE"):
+            return self.update_binance_rate(rate_bdt, admin_id=admin_id, reason=reason)
+        norm_type = "GPC" if raw_upper == "GPC" else "Coupon"
         try:
             r_dec = Decimal(str(rate_bdt).strip())
             if r_dec <= Decimal("0"):
@@ -621,8 +705,46 @@ class PricingService:
         new_rate: Any,
         sample_amounts: Optional[List[float]] = None,
     ) -> Dict[str, Any]:
-        """Calculates impact of proposed rate change across standard order amounts."""
-        norm_type = "GPC" if (reward_type or "").strip().upper() == "GPC" else "Coupon"
+        """Calculates impact of proposed rate change across standard order amounts (or USDT payouts for Binance)."""
+        raw_upper = (reward_type or "").strip().upper()
+        if raw_upper in ("BINANCE", "BINANCE_USDT", "USDT", "BINANCE_USDT_BDT_RATE", "BINANCE_RATE"):
+            new_rate_dec = Decimal(str(new_rate).strip())
+            if new_rate_dec <= Decimal("0"):
+                raise ValueError("Binance rate must be greater than zero.")
+            current_rate_dec = self.get_binance_rate()
+            if sample_amounts is None:
+                sample_amounts = [500.0, 1000.0, 1290.0, 2500.0, 5000.0]
+            impacts = []
+            for amt in sample_amounts:
+                amt_dec = Decimal(str(amt))
+                cur_usdt = (amt_dec / current_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                new_usdt = (amt_dec / new_rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                diff = new_usdt - cur_usdt
+                pct_change = ((diff / cur_usdt) * Decimal("100")).quantize(Decimal("0.01")) if cur_usdt > 0 else Decimal("0")
+                impacts.append({
+                    "units": float(amt),
+                    "current_bdt": float(cur_usdt),
+                    "new_bdt": float(new_usdt),
+                    "current_usdt": float(cur_usdt),
+                    "new_usdt": float(new_usdt),
+                    "difference_bdt": float(diff),
+                    "difference_usdt": float(diff),
+                    "percentage_change": float(pct_change),
+                })
+            diff_rate = new_rate_dec - current_rate_dec
+            pct_rate = ((diff_rate / current_rate_dec) * Decimal("100")).quantize(Decimal("0.01")) if current_rate_dec > 0 else Decimal("0")
+            return {
+                "reward_type": "Binance",
+                "unit_label": "BDT",
+                "output_currency": "USDT",
+                "current_rate": float(current_rate_dec),
+                "new_rate": float(new_rate_dec),
+                "rate_difference": float(diff_rate),
+                "percentage_change": float(pct_rate),
+                "samples": impacts,
+            }
+
+        norm_type = "GPC" if raw_upper == "GPC" else "Coupon"
         new_rate_dec = Decimal(str(new_rate).strip())
         current_rate_dec = self.get_rate(norm_type)
 
