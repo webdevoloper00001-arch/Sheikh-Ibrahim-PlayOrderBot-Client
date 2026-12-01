@@ -360,7 +360,7 @@ export function ReportsPage() {
           <Card className="bg-white border-slate-200">
             <CardBody className="p-3">
               <span className="text-[10px] uppercase font-semibold text-slate-400 block tracking-wider">
-                Refunds / Disputes
+                Refunds
               </span>
               <span className="text-lg font-bold text-amber-700 mt-0.5 block">
                 ৳{summary.total_refund_bdt ?? '0.00'}

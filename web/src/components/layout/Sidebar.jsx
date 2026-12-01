@@ -24,7 +24,7 @@ export const MODULES = [
   { id: 'payment-methods', name: 'Payment Methods', icon: CreditCard },
   { id: 'currency-pricing', name: 'Currency & Pricing', icon: Coins },
   { id: 'ledger', name: 'Financial Ledger', icon: BookOpen },
-  { id: 'refunds', name: 'Refunds & Disputes', icon: RotateCcw },
+  { id: 'refunds', name: 'Refunds', icon: RotateCcw },
   { id: 'broadcast', name: 'Broadcast', icon: Megaphone },
   { id: 'reports', name: 'Reports & Analytics', icon: BarChart3 },
   { id: 'settings', name: 'Bot Settings', icon: Sliders },

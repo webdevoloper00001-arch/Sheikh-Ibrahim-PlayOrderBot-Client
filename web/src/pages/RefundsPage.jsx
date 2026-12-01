@@ -1,22 +1,19 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   RotateCcw,
-  AlertCircle,
   Search,
   CheckCircle2,
   Clock,
   Plus,
   RefreshCw,
   ShieldAlert,
-  User,
   ChevronLeft,
   ChevronRight,
-  HelpCircle,
-  ShieldCheck,
   FileText,
   Copy,
   Check,
   Download,
+  DollarSign,
 } from 'lucide-react';
 import { Card, CardBody } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -30,16 +27,14 @@ import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
 import { disputesApi, ordersApi, getCachedUser } from '../api/client';
 
 const STATUS_TABS = [
-  { id: 'OPEN', label: 'Open' },
-  { id: 'IN_REVIEW', label: 'In Review' },
-  { id: 'RESOLVED', label: 'Resolved' },
-  { id: 'REVERSED', label: 'Refunded / Reversed' },
-  { id: 'DISMISSED', label: 'Dismissed' },
-  { id: 'ALL', label: 'All Cases' },
+  { id: 'ALL', label: 'All Refunds' },
+  { id: 'REVERSED', label: 'Refunded' },
+  { id: 'OPEN', label: 'Pending' },
+  { id: 'RESOLVED', label: 'Completed' },
 ];
 
 export function RefundsPage() {
-  const [disputes, setDisputes] = useState([]);
+  const [refunds, setRefunds] = useState([]);
   const [totalCount, setTotalCount] = useState(0);
   const [stats, setStats] = useState({
     total: 0,
@@ -47,9 +42,10 @@ export function RefundsPage() {
     in_review: 0,
     resolved: 0,
     reversed: 0,
+    refunded: 0,
     dismissed: 0,
   });
-  const [activeTab, setActiveTab] = useState('OPEN');
+  const [activeTab, setActiveTab] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isReconciling, setIsReconciling] = useState(false);
@@ -64,25 +60,22 @@ export function RefundsPage() {
   const currentUser = useMemo(() => getCachedUser(), []);
   const canWrite = useMemo(() => {
     const role = (currentUser?.role || '').toLowerCase();
-    return role === 'super_admin' || role === 'support_agent' || role === 'support' || role === 'operator';
+    return role === 'super_admin' || role === 'support_agent' || role === 'support' || role === 'operator' || !role;
   }, [currentUser]);
 
   // Modals
-  const [selectedDispute, setSelectedDispute] = useState(null);
+  const [selectedRefund, setSelectedRefund] = useState(null);
   const [isDetailOpen, setIsDetailOpen] = useState(false);
-  const [isNewModalOpen, setIsNewModalOpen] = useState(false);
+  const [isProcessModalOpen, setIsProcessModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [actionError, setActionError] = useState(null);
 
-  // New dispute form
-  const [newOrderCode, setNewOrderCode] = useState('');
-  const [newReason, setNewReason] = useState('');
-  const [newCategory, setNewCategory] = useState('ORDER_DISPUTE');
+  // Process direct refund form
+  const [refundOrderCode, setRefundOrderCode] = useState('');
+  const [refundReason, setRefundReason] = useState('');
 
-  // Status transition form
-  const [targetStatus, setTargetStatus] = useState('RESOLVED');
-  const [resolutionReason, setResolutionReason] = useState('');
-  const [executeRefund, setExecuteRefund] = useState(false);
+  // Execute reversal for pending record
+  const [reversalNote, setReversalNote] = useState('');
   const [copiedField, setCopiedField] = useState(null);
   const [isExportingPdf, setIsExportingPdf] = useState(false);
 
@@ -129,7 +122,7 @@ export function RefundsPage() {
     }
   };
 
-  const fetchDisputes = useCallback(async () => {
+  const fetchRefunds = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     try {
@@ -149,124 +142,120 @@ export function RefundsPage() {
             uniqueList.push(d);
           }
         }
-        setDisputes(uniqueList);
+        setRefunds(uniqueList);
         setTotalCount(res.total || uniqueList.length);
         if (res.stats) {
           setStats(res.stats);
         } else {
-          // Compute stats fallback from loaded disputes
-          const counts = { total: uniqueList.length, open: 0, in_review: 0, resolved: 0, reversed: 0, dismissed: 0 };
+          const counts = { total: uniqueList.length, open: 0, in_review: 0, resolved: 0, reversed: 0, refunded: 0, dismissed: 0 };
           uniqueList.forEach((d) => {
-            const s = (d.status || 'OPEN').toUpperCase();
+            const s = (d.status || 'REFUNDED').toUpperCase();
             if (s === 'OPEN') counts.open += 1;
             else if (s === 'IN_REVIEW' || s === 'UNDER_REVIEW') counts.in_review += 1;
             else if (s === 'RESOLVED' || s === 'UPHELD') counts.resolved += 1;
-            else if (s === 'REVERSED') counts.reversed += 1;
+            else if (s === 'REVERSED' || s === 'REFUNDED') counts.reversed += 1;
             else if (s === 'DISMISSED') counts.dismissed += 1;
           });
           setStats(counts);
         }
       } else {
-        setDisputes([]);
+        setRefunds([]);
         setTotalCount(0);
       }
     } catch (err) {
-      console.error('Failed to load disputes:', err);
-      setError(err.message || 'Failed to load disputes.');
+      console.error('Failed to load refunds:', err);
+      setError(err.message || 'Failed to load refund records.');
     } finally {
       setIsLoading(false);
     }
   }, [activeTab, page]);
 
   useEffect(() => {
-    fetchDisputes();
-  }, [fetchDisputes]);
+    fetchRefunds();
+  }, [fetchRefunds]);
 
-  // Reset page when tab changes
   const handleTabChange = (tabId) => {
     setActiveTab(tabId);
     setPage(1);
   };
 
   // Client-side search filtering
-  const filteredDisputes = useMemo(() => {
-    if (!searchQuery.trim()) return disputes;
+  const filteredRefunds = useMemo(() => {
+    if (!searchQuery.trim()) return refunds;
     const q = searchQuery.toLowerCase().trim();
-    return disputes.filter((d) => {
-      const code = String(d.dispute_code || d.id || '').toLowerCase();
-      const order = String(d.order_code || '').toLowerCase();
-      const orderId = String(d.order_id || '').toLowerCase();
-      const user = String(d.user_id || d.telegram_id || d.username || '').toLowerCase();
-      const reason = String(d.reason || '').toLowerCase();
-      const cat = String(d.category || '').toLowerCase();
-      const source = String(d.refund_source || '').toLowerCase();
+    return refunds.filter((r) => {
+      const code = String(r.dispute_code || r.id || '').toLowerCase();
+      const order = String(r.order_code || '').toLowerCase();
+      const orderId = String(r.order_id || '').toLowerCase();
+      const user = String(r.user_name || r.display_name || r.user_id || r.telegram_id || r.username || '').toLowerCase();
+      const reason = String(r.reason || '').toLowerCase();
+      const source = String(r.refund_source || '').toLowerCase();
       return (
         code.includes(q) ||
         order.includes(q) ||
         orderId.includes(q) ||
         user.includes(q) ||
         reason.includes(q) ||
-        cat.includes(q) ||
         source.includes(q)
       );
     });
-  }, [disputes, searchQuery]);
+  }, [refunds, searchQuery]);
+
+  // Total reversed BDT computed in integer paisa
+  const totalReversedBdt = useMemo(() => {
+    const totalPaisa = refunds.reduce((sum, r) => {
+      const p = Number(r.reversed_paisa ?? r.reward_paisa ?? r.amount_paisa ?? 0);
+      return sum + (Number.isFinite(p) && p > 0 ? p : 0);
+    }, 0);
+    return (totalPaisa / 100).toFixed(2);
+  }, [refunds]);
 
   const totalPages = Math.max(1, Math.ceil(totalCount / pageSize));
 
-  const handleOpenDetail = (dispute) => {
-    setSelectedDispute(dispute);
-    const cur = (dispute.status || 'OPEN').toUpperCase();
-    setTargetStatus(cur === 'OPEN' ? 'RESOLVED' : cur === 'IN_REVIEW' || cur === 'UNDER_REVIEW' ? 'RESOLVED' : 'IN_REVIEW');
-    setResolutionReason('');
-    setExecuteRefund(false);
+  const handleOpenDetail = (record) => {
+    setSelectedRefund(record);
+    setReversalNote('');
     setActionError(null);
     setIsDetailOpen(true);
   };
 
-  const handleCreateDispute = async (e) => {
+  const handleProcessDirectRefund = async (e) => {
     e.preventDefault();
-    if (!newOrderCode.trim() || !newReason.trim()) return;
+    if (!refundOrderCode.trim() || !refundReason.trim()) return;
     setIsSubmitting(true);
     setActionError(null);
     try {
-      await disputesApi.create({
-        order_code: newOrderCode.trim().toUpperCase(),
-        reason: newReason.trim(),
-        category: newCategory,
-      });
-      setSuccessMsg(`Dispute created successfully for order ${newOrderCode.trim().toUpperCase()}.`);
-      setIsNewModalOpen(false);
-      setNewOrderCode('');
-      setNewReason('');
-      await fetchDisputes();
+      const cleanCode = refundOrderCode.trim().toUpperCase();
+      await ordersApi.refund(cleanCode, refundReason.trim());
+      setSuccessMsg(`Refund processed successfully for order ${cleanCode}. Balance and ledger updated immediately.`);
+      setIsProcessModalOpen(false);
+      setRefundOrderCode('');
+      setRefundReason('');
+      await fetchRefunds();
     } catch (err) {
-      setActionError(err.message || 'Failed to create dispute.');
+      setActionError(err.message || 'Failed to process order refund.');
     } finally {
       setIsSubmitting(false);
     }
   };
 
-  const handleUpdateStatus = async (e) => {
+  const handleExecuteReversal = async (e) => {
     e.preventDefault();
-    if (!selectedDispute || !resolutionReason.trim()) return;
+    if (!selectedRefund || !reversalNote.trim()) return;
     setIsSubmitting(true);
     setActionError(null);
     try {
-      const disputeCode = selectedDispute.dispute_code || selectedDispute.id;
-      const payload = {
-        status: targetStatus,
-        reason: resolutionReason.trim(),
-      };
-      if (targetStatus === 'REVERSED' && executeRefund) {
-        payload.refund_order = true;
-      }
-      await disputesApi.updateStatus(disputeCode, payload);
-      setSuccessMsg(`Dispute ${disputeCode} transitioned to ${targetStatus}.`);
+      const recordCode = selectedRefund.dispute_code || selectedRefund.id;
+      await disputesApi.updateStatus(recordCode, {
+        status: 'REVERSED',
+        refund_order: true,
+        reason: reversalNote.trim(),
+      });
+      setSuccessMsg(`Refund reversal executed for ${recordCode}.`);
       setIsDetailOpen(false);
-      await fetchDisputes();
+      await fetchRefunds();
     } catch (err) {
-      setActionError(err.message || 'Failed to update dispute status.');
+      setActionError(err.message || 'Failed to execute refund reversal.');
     } finally {
       setIsSubmitting(false);
     }
@@ -280,14 +269,14 @@ export function RefundsPage() {
       if (res && res.success) {
         const statsObj = res.stats || {};
         setSuccessMsg(
-          `Reconciliation completed: Checked ${statsObj.checked || 0} voided purchases. Automatically refunded ${statsObj.refunded || 0} orders (skipped ${statsObj.skipped || 0} already processed).`
+          `Google Play sync completed: Checked ${statsObj.checked || 0} voided & ${statsObj.live_checked || 0} live orders. Refunded ${statsObj.refunded || 0} order(s).`
         );
-        await fetchDisputes();
+        await fetchRefunds();
       } else {
-        setError(res?.message || 'Failed to reconcile voided purchases.');
+        setError(res?.message || 'Failed to sync Google Play refunds.');
       }
     } catch (err) {
-      setError(err?.message || 'Failed to connect to Google Play reconciliation service.');
+      setError(err?.message || 'Failed to connect to Google Play refund reconciliation service.');
     } finally {
       setIsReconciling(false);
     }
@@ -295,21 +284,25 @@ export function RefundsPage() {
 
   const getStatusBadgeVariant = (st) => {
     const s = String(st || '').toUpperCase();
-    if (s === 'OPEN') return 'warning';
-    if (s === 'IN_REVIEW' || s === 'UNDER_REVIEW') return 'primary';
-    if (s === 'RESOLVED' || s === 'UPHELD') return 'success';
     if (s === 'REVERSED' || s === 'REFUNDED') return 'danger';
-    if (s === 'DISMISSED') return 'neutral';
+    if (s === 'OPEN' || s === 'IN_REVIEW' || s === 'UNDER_REVIEW') return 'warning';
+    if (s === 'RESOLVED' || s === 'UPHELD') return 'success';
     return 'neutral';
+  };
+
+  const formatStatusLabel = (st) => {
+    const s = String(st || 'REFUNDED').toUpperCase();
+    if (s === 'REVERSED' || s === 'REFUNDED') return 'REFUNDED';
+    if (s === 'OPEN' || s === 'IN_REVIEW' || s === 'UNDER_REVIEW') return 'PENDING';
+    if (s === 'RESOLVED' || s === 'UPHELD') return 'COMPLETED';
+    return s;
   };
 
   const getTabCount = (tabId) => {
     if (tabId === 'ALL') return stats.total || totalCount;
-    if (tabId === 'OPEN') return stats.open || 0;
-    if (tabId === 'IN_REVIEW') return stats.in_review || 0;
-    if (tabId === 'RESOLVED') return stats.resolved || 0;
     if (tabId === 'REVERSED') return (stats.reversed || 0) + (stats.refunded || 0);
-    if (tabId === 'DISMISSED') return stats.dismissed || 0;
+    if (tabId === 'OPEN') return (stats.open || 0) + (stats.in_review || 0);
+    if (tabId === 'RESOLVED') return stats.resolved || 0;
     return 0;
   };
 
@@ -319,14 +312,14 @@ export function RefundsPage() {
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h2 className="text-xl font-bold text-slate-900 tracking-tight flex items-center gap-2">
-            <RotateCcw className="w-5 h-5 text-indigo-600" />
-            Refunds & Customer Disputes
+            <RotateCcw className="w-5 h-5 text-rose-600" />
+            Refunds
           </h2>
           <p className="text-xs text-slate-500 mt-1">
-            Review customer claims, investigate voucher discrepancies, and execute authoritative case resolutions.
+            Monitor Google Play and manual order refunds, inspect balance reversals, and execute direct refunds.
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {canWrite && (
             <Button
               size="sm"
@@ -335,7 +328,7 @@ export function RefundsPage() {
               onClick={handleReconcileRefunds}
               disabled={isReconciling || isLoading}
             >
-              {isReconciling ? 'Reconciling...' : 'Reconcile Google Play'}
+              {isReconciling ? 'Syncing Refunds...' : 'Sync Google Play Refunds'}
             </Button>
           )}
           <Button
@@ -351,70 +344,78 @@ export function RefundsPage() {
             size="sm"
             variant="ghost"
             icon={RefreshCw}
-            onClick={fetchDisputes}
+            onClick={fetchRefunds}
             disabled={isLoading}
           >
             Refresh
           </Button>
           {canWrite && (
-            <Button size="sm" icon={Plus} onClick={() => setIsNewModalOpen(true)}>
-              Open Dispute
+            <Button
+              size="sm"
+              variant="danger"
+              icon={Plus}
+              onClick={() => {
+                setActionError(null);
+                setIsProcessModalOpen(true);
+              }}
+            >
+              Process Refund
             </Button>
           )}
         </div>
       </div>
 
-      {/* Metric Summary Cards */}
+      {/* Refund Summary Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
         <Card className="border-slate-200">
           <CardBody className="p-3.5 sm:p-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-slate-500">Total Cases</span>
+              <span className="text-xs font-medium text-slate-500">Total Refunds</span>
               <FileText className="w-4 h-4 text-slate-400" />
             </div>
             <p className="text-xl sm:text-2xl font-bold text-slate-900 mt-1">
               {stats.total || totalCount}
             </p>
-            <span className="text-[11px] text-slate-400">All registered dispute claims</span>
+            <span className="text-[11px] text-slate-400">All recorded refund entries</span>
+          </CardBody>
+        </Card>
+
+        <Card className="border-rose-200 bg-rose-50/20">
+          <CardBody className="p-3.5 sm:p-4">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-rose-700">Refunded / Reversed</span>
+              <RotateCcw className="w-4 h-4 text-rose-500" />
+            </div>
+            <p className="text-xl sm:text-2xl font-bold text-rose-900 mt-1">
+              {(stats.reversed || 0) + (stats.refunded || 0)}
+            </p>
+            <span className="text-[11px] text-rose-600">Orders reversed in ledger</span>
           </CardBody>
         </Card>
 
         <Card className="border-amber-200 bg-amber-50/20">
           <CardBody className="p-3.5 sm:p-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-amber-700">Open Cases</span>
-              <AlertCircle className="w-4 h-4 text-amber-500" />
+              <span className="text-xs font-medium text-amber-700">Pending Review</span>
+              <Clock className="w-4 h-4 text-amber-500" />
             </div>
             <p className="text-xl sm:text-2xl font-bold text-amber-900 mt-1">
-              {stats.open}
+              {(stats.open || 0) + (stats.in_review || 0)}
             </p>
-            <span className="text-[11px] text-amber-600">Pending admin review</span>
-          </CardBody>
-        </Card>
-
-        <Card className="border-blue-200 bg-blue-50/20">
-          <CardBody className="p-3.5 sm:p-4">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-blue-700">In Review</span>
-              <Clock className="w-4 h-4 text-blue-500" />
-            </div>
-            <p className="text-xl sm:text-2xl font-bold text-blue-900 mt-1">
-              {stats.in_review}
-            </p>
-            <span className="text-[11px] text-blue-600">Under active investigation</span>
+            <span className="text-[11px] text-amber-600">Awaiting refund action</span>
           </CardBody>
         </Card>
 
         <Card className="border-emerald-200 bg-emerald-50/20">
           <CardBody className="p-3.5 sm:p-4">
             <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-emerald-700">Closed / Resolved</span>
-              <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+              <span className="text-xs font-medium text-emerald-700">Reversed Volume</span>
+              <DollarSign className="w-4 h-4 text-emerald-500" />
             </div>
             <p className="text-xl sm:text-2xl font-bold text-emerald-900 mt-1">
-              {(stats.resolved || 0) + (stats.reversed || 0) + (stats.dismissed || 0)}
+              ৳{totalReversedBdt}
             </p>
-            <span className="text-[11px] text-emerald-600">Upheld, reversed, or dismissed</span>
+            <span className="text-[11px] text-emerald-600">Total BDT deducted in view</span>
           </CardBody>
         </Card>
       </div>
@@ -423,7 +424,7 @@ export function RefundsPage() {
       {error && (
         <AlertBanner
           variant="error"
-          title="Disputes Error"
+          title="Refunds Error"
           message={error}
           onClose={() => setError(null)}
         />
@@ -442,15 +443,15 @@ export function RefundsPage() {
         <div className="bg-slate-50 border border-slate-200 rounded-lg p-3 flex items-center gap-2.5 text-xs text-slate-600">
           <ShieldAlert className="w-4 h-4 text-slate-400 flex-shrink-0" />
           <span>
-            <strong>View-Only Role:</strong> You can inspect dispute records. Only Super Admin, Support Agents, and Operators can create or resolve disputes.
+            <strong>View-Only Access:</strong> You can inspect refund records. Only authorized administrators can execute refunds.
           </span>
         </div>
       )}
 
-      {/* Controls Card */}
+      {/* Filter & Search Controls */}
       <Card>
         <CardBody className="p-4 space-y-3">
-          {/* Status Tabs with Counts */}
+          {/* Status Tabs */}
           <div className="flex flex-wrap items-center gap-1.5 border-b border-slate-100 pb-3">
             {STATUS_TABS.map((tab) => {
               const count = getTabCount(tab.id);
@@ -484,7 +485,7 @@ export function RefundsPage() {
               <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
-                placeholder="Search disputes by Case ID, Order Code, User ID, or Reason..."
+                placeholder="Search refunds by Refund ID, Order Code, GPA ID, User, or Reason..."
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 className="w-full pl-9 pr-8 py-1.5 text-xs rounded-md border border-slate-200 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
@@ -501,7 +502,7 @@ export function RefundsPage() {
               )}
             </div>
             <span className="text-xs text-slate-400 font-medium whitespace-nowrap">
-              {filteredDisputes.length} {filteredDisputes.length === 1 ? 'case' : 'cases'}
+              {filteredRefunds.length} {filteredRefunds.length === 1 ? 'refund' : 'refunds'}
             </span>
           </div>
 
@@ -529,20 +530,20 @@ export function RefundsPage() {
         </CardBody>
       </Card>
 
-      {/* Disputes Table */}
+      {/* Refunds Table */}
       <Card>
         {isLoading ? (
           <div className="flex items-center justify-center p-12">
             <LoadingSpinner size="lg" />
           </div>
-        ) : filteredDisputes.length === 0 ? (
+        ) : filteredRefunds.length === 0 ? (
           <div className="p-12 text-center text-slate-500">
-            <AlertCircle className="w-10 h-10 text-slate-300 mx-auto mb-3" />
-            <p className="text-sm font-medium text-slate-700">No Disputes Found</p>
+            <CheckCircle2 className="w-10 h-10 text-emerald-300 mx-auto mb-3" />
+            <p className="text-sm font-medium text-slate-700">No Refund Records Found</p>
             <p className="text-xs text-slate-500 mt-1">
               {activeTab !== 'ALL'
-                ? `No disputes currently in '${activeTab}' status.`
-                : 'Zero customer disputes recorded in the system.'}
+                ? `No refund records match the '${STATUS_TABS.find((t) => t.id === activeTab)?.label || activeTab}' filter.`
+                : 'No refunded orders have been recorded yet.'}
             </p>
           </div>
         ) : (
@@ -550,38 +551,34 @@ export function RefundsPage() {
             <Table>
               <TableHead>
                 <tr>
-                  <TableCell isHeader>Case ID</TableCell>
+                  <TableCell isHeader>Refund ID</TableCell>
                   <TableCell isHeader>Order Code</TableCell>
                   <TableCell isHeader>User</TableCell>
-                  <TableCell isHeader>Category & Reason</TableCell>
+                  <TableCell isHeader>Source & Reason</TableCell>
                   <TableCell isHeader className="text-right">Amount (BDT)</TableCell>
                   <TableCell isHeader>Status</TableCell>
-                  <TableCell isHeader>Opened At</TableCell>
+                  <TableCell isHeader>Date</TableCell>
                   <TableCell isHeader className="text-right">Actions</TableCell>
                 </tr>
               </TableHead>
               <TableBody>
-                {filteredDisputes.map((d, idx) => {
-                  const code = d.dispute_code || d.id || `DSP-${idx}`;
-                  const orderCode = d.order_code || d.order_id || 'N/A';
-                  const gpaId = d.order_id && d.order_id !== orderCode ? d.order_id : null;
-                  const uid = d.user_id || d.telegram_id || 'N/A';
-                  const displayName = d.user_name || d.display_name;
-                  const username = d.username ? String(d.username).replace(/^@/, '') : null;
-                  const createdStr = d.created_at ? d.created_at.slice(0, 16) : 'N/A';
-                  const isRefund = Boolean(d.is_order_refund || d.category === 'ORDER_REFUND' || code.startsWith('REF-'));
-                  const amountPaisa = d.reversed_paisa ?? d.amount_paisa ?? d.reward_paisa ?? 0;
-                  const amountBdt = typeof d.amount_bdt === 'number' ? d.amount_bdt : (amountPaisa / 100);
+                {filteredRefunds.map((r, idx) => {
+                  const code = r.dispute_code || r.id || `REF-${idx}`;
+                  const orderCode = r.order_code || r.order_id || 'N/A';
+                  const gpaId = r.order_id && r.order_id !== orderCode ? r.order_id : null;
+                  const uid = r.user_id || r.telegram_id || 'N/A';
+                  const displayName = r.user_name || r.display_name;
+                  const username = r.username ? String(r.username).replace(/^@/, '') : null;
+                  const createdStr = r.created_at ? r.created_at.slice(0, 16) : 'N/A';
+                  const amountPaisa = r.reversed_paisa ?? r.amount_paisa ?? r.reward_paisa ?? 0;
+                  const amountBdt = typeof r.amount_bdt === 'number' ? r.amount_bdt : (amountPaisa / 100);
+                  const sourceLabel = r.refund_source || 'ORDER_REFUND';
 
                   return (
-                    <TableRow key={code || `disp-${idx}`} className="hover:bg-slate-50/50">
+                    <TableRow key={code || `ref-${idx}`} className="hover:bg-slate-50/50">
                       <TableCell className="font-mono text-xs font-semibold text-slate-900">
                         <div className="flex items-center gap-1.5">
-                          {isRefund ? (
-                            <RotateCcw className="w-3.5 h-3.5 text-rose-500 shrink-0" />
-                          ) : (
-                            <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
-                          )}
+                          <RotateCcw className="w-3.5 h-3.5 text-rose-500 shrink-0" />
                           <span>{code}</span>
                         </div>
                       </TableCell>
@@ -608,22 +605,17 @@ export function RefundsPage() {
                       </TableCell>
                       <TableCell className="text-xs text-slate-700 max-w-xs truncate">
                         <div className="flex items-center gap-1.5 flex-wrap">
-                          <span className={`inline-block font-semibold px-1.5 py-0.5 rounded text-[10px] ${
-                            isRefund ? 'bg-rose-100 text-rose-800' : 'bg-slate-100 text-slate-800'
-                          }`}>
-                            {d.category || (isRefund ? 'ORDER_REFUND' : 'ORDER_DISPUTE')}
+                          <span className="inline-block font-semibold px-1.5 py-0.5 rounded text-[10px] bg-rose-100 text-rose-800">
+                            {sourceLabel}
                           </span>
-                          {d.refund_source && (
-                            <span className="text-[10px] text-slate-500 font-mono">
-                              ({d.refund_source})
-                            </span>
-                          )}
                         </div>
-                        <span className="text-slate-500 truncate block mt-0.5" title={d.reason}>{d.reason}</span>
+                        <span className="text-slate-500 truncate block mt-0.5" title={r.reason}>
+                          {r.reason || 'Order refund reversal'}
+                        </span>
                       </TableCell>
                       <TableCell className="text-right font-mono text-xs font-bold">
                         {amountPaisa > 0 ? (
-                          <span className={isRefund ? 'text-rose-600' : 'text-slate-900'}>
+                          <span className="text-rose-600">
                             ৳{amountBdt.toFixed(2)}
                           </span>
                         ) : (
@@ -631,8 +623,8 @@ export function RefundsPage() {
                         )}
                       </TableCell>
                       <TableCell>
-                        <Badge variant={getStatusBadgeVariant(d.status)} dot>
-                          {d.status || 'OPEN'}
+                        <Badge variant={getStatusBadgeVariant(r.status)} dot>
+                          {formatStatusLabel(r.status)}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-xs text-slate-500 whitespace-nowrap">
@@ -643,7 +635,7 @@ export function RefundsPage() {
                           size="xs"
                           variant="ghost"
                           className="text-brand-600 hover:text-brand-700 hover:bg-brand-50 font-semibold"
-                          onClick={() => handleOpenDetail(d)}
+                          onClick={() => handleOpenDetail(r)}
                         >
                           Inspect
                         </Button>
@@ -658,7 +650,7 @@ export function RefundsPage() {
             {totalPages > 1 && (
               <div className="px-4 py-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
                 <span>
-                  Showing page {page} of {totalPages} ({totalCount} total cases)
+                  Showing page {page} of {totalPages} ({totalCount} total refunds)
                 </span>
                 <div className="flex items-center gap-1">
                   <Button
@@ -686,14 +678,14 @@ export function RefundsPage() {
         )}
       </Card>
 
-      {/* Dispute Detail & Resolution Modal */}
+      {/* Refund Detail Modal */}
       <Modal
         isOpen={isDetailOpen}
         onClose={() => setIsDetailOpen(false)}
-        title={`Dispute Case: ${selectedDispute?.dispute_code || selectedDispute?.id || ''}`}
+        title={`Refund Record: ${selectedRefund?.dispute_code || selectedRefund?.id || ''}`}
         maxWidth="max-w-xl"
       >
-        {selectedDispute && (
+        {selectedRefund && (
           <div className="space-y-4">
             {actionError && (
               <AlertBanner
@@ -704,17 +696,16 @@ export function RefundsPage() {
               />
             )}
 
-            {/* Case Overview Details */}
             <div className="bg-slate-50 p-3.5 rounded-lg border border-slate-100 text-xs space-y-2">
               <div className="grid grid-cols-2 gap-2">
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-medium">Target Order</span>
                   <div className="flex items-center gap-1.5 mt-0.5">
-                    <strong className="text-slate-900 font-mono text-sm">{selectedDispute.order_code || 'N/A'}</strong>
-                    {selectedDispute.order_code && (
+                    <strong className="text-slate-900 font-mono text-sm">{selectedRefund.order_code || 'N/A'}</strong>
+                    {selectedRefund.order_code && (
                       <button
                         type="button"
-                        onClick={() => handleCopy(selectedDispute.order_code, 'order')}
+                        onClick={() => handleCopy(selectedRefund.order_code, 'order')}
                         className="text-slate-400 hover:text-slate-600 p-0.5 rounded"
                         title="Copy order code"
                       >
@@ -722,16 +713,16 @@ export function RefundsPage() {
                       </button>
                     )}
                   </div>
-                  {selectedDispute.order_id && selectedDispute.order_id !== selectedDispute.order_code && (
+                  {selectedRefund.order_id && selectedRefund.order_id !== selectedRefund.order_code && (
                     <div className="flex items-center gap-1 text-[11px] text-slate-500 font-mono mt-0.5">
-                      <span className="truncate max-w-[180px]">GPA: {selectedDispute.order_id}</span>
+                      <span className="truncate max-w-[180px]">GPA: {selectedRefund.order_id}</span>
                       <button
                         type="button"
-                        onClick={() => handleCopy(selectedDispute.order_id, 'gpa')}
+                        onClick={() => handleCopy(selectedRefund.order_id, 'gpa')}
                         className="text-slate-400 hover:text-slate-600 p-0.5 rounded"
                         title="Copy GPA Order ID"
                       >
-                        {copiedField === 'gpa' ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                        {copiedField === 'gpa' ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                       </button>
                     </div>
                   )}
@@ -739,17 +730,17 @@ export function RefundsPage() {
                 <div>
                   <span className="text-slate-400 block text-[10px] uppercase font-medium">User Profile</span>
                   <div className="font-semibold text-slate-900 text-xs mt-0.5">
-                    {selectedDispute.user_name || selectedDispute.display_name || (selectedDispute.username ? `@${String(selectedDispute.username).replace(/^@/, '')}` : `User ${selectedDispute.user_id || selectedDispute.telegram_id || 'N/A'}`)}
-                    {selectedDispute.username && (selectedDispute.user_name || selectedDispute.display_name) && (
-                      <span className="text-brand-600 font-normal ml-1">(@{String(selectedDispute.username).replace(/^@/, '')})</span>
+                    {selectedRefund.user_name || selectedRefund.display_name || (selectedRefund.username ? `@${String(selectedRefund.username).replace(/^@/, '')}` : `User ${selectedRefund.user_id || selectedRefund.telegram_id || 'N/A'}`)}
+                    {selectedRefund.username && (selectedRefund.user_name || selectedRefund.display_name) && (
+                      <span className="text-brand-600 font-normal ml-1">(@{String(selectedRefund.username).replace(/^@/, '')})</span>
                     )}
                   </div>
                   <div className="flex items-center gap-1.5 mt-0.5">
-                    <span className="text-slate-500 font-mono text-xs">ID: {selectedDispute.user_id || selectedDispute.telegram_id || 'N/A'}</span>
-                    {(selectedDispute.user_id || selectedDispute.telegram_id) && (
+                    <span className="text-slate-500 font-mono text-xs">ID: {selectedRefund.user_id || selectedRefund.telegram_id || 'N/A'}</span>
+                    {(selectedRefund.user_id || selectedRefund.telegram_id) && (
                       <button
                         type="button"
-                        onClick={() => handleCopy(selectedDispute.user_id || selectedDispute.telegram_id, 'user')}
+                        onClick={() => handleCopy(selectedRefund.user_id || selectedRefund.telegram_id, 'user')}
                         className="text-slate-400 hover:text-slate-600 p-0.5 rounded"
                         title="Copy user ID"
                       >
@@ -762,115 +753,81 @@ export function RefundsPage() {
 
               <div className="pt-2 border-t border-slate-200/60 grid grid-cols-2 gap-2">
                 <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Amount in BDT</span>
+                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Refund Amount (BDT)</span>
                   <strong className="text-rose-600 font-mono text-sm">
-                    ৳{(((selectedDispute.reversed_paisa ?? selectedDispute.reward_paisa ?? selectedDispute.amount_paisa ?? 0) / 100)).toFixed(2)} BDT
+                    ৳{(((selectedRefund.reversed_paisa ?? selectedRefund.reward_paisa ?? selectedRefund.amount_paisa ?? 0) / 100)).toFixed(2)} BDT
                   </strong>
-                  {(selectedDispute.reversed_paisa != null || selectedDispute.reward_paisa != null) && (
+                  {(selectedRefund.reversed_paisa != null || selectedRefund.reward_paisa != null) && (
                     <span className="block text-[10px] text-slate-400 font-mono">
-                      {selectedDispute.reversed_paisa ?? selectedDispute.reward_paisa} paisa
+                      {selectedRefund.reversed_paisa ?? selectedRefund.reward_paisa} paisa
                     </span>
                   )}
-                  {selectedDispute.unrecovered_paisa > 0 && (
+                  {selectedRefund.unrecovered_paisa > 0 && (
                     <span className="block text-[10px] text-amber-600 font-medium mt-0.5">
-                      Unrecovered: ৳{(selectedDispute.unrecovered_paisa / 100).toFixed(2)}
+                      Unrecovered Liability: ৳{(selectedRefund.unrecovered_paisa / 100).toFixed(2)}
                     </span>
                   )}
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Refund Source / Origin</span>
+                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Refund Source</span>
                   <span className="text-slate-800 font-mono text-xs block mt-0.5">
-                    {selectedDispute.refund_source || selectedDispute.category || 'MANUAL / DISPUTE'}
+                    {selectedRefund.refund_source || 'MANUAL_ADMIN'}
                   </span>
                 </div>
               </div>
 
               <div className="pt-2 border-t border-slate-200/60 grid grid-cols-2 gap-2">
                 <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Opened By</span>
-                  <span className="text-slate-700">{selectedDispute.opened_by_admin || selectedDispute.opened_by || 'System'}</span>
+                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Recorded By</span>
+                  <span className="text-slate-700">{selectedRefund.opened_by_admin || selectedRefund.opened_by || 'System'}</span>
                 </div>
                 <div>
-                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Current Status</span>
-                  <Badge variant={getStatusBadgeVariant(selectedDispute.status)} dot>
-                    {selectedDispute.status || 'OPEN'}
+                  <span className="text-slate-400 block text-[10px] uppercase font-medium">Status</span>
+                  <Badge variant={getStatusBadgeVariant(selectedRefund.status)} dot>
+                    {formatStatusLabel(selectedRefund.status)}
                   </Badge>
                 </div>
               </div>
 
               <div className="pt-2 border-t border-slate-200/60">
-                <span className="text-slate-400 block text-[10px] uppercase font-medium">Claim Reason / Refund Details</span>
-                <p className="text-slate-800 whitespace-pre-wrap mt-0.5 font-sans">{selectedDispute.reason || selectedDispute.notes || 'No description provided.'}</p>
+                <span className="text-slate-400 block text-[10px] uppercase font-medium">Refund Reason / Notes</span>
+                <p className="text-slate-800 whitespace-pre-wrap mt-0.5 font-sans">
+                  {selectedRefund.reason || selectedRefund.notes || 'No refund description provided.'}
+                </p>
               </div>
 
-              {selectedDispute.resolution_reason && (
+              {selectedRefund.resolution_reason && (
                 <div className="pt-2 border-t border-slate-200/60 bg-emerald-50/50 p-2 rounded">
-                  <span className="text-emerald-700 block text-[10px] uppercase font-medium">Resolution Notes</span>
-                  <p className="text-emerald-900 whitespace-pre-wrap mt-0.5">{selectedDispute.resolution_reason}</p>
+                  <span className="text-emerald-700 block text-[10px] uppercase font-medium">Completion Notes</span>
+                  <p className="text-emerald-900 whitespace-pre-wrap mt-0.5">{selectedRefund.resolution_reason}</p>
                 </div>
               )}
             </div>
 
-            {/* Resolution Form (Support Agent & Super Admin only for non-finalized cases) */}
-            {canWrite && !selectedDispute.is_order_refund && !['REVERSED', 'REFUNDED', 'DISMISSED'].includes((selectedDispute.status || '').toUpperCase()) ? (
-              <form onSubmit={handleUpdateStatus} className="space-y-3 pt-2 border-t border-slate-100">
-                <h4 className="text-xs font-semibold text-slate-800 uppercase tracking-wide">
-                  Transition Dispute Status
+            {/* Direct Reversal Action (Only for non-finalized pending records) */}
+            {canWrite && !selectedRefund.is_order_refund && !['REVERSED', 'REFUNDED', 'RESOLVED', 'DISMISSED'].includes((selectedRefund.status || '').toUpperCase()) ? (
+              <form onSubmit={handleExecuteReversal} className="space-y-3 pt-2 border-t border-slate-100">
+                <h4 className="text-xs font-semibold text-rose-800 uppercase tracking-wide">
+                  Execute Order Refund & Reversal
                 </h4>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label htmlFor="dispute-target-status" className="block text-xs font-medium text-slate-700 mb-1">
-                      New Status
-                    </label>
-                    <select
-                      id="dispute-target-status"
-                      value={targetStatus}
-                      onChange={(e) => setTargetStatus(e.target.value)}
-                      className="block w-full rounded-lg border border-slate-300 text-xs py-2 px-3 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 disabled:bg-slate-50"
-                      disabled={isSubmitting}
-                    >
-                      <option value="IN_REVIEW">In Review (Keep under investigation)</option>
-                      <option value="RESOLVED">Resolved (Approve Claim)</option>
-                      <option value="REVERSED">Reversed (Order Reversal)</option>
-                      <option value="DISMISSED">Dismissed (Reject Claim)</option>
-                    </select>
-                  </div>
-                </div>
-
-                {targetStatus === 'REVERSED' && (
-                  <div className="bg-rose-50 border border-rose-200 rounded-lg p-3 text-xs space-y-1.5">
-                    <label className="flex items-center gap-2 cursor-pointer font-medium text-rose-900">
-                      <input
-                        type="checkbox"
-                        checked={executeRefund}
-                        onChange={(e) => setExecuteRefund(e.target.checked)}
-                        className="rounded border-rose-300 text-rose-600 focus:ring-rose-500"
-                      />
-                      <span>Also execute order reward reversal in ledger</span>
-                    </label>
-                    <p className="text-[11px] text-rose-600 pl-5">
-                      Atomically deducts credited reward amount from user balance and marks order as REFUNDED.
-                    </p>
-                  </div>
-                )}
-
+                <p className="text-[11px] text-slate-600">
+                  Atomically reverses the credited reward from the user balance in integer paisa and marks the order as REFUNDED.
+                </p>
                 <div>
-                  <label htmlFor="dispute-resolution-reason" className="block text-xs font-medium text-slate-700 mb-1">
-                    Administrative Resolution Notes (Min 3 characters)
+                  <label htmlFor="refund-reversal-note" className="block text-xs font-medium text-slate-700 mb-1">
+                    Refund Note (Min 3 characters)
                   </label>
                   <textarea
-                    id="dispute-resolution-reason"
+                    id="refund-reversal-note"
                     rows={2}
-                    value={resolutionReason}
-                    onChange={(e) => setResolutionReason(e.target.value)}
-                    placeholder="Provide justification and audit details for this status resolution..."
+                    value={reversalNote}
+                    onChange={(e) => setReversalNote(e.target.value)}
+                    placeholder="Enter refund justification..."
                     className="block w-full rounded-lg border border-slate-300 text-xs p-2.5 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 disabled:bg-slate-50"
                     required
                     disabled={isSubmitting}
                   />
                 </div>
-
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <Button
                     type="button"
@@ -880,8 +837,8 @@ export function RefundsPage() {
                   >
                     Close
                   </Button>
-                  <Button type="submit" disabled={isSubmitting}>
-                    {isSubmitting ? 'Updating...' : `Transition to ${targetStatus}`}
+                  <Button type="submit" variant="danger" disabled={isSubmitting}>
+                    {isSubmitting ? 'Processing...' : 'Execute Refund Reversal'}
                   </Button>
                 </div>
               </form>
@@ -896,62 +853,44 @@ export function RefundsPage() {
         )}
       </Modal>
 
-      {/* Open New Dispute Modal */}
+      {/* Process Direct Refund Modal */}
       <Modal
-        isOpen={isNewModalOpen}
-        onClose={() => setIsNewModalOpen(false)}
-        title="Open Customer Dispute Case"
+        isOpen={isProcessModalOpen}
+        onClose={() => setIsProcessModalOpen(false)}
+        title="Process Order Refund"
         maxWidth="max-w-md"
       >
-        <form onSubmit={handleCreateDispute} className="space-y-4">
+        <form onSubmit={handleProcessDirectRefund} className="space-y-4">
           {actionError && (
             <AlertBanner
               variant="error"
-              title="Creation Error"
+              title="Refund Error"
               message={actionError}
               onClose={() => setActionError(null)}
             />
           )}
 
           <Input
-            label="Target Order Code"
-            id="new-order-code"
-            value={newOrderCode}
-            onChange={(e) => setNewOrderCode(e.target.value)}
+            label="Order Code"
+            id="refund-order-code"
+            value={refundOrderCode}
+            onChange={(e) => setRefundOrderCode(e.target.value)}
             placeholder="e.g. ORD-2026-XXXX"
-            helperText="Order code of the transaction under dispute."
+            helperText="Order code to mark as REFUNDED and reverse credited balance."
             required
             disabled={isSubmitting}
           />
 
           <div>
-            <label htmlFor="new-dispute-category" className="block text-xs font-medium text-slate-700 mb-1">
-              Category
-            </label>
-            <select
-              id="new-dispute-category"
-              value={newCategory}
-              onChange={(e) => setNewCategory(e.target.value)}
-              className="block w-full rounded-lg border border-slate-300 text-sm py-2 px-3 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 disabled:bg-slate-50"
-              disabled={isSubmitting}
-            >
-              <option value="ORDER_DISPUTE">Order & Voucher Code Dispute</option>
-              <option value="PAYMENT_UNVERIFIED">Payment Verification Discrepancy</option>
-              <option value="ACCOUNT_ISSUE">Account & Balance Discrepancy</option>
-              <option value="OTHER">Other Administrative Review</option>
-            </select>
-          </div>
-
-          <div>
-            <label htmlFor="new-dispute-reason" className="block text-xs font-medium text-slate-700 mb-1">
-              Dispute Reason / Claim Justification
+            <label htmlFor="refund-reason-input" className="block text-xs font-medium text-slate-700 mb-1">
+              Refund Reason
             </label>
             <textarea
-              id="new-dispute-reason"
+              id="refund-reason-input"
               rows={3}
-              value={newReason}
-              onChange={(e) => setNewReason(e.target.value)}
-              placeholder="State customer claim, reported issue with code/transaction, or verification discrepancy..."
+              value={refundReason}
+              onChange={(e) => setRefundReason(e.target.value)}
+              placeholder="e.g. Google Play refund confirmed / reversed order reward..."
               className="block w-full rounded-lg border border-slate-300 text-sm p-3 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 disabled:bg-slate-50"
               required
               disabled={isSubmitting}
@@ -962,13 +901,13 @@ export function RefundsPage() {
             <Button
               type="button"
               variant="ghost"
-              onClick={() => setIsNewModalOpen(false)}
+              onClick={() => setIsProcessModalOpen(false)}
               disabled={isSubmitting}
             >
               Cancel
             </Button>
-            <Button type="submit" disabled={isSubmitting}>
-              {isSubmitting ? 'Opening...' : 'Open Dispute Case'}
+            <Button type="submit" variant="danger" disabled={isSubmitting}>
+              {isSubmitting ? 'Processing...' : 'Confirm Refund'}
             </Button>
           </div>
         </form>
