@@ -8362,6 +8362,21 @@ def handle_admin_api_request(
             end_date=end_param,
         )
 
+        if norm_path == "/api/admin/portfolio/export-pdf" or fmt_param == "pdf":
+            from app.services.pdf_service import PdfService
+            view_param = (query_params.get("view", [""])[0] or "").strip().lower()
+            if not view_param:
+                view_param = "monthly" if str(portfolio_data.get("period") or "").lower() == "monthly" else "daily"
+            pdf_bytes = PdfService.generate_admin_portfolio_pdf(portfolio_data, series_view=view_param)
+            pdf_headers = dict(base_headers)
+            pdf_headers["Content-Type"] = "application/pdf"
+            pdf_headers["Content-Disposition"] = f'attachment; filename="Admin_Portfolio_{portfolio_data.get("period", "report")}.pdf"'
+            return (
+                200,
+                pdf_headers,
+                pdf_bytes,
+            )
+
         if norm_path == "/api/admin/portfolio/export-csv" or fmt_param == "csv":
             csv_text = port_svc.export_portfolio_csv(portfolio_data)
             csv_headers = dict(base_headers)

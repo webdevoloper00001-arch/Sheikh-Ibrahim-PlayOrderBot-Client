@@ -88,6 +88,8 @@ class TestFinancialLedgerRemovalAndPortfolioUI(unittest.TestCase):
             "Monthly",
             "Custom Date Range",
             "Export CSV",
+            "Export PDF",
+            "/api/admin/portfolio/export-pdf",
             "GPC Listed Volume (USD)",
             "Coupon Listed Volume (USD)",
             "Combined Net Volume (USD)",
@@ -397,6 +399,46 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
         self.assertEqual(st_led, 200)
         led_json = json.loads(led_bytes.decode("utf-8"))
         self.assertTrue(led_json.get("ok") or led_json.get("success"))
+
+    def test_04_admin_portfolio_export_pdf_endpoint_and_contents(self):
+        # 1. Dedicated /api/admin/portfolio/export-pdf route (daily breakdown view)
+        st_pdf, hdrs_pdf, pdf_bytes = self._call("/api/admin/portfolio/export-pdf?period=all&view=daily")
+        self.assertEqual(st_pdf, 200)
+        self.assertIn("application/pdf", hdrs_pdf.get("Content-Type", ""))
+        self.assertIn("attachment; filename=", hdrs_pdf.get("Content-Disposition", ""))
+        self.assertIn(".pdf", hdrs_pdf.get("Content-Disposition", ""))
+        self.assertTrue(pdf_bytes.startswith(b"%PDF-1.4"))
+        self.assertIn(b"%%EOF", pdf_bytes)
+        self.assertGreater(len(pdf_bytes), 1200)
+
+        pdf_latin1 = (
+            pdf_bytes.decode("latin-1", errors="ignore")
+            .replace("\\(", "(")
+            .replace("\\)", ")")
+        )
+        for expected_snippet in (
+            "ADMIN PORTFOLIO REPORT",
+            "GPC Listed Volume (USD)",
+            "Coupon Listed Volume (USD)",
+            "Combined Net Volume (USD)",
+            "Total Paid (Disbursed)",
+            "Pending Payouts",
+            "Net Balance Standing",
+            "Asia/Dhaka",
+            "1:00 PM BST",
+            "Payment Method Breakdown",
+            "Rocket",
+            "Upay",
+            "Day-by-Day",
+        ):
+            self.assertIn(expected_snippet, pdf_latin1, f"Missing '{expected_snippet}' in generated PDF")
+
+        # 2. Query param ?format=pdf&view=monthly on /api/admin/portfolio
+        st_pdf_m, hdrs_pdf_m, pdf_bytes_m = self._call("/api/admin/portfolio?period=monthly&format=pdf&view=monthly")
+        self.assertEqual(st_pdf_m, 200)
+        self.assertIn("application/pdf", hdrs_pdf_m.get("Content-Type", ""))
+        self.assertTrue(pdf_bytes_m.startswith(b"%PDF-1.4"))
+        self.assertIn("Month-by-Month", pdf_bytes_m.decode("latin-1", errors="ignore"))
 
 
 if __name__ == "__main__":

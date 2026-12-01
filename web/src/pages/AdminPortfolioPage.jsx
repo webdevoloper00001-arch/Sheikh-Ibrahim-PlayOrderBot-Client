@@ -12,6 +12,7 @@ import {
   Layers,
   CreditCard,
   BarChart3,
+  FileText,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Table, TableHead, TableBody, TableRow, TableCell } from '../components/common/Table';
@@ -19,7 +20,7 @@ import { Badge } from '../components/common/Badge';
 import { Button } from '../components/common/Button';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import { apiClient } from '../api/client';
+import { apiClient, getSessionToken } from '../api/client';
 
 const PERIOD_OPTIONS = [
   { key: 'today', label: 'Today' },
@@ -61,6 +62,7 @@ export function AdminPortfolioPage() {
 
   const [portfolio, setPortfolio] = useState(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isExportingPdf, setIsExportingPdf] = useState(false);
   const [error, setError] = useState(null);
 
   const fetchPortfolio = useCallback(async () => {
@@ -219,6 +221,43 @@ export function AdminPortfolioPage() {
     document.body.removeChild(a);
   };
 
+  const handleExportPdf = async () => {
+    try {
+      setIsExportingPdf(true);
+      setError(null);
+      const params = new URLSearchParams();
+      params.set('period', period);
+      params.set('view', seriesView);
+      if (period === 'custom') {
+        if (appliedRange.start) params.set('start_date', appliedRange.start);
+        if (appliedRange.end) params.set('end_date', appliedRange.end);
+      }
+      const token = getSessionToken();
+      const res = await fetch(`/api/admin/portfolio/export-pdf?${params.toString()}`, {
+        credentials: 'same-origin',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}`, 'x-admin-token': token } : {}),
+        },
+      });
+      if (!res.ok) {
+        throw new Error(`PDF export failed with HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const downloadUrl = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = downloadUrl;
+      a.download = `Admin_Portfolio_${period}_${todayIso}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(downloadUrl);
+      document.body.removeChild(a);
+    } catch (err) {
+      setError(err?.message || 'Failed to generate Admin Portfolio PDF report.');
+    } finally {
+      setIsExportingPdf(false);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Page Header */}
@@ -236,6 +275,15 @@ export function AdminPortfolioPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            icon={FileText}
+            onClick={handleExportPdf}
+            disabled={isLoading || isExportingPdf || !portfolio}
+          >
+            {isExportingPdf ? 'Exporting PDF...' : 'Export PDF'}
+          </Button>
           <Button
             size="sm"
             variant="outline"

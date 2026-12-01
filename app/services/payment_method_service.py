@@ -238,6 +238,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 5000,
                 "max_amount_paisa": 2500000,
                 "fee_pct": 0.0,
+                "daily_user_withdrawal_count_limit": 0,
                 "daily_limit_count": 0,
                 "daily_withdrawal_limit": 0,
                 "max_daily_withdrawals": 0,
@@ -250,6 +251,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 5000,
                 "max_amount_paisa": 2500000,
                 "fee_pct": 0.0,
+                "daily_user_withdrawal_count_limit": 0,
                 "daily_limit_count": 0,
                 "daily_withdrawal_limit": 0,
                 "max_daily_withdrawals": 0,
@@ -262,6 +264,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 5000,
                 "max_amount_paisa": 2500000,
                 "fee_pct": 0.0,
+                "daily_user_withdrawal_count_limit": 0,
                 "daily_limit_count": 0,
                 "daily_withdrawal_limit": 0,
                 "max_daily_withdrawals": 0,
@@ -274,6 +277,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 5000,
                 "max_amount_paisa": 2500000,
                 "fee_pct": 0.0,
+                "daily_user_withdrawal_count_limit": 0,
                 "daily_limit_count": 0,
                 "daily_withdrawal_limit": 0,
                 "max_daily_withdrawals": 0,
@@ -286,6 +290,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 5000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 0.0,
+                "daily_user_withdrawal_count_limit": 0,
                 "daily_limit_count": 0,
                 "daily_withdrawal_limit": 0,
                 "max_daily_withdrawals": 0,
@@ -298,6 +303,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 5000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 1.0,
+                "daily_user_withdrawal_count_limit": 0,
                 "daily_limit_count": 0,
                 "daily_withdrawal_limit": 0,
                 "max_daily_withdrawals": 0,
@@ -310,6 +316,7 @@ class PaymentMethodService:
                 "min_amount_paisa": 5000,
                 "max_amount_paisa": 5000000,
                 "fee_pct": 0.0,
+                "daily_user_withdrawal_count_limit": 0,
                 "daily_limit_count": 0,
                 "daily_withdrawal_limit": 0,
                 "max_daily_withdrawals": 0,
@@ -323,6 +330,7 @@ class PaymentMethodService:
             "min_amount_paisa": 5000,
             "max_amount_paisa": 2500000,
             "fee_pct": 0.0,
+            "daily_user_withdrawal_count_limit": 0,
             "daily_limit_count": 0,
             "daily_withdrawal_limit": 0,
             "max_daily_withdrawals": 0,
@@ -399,7 +407,13 @@ class PaymentMethodService:
             if cleaned["min_amount_paisa"] > cleaned["max_amount_paisa"]:
                 return False, "min_amount_paisa cannot exceed max_amount_paisa.", {}
 
-        daily_keys = ("daily_limit_count", "daily_withdrawal_limit", "max_daily_withdrawals", "daily_withdrawal_limit_count")
+        daily_keys = (
+            "daily_user_withdrawal_count_limit",
+            "daily_limit_count",
+            "daily_withdrawal_limit",
+            "max_daily_withdrawals",
+            "daily_withdrawal_limit_count",
+        )
         if any(k in payload for k in daily_keys):
             raw_dl = None
             for k in daily_keys:
@@ -411,12 +425,14 @@ class PaymentMethodService:
                     dl_val = int(raw_dl)
                     if dl_val < 0:
                         return False, "daily_limit_count cannot be negative.", {}
+                    cleaned["daily_user_withdrawal_count_limit"] = dl_val
                     cleaned["daily_limit_count"] = dl_val
                     cleaned["daily_withdrawal_limit"] = dl_val
                     cleaned["max_daily_withdrawals"] = dl_val
                 except (ValueError, TypeError):
                     return False, "daily_limit_count must be an integer.", {}
             else:
+                cleaned["daily_user_withdrawal_count_limit"] = 0
                 cleaned["daily_limit_count"] = 0
                 cleaned["daily_withdrawal_limit"] = 0
                 cleaned["max_daily_withdrawals"] = 0

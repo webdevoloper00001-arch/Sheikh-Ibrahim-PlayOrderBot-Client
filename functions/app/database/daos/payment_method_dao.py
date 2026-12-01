@@ -37,6 +37,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "fee_pct": 0.0,
         "min_amount_paisa": 5000,
         "max_amount_paisa": 2500000,
+        "daily_user_withdrawal_count_limit": 0,
         "daily_limit_count": 0,
         "instructions": "Admin disburses rewards directly to user's registered bKash personal number.",
         "display_order": 1,
@@ -51,6 +52,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "fee_pct": 0.0,
         "min_amount_paisa": 5000,
         "max_amount_paisa": 2500000,
+        "daily_user_withdrawal_count_limit": 0,
         "daily_limit_count": 0,
         "instructions": "Admin disburses rewards directly to user's registered Nagad personal number.",
         "display_order": 2,
@@ -65,6 +67,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "fee_pct": 0.0,
         "min_amount_paisa": 5000,
         "max_amount_paisa": 2500000,
+        "daily_user_withdrawal_count_limit": 0,
         "daily_limit_count": 0,
         "instructions": "Admin disburses rewards directly to user's registered Rocket (DBBL) personal number.",
         "display_order": 3,
@@ -79,6 +82,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "fee_pct": 0.0,
         "min_amount_paisa": 5000,
         "max_amount_paisa": 2500000,
+        "daily_user_withdrawal_count_limit": 0,
         "daily_limit_count": 0,
         "instructions": "Admin disburses rewards directly to user's registered Upay personal number.",
         "display_order": 4,
@@ -93,6 +97,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "fee_pct": 0.0,
         "min_amount_paisa": 5000,
         "max_amount_paisa": 5000000,
+        "daily_user_withdrawal_count_limit": 0,
         "daily_limit_count": 0,
         "instructions": "Admin disburses rewards via Cellfin account or direct IBBL banking transfer.",
         "display_order": 5,
@@ -107,6 +112,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "fee_pct": 1.0,
         "min_amount_paisa": 5000,
         "max_amount_paisa": 5000000,
+        "daily_user_withdrawal_count_limit": 0,
         "daily_limit_count": 0,
         "instructions": "Admin transfers USDT payout to user's Binance Pay ID or BEP20 deposit address.",
         "display_order": 6,
@@ -121,6 +127,7 @@ DEFAULT_SYSTEM_PAYMENT_METHODS: List[Dict[str, Any]] = [
         "fee_pct": 0.0,
         "min_amount_paisa": 5000,
         "max_amount_paisa": 5000000,
+        "daily_user_withdrawal_count_limit": 0,
         "daily_limit_count": 0,
         "instructions": "Admin disburses rewards directly to user's registered bank account via BEFTN/NPSB.",
         "display_order": 7,
@@ -341,8 +348,10 @@ class PaymentMethodDAO:
         if "created_at" not in data:
             data["created_at"] = data["updated_at"]
 
-        # Normalize daily withdrawal limits across aliases
-        raw_dl = data.get("daily_limit_count")
+        # Normalize per-user daily withdrawal count limits across aliases
+        raw_dl = data.get("daily_user_withdrawal_count_limit")
+        if raw_dl is None or str(raw_dl).strip() == "":
+            raw_dl = data.get("daily_limit_count")
         if raw_dl is None or str(raw_dl).strip() == "":
             raw_dl = data.get("daily_withdrawal_limit")
         if raw_dl is None or str(raw_dl).strip() == "":
@@ -354,6 +363,7 @@ class PaymentMethodDAO:
                 dl_int = 0
         else:
             dl_int = 0
+        data["daily_user_withdrawal_count_limit"] = dl_int
         data["daily_limit_count"] = dl_int
         data["daily_withdrawal_limit"] = dl_int
         data["max_daily_withdrawals"] = dl_int

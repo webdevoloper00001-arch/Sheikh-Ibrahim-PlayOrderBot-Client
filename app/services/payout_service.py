@@ -177,13 +177,13 @@ class PayoutService:
 
     def get_effective_daily_method_limit(self, user_id: int, payment_method: str) -> int:
         """
-        Resolves effective daily withdrawal limit (count) for a specific user and method.
+        Resolves effective per-user daily withdrawal count limit for a specific user and method.
         Hierarchy:
         1. User-wise method override (daily_method_limits[rail_key]).
-           If configured (int > 0), it takes precedence over the all-users default limit.
-        2. Global payment method configuration (daily_limit_count / all-users baseline default).
-           If configured (int > 0), it applies as the default for users without an override.
-        3. Default: 0 (unlimited).
+           If configured (int > 0), it takes precedence over the method's per-user default limit.
+        2. Payment method per-user configuration (daily_user_withdrawal_count_limit / daily_limit_count).
+           If configured (int > 0), each individual user may withdraw up to this count per day on this method.
+        3. Default: 0 (unlimited per user).
         """
         r_key = payment_method.strip().lower()
         if self.payment_method_service:
@@ -232,19 +232,20 @@ class PayoutService:
                     except (ValueError, TypeError):
                         pass
 
-        # 2. Check global payment method configuration (All-Users baseline default)
+        # 2. Check payment method per-user daily withdrawal count limit
         if self.payment_method_service:
             cfg = self.payment_method_service.get_rail_config(r_key)
             if cfg:
-                dl = (
-                    cfg.get("daily_limit_count")
-                    if cfg.get("daily_limit_count") is not None
-                    else (
-                        cfg.get("daily_withdrawal_limit")
-                        if cfg.get("daily_withdrawal_limit") is not None
-                        else cfg.get("max_daily_withdrawals")
-                    )
-                )
+                dl = None
+                for k in (
+                    "daily_user_withdrawal_count_limit",
+                    "daily_limit_count",
+                    "daily_withdrawal_limit",
+                    "max_daily_withdrawals",
+                ):
+                    if cfg.get(k) is not None and str(cfg.get(k)).strip() != "":
+                        dl = cfg.get(k)
+                        break
                 if dl is not None and str(dl).strip() != "":
                     try:
                         parsed_dl = int(dl)

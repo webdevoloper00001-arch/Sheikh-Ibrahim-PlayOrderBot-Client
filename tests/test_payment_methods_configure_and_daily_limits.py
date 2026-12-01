@@ -81,15 +81,17 @@ class TestPaymentMethodsAndDailyLimits(unittest.TestCase):
         self.assertNotIn("RolesPage", app)
 
     def test_payment_methods_page_can_edit_and_daily_limit(self):
-        """PaymentMethodsPage.jsx enables editing and supports daily_limit_count."""
+        """PaymentMethodsPage.jsx enables editing and supports per-user daily_user_withdrawal_count_limit."""
         pm_path = os.path.join(self.project_root, "web", "src", "pages", "PaymentMethodsPage.jsx")
         with open(pm_path, "r", encoding="utf-8") as f:
             pm = f.read()
 
         self.assertIn("useState(true)", pm)
+        self.assertIn("daily_user_withdrawal_count_limit", pm)
         self.assertIn("daily_limit_count", pm)
-        self.assertIn("Daily Withdrawal Count Limit (All Users)", pm)
-        self.assertIn("Daily Limit", pm)
+        self.assertIn("Daily Withdrawal Count Limit (Per User)", pm)
+        self.assertNotIn("Daily Withdrawal Count Limit (All Users)", pm)
+        self.assertIn("Daily Limit (Per User)", pm)
 
     def test_user_inspection_drawer_user_daily_limits(self):
         """UserInspectionDrawer.jsx contains user-wise daily limits controls."""
@@ -327,6 +329,98 @@ class TestPaymentMethodsAndDailyLimits(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("DAILY_LIMIT_REACHED", msg)
         self.assertIn("2 withdrawal(s) per day", msg)
+
+    def test_per_user_daily_withdrawal_count_limit_isolation_and_blank_unlimited(self):
+        """
+        Setting daily_user_withdrawal_count_limit = 1 on bKash limits User A to 1 bKash withdrawal/day
+        while User B can still withdraw via bKash on the same day; setting blank/0 restores unlimited.
+        """
+        status, _, body = handle_admin_api_request(
+            method="PATCH",
+            path="/api/admin/payment-methods/bkash_personal",
+            headers=self.headers,
+            body_bytes=json.dumps({"daily_user_withdrawal_count_limit": 1}).encode("utf-8"),
+            session_manager=self.session_mgr,
+            firestore_repo=self.repo,
+            payment_method_service=self.pm_svc,
+            payout_service=self.payout_svc,
+            admin_ids={self.admin_id},
+        )
+        self.assertEqual(status, 200)
+        saved_pm = json.loads(body.decode("utf-8")).get("payment_method", {})
+        self.assertEqual(saved_pm.get("daily_user_withdrawal_count_limit"), 1)
+        self.assertEqual(saved_pm.get("daily_limit_count"), 1)
+
+        user_a = 888601
+        user_b = 888602
+        for uid in (user_a, user_b):
+            self.repo.get_or_create_user(uid)
+            self.repo._mock_data["balances"][str(uid)] = {"available_paisa": 10000, "pending_paisa": 0}
+
+        # User A 1st withdrawal today on bKash succeeds (full available balance)
+        ok_a1, msg_a1, p_a1 = self.payout_svc.request_payout(
+            user_id=user_a,
+            amount_paisa=10000,
+            payment_method="bKash",
+            recipient_wallet="01711112222",
+        )
+        self.assertTrue(ok_a1, msg_a1)
+
+        # Mark 1st payout as PAID and replenish User A's available balance for 2nd withdrawal attempt today
+        if p_a1 and p_a1.get("payout_code") in self.repo._mock_data["withdrawals"]:
+            self.repo._mock_data["withdrawals"][p_a1["payout_code"]]["status"] = "PAID"
+        else:
+            for w in self.repo._mock_data["withdrawals"].values():
+                if w.get("user_id") == user_a:
+                    w["status"] = "PAID"
+        self.repo._mock_data["balances"][str(user_a)]["available_paisa"] = 10000
+
+        # User A 2nd withdrawal today on bKash is blocked (per-user limit = 1)
+        ok_a2, msg_a2, _ = self.payout_svc.request_payout(
+            user_id=user_a,
+            amount_paisa=10000,
+            payment_method="bKash",
+            recipient_wallet="01711112222",
+        )
+        self.assertFalse(ok_a2)
+        self.assertIn("DAILY_LIMIT_REACHED", msg_a2)
+        self.assertIn("1 withdrawal(s) per day", msg_a2)
+
+        # User B 1st withdrawal today on bKash MUST SUCCEED (limit is per user, NOT shared across all users)
+        ok_b1, msg_b1, _ = self.payout_svc.request_payout(
+            user_id=user_b,
+            amount_paisa=10000,
+            payment_method="bKash",
+            recipient_wallet="01733334444",
+        )
+        self.assertTrue(ok_b1, msg_b1)
+
+        # Updating daily_user_withdrawal_count_limit to blank "" resets to 0 (unlimited per user)
+        status_clr, _, body_clr = handle_admin_api_request(
+            method="PATCH",
+            path="/api/admin/payment-methods/bkash_personal",
+            headers=self.headers,
+            body_bytes=json.dumps({"daily_user_withdrawal_count_limit": ""}).encode("utf-8"),
+            session_manager=self.session_mgr,
+            firestore_repo=self.repo,
+            payment_method_service=self.pm_svc,
+            payout_service=self.payout_svc,
+            admin_ids={self.admin_id},
+        )
+        self.assertEqual(status_clr, 200)
+        cleared_pm = json.loads(body_clr.decode("utf-8")).get("payment_method", {})
+        self.assertEqual(cleared_pm.get("daily_user_withdrawal_count_limit"), 0)
+        self.assertEqual(cleared_pm.get("daily_limit_count"), 0)
+
+        # User A can now submit another bKash withdrawal immediately
+        self.repo._mock_data["balances"][str(user_a)]["available_paisa"] = 10000
+        ok_a3, msg_a3, _ = self.payout_svc.request_payout(
+            user_id=user_a,
+            amount_paisa=10000,
+            payment_method="bKash",
+            recipient_wallet="01711112222",
+        )
+        self.assertTrue(ok_a3, msg_a3)
 
     def test_admin_permissions_unrestricted(self):
         """All authorized admins hold full super admin privileges after RBAC removal."""

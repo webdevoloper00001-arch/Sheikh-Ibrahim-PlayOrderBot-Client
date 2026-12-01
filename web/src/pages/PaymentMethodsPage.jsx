@@ -121,11 +121,13 @@ export function PaymentMethodsPage() {
 
   const openEditModal = (method) => {
     setEditingMethod(method);
-    const dailyCount = method.daily_limit_count !== undefined && method.daily_limit_count !== null
-      ? method.daily_limit_count
-      : (method.daily_withdrawal_limit !== undefined && method.daily_withdrawal_limit !== null
-        ? method.daily_withdrawal_limit
-        : (method.max_daily_withdrawals ?? 0));
+    const dailyCount = method.daily_user_withdrawal_count_limit !== undefined && method.daily_user_withdrawal_count_limit !== null
+      ? method.daily_user_withdrawal_count_limit
+      : (method.daily_limit_count !== undefined && method.daily_limit_count !== null
+        ? method.daily_limit_count
+        : (method.daily_withdrawal_limit !== undefined && method.daily_withdrawal_limit !== null
+          ? method.daily_withdrawal_limit
+          : (method.max_daily_withdrawals ?? 0)));
     setFormData({
       id: method.id,
       name: method.name || '',
@@ -155,7 +157,8 @@ export function PaymentMethodsPage() {
         throw new Error('Minimum payout amount cannot exceed maximum payout amount.');
       }
 
-      const dailyLimitVal = parseInt(formData.daily_limit_count, 10) || 0;
+      const rawLimitStr = String(formData.daily_limit_count ?? '').trim();
+      const dailyLimitVal = rawLimitStr === '' ? 0 : Math.max(0, parseInt(rawLimitStr, 10) || 0);
       const payload = {
         name: formData.name.trim(),
         type: formData.type,
@@ -163,6 +166,7 @@ export function PaymentMethodsPage() {
         fee_pct: parseFloat(formData.fee_pct) || 0.0,
         min_amount_paisa: minPaisa,
         max_amount_paisa: maxPaisa,
+        daily_user_withdrawal_count_limit: dailyLimitVal,
         daily_limit_count: dailyLimitVal,
         daily_withdrawal_limit: dailyLimitVal,
         max_daily_withdrawals: dailyLimitVal,
@@ -434,8 +438,12 @@ export function PaymentMethodsPage() {
                         <strong className="text-slate-700">৳{minBdt} – ৳{maxBdt}</strong>
                       </div>
                       <div>
-                        <span className="text-slate-400 block text-[10px] uppercase font-medium">Daily Limit</span>
-                        <strong className="text-slate-700">{(m.daily_limit_count || m.daily_withdrawal_limit || m.max_daily_withdrawals) ? `${m.daily_limit_count || m.daily_withdrawal_limit || m.max_daily_withdrawals} / day` : 'Unlimited'}</strong>
+                        <span className="text-slate-400 block text-[10px] uppercase font-medium">Daily Limit (Per User)</span>
+                        <strong className="text-slate-700">
+                          {(m.daily_user_withdrawal_count_limit || m.daily_limit_count || m.daily_withdrawal_limit || m.max_daily_withdrawals)
+                            ? `${m.daily_user_withdrawal_count_limit || m.daily_limit_count || m.daily_withdrawal_limit || m.max_daily_withdrawals} / day per user`
+                            : 'Unlimited'}
+                        </strong>
                       </div>
                     </div>
 
@@ -604,15 +612,15 @@ export function PaymentMethodsPage() {
           </div>
 
           <Input
-            label="Daily Withdrawal Count Limit (All Users)"
+            label="Daily Withdrawal Count Limit (Per User)"
             id="method-daily-limit"
             type="number"
             step="1"
             min="0"
             value={formData.daily_limit_count}
             onChange={(e) => setFormData({ ...formData, daily_limit_count: e.target.value })}
-            placeholder="0 = Unlimited"
-            helperText="Max withdrawals per day for this method. Enter 0 or leave empty for unlimited."
+            placeholder="0 = Unlimited per user"
+            helperText="Max withdrawals per day per user for this method (0 or blank = unlimited per user)."
             disabled={!canEdit || isSubmitting}
           />
 

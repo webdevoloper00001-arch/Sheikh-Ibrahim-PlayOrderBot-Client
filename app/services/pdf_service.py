@@ -1016,3 +1016,272 @@ class PdfService:
 
         return cls._create_report(title, meta, headers, col_widths, rows)
 
+    @classmethod
+    def generate_admin_portfolio_pdf(
+        cls,
+        portfolio: Dict[str, Any],
+        series_view: str = "daily",
+    ) -> bytes:
+        """
+        Generates a clean, well-formatted A4 Landscape PDF report for the Admin Portfolio module.
+        Includes:
+        - Executive banner honoring BOT_DISPLAY_NAME, active period, Asia/Dhaka UTC+6 & 1:00 PM BST cutoff note
+        - 6 KPI summary cards (GPC Listed USD, Coupon Listed USD, Combined Net USD, Total Paid BDT,
+          Pending Payouts BDT, Net Balance Standing BDT)
+        - Payment Method Breakdown table (bKash, Nagad, Rocket, Upay, CellFin, Bank, Binance)
+        - Day-by-Day or Month-by-Month breakdown rows with automatic multi-page pagination
+        """
+        try:
+            from config import get_bot_display_name
+            bot_name = get_bot_display_name()
+        except Exception:
+            bot_name = "PlayOrderBot"
+
+        builder = SimplePDFBuilder(
+            page_width=841.89,
+            page_height=595.28,
+            margin_left=36.0,
+            margin_right=36.0,
+            margin_top=34.0,
+            margin_bottom=38.0,
+        )
+        usable_w = builder.usable_width  # 769.89 pt
+        start_x = builder.margin_left
+        top_y = builder.page_height - builder.margin_top
+        min_y = builder.margin_bottom + 16.0
+
+        summary = portfolio.get("summary") or {}
+        period_label = str(portfolio.get("period_label") or portfolio.get("period") or "This Month")
+        gen_at = str(portfolio.get("generated_at") or get_bd_time_str())
+        is_monthly = str(series_view or "").strip().lower() == "monthly" or str(portfolio.get("period") or "").lower() == "monthly"
+
+        ops: List[str] = []
+        builder.pages_ops.append(ops)
+
+        def _new_page(section_Banner: str = "") -> Tuple[List[str], float]:
+            new_ops: List[str] = []
+            builder.pages_ops.append(new_ops)
+            cy = top_y
+            new_ops.append(f"0.11 0.19 0.34 rg {start_x:.2f} {cy - 24:.2f} {usable_w:.2f} 24 re f")
+            hdr_txt = escape_pdf_text(f"{bot_name} - ADMIN PORTFOLIO REPORT ({period_label})")
+            new_ops.append(f"BT /F2 10 Tf 1 1 1 rg {start_x + 10:.2f} {cy - 16:.2f} Td ({hdr_txt}) Tj ET")
+            cy -= 34
+            if section_Banner:
+                stxt = escape_pdf_text(section_Banner)
+                new_ops.append(f"BT /F2 10 Tf 0.12 0.20 0.35 rg {start_x:.2f} {cy - 10:.2f} Td ({stxt}) Tj ET")
+                cy -= 18
+            return new_ops, cy
+
+        def _fit_text(raw_val: Any, max_w: float, font_size: float = 8.5) -> str:
+            txt = str(raw_val if raw_val is not None else "")
+            txt = txt.replace("৳", "BDT ").replace("—", "-").replace("–", "-")
+            if get_string_width(txt, font_size) <= max_w:
+                return txt
+            trimmed = txt
+            while len(trimmed) > 3 and get_string_width(trimmed + "...", font_size) > max_w:
+                trimmed = trimmed[:-1]
+            return trimmed + "..."
+
+        def _draw_table_header(cur_ops: List[str], cy: float, cols: List[Tuple[str, float, str]]) -> float:
+            row_h = 20.0
+            cur_ops.append(f"0.16 0.25 0.42 rg {start_x:.2f} {cy - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
+            cx = start_x
+            for col_title, cw, align in cols:
+                safe_t = escape_pdf_text(_fit_text(col_title, cw - 10.0, 8.5))
+                tw = get_string_width(col_title, 8.5)
+                tx = (cx + cw - 6.0 - tw) if align == "right" else (cx + 6.0)
+                tx = max(cx + 4.0, tx)
+                cur_ops.append(f"BT /F2 8.5 Tf 1 1 1 rg {tx:.2f} {cy - 13.5:.2f} Td ({safe_t}) Tj ET")
+                cx += cw
+            return cy - row_h
+
+        def _draw_table_row(
+            cur_ops: List[str],
+            cy: float,
+            cols: List[Tuple[str, float, str]],
+            values: List[str],
+            row_idx: int,
+            bold_cols: Tuple[int, ...] = (),
+        ) -> float:
+            row_h = 18.0
+            if row_idx % 2 == 1:
+                cur_ops.append(f"0.965 0.975 0.99 rg {start_x:.2f} {cy - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
+            cur_ops.append(f"0.86 0.89 0.93 RG 0.5 w {start_x:.2f} {cy - row_h:.2f} {usable_w:.2f} {row_h:.2f} re S")
+            cx = start_x
+            for i, ((_, cw, align), val) in enumerate(zip(cols, values)):
+                fitted = _fit_text(val, cw - 10.0, 8.5)
+                safe_v = escape_pdf_text(fitted)
+                tw = get_string_width(fitted, 8.5)
+                tx = (cx + cw - 6.0 - tw) if align == "right" else (cx + 6.0)
+                tx = max(cx + 4.0, tx)
+                font_ref = "/F2" if i in bold_cols else "/F1"
+                cur_ops.append(f"BT {font_ref} 8.5 Tf 0.12 0.16 0.23 rg {tx:.2f} {cy - 12.5:.2f} Td ({safe_v}) Tj ET")
+                cx += cw
+            return cy - row_h
+
+        # --- Page 1 Top Banner & Metadata ---
+        y = top_y
+        ops.append(f"0.11 0.19 0.34 rg {start_x:.2f} {y - 32:.2f} {usable_w:.2f} 32 re f")
+        banner_title = escape_pdf_text(f"{bot_name} - ADMIN PORTFOLIO REPORT")
+        ops.append(f"BT /F2 13 Tf 1 1 1 rg {start_x + 12:.2f} {y - 21:.2f} Td ({banner_title}) Tj ET")
+        gen_txt = escape_pdf_text(f"Generated: {gen_at} BST")
+        gen_w = get_string_width(f"Generated: {gen_at} BST", 8.5)
+        ops.append(f"BT /F1 8.5 Tf 0.85 0.90 0.98 rg {start_x + usable_w - gen_w - 12:.2f} {y - 20:.2f} Td ({gen_txt}) Tj ET")
+        y -= 40
+
+        meta_line_1 = escape_pdf_text(
+            f"Active Period: {period_label}   |   Timezone: Asia/Dhaka (UTC+06:00)   |   Today's Order Cutoff: 1:00 PM BST (13:00:00)"
+        )
+        ops.append(f"BT /F1 8.5 Tf 0.25 0.32 0.42 rg {start_x + 2:.2f} {y - 8:.2f} Td ({meta_line_1}) Tj ET")
+        y -= 18
+
+        # --- Section 1: 6 KPI Summary Cards (2 rows x 3 columns) ---
+        kpi_cards = [
+            (
+                "GPC Listed Volume (USD)",
+                f"${summary.get('gpc_usd', '0.00')}",
+                f"{summary.get('gpc_count', 0)} active GPC  |  Reversed: {summary.get('gpc_refunded_count', 0)} (${summary.get('gpc_refunded_usd', '0.00')})",
+            ),
+            (
+                "Coupon Listed Volume (USD)",
+                f"${summary.get('coupon_usd', '0.00')}",
+                f"{summary.get('coupon_count', 0)} active Coupon  |  Reversed: {summary.get('coupon_refunded_count', 0)} (${summary.get('coupon_refunded_usd', '0.00')})",
+            ),
+            (
+                "Combined Net Volume (USD)",
+                f"${summary.get('total_usd', '0.00')}",
+                f"{summary.get('total_items_count', 0)} active items  |  Reversed: {summary.get('total_refunded_count', 0)} (${summary.get('total_refunded_usd', '0.00')})",
+            ),
+            (
+                "Total Paid (Disbursed)",
+                f"{summary.get('paid_bdt', '0.00')} BDT",
+                f"{summary.get('paid_count', 0)} paid in period  |  All-Time: {summary.get('lifetime_paid_bdt', '0.00')} BDT",
+            ),
+            (
+                "Pending Payouts",
+                f"{summary.get('pending_payout_bdt', '0.00')} BDT",
+                f"{summary.get('pending_payout_count', 0)} queued in FIFO  |  Period: {summary.get('period_pending_payout_bdt', '0.00')} BDT",
+            ),
+            (
+                "Net Balance Standing",
+                f"{summary.get('net_standing_bdt', '0.00')} BDT",
+                f"User Wallets: {summary.get('available_user_balance_bdt', '0.00')} BDT  |  Recovery: {summary.get('outstanding_recovery_bdt', '0.00')} BDT",
+            ),
+        ]
+
+        gap_x = 10.0
+        gap_y = 8.0
+        card_w = (usable_w - 2 * gap_x) / 3.0
+        card_h = 46.0
+
+        for idx, (c_label, c_val, c_sub) in enumerate(kpi_cards):
+            r_idx = idx // 3
+            c_idx = idx % 3
+            cx = start_x + c_idx * (card_w + gap_x)
+            cy_top = y - r_idx * (card_h + gap_y)
+            cy_bot = cy_top - card_h
+
+            ops.append(f"0.975 0.982 0.995 rg {cx:.2f} {cy_bot:.2f} {card_w:.2f} {card_h:.2f} re f")
+            ops.append(f"0.82 0.86 0.92 RG 0.7 w {cx:.2f} {cy_bot:.2f} {card_w:.2f} {card_h:.2f} re S")
+
+            lbl_s = escape_pdf_text(_fit_text(c_label, card_w - 16.0, 8.0))
+            val_s = escape_pdf_text(_fit_text(c_val, card_w - 16.0, 12.0))
+            sub_s = escape_pdf_text(_fit_text(c_sub, card_w - 16.0, 7.5))
+
+            ops.append(f"BT /F2 8 Tf 0.30 0.38 0.50 rg {cx + 8:.2f} {cy_top - 13:.2f} Td ({lbl_s}) Tj ET")
+            ops.append(f"BT /F2 12 Tf 0.08 0.13 0.22 rg {cx + 8:.2f} {cy_top - 28:.2f} Td ({val_s}) Tj ET")
+            ops.append(f"BT /F1 7.5 Tf 0.38 0.45 0.55 rg {cx + 8:.2f} {cy_top - 40:.2f} Td ({sub_s}) Tj ET")
+
+        y -= (2 * card_h + gap_y + 16.0)
+
+        # --- Section 2: Payment Method Breakdown Table ---
+        sec2_title = escape_pdf_text("Payment Method Breakdown (BDT Disbursements & Queue Obligations)")
+        ops.append(f"BT /F2 10 Tf 0.11 0.19 0.34 rg {start_x:.2f} {y - 8:.2f} Td ({sec2_title}) Tj ET")
+        y -= 14.0
+
+        method_cols: List[Tuple[str, float, str]] = [
+            ("Payment Method", 155.0, "left"),
+            ("Paid Count", 95.0, "right"),
+            ("Paid Disbursed (BDT)", 160.0, "right"),
+            ("Pending Count", 105.0, "right"),
+            ("Pending (BDT)", 145.0, "right"),
+            ("Paid Share", usable_w - 660.0, "right"),
+        ]
+        y = _draw_table_header(ops, y, method_cols)
+
+        methods = portfolio.get("method_breakdown") or []
+        for m_idx, m in enumerate(methods):
+            if y - 18.0 < min_y:
+                ops, y = _new_page("Payment Method Breakdown (Continued)")
+                y = _draw_table_header(ops, y, method_cols)
+            pct_val = float(m.get("share_pct") or 0.0)
+            m_vals = [
+                str(m.get("method") or "Other"),
+                str(m.get("paid_count", 0)),
+                f"{m.get('paid_bdt', '0.00')} BDT",
+                str(m.get("pending_count", 0)),
+                f"{m.get('pending_bdt', '0.00')} BDT",
+                f"{pct_val:.1f}%",
+            ]
+            y = _draw_table_row(ops, y, method_cols, m_vals, m_idx, bold_cols=(0, 2))
+
+        y -= 16.0
+
+        # --- Section 3: Period Breakdown Rows (Day-by-Day or Month-by-Month) ---
+        series_rows = list(portfolio.get("monthly_rows") if is_monthly else portfolio.get("daily_rows") or [])
+        series_rows.reverse()  # Newest first to match AdminPortfolioPage UI
+        sec3_heading = (
+            "Month-by-Month Portfolio Breakdown (USD Listed Volume & BDT Payouts)"
+            if is_monthly
+            else "Day-by-Day Portfolio Breakdown (USD Listed Volume & BDT Payouts)"
+        )
+
+        if y - 50.0 < min_y:
+            ops, y = _new_page()
+
+        ops.append(f"BT /F2 10 Tf 0.11 0.19 0.34 rg {start_x:.2f} {y - 8:.2f} Td ({escape_pdf_text(sec3_heading)}) Tj ET")
+        y -= 14.0
+
+        series_cols: List[Tuple[str, float, str]] = [
+            ("Month" if is_monthly else "Date", 115.0, "left"),
+            ("GPC (USD)", 100.0, "right"),
+            ("Coupon (USD)", 100.0, "right"),
+            ("Reversed (USD)", 105.0, "right"),
+            ("Net Listed (USD)", 105.0, "right"),
+            ("Paid Payouts (BDT)", 130.0, "right"),
+            ("Pending (BDT)", usable_w - 655.0, "right"),
+        ]
+        y = _draw_table_header(ops, y, series_cols)
+
+        if not series_rows:
+            empty_msg = escape_pdf_text("No portfolio activity recorded in this time window.")
+            ops.append(f"0.86 0.89 0.93 RG 0.5 w {start_x:.2f} {y - 22:.2f} {usable_w:.2f} 22 re S")
+            ops.append(f"BT /F1 8.5 Tf 0.45 0.50 0.58 rg {start_x + 10:.2f} {y - 14:.2f} Td ({empty_msg}) Tj ET")
+            y -= 22.0
+        else:
+            for r_idx, r in enumerate(series_rows):
+                if y - 18.0 < min_y:
+                    ops, y = _new_page(f"{sec3_heading} (Continued)")
+                    y = _draw_table_header(ops, y, series_cols)
+
+                date_lbl = str(r.get("label") if is_monthly else r.get("date") or "")
+                gpc_cell = f"${r.get('gpc_usd', '0.00')} ({r.get('gpc_count', 0)})"
+                cpn_cell = f"${r.get('coupon_usd', '0.00')} ({r.get('coupon_count', 0)})"
+                rev_cnt = int(r.get("refunded_count") or 0)
+                rev_cell = f"-${r.get('refunded_usd', '0.00')} ({rev_cnt})" if rev_cnt > 0 else "-"
+                net_cell = f"${r.get('net_usd', '0.00')}"
+                paid_cell = f"{r.get('paid_bdt', '0.00')} BDT ({r.get('paid_count', 0)})"
+                pend_paisa = int(r.get("pending_paisa") or 0)
+                pend_cell = f"{r.get('pending_bdt', '0.00')} BDT ({r.get('pending_count', 0)})" if pend_paisa > 0 else "-"
+
+                y = _draw_table_row(
+                    ops,
+                    y,
+                    series_cols,
+                    [date_lbl, gpc_cell, cpn_cell, rev_cell, net_cell, paid_cell, pend_cell],
+                    r_idx,
+                    bold_cols=(0, 4, 5),
+                )
+
+        return builder.build()
+
