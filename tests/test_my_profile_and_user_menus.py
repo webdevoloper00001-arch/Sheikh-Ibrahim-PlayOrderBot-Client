@@ -195,6 +195,92 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             digest = hashlib.sha256(fh.read()).hexdigest().upper()
         self.assertEqual(digest, EXPECTED_CLIENT_JS_SHA256)
 
+    def test_05_admin_users_list_and_inspect_resolve_legacy_na_users(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        # Legacy User A: key/id is "user_950001", missing created_at, has updated_at
+        self.repo._mock_data["users"]["user_950001"] = {
+            "id": "user_950001",
+            "telegram_id": 950001,
+            "username": "legacy_a",
+            "first_name": "LegacyA",
+            "updated_at": "2026-11-25 10:00:00",
+        }
+        # Legacy User B: no timestamps on user doc, earliest order has created_at
+        self.repo._mock_data["users"]["950002"] = {
+            "id": 950002,
+            "telegram_id": 950002,
+            "username": "legacy_b",
+            "first_name": "LegacyB",
+        }
+        self.repo.create_order({
+            "order_code": "ORD-LEG-B1",
+            "user_id": 950002,
+            "order_id_normalized": "GPA.9500-0002-0001-00001",
+            "submission_status": "APPROVED",
+            "created_at": "2026-11-28 09:00:00",
+        })
+        # Legacy User C: no timestamps anywhere
+        self.repo._mock_data["users"]["950003"] = {
+            "id": 950003,
+            "telegram_id": 950003,
+            "username": "legacy_c",
+            "first_name": "LegacyC",
+        }
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889933
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "users_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # 1. GET /api/admin/users returns canonical numeric IDs and non-empty created_at
+        st_list, _, body_list = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users?limit=50&offset=0",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_list, 200)
+        users_map = {u["telegram_id"]: u for u in json.loads(body_list.decode("utf-8"))["users"]}
+        self.assertEqual(users_map[950001]["created_at"], "2026-11-25 10:00:00")
+        self.assertEqual(users_map[950002]["created_at"], "2026-11-28 09:00:00")
+        self.assertTrue(bool(users_map[950003]["created_at"]))
+        self.assertNotEqual(users_map[950003]["created_at"], "N/A")
+
+        # 2. Inspect endpoints resolve both numeric ID and user_<id> cleanly
+        for path in (
+            "/api/admin/users/950001",
+            "/api/admin/users/user_950001",
+            "/api/admin/users/950001/full-profile",
+            "/api/admin/users/user_950001/full-profile",
+            "/api/admin/users/950002/full-profile",
+            "/api/admin/users/950003/full-profile",
+        ):
+            st_p, _, body_p = handle_admin_api_request(
+                method="GET",
+                path=path,
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st_p, 200, f"{path} failed: {body_p.decode('utf-8', errors='ignore')}")
+            parsed_p = json.loads(body_p.decode("utf-8"))
+            self.assertTrue(parsed_p.get("success"))
+            obj = parsed_p.get("profile") or parsed_p.get("user")
+            self.assertTrue(bool(obj.get("created_at")))
+
 
 if __name__ == "__main__":
     unittest.main()

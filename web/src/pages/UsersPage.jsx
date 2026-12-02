@@ -384,7 +384,14 @@ export function UsersPage() {
               </TableHead>
               <TableBody>
                 {users.map((u, idx) => {
-                  const resolvedUserId = u.user_id ?? u.telegram_id ?? u.id;
+                  const rawUid = u.user_id ?? u.telegram_id ?? u.id;
+                  const resolvedUserId = typeof rawUid === 'string' && rawUid.startsWith('user_')
+                    ? rawUid.slice(5)
+                    : rawUid;
+                  const rawJoinedDate = u.created_at || u.joined_at || u.registered_at || u.updated_at || u.last_active;
+                  const formattedJoinedDate = rawJoinedDate
+                    ? String(rawJoinedDate).split('T')[0].split(' ')[0]
+                    : 'N/A';
                   const availBdt = typeof u.available_bdt === 'number'
                     ? u.available_bdt
                     : (typeof u.balance_minor === 'number' ? u.balance_minor / 100 : 0);
@@ -413,7 +420,7 @@ export function UsersPage() {
                       </TableCell>
                       <TableCell>{getStatusBadge(u.account_status || u.status || 'ACTIVE')}</TableCell>
                       <TableCell className="text-xs text-slate-400">
-                        {u.created_at ? u.created_at.split('T')[0] : 'N/A'}
+                        {formattedJoinedDate}
                       </TableCell>
                       <TableCell className="text-right">
                         <Button

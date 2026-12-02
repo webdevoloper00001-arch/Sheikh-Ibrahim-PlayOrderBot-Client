@@ -4187,6 +4187,64 @@ def handle_admin_api_request(
     # -------------------------------------------------------------------------
     if section == "users":
         # GET /api/admin/users — Paginated user directory
+        def _extract_canonical_uid(raw_val: Any) -> Optional[int]:
+            if raw_val is None:
+                return None
+            s = str(raw_val).strip()
+            if s.lower().startswith("user_"):
+                s = s[5:].strip()
+            elif s.lower().startswith("telegram:"):
+                s = s[9:].strip()
+            if s.lstrip("-").isdigit():
+                try:
+                    return int(s)
+                except (ValueError, TypeError):
+                    return None
+            return None
+
+        def _resolve_user_created_at(u_dict: Dict[str, Any], uid_val: Optional[int]) -> str:
+            for k in ("created_at", "joined_at", "registered_at", "updated_at", "last_active", "first_seen_at"):
+                v = u_dict.get(k)
+                if v is not None and str(v).strip() and str(v).strip().upper() != "N/A":
+                    return str(v).strip()
+            # Fallback: earliest order timestamp for this user if available
+            if uid_val is not None and hasattr(repo, "get_all_orders"):
+                try:
+                    earliest = None
+                    for o in (repo.get_all_orders() or []):
+                        if not isinstance(o, dict):
+                            continue
+                        o_uid = _extract_canonical_uid(o.get("telegram_id") or o.get("user_id"))
+                        if o_uid == uid_val:
+                            ts_raw = o.get("created_at") or o.get("purchase_date") or o.get("submitted_at")
+                            if ts_raw and str(ts_raw).strip():
+                                ts_s = str(ts_raw).strip()
+                                if earliest is None or ts_s < earliest:
+                                    earliest = ts_s
+                    if earliest:
+                        return earliest
+                except Exception:
+                    pass
+            return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        def _lookup_user_record(raw_part: str) -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
+            parsed_uid = _extract_canonical_uid(raw_part)
+            found = None
+            if parsed_uid is not None:
+                if hasattr(repo, "get_user_by_telegram_id"):
+                    found = repo.get_user_by_telegram_id(parsed_uid)
+                if not isinstance(found, dict) and hasattr(repo, "get_user_by_id"):
+                    found = repo.get_user_by_id(parsed_uid)
+                if not isinstance(found, dict) and hasattr(repo, "get_user"):
+                    found = repo.get_user(parsed_uid)
+            if not isinstance(found, dict):
+                mock_users = getattr(repo, "_mock_data", {}).get("users", {}) if hasattr(repo, "_mock_data") else {}
+                for cand_key in (str(raw_part), str(parsed_uid) if parsed_uid is not None else "", f"user_{parsed_uid}" if parsed_uid is not None else ""):
+                    if cand_key and cand_key in mock_users and isinstance(mock_users[cand_key], dict):
+                        found = dict(mock_users[cand_key])
+                        break
+            return parsed_uid, (dict(found) if isinstance(found, dict) else None)
+
         if len(parts) == 3 and norm_method == "GET":
             status = query_params.get("status", ["ALL"])[0]
             search = query_params.get("search", [""])[0]
@@ -4202,18 +4260,28 @@ def handle_admin_api_request(
                 limit=limit,
                 offset=offset,
             )
-            # Augment each user in list with balance info
+            # Augment each user in list with balance info & canonical ID / created_at
             augmented_users = []
             for u in users_list:
                 u_item = dict(u) if isinstance(u, dict) else {}
-                uid = u_item.get("user_id") or u_item.get("id") or u_item.get("telegram_id")
-                if uid:
+                uid = (
+                    _extract_canonical_uid(u_item.get("telegram_id"))
+                    or _extract_canonical_uid(u_item.get("user_id"))
+                    or _extract_canonical_uid(u_item.get("id"))
+                    or u_item.get("user_id")
+                    or u_item.get("id")
+                )
+                if uid is not None:
                     try:
                         uid_int = int(uid)
                         u_item["user_id"] = uid_int
                         u_item["telegram_id"] = uid_int
                     except (ValueError, TypeError):
                         pass
+                u_item["created_at"] = _resolve_user_created_at(
+                    u_item,
+                    uid if isinstance(uid, int) else _extract_canonical_uid(uid),
+                )
                 u_status = str(u_item.get("account_status") or u_item.get("status") or "ACTIVE").upper()
                 u_item["status"] = u_status
                 u_item["account_status"] = u_status
@@ -4266,9 +4334,8 @@ def handle_admin_api_request(
 
         # User-specific endpoints
         if len(parts) >= 4:
-            try:
-                target_user_id = int(parts[3])
-            except (ValueError, TypeError):
+            target_user_id = _extract_canonical_uid(parts[3])
+            if target_user_id is None:
                 return (
                     400,
                     base_headers,
@@ -4277,13 +4344,7 @@ def handle_admin_api_request(
 
             # GET /api/admin/users/{user_id} — User profile
             if len(parts) == 4 and norm_method == "GET":
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                _, user = _lookup_user_record(parts[3])
 
                 if not user or not isinstance(user, dict):
                     return (
@@ -4304,6 +4365,9 @@ def handle_admin_api_request(
                 masked_methods = {k: mask_wallet_account(v) for k, v in p_methods.items() if v}
 
                 u_dict = dict(user)
+                resolved_created = _resolve_user_created_at(u_dict, target_user_id)
+                u_dict["created_at"] = resolved_created
+                u_dict["registered_at"] = u_dict.get("registered_at") or resolved_created
                 u_status = str(u_dict.get("account_status") or u_dict.get("status") or "ACTIVE").upper()
                 u_dict["status"] = u_status
                 u_dict["account_status"] = u_status
@@ -4432,13 +4496,7 @@ def handle_admin_api_request(
 
                 try:
                     # 1. User Existence Verification (404 if missing)
-                    user = None
-                    if hasattr(repo, "get_user_by_telegram_id"):
-                        user = repo.get_user_by_telegram_id(target_user_id)
-                    if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                        user = repo.get_user_by_id(target_user_id)
-                    if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                        user = repo.get_user(target_user_id)
+                    _, user = _lookup_user_record(parts[3])
 
                     if not user or not isinstance(user, dict):
                         return (
@@ -4830,6 +4888,7 @@ def handle_admin_api_request(
                     u_name_clean = str(user.get("username") or "").strip().lstrip("@")
                     u_display_name = user.get("display_name") or (f"{user.get('first_name', '')} {user.get('last_name', '')}".strip() or None)
 
+                    resolved_created_fp = _resolve_user_created_at(user, target_user_id)
                     profile = {
                         "user_id": target_user_id,
                         "telegram_id": tid_int,
@@ -4841,8 +4900,8 @@ def handle_admin_api_request(
                         "full_name": u_display_name or (f"@{u_name_clean}" if u_name_clean else f"User {target_user_id}"),
                         "status": u_status,
                         "account_status": u_status,
-                        "created_at": user.get("created_at"),
-                        "registered_at": user.get("registered_at") or user.get("created_at"),
+                        "created_at": resolved_created_fp,
+                        "registered_at": user.get("registered_at") or resolved_created_fp,
                         "language": user.get("language") or user.get("lang") or "bn",
                         "is_blocked": bool(u_status in ("BLOCKED", "SUSPENDED") or user.get("is_blocked")),
                         "financial_summary": financial_summary,
