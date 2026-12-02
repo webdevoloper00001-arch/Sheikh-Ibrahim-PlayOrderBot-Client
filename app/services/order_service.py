@@ -3460,7 +3460,11 @@ class OrderService:
             uid = order_data.get("user_id") or order_data.get("telegram_id")
             if not uid:
                 return
-            chat_id = int(uid)
+            uid_str = str(uid).strip()
+            for prefix in ("user_", "telegram:", "tg:"):
+                if uid_str.lower().startswith(prefix):
+                    uid_str = uid_str[len(prefix):].strip()
+            chat_id = int(uid_str)
             gpa_id = (
                 order_data.get("order_id_normalized")
                 or order_data.get("google_play_order_id")
@@ -3540,6 +3544,11 @@ class OrderService:
                             pass
                         user_balance = self.firestore_repo.get_balance(int(uid)) if uid else None
                         self._notify_refund_to_user(order_data, user_balance)
+                        try:
+                            from app.services.backup_service import BackupService
+                            BackupService.schedule_debounced_auto_backup(firestore_repo=self.firestore_repo, db=self.db)
+                        except Exception:
+                            pass
                     return True, "ORDER_REFUNDED", order_data
                 return False, res_tag, order_data
             except Exception as exc:
@@ -3605,7 +3614,13 @@ class OrderService:
                     else:
                         self._runtime_orders[order_code] = res
                     logger.info("Order %s successfully refunded. Reversal of %s paisa recorded.", order_code, reward_minor)
-                    self._notify_refund_to_user(res, None)
+                    user_balance = self.ledger_service.get_user_balance(user_id) if self.ledger_service and hasattr(self.ledger_service, "get_user_balance") else None
+                    self._notify_refund_to_user(res, user_balance)
+                    try:
+                        from app.services.backup_service import BackupService
+                        BackupService.schedule_debounced_auto_backup(firestore_repo=self.firestore_repo, db=self.db)
+                    except Exception:
+                        pass
                     return True, "REFUNDED", res
             except Exception as exc:
                 logger.warning("DB process_order_refund fallback to in-memory: %s", exc)

@@ -49,6 +49,7 @@ export function RefundsPage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [isReconciling, setIsReconciling] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [error, setError] = useState(null);
   const [successMsg, setSuccessMsg] = useState(null);
 
@@ -261,6 +262,57 @@ export function RefundsPage() {
     }
   };
 
+  const handleSyncRefunds = async () => {
+    setIsSyncing(true);
+    setError(null);
+    setSuccessMsg(null);
+    try {
+      const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
+      const response = await fetch('/api/admin/refunds/sync', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(token ? { Authorization: `Bearer ${token}`, 'x-admin-token': token } : {}),
+        },
+        body: JSON.stringify({
+          status: activeTab || 'ALL',
+          limit: 100,
+          offset: (page - 1) * pageSize,
+        }),
+      });
+      const res = await response.json();
+      if (!response.ok || !res?.success) {
+        throw new Error(res?.message || `Refund sync failed (HTTP ${response.status}).`);
+      }
+      const rawList = Array.isArray(res.refunds) ? res.refunds : (Array.isArray(res.disputes) ? res.disputes : []);
+      const seenCodes = new Set();
+      const uniqueList = [];
+      for (const d of rawList) {
+        const code = d.dispute_code || d.id;
+        if (!code || !seenCodes.has(code)) {
+          if (code) seenCodes.add(code);
+          uniqueList.push(d);
+        }
+      }
+      setRefunds(uniqueList);
+      setTotalCount(res.total || uniqueList.length);
+      if (res.stats) {
+        setStats(res.stats);
+      }
+      const rec = res.reconcile_stats || {};
+      const newlyRefunded = (rec.refunded || 0) + (rec.live_refunded || 0);
+      setSuccessMsg(
+        newlyRefunded > 0
+          ? `Refunds synced: ${newlyRefunded} new refund(s) applied, ${res.total ?? uniqueList.length} total record(s).`
+          : `Refunds synced successfully (${res.total ?? uniqueList.length} record(s) refreshed).`
+      );
+    } catch (err) {
+      setError(err?.message || 'Failed to sync refunds.');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   const handleReconcileRefunds = async () => {
     setIsReconciling(true);
     setError(null);
@@ -324,9 +376,20 @@ export function RefundsPage() {
             <Button
               size="sm"
               variant="outline"
+              icon={RefreshCw}
+              onClick={handleSyncRefunds}
+              disabled={isSyncing || isReconciling || isLoading}
+            >
+              {isSyncing ? 'Syncing...' : 'Sync Refunds'}
+            </Button>
+          )}
+          {canWrite && (
+            <Button
+              size="sm"
+              variant="outline"
               icon={RotateCcw}
               onClick={handleReconcileRefunds}
-              disabled={isReconciling || isLoading}
+              disabled={isReconciling || isSyncing || isLoading}
             >
               {isReconciling ? 'Syncing Refunds...' : 'Sync Google Play Refunds'}
             </Button>

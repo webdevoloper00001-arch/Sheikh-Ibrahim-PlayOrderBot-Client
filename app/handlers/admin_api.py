@@ -2258,6 +2258,8 @@ def handle_admin_api_request(
         "/api/admin/audit",
         "/api/admin/disputes",
         "/api/admin/dispute",
+        "/api/admin/refunds",
+        "/api/admin/refund",
         "/api/admin/settings",
         "/api/admin/payment-methods",
         "/api/admin/video-tutorials",
@@ -4409,6 +4411,22 @@ def handle_admin_api_request(
                     )
                 except Exception:
                     pass
+            try:
+                if hasattr(repo, "invalidate_orders_cache"):
+                    repo.invalidate_orders_cache()
+                if hasattr(repo, "invalidate_disputes_cache"):
+                    repo.invalidate_disputes_cache()
+                uid_ref = _extract_numeric_telegram_id((updated_order or order).get("user_id") or (updated_order or order).get("telegram_id"))
+                if uid_ref and hasattr(repo, "invalidate_users_cache"):
+                    repo.invalidate_users_cache(uid_ref)
+                from app.services.backup_service import BackupService
+                BackupService.schedule_debounced_auto_backup(
+                    firestore_repo=repo,
+                    admin_ids=admin_ids,
+                    bot_token=bot_token,
+                )
+            except Exception:
+                pass
             return (
                 200,
                 base_headers,
@@ -7335,6 +7353,133 @@ def handle_admin_api_request(
     # -------------------------------------------------------------------------
     # 11. DISPUTES MANAGEMENT MODULE (Phase 3, Milestone 3.2)
     # -------------------------------------------------------------------------
+    # -------------------------------------------------------------------------
+    # 11B. REFUNDS SYNC MODULE (POST /api/admin/refunds/sync)
+    # -------------------------------------------------------------------------
+    if section in ("refunds", "refund"):
+        if len(parts) == 4 and parts[3] == "sync" and norm_method == "POST":
+            if not (
+                has_admin_permission(auth_user_id, "disputes:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
+                or has_admin_permission(auth_user_id, "orders:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
+            ):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "forbidden_insufficient_permissions",
+                        "message": "Access denied: Insufficient permissions to sync refunds.",
+                    }).encode("utf-8"),
+                )
+
+            status_filter = str(json_payload.get("status") or query_params.get("status", ["ALL"])[0] or "ALL").strip()
+            try:
+                limit = int(json_payload.get("limit") or query_params.get("limit", [100])[0])
+                offset = int(json_payload.get("offset") or query_params.get("offset", [0])[0])
+            except (ValueError, TypeError):
+                limit, offset = 100, 0
+
+            reconcile_stats: Dict[str, Any] = {
+                "checked": 0,
+                "refunded": 0,
+                "skipped": 0,
+                "unmatched": 0,
+                "live_checked": 0,
+                "live_refunded": 0,
+                "status": "DB_SYNCED",
+            }
+            if ord_svc and hasattr(ord_svc, "reconcile_voided_purchases"):
+                try:
+                    reconcile_stats = ord_svc.reconcile_voided_purchases() or reconcile_stats
+                except Exception as rec_exc:
+                    logger.warning("Refund sync reconciliation note: %s", rec_exc)
+                    reconcile_stats["error"] = str(rec_exc)
+
+            try:
+                if hasattr(repo, "invalidate_disputes_cache"):
+                    repo.invalidate_disputes_cache()
+                if hasattr(repo, "invalidate_orders_cache"):
+                    repo.invalidate_orders_cache()
+            except Exception:
+                pass
+
+            disputes_list, total = repo.list_disputes_paginated(status=status_filter, limit=limit, offset=offset)
+            _enrich_records_with_user_info(disputes_list, repo)
+            stats = repo.get_dispute_stats() if hasattr(repo, "get_dispute_stats") else None
+
+            if aud_svc and hasattr(aud_svc, "log"):
+                try:
+                    aud_svc.log(
+                        actor_telegram_id=auth_user_id,
+                        action="REFUNDS_SYNCED",
+                        category="ORDER",
+                        entity_type="refunds",
+                        entity_id="sync",
+                        details={"total": total, "reconcile_stats": reconcile_stats},
+                        status="SUCCESS",
+                    )
+                except Exception:
+                    pass
+
+            if int(reconcile_stats.get("refunded") or 0) > 0 or int(reconcile_stats.get("live_refunded") or 0) > 0:
+                try:
+                    from app.services.backup_service import BackupService
+                    BackupService.schedule_debounced_auto_backup(
+                        firestore_repo=repo,
+                        admin_ids=admin_ids,
+                        bot_token=bot_token,
+                    )
+                except Exception:
+                    pass
+
+            return (
+                200,
+                base_headers,
+                _safe_json_dumps({
+                    "success": True,
+                    "message": "Refunds and order states synchronized successfully.",
+                    "disputes": disputes_list,
+                    "refunds": disputes_list,
+                    "total": total,
+                    "stats": stats,
+                    "reconcile_stats": reconcile_stats,
+                }),
+            )
+
+        if len(parts) == 3 and norm_method == "GET":
+            if not has_admin_permission(auth_user_id, "disputes:read", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "forbidden_insufficient_permissions",
+                        "message": "Access denied: Insufficient permissions to view refunds.",
+                    }).encode("utf-8"),
+                )
+            status_filter = query_params.get("status", ["ALL"])[0]
+            try:
+                limit = int(query_params.get("limit", [100])[0])
+                offset = int(query_params.get("offset", [0])[0])
+            except (ValueError, TypeError):
+                limit, offset = 100, 0
+            disputes_list, total = repo.list_disputes_paginated(status=status_filter, limit=limit, offset=offset)
+            _enrich_records_with_user_info(disputes_list, repo)
+            stats = repo.get_dispute_stats() if hasattr(repo, "get_dispute_stats") else None
+            return (
+                200,
+                base_headers,
+                _safe_json_dumps({
+                    "success": True,
+                    "disputes": disputes_list,
+                    "refunds": disputes_list,
+                    "total": total,
+                    "stats": stats,
+                    "limit": limit,
+                    "offset": offset,
+                }),
+            )
+
     if section in ("disputes", "dispute"):
         # POST /api/admin/disputes — Open a new dispute against an eligible order/transaction
         if len(parts) == 3 and norm_method == "POST":
@@ -7631,6 +7776,19 @@ def handle_admin_api_request(
                     )
 
                 # Audit event (DISPUTE_STATUS_CHANGED / DISPUTE_RESOLVED) — Strictly zero financial side effects
+                try:
+                    if hasattr(repo, "invalidate_disputes_cache"):
+                        repo.invalidate_disputes_cache()
+                    if hasattr(repo, "invalidate_orders_cache"):
+                        repo.invalidate_orders_cache()
+                    from app.services.backup_service import BackupService
+                    BackupService.schedule_debounced_auto_backup(
+                        firestore_repo=repo,
+                        admin_ids=admin_ids,
+                        bot_token=bot_token,
+                    )
+                except Exception:
+                    pass
                 audit_action = "DISPUTE_RESOLVED" if target_status in ("RESOLVED", "UPHELD", "REVERSED", "DISMISSED") else "DISPUTE_STATUS_CHANGED"
                 if aud_svc and hasattr(aud_svc, "log"):
                     try:

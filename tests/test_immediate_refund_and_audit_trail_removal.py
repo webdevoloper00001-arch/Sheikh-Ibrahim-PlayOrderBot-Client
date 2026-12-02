@@ -270,6 +270,116 @@ class TestImmediateRefundDetection(unittest.TestCase):
         self.assertEqual(self.repo.get_balance(self.uid)["pending_paisa"], 0)
         self.assertEqual(self.repo.get_order_by_code(order_code)["submission_status"], "REFUNDED")
 
+    def test_06_immediate_admin_order_refund_updates_balance_and_triggers_backup_and_notification(self):
+        """POST /api/admin/orders/{order_code}/refund applies reversal, notifies user, and schedules backup immediately."""
+        import json
+        from unittest.mock import patch
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request, reset_session_runtime
+
+        reset_session_runtime()
+        admin_id = 999000111
+        mgr = AdminSessionManager()
+        raw_tok, _ = mgr.create_session(
+            user_id=admin_id,
+            user_data={"id": admin_id, "username": "refund_admin", "roles": ["super_admin"]},
+            password_verified=True,
+        )
+
+        order_code = "ORD-IMM-REF-06"
+        self.repo.atomic_credit_order(
+            user_id=self.uid,
+            order_code=order_code,
+            amount_minor=7000,
+            item_type="Coupon",
+            order_updates={
+                "order_id_normalized": "GPA.9000-1111-2222-33335",
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                "reward_amount_minor": 7000,
+            },
+        )
+        self.assertEqual(self.repo.get_balance(self.uid)["available_paisa"], 7000)
+
+        with patch("app.handlers.admin_api._safe_send_telegram_notification") as mock_notif, \
+             patch("app.services.backup_service.BackupService.schedule_debounced_auto_backup") as mock_backup:
+            status, _, body = handle_admin_api_request(
+                method="POST",
+                path=f"/api/admin/orders/{order_code}/refund",
+                headers={"Authorization": f"Bearer {raw_tok}", "Content-Type": "application/json"},
+                body_bytes=json.dumps({"reason": "Immediate refund test"}).encode("utf-8"),
+                bot_token="fake:token",
+                admin_ids={admin_id},
+                session_manager=mgr,
+                nonce_registry=NonceRegistry(),
+                firestore_repo=self.repo,
+                order_service=self.order_service,
+            )
+
+        self.assertEqual(status, 200)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertTrue(payload["success"])
+        self.assertEqual(self.repo.get_balance(self.uid)["available_paisa"], 0)
+        self.assertEqual(self.repo.get_order_by_code(order_code)["submission_status"], "REFUNDED")
+        mock_notif.assert_called_once()
+        self.assertGreaterEqual(mock_backup.call_count, 1)
+
+    def test_07_admin_refunds_sync_endpoint_reconciles_and_returns_refreshed_list(self):
+        """POST /api/admin/refunds/sync reconciles refunds, refreshes caches, and returns updated refunds & stats."""
+        import json
+        from unittest.mock import patch
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request, reset_session_runtime
+
+        reset_session_runtime()
+        admin_id = 999000111
+        mgr = AdminSessionManager()
+        raw_tok, _ = mgr.create_session(
+            user_id=admin_id,
+            user_data={"id": admin_id, "username": "refund_admin", "roles": ["super_admin"]},
+            password_verified=True,
+        )
+
+        order_code = "ORD-SYNC-REF-07"
+        gpa_id = "GPA.9000-1111-2222-33336"
+        self.repo.atomic_credit_order(
+            user_id=self.uid,
+            order_code=order_code,
+            amount_minor=8000,
+            item_type="GPC",
+            order_updates={
+                "order_id_normalized": gpa_id,
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                "reward_amount_minor": 8000,
+                "created_at": "2026-12-02T10:00:00Z",
+            },
+        )
+        self.gp.list_voided_purchases.return_value = {"voidedPurchases": [{"orderId": gpa_id, "voidedReason": 1}]}
+
+        with patch("app.handlers.admin_api._safe_send_telegram_notification"):
+            status, _, body = handle_admin_api_request(
+                method="POST",
+                path="/api/admin/refunds/sync",
+                headers={"Authorization": f"Bearer {raw_tok}", "Content-Type": "application/json"},
+                body_bytes=json.dumps({"status": "ALL", "limit": 50, "offset": 0}).encode("utf-8"),
+                bot_token="fake:token",
+                admin_ids={admin_id},
+                session_manager=mgr,
+                nonce_registry=NonceRegistry(),
+                firestore_repo=self.repo,
+                order_service=self.order_service,
+            )
+
+        self.assertEqual(status, 200)
+        payload = json.loads(body.decode("utf-8"))
+        self.assertTrue(payload["success"])
+        self.assertIn("refunds", payload)
+        self.assertIn("disputes", payload)
+        self.assertIn("stats", payload)
+        self.assertIn("reconcile_stats", payload)
+        self.assertEqual(payload["reconcile_stats"]["refunded"], 1)
+        self.assertEqual(self.repo.get_order_by_code(order_code)["submission_status"], "REFUNDED")
+        self.assertEqual(self.repo.get_balance(self.uid)["available_paisa"], 0)
+
 
 class TestAuditTrailRemovalFromAdminUI(unittest.TestCase):
     def setUp(self):
@@ -297,6 +407,14 @@ class TestAuditTrailRemovalFromAdminUI(unittest.TestCase):
         with open(dash_path, "r", encoding="utf-8") as f:
             content = f.read()
         self.assertNotIn("audit-trail", content)
+
+    def test_refunds_page_has_sync_refunds_button(self):
+        """RefundsPage.jsx must expose the Sync Refunds button wired to /api/admin/refunds/sync."""
+        refunds_path = os.path.join(self.root, "web", "src", "pages", "RefundsPage.jsx")
+        with open(refunds_path, "r", encoding="utf-8") as f:
+            content = f.read()
+        self.assertIn("Sync Refunds", content)
+        self.assertIn("/api/admin/refunds/sync", content)
 
 
 if __name__ == "__main__":
