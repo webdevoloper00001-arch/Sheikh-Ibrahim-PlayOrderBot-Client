@@ -33,14 +33,26 @@ class Database:
 
     @contextmanager
     def get_connection(self) -> Generator[sqlite3.Connection, None, None]:
-        """Provides an active database connection with row factory enabled."""
+        """Provides an active database connection with row factory and high-concurrency WAL PRAGMAs."""
         conn = sqlite3.connect(
             self.db_path,
-            timeout=10.0,
+            timeout=15.0,
+            check_same_thread=False,
         )
         conn.row_factory = sqlite3.Row
-        conn.execute("PRAGMA foreign_keys = ON;")
-        conn.execute("PRAGMA journal_mode = WAL;")
+        for pragma in (
+            "PRAGMA foreign_keys = ON;",
+            "PRAGMA journal_mode = WAL;",
+            "PRAGMA synchronous = NORMAL;",
+            "PRAGMA busy_timeout = 15000;",
+            "PRAGMA cache_size = -64000;",
+            "PRAGMA temp_store = MEMORY;",
+            "PRAGMA mmap_size = 268435456;",
+        ):
+            try:
+                conn.execute(pragma)
+            except sqlite3.Error:
+                pass
         try:
             yield conn
         finally:
@@ -48,11 +60,23 @@ class Database:
 
     @contextmanager
     def transaction(self) -> Generator[sqlite3.Connection, None, None]:
-        """Provides a transactional database context with commit/rollback."""
+        """Provides a transactional database context with commit/rollback and SQLITE_BUSY retry."""
+        import random
+        import time
+
         with self.get_connection() as conn:
             try:
                 yield conn
-                conn.commit()
+                for attempt in range(4):
+                    try:
+                        conn.commit()
+                        break
+                    except sqlite3.OperationalError as op_exc:
+                        msg = str(op_exc).lower()
+                        if ("locked" in msg or "busy" in msg) and attempt < 3:
+                            time.sleep(0.02 * (2 ** attempt) + random.uniform(0.005, 0.03))
+                            continue
+                        raise
             except Exception as exc:
                 conn.rollback()
                 logger.error("Transaction rolled back due to error: %s", exc)
@@ -138,6 +162,20 @@ class Database:
                 )
             except sqlite3.OperationalError:
                 pass
+            hot_indexes = [
+                "CREATE INDEX IF NOT EXISTS idx_orders_user_status ON orders(user_id, submission_status);",
+                "CREATE INDEX IF NOT EXISTS idx_orders_norm_id ON orders(order_id_normalized);",
+                "CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at);",
+                "CREATE INDEX IF NOT EXISTS idx_payouts_user_status ON payout_requests(user_id, status);",
+                "CREATE INDEX IF NOT EXISTS idx_ledger_user_created ON ledger_transactions(user_id, created_at);",
+                "CREATE INDEX IF NOT EXISTS idx_users_telegram_id ON users(telegram_id);",
+                "CREATE INDEX IF NOT EXISTS idx_kv_store_col ON kv_store(collection);",
+            ]
+            for idx_sql in hot_indexes:
+                try:
+                    conn.execute(idx_sql)
+                except sqlite3.OperationalError:
+                    pass
             conn.commit()
             post_counts = self._snapshot_table_counts(conn)
             for tbl, before_cnt in pre_counts.items():

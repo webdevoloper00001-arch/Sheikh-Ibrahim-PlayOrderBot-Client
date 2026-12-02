@@ -1262,8 +1262,8 @@ def handle_webhook_request(
 
         with _request_lock:
             app = get_webhook_application()
-            update = Update.de_json(update_data, getattr(app, "bot", None))
-            _run_coro(_process_update_with_persistence(app, update))
+        update = Update.de_json(update_data, getattr(app, "bot", None))
+        _run_coro(_process_update_with_persistence(app, update))
         processing_succeeded = True
         if repo is not None and claim_token is not None and hasattr(repo, "complete_webhook_update"):
             if not repo.complete_webhook_update(update_id, claim_token):

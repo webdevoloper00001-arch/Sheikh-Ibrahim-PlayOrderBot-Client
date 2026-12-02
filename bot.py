@@ -228,8 +228,8 @@ def create_application(
         pool_timeout=getattr(app_config, "telegram_pool_timeout", 10.0),
     )
 
-    # Build Application (webhook mode disables Updater background loop)
-    builder = Application.builder().token(app_config.bot_token).request(request)
+    # Build Application with high-concurrency update processing (webhook mode disables Updater background loop)
+    builder = Application.builder().token(app_config.bot_token).request(request).concurrent_updates(64)
     if firestore_repo is not None:
         from app.database.bot_persistence import FirestoreBotPersistence
 

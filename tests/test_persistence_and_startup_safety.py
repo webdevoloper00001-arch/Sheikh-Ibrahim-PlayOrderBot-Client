@@ -674,6 +674,57 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
             self.assertIsNotNone(near_empty_repo.get_user_by_telegram_id(200002))
             self.assertEqual(len(near_empty_repo.get_all_orders()), 1)
 
+    def test_14_high_concurrency_sqlite_reads_and_writes_zero_lock_errors(self):
+        """Simultaneous multi-user reads & writes complete cleanly with WAL PRAGMAs and zero database-is-locked errors."""
+        from concurrent.futures import ThreadPoolExecutor, as_completed
+        import time
+
+        conc_db = self.tmp_dir / "data" / "concurrency_stress.sqlite"
+        repo = SQLiteRepository(db_path=conc_db, use_mock=False)
+
+        with repo.db.get_connection() as conn:
+            jm = conn.execute("PRAGMA journal_mode;").fetchone()[0]
+            bt = conn.execute("PRAGMA busy_timeout;").fetchone()[0]
+            self.assertEqual(str(jm).lower(), "wal")
+            self.assertGreaterEqual(int(bt), 15000)
+
+        errors = []
+
+        def _worker(idx: int):
+            uid = 800000 + idx
+            repo.get_or_create_user(uid, username=f"conc_{idx}", first_name=f"User{idx}")
+            ok = repo.atomic_credit_order(
+                user_id=uid,
+                order_code=f"ORD-CONC-{idx}",
+                amount_minor=8000,
+                item_type="GPC",
+                order_updates={
+                    "order_id_normalized": f"GPA.8000-0000-0000-{idx:05d}",
+                    "submission_status": "APPROVED",
+                    "financial_status": "CREDITED",
+                },
+            )
+            if not ok:
+                raise AssertionError(f"Credit failed for {idx}")
+            bal = repo.get_user_balance(uid)
+            if int(bal.get("available_paisa") or 0) != 8000:
+                raise AssertionError(f"Unexpected balance for {idx}: {bal}")
+            return uid
+
+        t0 = time.perf_counter()
+        with ThreadPoolExecutor(max_workers=16) as pool:
+            futs = [pool.submit(_worker, i) for i in range(24)]
+            for fut in as_completed(futs):
+                try:
+                    fut.result()
+                except Exception as exc:
+                    errors.append(str(exc))
+        elapsed = time.perf_counter() - t0
+
+        self.assertEqual(errors, [], f"Concurrency errors observed: {errors}")
+        self.assertLess(elapsed, 15.0)
+        self.assertEqual(len(repo.get_all_orders()), 24)
+
 
 if __name__ == "__main__":
     unittest.main()

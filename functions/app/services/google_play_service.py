@@ -98,6 +98,7 @@ class GooglePlayService:
         self._credential_source = credential_source
         self.request_timeout = max(1.0, float(request_timeout))
         self._client_lock = threading.Lock()
+        self._api_semaphore = threading.BoundedSemaphore(16)
 
     @property
     def credential_source(self) -> str:
@@ -572,10 +573,11 @@ class GooglePlayService:
         for candidate_pkg in candidates:
             logger.info("Calling Google Play orders.get for package=%s, orderId=%s", candidate_pkg, norm_id)
             try:
-                res = client.orders().get(
-                    packageName=candidate_pkg,
-                    orderId=norm_id,
-                ).execute()
+                with self._api_semaphore:
+                    res = client.orders().get(
+                        packageName=candidate_pkg,
+                        orderId=norm_id,
+                    ).execute()
                 response = res
                 matched_pkg = candidate_pkg
                 break

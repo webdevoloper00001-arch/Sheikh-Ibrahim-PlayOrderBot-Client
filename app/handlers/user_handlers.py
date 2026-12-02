@@ -3581,7 +3581,7 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
         data = query.data
 
         if data == "orders_pdf:all":
-            orders = os.get_all_submitted_orders(user_id=uid, telegram_id=tid)
+            orders = await asyncio.to_thread(os.get_all_submitted_orders, user_id=uid, telegram_id=tid)
             if not orders:
                 await query.edit_message_text(get_message("ref_orders_none_submitted", lang))
                 return
@@ -3592,7 +3592,7 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                     reply_markup=get_back_to_menu_keyboard(lang),
                 )
                 return
-            lifetime_stats = os.get_lifetime_order_stats(user_id=uid, telegram_id=tid)
+            lifetime_stats = await asyncio.to_thread(os.get_lifetime_order_stats, user_id=uid, telegram_id=tid)
             repo = context.bot_data.get("firestore_repo") or context.bot_data.get("repository")
             ls = context.bot_data.get("ledger_service")
             paid_paisa = 0
@@ -3600,9 +3600,9 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
             reserved_paisa = 0
             bal = None
             if repo and hasattr(repo, "get_user_balance"):
-                bal = repo.get_user_balance(uid)
+                bal = await asyncio.to_thread(repo.get_user_balance, uid)
             elif ls and hasattr(ls, "get_user_balance"):
-                bal = ls.get_user_balance(uid)
+                bal = await asyncio.to_thread(ls.get_user_balance, uid)
             if isinstance(bal, dict):
                 paid_paisa = int(bal.get("lifetime_paid_paisa", 0) or 0)
                 if bal.get("available_paisa") is not None:
@@ -3611,7 +3611,8 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
             if not paid_paisa and lifetime_stats:
                 paid_paisa = int(lifetime_stats.get("lifetime_paid_paisa") or lifetime_stats.get("paid_paisa") or 0)
 
-            pdf_bytes = PdfService.generate_all_orders_pdf(
+            pdf_bytes = await asyncio.to_thread(
+                PdfService.generate_all_orders_pdf,
                 user_name,
                 user.id,
                 displayed_orders,
@@ -3639,11 +3640,11 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                 )
 
         elif data == "orders_pdf:refunded":
-            orders = os.get_refunded_orders(user_id=uid, telegram_id=tid)
+            orders = await asyncio.to_thread(os.get_refunded_orders, user_id=uid, telegram_id=tid)
             if not orders:
                 await query.edit_message_text(get_message("ref_orders_none_refunded", lang))
                 return
-            pdf_bytes = PdfService.generate_refunded_orders_pdf(user_name, user.id, orders)
+            pdf_bytes = await asyncio.to_thread(PdfService.generate_refunded_orders_pdf, user_name, user.id, orders)
             doc_io = io.BytesIO(pdf_bytes)
             doc_io.name = f"Refunded_Orders_{user.id}.pdf"
             if update.effective_message:
@@ -3661,11 +3662,11 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                 )
 
         elif data == "orders_pdf:rejected":
-            orders = os.get_rejected_orders(user_id=uid, telegram_id=tid)
+            orders = await asyncio.to_thread(os.get_rejected_orders, user_id=uid, telegram_id=tid)
             if not orders:
                 await query.edit_message_text(get_message("ref_orders_none_rejected", lang))
                 return
-            pdf_bytes = PdfService.generate_rejected_orders_pdf(user_name, user.id, orders)
+            pdf_bytes = await asyncio.to_thread(PdfService.generate_rejected_orders_pdf, user_name, user.id, orders)
             doc_io = io.BytesIO(pdf_bytes)
             doc_io.name = f"Rejected_Orders_{user.id}.pdf"
             if update.effective_message:
@@ -4733,11 +4734,11 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
         return
 
     if data == "pay_history:pdf":
-        payouts = ps.list_user_payouts(uid, limit=100)
+        payouts = await asyncio.to_thread(ps.list_user_payouts, uid, limit=100)
         if not payouts:
             await query.edit_message_text(get_message("ref_payment_history_empty", lang), reply_markup=back_button)
             return
-        pdf_bytes = PdfService.generate_all_payments_pdf(user_name, user.id, payouts)
+        pdf_bytes = await asyncio.to_thread(PdfService.generate_all_payments_pdf, user_name, user.id, payouts)
         doc_io = io.BytesIO(pdf_bytes)
         doc_io.name = f"Payment_History_{user.id}.pdf"
         if update.effective_message:
