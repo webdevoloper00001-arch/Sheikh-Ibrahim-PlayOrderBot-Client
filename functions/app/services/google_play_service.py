@@ -14,6 +14,7 @@ import logging
 from pathlib import Path
 import re
 import socket
+import threading
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 try:
@@ -87,6 +88,7 @@ class GooglePlayService:
         allowed_skus: Optional[Set[str]] = None,
         service_client: Optional[Resource] = None,
         credential_source: Optional[str] = None,
+        request_timeout: float = 5.0,
     ) -> None:
         self.service_account_path = Path(service_account_path) if service_account_path else None
         self.service_account_info = service_account_info
@@ -94,6 +96,8 @@ class GooglePlayService:
         self.allowed_skus = {s.strip() for s in allowed_skus if s.strip()} if allowed_skus else set()
         self._client: Optional[Resource] = service_client
         self._credential_source = credential_source
+        self.request_timeout = max(1.0, float(request_timeout))
+        self._client_lock = threading.Lock()
 
     @property
     def credential_source(self) -> str:
@@ -134,49 +138,65 @@ class GooglePlayService:
         return self.credential_source != "missing"
 
     def _get_client(self) -> Resource:
-        """Instantiates the Google Play API client safely using service account credentials."""
+        """Instantiates and caches the Google Play API client safely with bounded request timeouts."""
         if self._client is not None:
             return self._client
 
-        credentials = None
+        with self._client_lock:
+            if self._client is not None:
+                return self._client
 
-        # 1. Prefer parsed JSON dictionary from environment variable (GOOGLE_SERVICE_ACCOUNT_JSON)
-        if self.service_account_info is not None:
-            try:
-                info_copy = dict(self.service_account_info)
-                if "private_key" in info_copy and isinstance(info_copy["private_key"], str):
-                    info_copy["private_key"] = info_copy["private_key"].replace("\\n", "\n")
-                credentials = service_account.Credentials.from_service_account_info(
-                    info_copy, scopes=SCOPES
-                )
-                logger.info("Initializing Google Play API client from JSON environment variable.")
-            except Exception as exc:
-                logger.error("Configuration Error: Failed to initialize credentials from service account JSON info: %s", type(exc).__name__)
-                raise ValueError("Invalid Google service account JSON credential data.") from exc
+            credentials = None
 
-        # 2. Fall back to credential file (GOOGLE_SERVICE_ACCOUNT_FILE or local secrets/...)
-        elif self.service_account_path is not None:
-            if not self.service_account_path.exists():
-                raise FileNotFoundError(
-                    f"Google service account key file not found at: {self.service_account_path}"
-                )
-            try:
-                credentials = service_account.Credentials.from_service_account_file(
-                    str(self.service_account_path), scopes=SCOPES
-                )
-                logger.info("Initializing Google Play API client from file at: %s", self.service_account_path.name)
-            except Exception as exc:
-                logger.error("Configuration Error: Failed to read Google service account file: %s", type(exc).__name__)
-                raise ValueError("Invalid Google service account credential file.") from exc
-        else:
-            raise FileNotFoundError("No Google service account credential file or JSON info provided.")
+            # 1. Prefer parsed JSON dictionary from environment variable (GOOGLE_SERVICE_ACCOUNT_JSON)
+            if self.service_account_info is not None:
+                try:
+                    info_copy = dict(self.service_account_info)
+                    if "private_key" in info_copy and isinstance(info_copy["private_key"], str):
+                        info_copy["private_key"] = info_copy["private_key"].replace("\\n", "\n")
+                    credentials = service_account.Credentials.from_service_account_info(
+                        info_copy, scopes=SCOPES
+                    )
+                    logger.info("Initializing Google Play API client from JSON environment variable.")
+                except Exception as exc:
+                    logger.error("Configuration Error: Failed to initialize credentials from service account JSON info: %s", type(exc).__name__)
+                    raise ValueError("Invalid Google service account JSON credential data.") from exc
 
-        self._client = build(
-            "androidpublisher", "v3",
-            credentials=credentials,
-            cache_discovery=False,
-        )
-        return self._client
+            # 2. Fall back to credential file (GOOGLE_SERVICE_ACCOUNT_FILE or local secrets/...)
+            elif self.service_account_path is not None:
+                if not self.service_account_path.exists():
+                    raise FileNotFoundError(
+                        f"Google service account key file not found at: {self.service_account_path}"
+                    )
+                try:
+                    credentials = service_account.Credentials.from_service_account_file(
+                        str(self.service_account_path), scopes=SCOPES
+                    )
+                    logger.info("Initializing Google Play API client from file at: %s", self.service_account_path.name)
+                except Exception as exc:
+                    logger.error("Configuration Error: Failed to read Google service account file: %s", type(exc).__name__)
+                    raise ValueError("Invalid Google service account credential file.") from exc
+            else:
+                raise FileNotFoundError("No Google service account credential file or JSON info provided.")
+
+            build_kwargs: Dict[str, Any] = {"cache_discovery": False}
+            cred_cls = getattr(service_account, "Credentials", None) if service_account is not None else None
+            if isinstance(cred_cls, type) and isinstance(credentials, cred_cls):
+                try:
+                    import httplib2
+                    import google_auth_httplib2
+                    authed_http = google_auth_httplib2.AuthorizedHttp(
+                        credentials,
+                        http=httplib2.Http(timeout=self.request_timeout),
+                    )
+                    build_kwargs["http"] = authed_http
+                except Exception:
+                    build_kwargs["credentials"] = credentials
+            else:
+                build_kwargs["credentials"] = credentials
+
+            self._client = build("androidpublisher", "v3", **build_kwargs)
+            return self._client
 
     def verify_product_purchase(
         self,

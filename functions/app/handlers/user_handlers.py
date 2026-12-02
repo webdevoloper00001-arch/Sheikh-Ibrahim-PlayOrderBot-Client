@@ -3,6 +3,7 @@ User feature handlers for all 16 user buttons and interactive workflows.
 Includes Order Submission, Balance Inquiries, Withdrawals, Profiles, and Settings.
 """
 
+import asyncio
 from datetime import datetime
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import io
@@ -1379,7 +1380,8 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
         reward_paisa = ss.get_int("default_reward_bdt_paisa", 7000) if ss else None
         auto_verify = bool(app_config.google_play_auto_verify) if app_config else True
 
-        success, msg, order_row = os_.submit_order_by_id(
+        success, msg, order_row = await asyncio.to_thread(
+            os_.submit_order_by_id,
             user_id=uid,
             raw_order_id=order_id,
             reward_amount_paisa=reward_paisa,
@@ -2029,7 +2031,8 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             gpc_receipt_pending = None
 
             for idx, oid_item in enumerate(extracted_ids, 1):
-                ok, status_tag, order_data = os.submit_order_by_id(
+                ok, status_tag, order_data = await asyncio.to_thread(
+                    os.submit_order_by_id,
                     user_id=uid,
                     raw_order_id=oid_item,
                     reward_amount_paisa=reward_amount_paisa,
@@ -2110,8 +2113,9 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
         # Single Order Submission (len(extracted_ids) == 1)
         raw_text = extracted_ids[0]
 
-        # Authoritative submission and verification
-        ok, status_tag, order_data = os.submit_order_by_id(
+        # Authoritative submission and verification (run off event loop)
+        ok, status_tag, order_data = await asyncio.to_thread(
+            os.submit_order_by_id,
             user_id=uid,
             raw_order_id=raw_text,
             reward_amount_paisa=reward_amount_paisa,

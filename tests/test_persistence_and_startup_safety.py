@@ -521,6 +521,92 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
         self.assertEqual(repo2.get_setting("binance_usdt_bdt_rate"), "135.75")
         self.assertEqual(repo2.get_setting("bot_display_name"), "SeamlessRestartBot")
 
+    def test_12_startup_restore_skips_empty_pinned_and_restores_recent_and_blocks_shrinking_backup(self):
+        """
+        (a) Fresh empty DB skips an empty pinned backup and restores from recent non-empty Telegram backup document.
+        (b) Empty or shrunk DB is blocked from overwriting a valid backup via automatic backup.
+        """
+        from unittest.mock import patch
+        from app.services import backup_service as bmod
+
+        # Build a valid non-empty backup snapshot
+        src_db = self.tmp_dir / "data" / "src_valid.sqlite"
+        src_repo = SQLiteRepository(db_path=src_db, use_mock=False)
+        src_repo.get_or_create_user(940001, username="valid_u1", first_name="Valid1")
+        src_repo.get_or_create_user(940002, username="valid_u2", first_name="Valid2")
+        src_repo.atomic_credit_order(
+            user_id=940001,
+            order_code="ORD-VALID-1",
+            amount_minor=8000,
+            item_type="GPC",
+            order_updates={"order_id_normalized": "GPA.9400-0001-0001-00001", "submission_status": "APPROVED"},
+        )
+        src_repo.checkpoint_wal("TRUNCATE")
+        valid_snap_bytes, _, _, _ = BackupService.create_backup_snapshot(src_repo, db=src_repo.db)
+
+        # Build an empty snapshot (0 users, 0 orders)
+        empty_db = self.tmp_dir / "data" / "src_empty.sqlite"
+        empty_repo = SQLiteRepository(db_path=empty_db, use_mock=False)
+        empty_snap_bytes, _, _, _ = BackupService.create_backup_snapshot(empty_repo, db=empty_repo.db)
+
+        os.environ["BACKUP_CHAT_ID"] = "-100123456789"
+        os.environ["TELEGRAM_BOT_TOKEN"] = "12345:GUARD_TOKEN"
+        bmod._LAST_KNOWN_VALID_COUNTS["users"] = 0
+        bmod._LAST_KNOWN_VALID_COUNTS["orders"] = 0
+
+        fresh_db = self.tmp_dir / "data" / "fresh_restore_target.sqlite"
+        fresh_repo = SQLiteRepository(db_path=fresh_db, use_mock=False)
+
+        def _fake_get_json(url: str):
+            if "getChat" in url:
+                return {"ok": True, "result": {"pinned_message": {"document": {"file_id": "EMPTY_PIN_FILE", "file_name": "empty.db"}}}}
+            if "getUpdates" in url:
+                return {
+                    "ok": True,
+                    "result": [
+                        {
+                            "update_id": 100,
+                            "message": {
+                                "message_id": 555,
+                                "chat": {"id": -100123456789},
+                                "document": {"file_id": "RECENT_VALID_FILE", "file_name": "playorderbot_backup.db"},
+                            },
+                        }
+                    ],
+                }
+            if "getFile" in url and "EMPTY_PIN_FILE" in url:
+                return {"ok": True, "result": {"file_path": "documents/empty.db"}}
+            if "getFile" in url and "RECENT_VALID_FILE" in url:
+                return {"ok": True, "result": {"file_path": "documents/valid.db"}}
+            return {}
+
+        def _fake_download(url: str):
+            if "empty.db" in url:
+                return empty_snap_bytes
+            return valid_snap_bytes
+
+        with patch.object(BackupService, "_telegram_get_json", side_effect=_fake_get_json), \
+             patch.object(BackupService, "_telegram_download_bytes", side_effect=_fake_download):
+            ok_r, msg_r, det_r = BackupService.auto_restore_from_telegram_if_empty(fresh_repo, db=fresh_repo.db)
+            self.assertTrue(ok_r, msg_r)
+            self.assertIsNotNone(fresh_repo.get_user_by_telegram_id(940001))
+            self.assertEqual(len(fresh_repo.get_all_orders()), 1)
+
+        # (b) Empty or shrunk DB must be blocked from overwriting valid backup
+        bmod._LAST_AUTO_BACKUP_TS = 0.0
+        shrunk_db = self.tmp_dir / "data" / "shrunk.sqlite"
+        shrunk_repo = SQLiteRepository(db_path=shrunk_db, use_mock=False)
+        shrunk_repo.get_or_create_user(999999, username="only_one_admin", first_name="One")
+        with patch.object(BackupService, "_post_telegram_document") as mock_post:
+            ok_b1, msg_b1, _ = BackupService.send_telegram_admin_backup(empty_repo, db=empty_repo.db, force=False)
+            self.assertFalse(ok_b1)
+            self.assertIn("REFUSED_EMPTY_DB", msg_b1)
+
+            ok_b2, msg_b2, _ = BackupService.send_telegram_admin_backup(shrunk_repo, db=shrunk_repo.db, force=False)
+            self.assertFalse(ok_b2)
+            self.assertIn("REFUSED_SHRINKING_DB", msg_b2)
+            mock_post.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()

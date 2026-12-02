@@ -37,6 +37,7 @@ _AUTO_BACKUP_LOCK = threading.Lock()
 _LAST_AUTO_BACKUP_TS: float = 0.0
 _DEBOUNCE_TIMER: Optional[threading.Timer] = None
 _DEBOUNCE_LOCK = threading.Lock()
+_LAST_KNOWN_VALID_COUNTS: Dict[str, int] = {"users": 0, "orders": 0}
 
 CRITICAL_BACKUP_COLLECTIONS: Set[str] = {
     "users",
@@ -461,8 +462,18 @@ class BackupService:
             if not targets or (not token and bot is None):
                 return False, "Telegram bot token or admin/backup chat ID not configured for backup dispatch.", {}
 
-            if cls._is_local_db_empty(firestore_repo, db=db):
+            cur_users, cur_orders = cls._get_local_db_counts(firestore_repo, db=db)
+            if cur_users == 0 and cur_orders == 0:
                 return False, "REFUSED_EMPTY_DB: Local database is empty; refusing to overwrite pinned backup.", {}
+            if not force:
+                known_u = _LAST_KNOWN_VALID_COUNTS.get("users", 0)
+                known_o = _LAST_KNOWN_VALID_COUNTS.get("orders", 0)
+                if (known_u > 0 and cur_users < known_u) or (known_o > 0 and cur_orders < known_o):
+                    return (
+                        False,
+                        f"REFUSED_SHRINKING_DB: Local DB (users={cur_users}, orders={cur_orders}) has fewer records than last known valid snapshot (users={known_u}, orders={known_o}); refusing automatic overwrite.",
+                        {},
+                    )
 
             snap_bytes, fname, _, meta = cls.create_backup_snapshot(firestore_repo, db=db)
             bot_name = get_bot_display_name()
@@ -492,6 +503,8 @@ class BackupService:
 
             if sent_to:
                 _LAST_AUTO_BACKUP_TS = now_ts
+                _LAST_KNOWN_VALID_COUNTS["users"] = max(_LAST_KNOWN_VALID_COUNTS.get("users", 0), cur_users)
+                _LAST_KNOWN_VALID_COUNTS["orders"] = max(_LAST_KNOWN_VALID_COUNTS.get("orders", 0), cur_orders)
                 return True, f"Backup sent to {len(sent_to)} admin(s).", {
                     "filename": fname,
                     "size_bytes": len(snap_bytes),
@@ -564,6 +577,11 @@ class BackupService:
                 _DEBOUNCE_TIMER = None
         if cls._is_local_db_empty(firestore_repo, db=db):
             return False, "SKIPPED_EMPTY_DB", {}
+        cur_u, cur_o = cls._get_local_db_counts(firestore_repo, db=db)
+        known_u = _LAST_KNOWN_VALID_COUNTS.get("users", 0)
+        known_o = _LAST_KNOWN_VALID_COUNTS.get("orders", 0)
+        if (known_u > 0 and cur_u < known_u) or (known_o > 0 and cur_o < known_o):
+            return False, "REFUSED_SHRINKING_DB", {}
         return cls.send_telegram_admin_backup(
             firestore_repo=firestore_repo,
             db=db,
@@ -573,23 +591,89 @@ class BackupService:
         )
 
     @staticmethod
-    def _is_local_db_empty(firestore_repo: Any, db: Optional[Any] = None) -> bool:
-        """Returns True only when local database has zero users and zero orders."""
+    def _get_local_db_counts(firestore_repo: Any, db: Optional[Any] = None) -> Tuple[int, int]:
+        """Returns (users_count, orders_count) across in-memory mock store and SQLite."""
+        u_cnt = 0
+        o_cnt = 0
         if firestore_repo is not None:
             mock_data = getattr(firestore_repo, "_mock_data", None) or {}
-            if len(mock_data.get("users") or {}) > 0 or len(mock_data.get("orders") or {}) > 0:
-                return False
+            u_cnt = max(u_cnt, len(mock_data.get("users") or {}))
+            o_cnt = max(o_cnt, len(mock_data.get("orders") or {}))
         target_db = getattr(firestore_repo, "db", None) or db
         if target_db is not None:
             try:
                 with target_db.get_connection() as conn:
-                    for tbl in ("users", "orders"):
-                        row = conn.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
-                        if row and int(row[0]) > 0:
-                            return False
+                    u_row = conn.execute("SELECT COUNT(*) FROM users;").fetchone()
+                    o_row = conn.execute("SELECT COUNT(*) FROM orders;").fetchone()
+                    if u_row:
+                        u_cnt = max(u_cnt, int(u_row[0]))
+                    if o_row:
+                        o_cnt = max(o_cnt, int(o_row[0]))
             except Exception:
                 pass
-        return True
+        return u_cnt, o_cnt
+
+    @staticmethod
+    def _is_snapshot_non_empty(raw_bytes: bytes) -> Tuple[bool, int, int]:
+        """Validates whether a backup payload (.db or .json) contains at least one user or order."""
+        if not raw_bytes:
+            return False, 0, 0
+        if raw_bytes.startswith(SQLITE_HEADER_MAGIC):
+            tmp_path = None
+            try:
+                with tempfile.NamedTemporaryFile(suffix=".db", delete=False) as tf:
+                    tf.write(raw_bytes)
+                    tmp_path = tf.name
+                conn = sqlite3.connect(tmp_path)
+                try:
+                    u_cnt = 0
+                    o_cnt = 0
+                    try:
+                        r = conn.execute("SELECT COUNT(*) FROM users;").fetchone()
+                        u_cnt = int(r[0]) if r else 0
+                    except Exception:
+                        pass
+                    try:
+                        r = conn.execute("SELECT COUNT(*) FROM orders;").fetchone()
+                        o_cnt = int(r[0]) if r else 0
+                    except Exception:
+                        pass
+                    # Also check kv_store if SQLiteRepository stored collections there
+                    if u_cnt == 0 and o_cnt == 0:
+                        try:
+                            r_kv_u = conn.execute("SELECT COUNT(*) FROM kv_store WHERE collection = 'users';").fetchone()
+                            r_kv_o = conn.execute("SELECT COUNT(*) FROM kv_store WHERE collection = 'orders';").fetchone()
+                            u_cnt = int(r_kv_u[0]) if r_kv_u else 0
+                            o_cnt = int(r_kv_o[0]) if r_kv_o else 0
+                        except Exception:
+                            pass
+                    return (u_cnt > 0 or o_cnt > 0), u_cnt, o_cnt
+                finally:
+                    conn.close()
+            except Exception:
+                return False, 0, 0
+            finally:
+                if tmp_path and os.path.exists(tmp_path):
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+        try:
+            parsed = json.loads(raw_bytes.decode("utf-8"))
+            if isinstance(parsed, dict):
+                cols = parsed.get("collections") if isinstance(parsed.get("collections"), dict) else parsed
+                u_cnt = len(cols.get("users") or {}) if isinstance(cols.get("users"), dict) else 0
+                o_cnt = len(cols.get("orders") or {}) if isinstance(cols.get("orders"), dict) else 0
+                return (u_cnt > 0 or o_cnt > 0), u_cnt, o_cnt
+        except Exception:
+            pass
+        return False, 0, 0
+
+    @staticmethod
+    def _is_local_db_empty(firestore_repo: Any, db: Optional[Any] = None) -> bool:
+        """Returns True only when local database has zero users and zero orders."""
+        u_cnt, o_cnt = BackupService._get_local_db_counts(firestore_repo, db=db)
+        return u_cnt == 0 and o_cnt == 0
 
     @staticmethod
     def _hydrate_live_caches(firestore_repo: Any) -> None:
@@ -624,11 +708,19 @@ class BackupService:
         """
         Zero-Touch Startup Auto-Restore:
         If local database is empty (zero users & zero orders), checks BACKUP_CHAT_ID /
-        configured ADMIN_IDS via `getChat`, downloads `pinned_message.document` via `getFile`,
-        validates integrity, and restores all tables + live caches before serving traffic.
+        configured ADMIN_IDS via `getChat` (pinned message) and falls back to scanning
+        recent Telegram backup documents / local safety snapshots, validates that the
+        snapshot is non-empty, and restores all tables + live caches before serving traffic.
         """
-        if not cls._is_local_db_empty(firestore_repo, db=db):
-            logger.info("Startup safety check: LOCAL_DB_NOT_EMPTY (preserving existing local database).")
+        cur_u, cur_o = cls._get_local_db_counts(firestore_repo, db=db)
+        if cur_u > 0 or cur_o > 0:
+            _LAST_KNOWN_VALID_COUNTS["users"] = max(_LAST_KNOWN_VALID_COUNTS.get("users", 0), cur_u)
+            _LAST_KNOWN_VALID_COUNTS["orders"] = max(_LAST_KNOWN_VALID_COUNTS.get("orders", 0), cur_o)
+            logger.info(
+                "[STARTUP_RESTORE] Local DB is not empty (users=%d, orders=%d); preserving existing local database.",
+                cur_u,
+                cur_o,
+            )
             return False, "LOCAL_DB_NOT_EMPTY", {}
 
         token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
@@ -640,47 +732,118 @@ class BackupService:
             if aid not in candidate_chats:
                 candidate_chats.append(aid)
 
-        if not token or not candidate_chats:
-            return False, "TELEGRAM_BACKUP_UNCONFIGURED", {}
+        logger.info(
+            "[STARTUP_RESTORE] Local DB is empty (users=0, orders=0); scanning Telegram backup sources (candidates=%s).",
+            candidate_chats,
+        )
 
         last_err = "NO_PINNED_BACKUP_DOCUMENT"
-        for chat_id in candidate_chats:
+        seen_file_ids: Set[str] = set()
+        candidate_docs: List[Tuple[int, str, str, str]] = []  # (chat_id, file_id, filename, source_label)
+
+        if token and candidate_chats:
+            # 1. Check pinned_message.document on BACKUP_CHAT_ID and all ADMIN_IDS
+            for chat_id in candidate_chats:
+                try:
+                    chat_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getChat?chat_id={chat_id}")
+                    pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
+                    doc = pinned.get("document") or {}
+                    file_id = doc.get("file_id")
+                    fname = str(doc.get("file_name") or "pinned_backup")
+                    if file_id and file_id not in seen_file_ids:
+                        seen_file_ids.add(file_id)
+                        candidate_docs.append((chat_id, file_id, fname, "pinned_message"))
+                except Exception as exc:
+                    last_err = f"AUTO_RESTORE_ERROR: {exc}"
+                    logger.warning("[STARTUP_RESTORE] getChat failed for chat_id=%s: %s", chat_id, exc)
+
+            # 2. Scan recent updates/messages for backup documents in candidate_chats (non-webhook or pre-webhook)
             try:
-                chat_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getChat?chat_id={chat_id}")
-                pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
-                doc = pinned.get("document") or {}
-                file_id = doc.get("file_id")
-                if not file_id:
-                    continue
-
-                file_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}")
-                file_path = (file_info.get("result") or {}).get("file_path")
-                if not file_path:
-                    last_err = "BACKUP_FILE_PATH_MISSING"
-                    continue
-
-                dl_url = f"https://api.telegram.org/file/bot{token}/{file_path}"
-                file_bytes = cls._telegram_download_bytes(dl_url)
-                ok, msg, details = cls.restore_backup_snapshot(
-                    raw_bytes=file_bytes,
-                    firestore_repo=firestore_repo,
-                    db=db,
-                    actor_id="startup_auto_restore",
+                updates_resp = cls._telegram_get_json(
+                    f"https://api.telegram.org/bot{token}/getUpdates?limit=100&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D"
                 )
-                if ok:
-                    logger.info(
-                        "Zero-touch startup auto-restore completed from pinned Telegram backup "
-                        "(chat_id=%s, rows=%s, counts=%s).",
-                        chat_id,
-                        details.get("restored_rows"),
-                        details.get("restored_counts"),
-                    )
-                    return ok, msg, details
-                last_err = msg
-            except Exception as exc:
-                last_err = f"AUTO_RESTORE_ERROR: {exc}"
-                logger.warning("Startup auto-restore candidate chat_id=%s note: %s", chat_id, exc)
+                results = updates_resp.get("result") or []
+                if isinstance(results, list):
+                    recent_matches: List[Tuple[int, int, str, str]] = []
+                    candidate_set = set(candidate_chats)
+                    for upd in results:
+                        msg_obj = upd.get("message") or upd.get("channel_post") or {}
+                        c_id = (msg_obj.get("chat") or {}).get("id")
+                        doc = msg_obj.get("document") or {}
+                        f_id = doc.get("file_id")
+                        fname = str(doc.get("file_name") or "")
+                        if (
+                            c_id in candidate_set
+                            and f_id
+                            and f_id not in seen_file_ids
+                            and fname.lower().endswith((".db", ".sqlite", ".sqlite3", ".json"))
+                        ):
+                            m_id = int(msg_obj.get("message_id") or 0)
+                            recent_matches.append((m_id, int(c_id), f_id, fname))
+                    recent_matches.sort(key=lambda item: item[0], reverse=True)
+                    for _, c_id, f_id, fname in recent_matches:
+                        seen_file_ids.add(f_id)
+                        candidate_docs.append((c_id, f_id, fname, "recent_message"))
+            except Exception as upd_exc:
+                logger.debug("[STARTUP_RESTORE] getUpdates scan skipped/unavailable: %s", upd_exc)
 
+            # 3. Evaluate candidate documents in order, validating non-empty content before restoring
+            for chat_id, file_id, fname, source_label in candidate_docs:
+                try:
+                    file_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}")
+                    file_path = (file_info.get("result") or {}).get("file_path")
+                    if not file_path:
+                        last_err = "BACKUP_FILE_PATH_MISSING"
+                        continue
+
+                    dl_url = f"https://api.telegram.org/file/bot{token}/{file_path}"
+                    file_bytes = cls._telegram_download_bytes(dl_url)
+                    is_valid_non_empty, snap_u, snap_o = cls._is_snapshot_non_empty(file_bytes)
+                    logger.info(
+                        "[STARTUP_RESTORE] Candidate %s file=%s (chat_id=%s, bytes=%d, users=%d, orders=%d)",
+                        source_label,
+                        fname,
+                        chat_id,
+                        len(file_bytes),
+                        snap_u,
+                        snap_o,
+                    )
+                    if not is_valid_non_empty:
+                        logger.warning(
+                            "[STARTUP_RESTORE] Skipping empty backup candidate %s (%s) from chat_id=%s.",
+                            fname,
+                            source_label,
+                            chat_id,
+                        )
+                        last_err = "EMPTY_BACKUP_SNAPSHOT"
+                        continue
+
+                    ok, msg, details = cls.restore_backup_snapshot(
+                        raw_bytes=file_bytes,
+                        firestore_repo=firestore_repo,
+                        db=db,
+                        actor_id="startup_auto_restore",
+                    )
+                    if ok:
+                        _LAST_KNOWN_VALID_COUNTS["users"] = max(_LAST_KNOWN_VALID_COUNTS.get("users", 0), snap_u)
+                        _LAST_KNOWN_VALID_COUNTS["orders"] = max(_LAST_KNOWN_VALID_COUNTS.get("orders", 0), snap_o)
+                        logger.info(
+                            "[STARTUP_RESTORE] Restored rows=%s counts=%s from %s (%s, chat_id=%s).",
+                            details.get("restored_rows"),
+                            details.get("restored_counts"),
+                            fname,
+                            source_label,
+                            chat_id,
+                        )
+                        return ok, msg, details
+                    last_err = msg
+                except Exception as exc:
+                    last_err = f"AUTO_RESTORE_ERROR: {exc}"
+                    logger.warning("[STARTUP_RESTORE] Candidate chat_id=%s file=%s error: %s", chat_id, fname, exc)
+        elif not token or not candidate_chats:
+            last_err = "TELEGRAM_BACKUP_UNCONFIGURED"
+
+        logger.warning("[STARTUP_RESTORE] No valid non-empty backup found: %s", last_err)
         return False, last_err, {}
 
     @staticmethod

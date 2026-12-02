@@ -745,6 +745,24 @@ class TestGooglePlayService(unittest.TestCase):
         mock_from_info.assert_called_once()
         mock_from_file.assert_not_called()
 
+    @patch("app.services.google_play_service.build")
+    @patch("app.services.google_play_service.service_account.Credentials.from_service_account_info")
+    def test_google_play_client_cached_and_bounded_timeout(self, mock_from_info, mock_build):
+        """GooglePlayService caches its API client across calls and enforces bounded request_timeout."""
+        mock_from_info.return_value = MagicMock()
+        mock_build.return_value = MagicMock()
+
+        service = GooglePlayService(
+            service_account_info={"type": "service_account", "client_email": "fast@example.com"},
+            owned_packages=self.owned_packages,
+            request_timeout=5.0,
+        )
+        self.assertEqual(service.request_timeout, 5.0)
+        c1 = service._get_client()
+        c2 = service._get_client()
+        self.assertIs(c1, c2)
+        mock_build.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
