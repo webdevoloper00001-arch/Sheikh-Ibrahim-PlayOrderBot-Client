@@ -1284,7 +1284,7 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
         raw_req_path = (getattr(self, "path", "/") or "/").split("?", 1)[0].rstrip("/")
         max_allowed_bytes = (
             MAX_VIDEO_UPLOAD_BODY_BYTES
-            if raw_req_path == "/api/admin/video-tutorials/upload"
+            if raw_req_path in ("/api/admin/video-tutorials/upload", "/api/admin/database/restore")
             else MAX_WEBHOOK_BODY_BYTES
         )
 

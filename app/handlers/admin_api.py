@@ -2025,6 +2025,7 @@ def handle_admin_api_request(
         "/api/admin/payment-methods",
         "/api/admin/video-tutorials",
         "/api/admin/portfolio",
+        "/api/admin/database",
         "/api/admin/reports",
         "/api/admin/broadcast",
         "/api/admin/roles",
@@ -8393,6 +8394,123 @@ def handle_admin_api_request(
             base_headers,
             _safe_json_dumps(portfolio_data),
         )
+
+    # -------------------------------------------------------------------------
+    # Database Backup, Restore & Telegram Admin Auto-Backup (/api/admin/database/*)
+    # -------------------------------------------------------------------------
+    if norm_path.startswith("/api/admin/database/"):
+        from app.services.backup_service import BackupService, parse_multipart_backup_upload
+
+        if norm_path == "/api/admin/database/backup":
+            if norm_method != "GET":
+                return (
+                    405,
+                    base_headers,
+                    json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                )
+            fmt_param = str(query_params.get("format", ["auto"])[0]).strip().lower()
+            snap_bytes, fname, ctype, meta = BackupService.create_backup_snapshot(
+                firestore_repo=repo,
+                db=getattr(repo, "db", None),
+                fmt=fmt_param,
+            )
+            dl_headers = dict(base_headers)
+            dl_headers["Content-Type"] = ctype
+            dl_headers["Content-Disposition"] = f'attachment; filename="{fname}"'
+            dl_headers["Cache-Control"] = "no-store"
+            if aud_svc and hasattr(aud_svc, "log"):
+                try:
+                    aud_svc.log(
+                        actor_id=f"admin_{auth_user_id}",
+                        action="DATABASE_BACKUP_DOWNLOADED",
+                        target="database",
+                        details=meta,
+                    )
+                except Exception:
+                    pass
+            return (200, dl_headers, snap_bytes)
+
+        if norm_path == "/api/admin/database/restore":
+            if norm_method != "POST":
+                return (
+                    405,
+                    base_headers,
+                    json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                )
+            parsed_ok, parse_err, file_info = parse_multipart_backup_upload(headers, body_bytes)
+            if not parsed_ok or not file_info:
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({
+                        "ok": False,
+                        "success": False,
+                        "error": "invalid_backup_upload",
+                        "message": parse_err or "Invalid backup file upload.",
+                    }).encode("utf-8"),
+                )
+            ok, msg, details = BackupService.restore_backup_snapshot(
+                raw_bytes=file_info["file_bytes"],
+                firestore_repo=repo,
+                db=getattr(repo, "db", None),
+                actor_id=f"admin_{auth_user_id}",
+            )
+            if not ok:
+                return (
+                    400,
+                    base_headers,
+                    json.dumps({
+                        "ok": False,
+                        "success": False,
+                        "error": "restore_failed",
+                        "message": msg,
+                    }).encode("utf-8"),
+                )
+            if aud_svc and hasattr(aud_svc, "log"):
+                try:
+                    aud_svc.log(
+                        actor_id=f"admin_{auth_user_id}",
+                        action="DATABASE_BACKUP_RESTORED",
+                        target="database",
+                        details=details,
+                    )
+                except Exception:
+                    pass
+            return (
+                200,
+                base_headers,
+                _safe_json_dumps({
+                    "ok": True,
+                    "success": True,
+                    "message": msg,
+                    **details,
+                }),
+            )
+
+        if norm_path == "/api/admin/database/telegram-backup":
+            if norm_method != "POST":
+                return (
+                    405,
+                    base_headers,
+                    json.dumps({"ok": False, "error": "method_not_allowed", "message": "Method not allowed."}).encode("utf-8"),
+                )
+            ok, msg, details = BackupService.send_telegram_admin_backup(
+                firestore_repo=repo,
+                db=getattr(repo, "db", None),
+                admin_ids=admin_ids,
+                bot_token=bot_token,
+                force=True,
+            )
+            return (
+                200 if ok else 400,
+                base_headers,
+                _safe_json_dumps({
+                    "ok": ok,
+                    "success": ok,
+                    "message": msg,
+                    **details,
+                }),
+            )
 
     # -------------------------------------------------------------------------
     # Phase 4.4: Reports & Analytics Endpoints (/api/admin/reports)

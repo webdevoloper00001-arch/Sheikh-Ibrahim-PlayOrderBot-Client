@@ -58,8 +58,24 @@ class Database:
                 logger.error("Transaction rolled back due to error: %s", exc)
                 raise
 
+    def _snapshot_table_counts(self, conn: sqlite3.Connection) -> dict:
+        """Returns current row counts for core tables that already exist."""
+        counts = {}
+        for tbl in ("users", "orders", "kv_store", "settings"):
+            try:
+                cur = conn.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table' AND name=?;",
+                    (tbl,),
+                )
+                if cur.fetchone():
+                    row = conn.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
+                    counts[tbl] = int(row[0]) if row else 0
+            except sqlite3.Error:
+                pass
+        return counts
+
     def init_db(self) -> None:
-        """Executes the DDL schema and seeds default system settings."""
+        """Executes the DDL schema and seeds default system settings with startup safety lock."""
         schema_path = Path(__file__).parent / "schema.sql"
         if not schema_path.exists():
             raise FileNotFoundError(f"Schema file not found at {schema_path}")
@@ -68,6 +84,7 @@ class Database:
             schema_sql = f.read()
 
         with self.get_connection() as conn:
+            pre_counts = self._snapshot_table_counts(conn)
             conn.executescript(schema_sql)
             # Safe schema migrations for existing database instances
             migrations = [
@@ -122,10 +139,20 @@ class Database:
             except sqlite3.OperationalError:
                 pass
             conn.commit()
+            post_counts = self._snapshot_table_counts(conn)
+            for tbl, before_cnt in pre_counts.items():
+                after_cnt = post_counts.get(tbl, 0)
+                if after_cnt < before_cnt:
+                    raise RuntimeError(
+                        f"Startup Safety Lock triggered: table '{tbl}' row count shrank "
+                        f"from {before_cnt} to {after_cnt} during initialization."
+                    )
+            self._startup_safety_verified = True
 
         # Seed initial settings if absent
         self._seed_default_settings()
         self.checkpoint_wal("PASSIVE")
+        logger.debug("Database startup safety lock verified (pre=%s, post=%s).", pre_counts, post_counts)
 
     def _seed_default_settings(self) -> None:
         defaults = {

@@ -52,6 +52,8 @@ for pkg_name in [
 
 from config import AppConfig, resolve_database_path
 from app.database.sqlite_repo import SQLiteRepository
+from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+from app.services.backup_service import BackupService, SQLITE_HEADER_MAGIC
 from app.webhook import get_webhook_repository, reset_webhook_runtime, _shutdown_webhook_runtime
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -167,7 +169,119 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
         repo_after = get_webhook_repository()
         self.assertIsNotNone(repo_after.get_user_by_telegram_id(900004))
 
-    def test_06_client_js_untouched(self):
+    def test_06_database_backup_download_restore_roundtrip_and_telegram_dispatch(self):
+        db_file = self.tmp_dir / "data" / "playorderbot.sqlite"
+        repo = SQLiteRepository(db_path=db_file, use_mock=False)
+        self.assertTrue(getattr(repo.db, "_startup_safety_verified", False))
+
+        # Seed user & setting
+        repo.get_or_create_user(900010, username="backup_user", first_name="Backup")
+        repo.set_setting("binance_usdt_bdt_rate", "133.25")
+        repo.checkpoint_wal("TRUNCATE")
+
+        session_mgr = AdminSessionManager(firestore_repo=repo)
+        nonce_reg = NonceRegistry()
+        admin_id = 889911
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "backup_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # 1. GET /api/admin/database/backup -> valid SQLite snapshot
+        st_bak, hdrs_bak, bak_bytes = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/database/backup",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=nonce_reg,
+            admin_ids={admin_id},
+            firestore_repo=repo,
+        )
+        self.assertEqual(st_bak, 200)
+        self.assertIn(".db", hdrs_bak.get("Content-Disposition", ""))
+        self.assertTrue(bak_bytes.startswith(SQLITE_HEADER_MAGIC))
+
+        # 2. Invalid restore payload is rejected cleanly with 400
+        st_bad, _, bad_body = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/database/restore",
+            headers=headers,
+            body_bytes=b"not a valid sqlite or json backup",
+            session_manager=session_mgr,
+            nonce_registry=nonce_reg,
+            admin_ids={admin_id},
+            firestore_repo=repo,
+        )
+        self.assertEqual(st_bad, 400)
+
+        # 3. Restore valid .db snapshot into a fresh SQLiteRepository
+        target_db_file = self.tmp_dir / "data" / "restored.sqlite"
+        target_repo = SQLiteRepository(db_path=target_db_file, use_mock=False)
+        target_session_mgr = AdminSessionManager(firestore_repo=target_repo)
+        target_token, _ = target_session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "backup_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        st_res, _, res_body = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/database/restore",
+            headers={"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {target_token}"},
+            body_bytes=bak_bytes,
+            session_manager=target_session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=target_repo,
+        )
+        self.assertEqual(st_res, 200)
+        import json
+        res_json = json.loads(res_body.decode("utf-8"))
+        self.assertTrue(res_json.get("success"))
+        self.assertGreater(res_json.get("restored_rows", 0), 0)
+        self.assertIsNotNone(target_repo.get_user_by_telegram_id(900010))
+        self.assertEqual(target_repo.get_setting("binance_usdt_bdt_rate"), "133.25")
+
+        # 4. Telegram Admin auto-backup dispatch + throttling
+        from unittest.mock import patch
+        with patch.object(BackupService, "_post_telegram_document") as mock_post:
+            ok1, msg1, det1 = BackupService.send_telegram_admin_backup(
+                firestore_repo=repo,
+                admin_ids={admin_id},
+                bot_token="12345:TEST_TOKEN",
+                force=True,
+            )
+            self.assertTrue(ok1, msg1)
+            self.assertEqual(det1.get("sent_to"), [admin_id])
+            mock_post.assert_called_once()
+
+            # Second unforced call within 6h must be throttled
+            ok2, msg2, _ = BackupService.send_telegram_admin_backup(
+                firestore_repo=repo,
+                admin_ids={admin_id},
+                bot_token="12345:TEST_TOKEN",
+                force=False,
+                min_interval_seconds=21600.0,
+            )
+            self.assertFalse(ok2)
+            self.assertEqual(msg2, "THROTTLED")
+
+    def test_07_settings_page_has_backup_restore_ui_and_client_js_untouched(self):
+        with open(os.path.join(PROJECT_ROOT, "web", "src", "pages", "SettingsPage.jsx"), "r", encoding="utf-8") as fh:
+            settings_src = fh.read()
+        for snippet in (
+            "Database Backup & Restore",
+            "Download Full Backup",
+            "Send Backup to Telegram Admins",
+            "Restore Backup",
+            "/api/admin/database/backup",
+            "/api/admin/database/restore",
+            "/api/admin/database/telegram-backup",
+        ):
+            self.assertIn(snippet, settings_src, f"Missing '{snippet}' in SettingsPage.jsx")
+
         with open(os.path.join(PROJECT_ROOT, "web", "src", "api", "client.js"), "rb") as fh:
             digest = hashlib.sha256(fh.read()).hexdigest().upper()
         self.assertEqual(digest, EXPECTED_CLIENT_JS_SHA256)

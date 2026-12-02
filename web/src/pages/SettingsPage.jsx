@@ -18,6 +18,10 @@ import {
   Power,
   Layers,
   HelpCircle,
+  Database,
+  Download,
+  Upload,
+  Send,
 } from 'lucide-react';
 import { Card, CardHeader, CardBody } from '../components/common/Card';
 import { Input } from '../components/common/Input';
@@ -27,7 +31,7 @@ import { AlertBanner } from '../components/common/AlertBanner';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { settingsApi } from '../api/settings';
-import { passwordApi, getCachedUser } from '../api/client';
+import { passwordApi, getCachedUser, getSessionToken } from '../api/client';
 
 export function SettingsPage() {
   const [activeTab, setActiveTab] = useState('settings'); // 'settings' | 'history' | 'security'
@@ -62,6 +66,14 @@ export function SettingsPage() {
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [passwordSuccess, setPasswordSuccess] = useState(null);
   const [passwordError, setPasswordError] = useState(null);
+
+  // Database Backup & Restore state
+  const [isDownloadingBackup, setIsDownloadingBackup] = useState(false);
+  const [isSendingTelegramBackup, setIsSendingTelegramBackup] = useState(false);
+  const [isRestoringBackup, setIsRestoringBackup] = useState(false);
+  const [restoreFile, setRestoreFile] = useState(null);
+  const [backupSuccess, setBackupSuccess] = useState(null);
+  const [backupError, setBackupError] = useState(null);
 
   // RBAC Resolution
   const sessionUser = getCachedUser();
@@ -271,6 +283,95 @@ export function SettingsPage() {
   const hasComplexity = classCount >= 3;
   const passwordsMatch = newPassword.length > 0 && newPassword === confirmPassword;
   const isFormValid = currentPassword.trim() && hasMinLength && isDifferent && hasComplexity && passwordsMatch;
+
+  const handleDownloadBackup = async () => {
+    setIsDownloadingBackup(true);
+    setBackupError(null);
+    setBackupSuccess(null);
+    try {
+      const token = getSessionToken();
+      const resp = await fetch('/api/admin/database/backup', {
+        method: 'GET',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!resp.ok) {
+        const errText = await resp.text();
+        throw new Error(errText || `Backup download failed (${resp.status})`);
+      }
+      const blob = await resp.blob();
+      const disp = resp.headers.get('Content-Disposition') || '';
+      const match = disp.match(/filename="([^"]+)"/i);
+      const filename = match ? match[1] : `playorderbot-backup-${new Date().toISOString().slice(0, 10)}.db`;
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+      setBackupSuccess(`Downloaded full database backup (${filename}).`);
+    } catch (err) {
+      setBackupError(err.message || 'Failed to download database backup.');
+    } finally {
+      setIsDownloadingBackup(false);
+    }
+  };
+
+  const handleSendTelegramBackup = async () => {
+    setIsSendingTelegramBackup(true);
+    setBackupError(null);
+    setBackupSuccess(null);
+    try {
+      const token = getSessionToken();
+      const resp = await fetch('/api/admin/database/telegram-backup', {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) {
+        throw new Error(data.message || 'Failed to send backup to Telegram admins.');
+      }
+      setBackupSuccess(data.message || 'Database backup sent to Telegram admins.');
+    } catch (err) {
+      setBackupError(err.message || 'Failed to send backup to Telegram admins.');
+    } finally {
+      setIsSendingTelegramBackup(false);
+    }
+  };
+
+  const handleRestoreBackup = async () => {
+    if (!restoreFile) {
+      setBackupError('Please select a .db or .json backup file first.');
+      return;
+    }
+    setIsRestoringBackup(true);
+    setBackupError(null);
+    setBackupSuccess(null);
+    try {
+      const token = getSessionToken();
+      const fd = new FormData();
+      fd.append('file', restoreFile);
+      const resp = await fetch('/api/admin/database/restore', {
+        method: 'POST',
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: fd,
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.success) {
+        throw new Error(data.message || 'Database restore failed.');
+      }
+      setRestoreFile(null);
+      setBackupSuccess(
+        `Database restored successfully (${data.restored_rows || 0} records). Pre-restore safety snapshot saved.`
+      );
+      await fetchSettings();
+    } catch (err) {
+      setBackupError(err.message || 'Database restore failed.');
+    } finally {
+      setIsRestoringBackup(false);
+    }
+  };
 
   const handleChangePassword = async (e) => {
     e.preventDefault();
@@ -907,6 +1008,80 @@ export function SettingsPage() {
               </div>
             </div>
           )}
+
+          {/* Database Backup & Restore Card */}
+          <Card>
+            <CardHeader
+              title="Database Backup & Restore"
+              subtitle="Download a consistent full snapshot, dispatch a backup to Telegram Admins, or restore safely with a pre-restore safety snapshot"
+            />
+            <CardBody className="space-y-4">
+              {backupSuccess && (
+                <AlertBanner
+                  variant="success"
+                  title="Backup Operation Complete"
+                  message={backupSuccess}
+                  onClose={() => setBackupSuccess(null)}
+                />
+              )}
+              {backupError && (
+                <AlertBanner
+                  variant="error"
+                  title="Backup Operation Failed"
+                  message={backupError}
+                  onClose={() => setBackupError(null)}
+                />
+              )}
+
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  size="sm"
+                  icon={Download}
+                  onClick={handleDownloadBackup}
+                  isLoading={isDownloadingBackup}
+                >
+                  Download Full Backup
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={Send}
+                  onClick={handleSendTelegramBackup}
+                  isLoading={isSendingTelegramBackup}
+                >
+                  Send Backup to Telegram Admins
+                </Button>
+              </div>
+
+              <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
+                <div className="flex items-center gap-2">
+                  <Database className="w-4 h-4 text-slate-600" />
+                  <h4 className="text-xs font-bold text-slate-900">Restore Backup</h4>
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Upload a valid <code>.db</code> or <code>.json</code> backup snapshot. The system verifies file integrity and saves a pre-restore safety snapshot before restoring records.
+                </p>
+                <div className="flex flex-wrap items-center gap-3">
+                  <input
+                    type="file"
+                    accept=".db,.sqlite,.json"
+                    onChange={(e) => setRestoreFile(e.target.files?.[0] || null)}
+                    className="text-xs text-slate-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border file:border-slate-300 file:text-xs file:font-medium file:bg-white file:text-slate-700 hover:file:bg-slate-50"
+                  />
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    icon={Upload}
+                    onClick={handleRestoreBackup}
+                    isLoading={isRestoringBackup}
+                    disabled={!restoreFile}
+                  >
+                    Restore Backup
+                  </Button>
+                </div>
+              </div>
+            </CardBody>
+          </Card>
         </>
       )}
 
