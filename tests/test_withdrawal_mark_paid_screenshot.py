@@ -294,6 +294,72 @@ class TestWithdrawalMarkPaidScreenshot(unittest.TestCase):
         mock_send_notif.assert_called_once()
         self.assertEqual(mock_send_notif.call_args[0][0], 777666555)
 
+    @patch("app.handlers.admin_api._safe_send_telegram_notification", return_value=True)
+    def test_mark_paid_real_sqlite_repository_no_unbound_uid_error(self, mock_send_notif):
+        """End-to-end SQLiteRepository atomic_complete_payout via mark-paid succeeds without UnboundLocalError on uid."""
+        import tempfile
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.services.payout_service import PayoutService
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_file = os.path.join(tmpdir, "test_mark_paid.sqlite")
+            repo = SQLiteRepository(db_path=db_file)
+            ps = PayoutService(firestore_repo=repo)
+
+            uid = 556677889
+            repo.get_or_create_user(telegram_id=uid, username="e2e_paid_user", first_name="PaidUser")
+            repo.atomic_credit_order(
+                user_id=uid,
+                order_code="ORD-E2E-PAID-1",
+                amount_minor=15000,
+                item_type="GPC",
+                order_updates={
+                    "order_id_normalized": "GPA.5555-6666-7777-88888",
+                    "submission_status": "APPROVED",
+                    "financial_status": "CREDITED",
+                    "reward_amount_minor": 15000,
+                    "created_at": "2026-12-02T10:00:00Z",
+                },
+            )
+            ok_req, msg_req, payout = ps.request_payout(
+                user_id=uid,
+                amount_paisa=15000,
+                payment_method="bKash",
+                recipient_wallet="01711000111",
+                min_payout_paisa=5000,
+            )
+            self.assertTrue(ok_req, msg_req)
+            p_code = payout["payout_code"]
+
+            status, _, body = handle_admin_api_request(
+                method="POST",
+                path=f"/api/admin/withdrawals/{p_code}/mark-paid",
+                headers=self.auth_headers,
+                body_bytes=json.dumps({
+                    "payment_reference": "TRX-SQLITE-OK",
+                    "screenshot_base64": self.sample_data_url,
+                }).encode("utf-8"),
+                bot_token=self.bot_token,
+                admin_ids={self.admin_id},
+                session_manager=self.session_mgr,
+                nonce_registry=self.nonce_reg,
+                firestore_repo=repo,
+                payout_service=ps,
+                audit_service=self.mock_audit_service,
+            )
+
+            self.assertEqual(status, 200, body.decode("utf-8"))
+            resp_data = json.loads(body.decode("utf-8"))
+            self.assertTrue(resp_data["success"])
+            self.assertTrue(resp_data["notification_sent"])
+            updated_p = repo.get_payout_by_code(p_code)
+            self.assertEqual(updated_p["status"], "PAID")
+            bal = repo.get_balance(uid)
+            self.assertEqual(bal["reserved_paisa"], 0)
+            self.assertEqual(bal["lifetime_paid_paisa"], 15000)
+            mock_send_notif.assert_called_once()
+            self.assertEqual(mock_send_notif.call_args[0][0], uid)
+
 
 if __name__ == "__main__":
     unittest.main()

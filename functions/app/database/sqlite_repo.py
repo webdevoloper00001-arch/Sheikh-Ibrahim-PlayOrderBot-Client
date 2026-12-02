@@ -2402,6 +2402,7 @@ class SQLiteRepository(BaseRepository):
             transaction = self.client.transaction()
             payout_ref = self.client.collection("withdrawals").document(payout_code)
             ledger_ref = self.client.collection("ledger_transactions").document(entry_code)
+            txn_meta_cmp: Dict[str, Any] = {}
 
             @transactional
             def _txn(txn: Transaction) -> Tuple[bool, str]:
@@ -2414,6 +2415,8 @@ class SQLiteRepository(BaseRepository):
 
                 uid = int(p_data["user_id"])
                 amount_minor = int(p_data["amount_minor"])
+                txn_meta_cmp["uid"] = uid
+                txn_meta_cmp["amount_minor"] = amount_minor
                 balance_ref = self.client.collection("balances").document(str(uid))
                 b_snap = balance_ref.get(transaction=txn)
                 b_data = b_snap.to_dict() or {}
@@ -2464,13 +2467,15 @@ class SQLiteRepository(BaseRepository):
 
             try:
                 res = _txn(transaction)
-                if res and (res[0] if isinstance(res, tuple) else res):
+                resolved_uid = txn_meta_cmp.get("uid")
+                resolved_amount_minor = int(txn_meta_cmp.get("amount_minor") or 0)
+                if res and (res[0] if isinstance(res, tuple) else res) and resolved_uid is not None:
                     try:
                         col_orders = self.get_collection_name("orders")
-                        q = self.client.collection(col_orders).where("user_id", "in", [uid, str(uid)]).where("submission_status", "==", "APPROVED")
+                        q = self.client.collection(col_orders).where("user_id", "in", [resolved_uid, str(resolved_uid)]).where("submission_status", "==", "APPROVED")
                         fs_user_orders = [d.to_dict() for d in q.stream()]
                         fs_user_orders.sort(key=lambda x: str(x.get("created_at") or x.get("id") or ""))
-                        rem_fs = amount_minor
+                        rem_fs = resolved_amount_minor
                         for fo in fs_user_orders:
                             if rem_fs <= 0:
                                 break
@@ -2491,7 +2496,7 @@ class SQLiteRepository(BaseRepository):
                     except Exception as fs_exc:
                         logger.warning("Error attributing paid status to Firestore orders: %s", fs_exc)
                     self.invalidate_orders_cache()
-                    self.invalidate_users_cache(uid)
+                    self.invalidate_users_cache(resolved_uid)
                 return res
             except Exception as exc:
                 exc_str = str(exc).lower()
@@ -2631,6 +2636,7 @@ class SQLiteRepository(BaseRepository):
             transaction = self.client.transaction()
             payout_ref = self.client.collection("withdrawals").document(payout_code)
             ledger_ref = self.client.collection("ledger_transactions").document(entry_code)
+            txn_meta_cmp: Dict[str, Any] = {}
 
             @transactional
             def _txn(txn: Transaction) -> Tuple[bool, str]:
@@ -2643,6 +2649,8 @@ class SQLiteRepository(BaseRepository):
 
                 uid = int(p_data["user_id"])
                 amount_minor = int(p_data["amount_minor"])
+                txn_meta_cmp["uid"] = uid
+                txn_meta_cmp["amount_minor"] = amount_minor
                 balance_ref = self.client.collection("balances").document(str(uid))
                 b_snap = balance_ref.get(transaction=txn)
                 b_data = b_snap.to_dict() or {}
@@ -2698,9 +2706,11 @@ class SQLiteRepository(BaseRepository):
 
             try:
                 res = _txn(transaction)
-                if res:
+                resolved_uid = txn_meta_cmp.get("uid")
+                if res and (res[0] if isinstance(res, tuple) else res):
                     self.invalidate_orders_cache()
-                    self.invalidate_users_cache(uid)
+                    if resolved_uid is not None:
+                        self.invalidate_users_cache(resolved_uid)
                 return res
             except Exception as exc:
                 exc_str = str(exc).lower()
