@@ -359,6 +359,35 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertEqual(st_i, 200, f"Inspect failed for {target}: {body_i.decode('utf-8', errors='ignore')}")
             self.assertTrue(json.loads(body_i.decode("utf-8")).get("success"))
 
+    def test_07_my_profile_responds_immediately_without_blocking_on_refund_sync(self):
+        import time as _time
+        from app.handlers.user_handlers import show_profile
+
+        def _slow_refund_sync(*args, **kwargs):
+            _time.sleep(2.5)
+            return {"checked": 10, "refunded": 0, "status": "COMPLETED"}
+
+        self.order_svc.check_user_orders_for_refunds = _slow_refund_sync
+        update = self._make_update(999123, "fast_user", "Fast User")
+        ctx = self._make_context()
+        ctx.bot_data["order_service"] = self.order_svc
+
+        loop = asyncio.new_event_loop()
+        try:
+            t0 = _time.perf_counter()
+            loop.run_until_complete(show_profile(update, ctx))
+            elapsed = _time.perf_counter() - t0
+        finally:
+            pending = asyncio.all_tasks(loop)
+            for t in pending:
+                t.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.close()
+
+        self.assertLess(elapsed, 1.0, f"My Profile blocked for {elapsed:.2f}s waiting on refund sync")
+        update.effective_message.reply_text.assert_awaited()
+
 
 if __name__ == "__main__":
     unittest.main()

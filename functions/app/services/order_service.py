@@ -3880,15 +3880,32 @@ class OrderService:
         checked = 0
         refunded = 0
         refunded_orders: List[str] = []
-        for ord_item in to_check:
-            code = ord_item.get("order_code")
-            if not code:
-                continue
-            checked += 1
-            triggered, _, _ = self.sync_order_refund_status(code, order_obj=ord_item)
-            if triggered:
-                refunded += 1
-                refunded_orders.append(str(code))
+        valid_items = [o for o in to_check if o.get("order_code")]
+        if len(valid_items) <= 1:
+            for ord_item in valid_items:
+                code = ord_item.get("order_code")
+                checked += 1
+                triggered, _, _ = self.sync_order_refund_status(code, order_obj=ord_item)
+                if triggered:
+                    refunded += 1
+                    refunded_orders.append(str(code))
+        else:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            with ThreadPoolExecutor(max_workers=min(5, len(valid_items))) as pool:
+                fut_map = {
+                    pool.submit(self.sync_order_refund_status, o["order_code"], order_obj=o): o["order_code"]
+                    for o in valid_items
+                }
+                for fut in as_completed(fut_map):
+                    code = fut_map[fut]
+                    checked += 1
+                    try:
+                        triggered, _, _ = fut.result()
+                        if triggered:
+                            refunded += 1
+                            refunded_orders.append(str(code))
+                    except Exception as sync_exc:
+                        logger.debug("Concurrent refund sync error for order %s: %s", code, sync_exc)
 
         if refunded > 0:
             logger.info(

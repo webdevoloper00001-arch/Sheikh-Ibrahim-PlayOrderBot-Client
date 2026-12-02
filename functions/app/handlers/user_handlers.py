@@ -421,11 +421,19 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     ratio_jpy = _fmt_ratio("JPY", 100)
     ratio_aud = _fmt_ratio("AUD", 1.4)
 
-    # Immediate lightweight refund sync before rendering profile balances
+    # Non-blocking background refund sync so My Profile renders immediately (<1s)
     os_svc_prof = context.bot_data.get("order_service")
     if os_svc_prof is not None and hasattr(os_svc_prof, "check_user_orders_for_refunds"):
         try:
-            os_svc_prof.check_user_orders_for_refunds(user_id, max_orders=15, min_interval_seconds=15.0)
+            loop = asyncio.get_running_loop()
+            loop.create_task(
+                asyncio.to_thread(
+                    os_svc_prof.check_user_orders_for_refunds,
+                    user_id,
+                    max_orders=10,
+                    min_interval_seconds=60.0,
+                )
+            )
         except Exception:
             pass
 
@@ -2842,7 +2850,7 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
         os_svc_w = context.bot_data.get("order_service")
         if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
             try:
-                os_svc_w.check_user_orders_for_refunds(uid, max_orders=25, min_interval_seconds=0.0)
+                await asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=25, min_interval_seconds=0.0)
             except Exception:
                 pass
 
@@ -3118,7 +3126,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         os_svc_w = context.bot_data.get("order_service")
         if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
             try:
-                os_svc_w.check_user_orders_for_refunds(uid, max_orders=25, min_interval_seconds=0.0)
+                await asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=25, min_interval_seconds=0.0)
             except Exception:
                 pass
 
