@@ -114,8 +114,8 @@ async def _safe_reply_text(
         return None
     try:
         return await message.reply_text(text, reply_markup=reply_markup, parse_mode=parse_mode, **kwargs)
-    except telegram.error.BadRequest as exc:
-        if "parse" in str(exc).lower() or "entities" in str(exc).lower():
+    except Exception as exc:
+        if "parse" in str(exc).lower() or "entities" in str(exc).lower() or "markdown" in str(exc).lower():
             logger.warning("Markdown entity parsing failed (%s); falling back to plain text for user response.", exc)
             return await message.reply_text(text, reply_markup=reply_markup, parse_mode=None, **kwargs)
         raise
@@ -133,8 +133,8 @@ async def _safe_edit_message_text(
         return None
     try:
         return await query.edit_message_text(text, reply_markup=reply_markup, parse_mode=parse_mode, **kwargs)
-    except telegram.error.BadRequest as exc:
-        if "parse" in str(exc).lower() or "entities" in str(exc).lower():
+    except Exception as exc:
+        if "parse" in str(exc).lower() or "entities" in str(exc).lower() or "markdown" in str(exc).lower():
             logger.warning("Markdown entity parsing failed in edit_message_text (%s); falling back to plain text.", exc)
             return await query.edit_message_text(text, reply_markup=reply_markup, parse_mode=None, **kwargs)
         raise
@@ -258,9 +258,10 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     us: UserService = context.bot_data["user_service"]
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
 
+    profile = None
     if user and hasattr(us, "sync_telegram_user"):
         profile = us.sync_telegram_user(user)
-    else:
+    if not isinstance(profile, dict):
         user_id_val = user.id if (user and isinstance(getattr(user, "id", None), int)) else 0
         username_val = user.username if (user and isinstance(getattr(user, "username", None), str)) else None
         first_name_val = user.first_name if (user and isinstance(getattr(user, "first_name", None), str)) else None
@@ -268,8 +269,8 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             user_id_val,
             username_val,
             first_name_val,
-        )
-    user_id = profile["id"]
+        ) or {}
+    user_id = profile.get("id") or profile.get("telegram_id") or (user.id if user else 0)
 
     # 1. User Information (Actual Telegram account details)
     fn = getattr(user, "full_name", None) if user else None
@@ -281,7 +282,7 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     else:
         user_full_name = profile.get("first_name") or "User"
 
-    telegram_id = profile["telegram_id"]
+    telegram_id = profile.get("telegram_id") or user_id
 
     raw_uname = getattr(user, "username", None) if user else profile.get("username")
     username = raw_uname if (isinstance(raw_uname, str) and raw_uname.strip()) else profile.get("username")
@@ -356,8 +357,16 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     rate_jpy_gpc_jpy = _fmt_rate_val(r_g_jpy)
     rate_aud_gpc_aud = _fmt_rate_val(r_g_aud)
 
-    gpc_rate = int(float(r_g_usd)) if float(r_g_usd).is_integer() else float(r_g_usd)
-    coupon_rate = int(float(r_c_usd)) if float(r_c_usd).is_integer() else float(r_c_usd)
+    try:
+        gpc_f = float(r_g_usd)
+        gpc_rate = int(gpc_f) if gpc_f.is_integer() else gpc_f
+    except (ValueError, TypeError):
+        gpc_rate = 80
+    try:
+        coupon_f = float(r_c_usd)
+        coupon_rate = int(coupon_f) if coupon_f.is_integer() else coupon_f
+    except (ValueError, TypeError):
+        coupon_rate = 70
     if profile.get("custom_rate_enabled"):
         if profile.get("custom_gpc_rate_bdt") is not None:
             try:
@@ -420,23 +429,23 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             pass
 
     # 3. Available and Refunded Product Balances
-    product_balances = us.get_user_product_balances(user_id)
-    available_gpc_val = product_balances.get("available_gpc", 0)
-    available_coupon_val = product_balances.get("available_coupon", 0)
-    refunded_gpc_val = product_balances.get("refunded_gpc", 0)
-    refunded_coupon_val = product_balances.get("refunded_coupon", 0)
+    product_balances = us.get_user_product_balances(user_id) or {}
+    available_gpc_val = product_balances.get("available_gpc", 0) or 0
+    available_coupon_val = product_balances.get("available_coupon", 0) or 0
+    refunded_gpc_val = product_balances.get("refunded_gpc", 0) or 0
+    refunded_coupon_val = product_balances.get("refunded_coupon", 0) or 0
 
     # 4. Actual Available and Pending Balances from Ledger
     ls = context.bot_data.get("ledger_service")
     if ls:
-        bal = ls.get_user_balance(user_id)
-        avail_paisa = bal.get("available_paisa", 0)
-        pend_paisa = bal.get("pending_paisa", 0)
+        bal = ls.get_user_balance(user_id) or {}
+        avail_paisa = int(bal.get("available_paisa", 0) or 0)
+        pend_paisa = int(bal.get("pending_paisa", 0) or 0)
     else:
         avail_paisa = 0
         pend_paisa = 0
 
-    total_calc = (float(available_gpc_val) * gpc_rate) + (float(available_coupon_val) * coupon_rate)
+    total_calc = (float(available_gpc_val) * float(gpc_rate)) + (float(available_coupon_val) * float(coupon_rate))
     if float(total_calc).is_integer():
         total_available_bdt_val = int(total_calc)
     else:
@@ -642,9 +651,10 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         binance_username_display=binance_username_display,
     )
     if query:
-        await query.edit_message_text(text, reply_markup=None, parse_mode="Markdown")
+        await _safe_edit_message_text(query, text, reply_markup=None, parse_mode="Markdown")
     elif update.effective_message:
-        await update.effective_message.reply_text(
+        await _safe_reply_text(
+            update.effective_message,
             text,
             reply_markup=get_reference_reply_keyboard(lang),
             parse_mode="Markdown",
@@ -3532,7 +3542,7 @@ async def ref_handle_my_all_orders(update: Update, context: ContextTypes.DEFAULT
     text = get_message("ref_my_all_orders_menu", lang)
     reply_markup = get_orders_report_keyboard(lang)
     if update.effective_message:
-        await update.effective_message.reply_text(text, reply_markup=reply_markup, parse_mode="Markdown")
+        await _safe_reply_text(update.effective_message, text, reply_markup=reply_markup, parse_mode="Markdown")
 
 
 async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -3743,7 +3753,8 @@ async def ref_handle_search_order_input(update: Update, context: ContextTypes.DE
                 if (is_rejected_or_expired and order_code and order.get("user_id") == profile["id"])
                 else get_reference_reply_keyboard(lang)
             )
-        await update.effective_message.reply_text(
+        await _safe_reply_text(
+            update.effective_message,
             res_text,
             reply_markup=search_reply_markup,
             parse_mode="Markdown",
@@ -4596,7 +4607,7 @@ async def ref_handle_payment_history(update: Update, context: ContextTypes.DEFAU
     text = get_message("ref_payment_history_menu", lang)
     reply_markup = get_payment_history_keyboard(lang)
     if update.effective_message:
-        await update.effective_message.reply_text(text, reply_markup=reply_markup, parse_mode="Markdown")
+        await _safe_reply_text(update.effective_message, text, reply_markup=reply_markup, parse_mode="Markdown")
 
 
 async def ref_payment_history_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -4698,7 +4709,7 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
     if data == "pay_history:menu":
         text = get_message("ref_payment_history_menu", lang)
         reply_markup = get_payment_history_keyboard(lang)
-        await query.edit_message_text(text, reply_markup=reply_markup, parse_mode="Markdown")
+        await _safe_edit_message_text(query, text, reply_markup=reply_markup, parse_mode="Markdown")
         return
 
     if data == "pay_history:pdf":
@@ -4932,7 +4943,7 @@ async def ref_handle_help(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
     active_tutorials = ts.list_tutorials(active_only=True) if ts else []
     reply_markup = get_help_tutorial_keyboard(lang, tutorials=active_tutorials)
     if update.effective_message:
-        await update.effective_message.reply_text(text, reply_markup=reply_markup, parse_mode="Markdown")
+        await _safe_reply_text(update.effective_message, text, reply_markup=reply_markup, parse_mode="Markdown")
 
 
 async def ref_help_tutorial_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
