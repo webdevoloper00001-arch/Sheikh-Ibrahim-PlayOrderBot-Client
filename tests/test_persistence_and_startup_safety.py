@@ -607,6 +607,73 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
             self.assertIn("REFUSED_SHRINKING_DB", msg_b2)
             mock_post.assert_not_called()
 
+    def test_13_near_empty_db_refused_auto_backup_and_restores_over_seeded_admin_on_startup(self):
+        """
+        (a) Near-empty DB (<= 1 user, 0 orders) is refused for automatic backup even with zero prior counts.
+        (b) Valid non-empty DB uploads and pins in BACKUP_CHAT_ID.
+        (c) Fresh container with 1 seeded user and 0 orders still auto-restores from BACKUP_CHAT_ID pinned backup.
+        """
+        from unittest.mock import patch
+        from app.services import backup_service as bmod
+
+        bmod._LAST_AUTO_BACKUP_TS = 0.0
+        bmod._LAST_KNOWN_VALID_COUNTS["users"] = 0
+        bmod._LAST_KNOWN_VALID_COUNTS["orders"] = 0
+        bmod._RESTORED_REPO_KEYS.clear()
+
+        os.environ["BACKUP_CHAT_ID"] = "-100777666555"
+        os.environ["TELEGRAM_BOT_TOKEN"] = "12345:PIN_GUARD"
+
+        # (a) 1 seeded user, 0 orders -> automatic backup refused
+        near_empty_db = self.tmp_dir / "data" / "near_empty.sqlite"
+        near_empty_repo = SQLiteRepository(db_path=near_empty_db, use_mock=False)
+        near_empty_repo.get_or_create_user(100001, username="seeded_admin", first_name="Admin")
+
+        with patch.object(BackupService, "_post_telegram_document") as mock_post:
+            ok_ne, msg_ne, _ = BackupService.send_telegram_admin_backup(near_empty_repo, db=near_empty_repo.db, force=False)
+            self.assertFalse(ok_ne)
+            self.assertIn("REFUSED_NEAR_EMPTY_DB", msg_ne)
+            mock_post.assert_not_called()
+
+        # (b) Valid DB (2 users, 1 order) -> uploads and pins in BACKUP_CHAT_ID
+        valid_db = self.tmp_dir / "data" / "valid_pin_src.sqlite"
+        valid_repo = SQLiteRepository(db_path=valid_db, use_mock=False)
+        valid_repo.get_or_create_user(200001, username="u1", first_name="U1")
+        valid_repo.get_or_create_user(200002, username="u2", first_name="U2")
+        valid_repo.atomic_credit_order(
+            user_id=200001,
+            order_code="ORD-PIN-1",
+            amount_minor=8000,
+            item_type="GPC",
+            order_updates={"order_id_normalized": "GPA.2000-0001-0001-00001", "submission_status": "APPROVED"},
+        )
+        valid_repo.checkpoint_wal("TRUNCATE")
+        valid_bytes, _, _, _ = BackupService.create_backup_snapshot(valid_repo, db=valid_repo.db)
+
+        with patch.object(BackupService, "_post_telegram_document", return_value=7788) as mock_post, \
+             patch.object(BackupService, "_pin_telegram_message") as mock_pin:
+            ok_up, msg_up, det_up = BackupService.send_telegram_admin_backup(valid_repo, db=valid_repo.db, force=False)
+            self.assertTrue(ok_up, msg_up)
+            mock_post.assert_called_once()
+            mock_pin.assert_called_once_with("12345:PIN_GUARD", -100777666555, 7788)
+            self.assertEqual(det_up.get("pinned_in"), [-100777666555])
+
+        # (c) Fresh container with 1 seeded user & 0 orders auto-restores from pinned backup
+        def _fake_get_json(url: str):
+            if "getChat" in url:
+                return {"ok": True, "result": {"pinned_message": {"document": {"file_id": "PINNED_VALID_7788", "file_name": "backup.db"}}}}
+            if "getFile" in url:
+                return {"ok": True, "result": {"file_path": "documents/backup.db"}}
+            return {}
+
+        with patch.object(BackupService, "_telegram_get_json", side_effect=_fake_get_json), \
+             patch.object(BackupService, "_telegram_download_bytes", return_value=valid_bytes):
+            ok_r, msg_r, _ = BackupService.auto_restore_from_telegram_if_empty(near_empty_repo, db=near_empty_repo.db)
+            self.assertTrue(ok_r, msg_r)
+            self.assertIsNotNone(near_empty_repo.get_user_by_telegram_id(200001))
+            self.assertIsNotNone(near_empty_repo.get_user_by_telegram_id(200002))
+            self.assertEqual(len(near_empty_repo.get_all_orders()), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

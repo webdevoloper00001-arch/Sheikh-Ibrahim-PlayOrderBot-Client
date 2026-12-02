@@ -38,6 +38,7 @@ _LAST_AUTO_BACKUP_TS: float = 0.0
 _DEBOUNCE_TIMER: Optional[threading.Timer] = None
 _DEBOUNCE_LOCK = threading.Lock()
 _LAST_KNOWN_VALID_COUNTS: Dict[str, int] = {"users": 0, "orders": 0}
+_RESTORED_REPO_KEYS: Set[str] = set()
 
 CRITICAL_BACKUP_COLLECTIONS: Set[str] = {
     "users",
@@ -474,6 +475,12 @@ class BackupService:
                         f"REFUSED_SHRINKING_DB: Local DB (users={cur_users}, orders={cur_orders}) has fewer records than last known valid snapshot (users={known_u}, orders={known_o}); refusing automatic overwrite.",
                         {},
                     )
+                if cur_users <= 1 and cur_orders == 0:
+                    return (
+                        False,
+                        f"REFUSED_NEAR_EMPTY_DB: Local database is near-empty (users={cur_users}, orders={cur_orders}); refusing automatic backup upload/pin over existing backup.",
+                        {},
+                    )
 
             snap_bytes, fname, _, meta = cls.create_backup_snapshot(firestore_repo, db=db)
             bot_name = get_bot_display_name()
@@ -497,7 +504,12 @@ class BackupService:
                                 cls._pin_telegram_message(token, chat_id, msg_id)
                                 pinned_in.append(chat_id)
                             except Exception as pin_exc:
-                                logger.debug("pinChatMessage note for chat %s: %s", chat_id, pin_exc)
+                                logger.warning(
+                                    "Failed to pin backup message_id=%s in BACKUP_CHAT_ID=%s (check bot pin permissions): %s",
+                                    msg_id,
+                                    chat_id,
+                                    pin_exc,
+                                )
                 except Exception as exc:
                     errors.append(f"{chat_id}: {exc}")
 
@@ -713,11 +725,12 @@ class BackupService:
         snapshot is non-empty, and restores all tables + live caches before serving traffic.
         """
         cur_u, cur_o = cls._get_local_db_counts(firestore_repo, db=db)
-        if cur_u > 0 or cur_o > 0:
+        repo_key = str(getattr(firestore_repo, "db_path", None) or id(firestore_repo or db))
+        if cur_u > 1 or cur_o > 0 or (cur_u > 0 and repo_key in _RESTORED_REPO_KEYS):
             _LAST_KNOWN_VALID_COUNTS["users"] = max(_LAST_KNOWN_VALID_COUNTS.get("users", 0), cur_u)
             _LAST_KNOWN_VALID_COUNTS["orders"] = max(_LAST_KNOWN_VALID_COUNTS.get("orders", 0), cur_o)
             logger.info(
-                "[STARTUP_RESTORE] Local DB is not empty (users=%d, orders=%d); preserving existing local database.",
+                "[STARTUP_RESTORE] status=LOCAL_DB_NOT_EMPTY users=%d orders=%d file_id=none",
                 cur_u,
                 cur_o,
             )
@@ -808,12 +821,12 @@ class BackupService:
                         snap_u,
                         snap_o,
                     )
-                    if not is_valid_non_empty:
+                    if not is_valid_non_empty or (snap_u <= cur_u and snap_o <= cur_o):
                         logger.warning(
-                            "[STARTUP_RESTORE] Skipping empty backup candidate %s (%s) from chat_id=%s.",
-                            fname,
-                            source_label,
-                            chat_id,
+                            "[STARTUP_RESTORE] status=SKIPPED_CANDIDATE users=%d orders=%d file_id=%s",
+                            snap_u,
+                            snap_o,
+                            file_id,
                         )
                         last_err = "EMPTY_BACKUP_SNAPSHOT"
                         continue
@@ -825,13 +838,15 @@ class BackupService:
                         actor_id="startup_auto_restore",
                     )
                     if ok:
+                        _RESTORED_REPO_KEYS.add(repo_key)
                         _LAST_KNOWN_VALID_COUNTS["users"] = max(_LAST_KNOWN_VALID_COUNTS.get("users", 0), snap_u)
                         _LAST_KNOWN_VALID_COUNTS["orders"] = max(_LAST_KNOWN_VALID_COUNTS.get("orders", 0), snap_o)
                         logger.info(
-                            "[STARTUP_RESTORE] Restored rows=%s counts=%s from %s (%s, chat_id=%s).",
+                            "[STARTUP_RESTORE] status=RESTORED users=%d orders=%d file_id=%s rows=%s source=%s chat_id=%s",
+                            snap_u,
+                            snap_o,
+                            file_id,
                             details.get("restored_rows"),
-                            details.get("restored_counts"),
-                            fname,
                             source_label,
                             chat_id,
                         )
@@ -843,7 +858,12 @@ class BackupService:
         elif not token or not candidate_chats:
             last_err = "TELEGRAM_BACKUP_UNCONFIGURED"
 
-        logger.warning("[STARTUP_RESTORE] No valid non-empty backup found: %s", last_err)
+        logger.warning(
+            "[STARTUP_RESTORE] status=%s users=%d orders=%d file_id=none",
+            last_err,
+            cur_u,
+            cur_o,
+        )
         return False, last_err, {}
 
     @staticmethod
