@@ -791,7 +791,7 @@ class SQLiteRepository(BaseRepository):
             try:
                 from app.services.backup_service import BackupService, CRITICAL_BACKUP_COLLECTIONS
                 if collection in CRITICAL_BACKUP_COLLECTIONS:
-                    BackupService.schedule_debounced_auto_backup(self, db=getattr(self, "db", None), delay_seconds=30.0)
+                    BackupService.schedule_debounced_auto_backup(self, db=getattr(self, "db", None), delay_seconds=10.0)
             except Exception:
                 pass
 

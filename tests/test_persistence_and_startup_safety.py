@@ -451,6 +451,76 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
         parsed = json.loads(body.decode("utf-8"))
         self.assertTrue(parsed.get("success"), parsed)
 
+    def test_11_seamless_restart_simulation_with_admin_fallback_and_live_cache_hydration(self):
+        """
+        Full Render sleep/restart simulation:
+        1. Instance 1 creates user, balance, approved order, withdrawal, and settings -> snapshot.
+        2. Instance 2 boots on empty DB with ADMIN_IDS={111, 222} (111 has no pin, 222 has pinned backup).
+        3. auto_restore_from_telegram_if_empty falls back to 222, restores all tables,
+           and hydrates live in-memory caches immediately.
+        """
+        from unittest.mock import patch
+
+        db1 = self.tmp_dir / "data" / "instance1.sqlite"
+        repo1 = SQLiteRepository(db_path=db1, use_mock=False)
+        repo1.get_or_create_user(930001, username="restart_user", first_name="Restart")
+        repo1._mock_data["balances"]["930001"] = {"available_paisa": 42000, "pending_paisa": 5000}
+        repo1.create_order({
+            "order_code": "ORD-RESTART-1",
+            "user_id": 930001,
+            "order_id_normalized": "GPA.3333-4444-5555-66666",
+            "submission_status": "APPROVED",
+            "reward_amount_minor": 42000,
+        })
+        repo1._mock_data["withdrawals"]["PAY-RESTART-1"] = {
+            "payout_code": "PAY-RESTART-1",
+            "user_id": 930001,
+            "payment_method": "bKash",
+            "amount_minor": 5000,
+            "status": "REQUESTED",
+        }
+        repo1.set_setting("binance_usdt_bdt_rate", "135.75")
+        repo1.set_setting("bot_display_name", "SeamlessRestartBot")
+        repo1.checkpoint_wal("TRUNCATE")
+
+        snap_bytes, _, _, _ = BackupService.create_backup_snapshot(repo1, db=repo1.db)
+
+        # Simulate ephemeral disk wipe on Instance 2
+        SQLiteRepository.invalidate_all_caches()
+        os.environ.pop("BACKUP_CHAT_ID", None)
+        os.environ["TELEGRAM_BOT_TOKEN"] = "12345:RESTART_TOKEN"
+        db2 = self.tmp_dir / "data" / "instance2_fresh.sqlite"
+        repo2 = SQLiteRepository(db_path=db2, use_mock=False)
+
+        def _fake_get_json(url: str):
+            if "getChat" in url:
+                if "chat_id=111" in url:
+                    return {"ok": True, "result": {}}  # Primary admin has no pinned backup
+                if "chat_id=222" in url:
+                    return {"ok": True, "result": {"pinned_message": {"document": {"file_id": "FALLBACK_PIN_99"}}}}
+            if "getFile" in url and "FALLBACK_PIN_99" in url:
+                return {"ok": True, "result": {"file_path": "documents/full_restart.db"}}
+            return {}
+
+        with patch.object(BackupService, "_telegram_get_json", side_effect=_fake_get_json), \
+             patch.object(BackupService, "_telegram_download_bytes", return_value=snap_bytes):
+            ok_r, msg_r, det_r = BackupService.auto_restore_from_telegram_if_empty(
+                repo2,
+                db=repo2.db,
+                admin_ids={111, 222},
+            )
+            self.assertTrue(ok_r, msg_r)
+            self.assertIn("restored_counts", det_r)
+
+        # Live caches must immediately reflect all restored data
+        self.assertEqual(repo2.get_user_balance(930001).get("available_paisa"), 42000)
+        self.assertEqual(len(repo2.get_all_orders()), 1)
+        self.assertEqual(repo2.get_all_orders()[0].get("order_code"), "ORD-RESTART-1")
+        self.assertEqual(len(repo2.get_all_withdrawals()), 1)
+        self.assertEqual(repo2.get_all_withdrawals()[0].get("payout_code"), "PAY-RESTART-1")
+        self.assertEqual(repo2.get_setting("binance_usdt_bdt_rate"), "135.75")
+        self.assertEqual(repo2.get_setting("bot_display_name"), "SeamlessRestartBot")
+
 
 if __name__ == "__main__":
     unittest.main()

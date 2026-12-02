@@ -290,6 +290,9 @@ class BackupService:
 
                     restored_rows = 0
                     restored_tables: List[str] = []
+                    restored_counts_by_table: Dict[str, int] = {}
+                    if firestore_repo is not None:
+                        firestore_repo._suppress_auto_backup = True
                     with target_db.transaction() as dst_conn:
                         dst_tables = {
                             str(r[0])
@@ -343,35 +346,33 @@ class BackupService:
                                 )
                                 restored_rows += len(rows)
                                 restored_tables.append(tbl)
+                                restored_counts_by_table[tbl] = len(rows)
                         finally:
                             dst_conn.execute("PRAGMA foreign_keys = ON;")
                 finally:
                     src_conn.close()
 
-                if firestore_repo is not None:
-                    if hasattr(firestore_repo, "invalidate_all_caches"):
-                        firestore_repo.invalidate_all_caches()
-                    if hasattr(firestore_repo, "_load_from_sqlite") and getattr(firestore_repo, "_persist_enabled", False):
-                        firestore_repo._load_from_sqlite()
-                    if hasattr(firestore_repo, "checkpoint_wal"):
-                        firestore_repo.checkpoint_wal("PASSIVE")
+                cls._hydrate_live_caches(firestore_repo)
 
                 logger.info(
-                    "SQLite backup restored by %s (rows=%d, tables=%s, pre_snap=%s)",
+                    "SQLite backup restored by %s (rows=%d, table_counts=%s, pre_snap=%s)",
                     actor_id,
                     restored_rows,
-                    restored_tables,
+                    restored_counts_by_table,
                     pre_snap,
                 )
                 return True, "Database backup restored successfully.", {
                     "format": "sqlite",
                     "restored_rows": restored_rows,
                     "restored_tables": restored_tables,
+                    "restored_counts": restored_counts_by_table,
                     "pre_restore_snapshot": pre_snap,
                 }
             except sqlite3.Error as exc:
                 return False, f"Invalid or corrupted SQLite backup file: {exc}", {}
             finally:
+                if firestore_repo is not None:
+                    firestore_repo._suppress_auto_backup = False
                 try:
                     tmp_path.unlink(missing_ok=True)
                 except OSError:
@@ -590,6 +591,28 @@ class BackupService:
                 pass
         return True
 
+    @staticmethod
+    def _hydrate_live_caches(firestore_repo: Any) -> None:
+        """Reloads repository caches and clears stale runtime overrides after restore."""
+        if firestore_repo is not None:
+            if hasattr(firestore_repo, "invalidate_all_caches"):
+                firestore_repo.invalidate_all_caches()
+            if hasattr(firestore_repo, "_load_from_sqlite") and getattr(firestore_repo, "_persist_enabled", False):
+                firestore_repo._load_from_sqlite()
+            if hasattr(firestore_repo, "checkpoint_wal"):
+                firestore_repo.checkpoint_wal("PASSIVE")
+        try:
+            from config import set_bot_display_name, set_binance_usdt_bdt_rate
+            set_bot_display_name(None)
+            set_binance_usdt_bdt_rate(None)
+        except Exception:
+            pass
+        try:
+            from app.services.settings_service import SettingsService
+            SettingsService._runtime_settings.clear()
+        except Exception:
+            pass
+
     @classmethod
     def auto_restore_from_telegram_if_empty(
         cls,
@@ -600,49 +623,65 @@ class BackupService:
     ) -> Tuple[bool, str, Dict[str, Any]]:
         """
         Zero-Touch Startup Auto-Restore:
-        If local database is empty (zero users & zero orders), fetches `getChat` on
-        BACKUP_CHAT_ID / ADMIN_IDS[0], downloads `pinned_message.document` via `getFile`,
-        validates integrity, and restores all records before serving traffic.
+        If local database is empty (zero users & zero orders), checks BACKUP_CHAT_ID /
+        configured ADMIN_IDS via `getChat`, downloads `pinned_message.document` via `getFile`,
+        validates integrity, and restores all tables + live caches before serving traffic.
         """
         if not cls._is_local_db_empty(firestore_repo, db=db):
+            logger.info("Startup safety check: LOCAL_DB_NOT_EMPTY (preserving existing local database).")
             return False, "LOCAL_DB_NOT_EMPTY", {}
 
         token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
-        chat_id, _ = resolve_backup_chat_id(admin_ids)
-        if not token or chat_id is None:
+        primary_chat_id, all_admins = resolve_backup_chat_id(admin_ids)
+        candidate_chats: List[int] = []
+        if primary_chat_id is not None:
+            candidate_chats.append(primary_chat_id)
+        for aid in all_admins:
+            if aid not in candidate_chats:
+                candidate_chats.append(aid)
+
+        if not token or not candidate_chats:
             return False, "TELEGRAM_BACKUP_UNCONFIGURED", {}
 
-        try:
-            chat_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getChat?chat_id={chat_id}")
-            pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
-            doc = pinned.get("document") or {}
-            file_id = doc.get("file_id")
-            if not file_id:
-                return False, "NO_PINNED_BACKUP_DOCUMENT", {}
+        last_err = "NO_PINNED_BACKUP_DOCUMENT"
+        for chat_id in candidate_chats:
+            try:
+                chat_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getChat?chat_id={chat_id}")
+                pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
+                doc = pinned.get("document") or {}
+                file_id = doc.get("file_id")
+                if not file_id:
+                    continue
 
-            file_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}")
-            file_path = (file_info.get("result") or {}).get("file_path")
-            if not file_path:
-                return False, "BACKUP_FILE_PATH_MISSING", {}
+                file_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}")
+                file_path = (file_info.get("result") or {}).get("file_path")
+                if not file_path:
+                    last_err = "BACKUP_FILE_PATH_MISSING"
+                    continue
 
-            dl_url = f"https://api.telegram.org/file/bot{token}/{file_path}"
-            file_bytes = cls._telegram_download_bytes(dl_url)
-            ok, msg, details = cls.restore_backup_snapshot(
-                raw_bytes=file_bytes,
-                firestore_repo=firestore_repo,
-                db=db,
-                actor_id="startup_auto_restore",
-            )
-            if ok:
-                logger.info(
-                    "Zero-touch startup auto-restore completed from pinned Telegram backup (chat_id=%s, rows=%s).",
-                    chat_id,
-                    details.get("restored_rows"),
+                dl_url = f"https://api.telegram.org/file/bot{token}/{file_path}"
+                file_bytes = cls._telegram_download_bytes(dl_url)
+                ok, msg, details = cls.restore_backup_snapshot(
+                    raw_bytes=file_bytes,
+                    firestore_repo=firestore_repo,
+                    db=db,
+                    actor_id="startup_auto_restore",
                 )
-            return ok, msg, details
-        except Exception as exc:
-            logger.warning("Zero-touch startup auto-restore note: %s", exc)
-            return False, f"AUTO_RESTORE_ERROR: {exc}", {}
+                if ok:
+                    logger.info(
+                        "Zero-touch startup auto-restore completed from pinned Telegram backup "
+                        "(chat_id=%s, rows=%s, counts=%s).",
+                        chat_id,
+                        details.get("restored_rows"),
+                        details.get("restored_counts"),
+                    )
+                    return ok, msg, details
+                last_err = msg
+            except Exception as exc:
+                last_err = f"AUTO_RESTORE_ERROR: {exc}"
+                logger.warning("Startup auto-restore candidate chat_id=%s note: %s", chat_id, exc)
+
+        return False, last_err, {}
 
     @staticmethod
     def _telegram_get_json(url: str) -> Dict[str, Any]:
