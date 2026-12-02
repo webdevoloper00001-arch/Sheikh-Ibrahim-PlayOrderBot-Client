@@ -266,6 +266,34 @@ class TestWithdrawalMarkPaidScreenshot(unittest.TestCase):
                 self.assertEqual(mock_client.post.call_args[1]["json"]["chat_id"], "998877")
                 self.assertEqual(mock_client.post.call_args[1]["json"]["photo"], "https://example.com/proof.jpg")
 
+    @patch("app.handlers.admin_api._safe_send_telegram_notification", return_value=True)
+    def test_mark_paid_resolves_internal_user_id_via_repo_telegram_id(self, mock_send_notif):
+        """When payout.user_id is an internal DB row ID, mark-paid resolves the user's telegram_id from repo."""
+        self.mock_repo.get_payout_by_code.return_value = {
+            "payout_code": "WTH-INT-004",
+            "user_id": 42,
+            "status": "APPROVED",
+            "amount_minor": 60000,
+            "payment_method": "Nagad",
+        }
+        self.mock_repo.get_user.return_value = {
+            "id": 42,
+            "telegram_id": 777666555,
+            "username": "real_user",
+        }
+        self.mock_payout_service.admin_process_payout.return_value = (True, "PAID")
+
+        status, _, body = self.dispatch(
+            "/api/admin/withdrawals/WTH-INT-004/mark-paid",
+            body={"payment_reference": "TRX-INT-444"},
+        )
+        self.assertEqual(status, 200)
+        resp_data = json.loads(body.decode("utf-8"))
+        self.assertTrue(resp_data["success"])
+        self.assertTrue(resp_data["notification_sent"])
+        mock_send_notif.assert_called_once()
+        self.assertEqual(mock_send_notif.call_args[0][0], 777666555)
+
 
 if __name__ == "__main__":
     unittest.main()
