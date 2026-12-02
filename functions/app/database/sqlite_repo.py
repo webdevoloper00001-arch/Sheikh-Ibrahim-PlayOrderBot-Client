@@ -41,7 +41,18 @@ from app.database.connection import Database
 
 logger = logging.getLogger("PlayOrderBot.SQLite")
 
-firestore = None
+class _LocalFirestoreQuery:
+    ASCENDING = "ASCENDING"
+    DESCENDING = "DESCENDING"
+
+
+class _LocalFirestoreModule:
+    Query = _LocalFirestoreQuery
+    SERVER_TIMESTAMP = "SERVER_TIMESTAMP"
+    transactional = staticmethod(lambda f: f)
+
+
+firestore = _LocalFirestoreModule
 Client = Any
 Transaction = Any
 transactional = lambda f: f
@@ -315,26 +326,26 @@ class _MockDocRef:
         self._col = col
         self.id = str(doc_id)
 
-    def get(self) -> _MockDocSnapshot:
+    def get(self, **kwargs: Any) -> _MockDocSnapshot:
         col_data = self._repo._mock_data.get(self._col, {})
         data = col_data.get(self.id)
         return _MockDocSnapshot(self.id, data)
 
-    def set(self, data: Dict[str, Any], merge: bool = False) -> None:
+    def set(self, data: Dict[str, Any], merge: bool = False, **kwargs: Any) -> None:
         col_data = self._repo._mock_data.setdefault(self._col, AutoPersistCollection(self._repo, self._col))
         if merge and self.id in col_data:
             col_data[self.id].update(data)
         else:
             col_data[self.id] = data
 
-    def update(self, data: Dict[str, Any]) -> None:
+    def update(self, data: Dict[str, Any], **kwargs: Any) -> None:
         col_data = self._repo._mock_data.setdefault(self._col, AutoPersistCollection(self._repo, self._col))
         if self.id in col_data:
             col_data[self.id].update(data)
         else:
             col_data[self.id] = data
 
-    def delete(self) -> None:
+    def delete(self, **kwargs: Any) -> None:
         col_data = self._repo._mock_data.get(self._col)
         if col_data and self.id in col_data:
             del col_data[self.id]
@@ -462,6 +473,22 @@ class _MockFirestoreClient:
     def collection(self, name: str, *args, **kwargs) -> _MockCollectionProxy:
         resolved = self._repo.get_collection_name(name) if hasattr(self._repo, "get_collection_name") else name
         return _MockCollectionProxy(self._repo, resolved)
+
+    def transaction(self):
+        class _MockTransaction:
+            def get(self, ref):
+                return ref.get()
+
+            def set(self, ref, data, **kw):
+                return ref.set(data, **kw)
+
+            def update(self, ref, data, **kw):
+                return ref.update(data, **kw)
+
+            def delete(self, ref):
+                return ref.delete()
+
+        return _MockTransaction()
 
     def batch(self):
         class _MockBatch:

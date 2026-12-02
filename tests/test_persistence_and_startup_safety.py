@@ -68,6 +68,7 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
 
     def tearDown(self) -> None:
         reset_webhook_runtime()
+        SQLiteRepository.invalidate_all_caches()
         os.environ.clear()
         os.environ.update(self._orig_env)
         shutil.rmtree(self.tmp_dir, ignore_errors=True)
@@ -395,6 +396,60 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
             self.assertEqual(o_cnt, 2)
             self.assertEqual(l_cnt, 1)
         self.assertEqual(dst_repo.get_setting("binance_usdt_bdt_rate"), "134.5")
+
+    def test_10_admin_dashboard_and_repo_queries_succeed_in_persistent_sqlite_mode(self):
+        """
+        Regression test for:
+        `Failed to query repository collections: 'NoneType' object has no attribute 'Query'`
+        when SQLiteRepository runs with use_mock=False.
+        """
+        from app.services.admin_dashboard_service import AdminDashboardService
+
+        db_file = self.tmp_dir / "data" / "dashboard_query.sqlite"
+        repo = SQLiteRepository(db_path=db_file, use_mock=False)
+        repo.get_or_create_user(920001, username="dash_user", first_name="Dash")
+        repo.create_order({
+            "order_code": "ORD-DASH-1",
+            "user_id": 920001,
+            "order_id_normalized": "GPA.2222-3333-4444-55555",
+            "submission_status": "APPROVED",
+            "reward_amount_minor": 7000,
+        })
+
+        # Direct repository collection queries (previously hit firestore.Query on None)
+        self.assertEqual(len(repo.get_all_orders()), 1)
+        self.assertEqual(len(repo.get_all_users()), 1)
+        self.assertIsInstance(repo.get_all_withdrawals(), list)
+        claimed, _, _ = repo.claim_webhook_update(987654321)
+        self.assertTrue(claimed)
+
+        # AdminDashboardService.get_overview must succeed cleanly
+        dash = AdminDashboardService(firestore_repo=repo)
+        overview = dash.get_overview(period="all", bypass_cache=True)
+        self.assertTrue(overview.get("success"), overview)
+
+        # GET /api/admin/overview endpoint must return 200 OK
+        session_mgr = AdminSessionManager(firestore_repo=repo)
+        admin_id = 889922
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "dash_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        st, _, body = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/overview?period=all",
+            headers={"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"},
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=repo,
+        )
+        self.assertEqual(st, 200)
+        import json
+        parsed = json.loads(body.decode("utf-8"))
+        self.assertTrue(parsed.get("success"), parsed)
 
 
 if __name__ == "__main__":
