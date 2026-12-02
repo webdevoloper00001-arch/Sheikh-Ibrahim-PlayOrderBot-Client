@@ -3581,15 +3581,21 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                 )
                 return
             lifetime_stats = os.get_lifetime_order_stats(user_id=uid, telegram_id=tid)
-            repo = context.bot_data.get("repository")
+            repo = context.bot_data.get("firestore_repo") or context.bot_data.get("repository")
             ls = context.bot_data.get("ledger_service")
             paid_paisa = 0
+            avail_paisa = None
+            reserved_paisa = 0
+            bal = None
             if repo and hasattr(repo, "get_user_balance"):
                 bal = repo.get_user_balance(uid)
-                paid_paisa = int((bal or {}).get("lifetime_paid_paisa", 0))
             elif ls and hasattr(ls, "get_user_balance"):
                 bal = ls.get_user_balance(uid)
-                paid_paisa = int((bal or {}).get("lifetime_paid_paisa", 0))
+            if isinstance(bal, dict):
+                paid_paisa = int(bal.get("lifetime_paid_paisa", 0) or 0)
+                if bal.get("available_paisa") is not None:
+                    avail_paisa = int(bal.get("available_paisa", 0) or 0)
+                reserved_paisa = int(bal.get("reserved_paisa", 0) or 0)
             if not paid_paisa and lifetime_stats:
                 paid_paisa = int(lifetime_stats.get("lifetime_paid_paisa") or lifetime_stats.get("paid_paisa") or 0)
 
@@ -3599,6 +3605,8 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                 displayed_orders,
                 lifetime_stats=lifetime_stats,
                 lifetime_paid_paisa=paid_paisa,
+                available_paisa=avail_paisa,
+                reserved_paisa=reserved_paisa,
                 username=user.username or profile.get("username"),
             )
             doc_io = io.BytesIO(pdf_bytes)

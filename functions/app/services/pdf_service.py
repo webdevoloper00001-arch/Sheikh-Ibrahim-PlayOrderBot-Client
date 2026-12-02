@@ -614,7 +614,7 @@ class PdfService:
 
         total_credited_str = f"Total credited (refunded orders not counted): {format_units(total_coupon)} Coupon + {format_units(total_gpc)} GPC"
 
-        # FIFO Paid allocation tracking
+        # FIFO Paid allocation tracking (protecting unwithdrawn Available/Reserved orders)
         total_paid_paisa = int(kwargs.get("lifetime_paid_paisa") or 0)
         if not total_paid_paisa and kwargs.get("lifetime_stats"):
             total_paid_paisa = int(
@@ -623,6 +623,65 @@ class PdfService:
                 or 0
             )
 
+        avail_paisa_arg = kwargs.get("available_paisa")
+        reserved_paisa_arg = int(kwargs.get("reserved_paisa") or 0)
+        unwithdrawn_budget = (
+            max(0, int(avail_paisa_arg) + max(0, reserved_paisa_arg))
+            if avail_paisa_arg is not None
+            else None
+        )
+
+        def _order_key(ord_item: Dict[str, Any]) -> str:
+            return str(ord_item.get("order_id_normalized") or ord_item.get("order_code") or ord_item.get("id") or "").strip()
+
+        def _order_reward_paisa(ord_item: Dict[str, Any]) -> int:
+            rew = int(ord_item.get("reward_amount_minor") or ord_item.get("reward_amount_paisa") or 0)
+            if rew <= 0 and (ord_item.get("rounded_amount") is not None or ord_item.get("amount") is not None):
+                try:
+                    u_cnt = float(ord_item.get("rounded_amount") or ord_item.get("amount") or 1)
+                    rew = int(u_cnt * 100)
+                except Exception:
+                    rew = 100
+            return rew
+
+        def _is_explicitly_paid(ord_item: Dict[str, Any]) -> bool:
+            st_v = str(ord_item.get("submission_status") or "").strip().upper()
+            fs_v = str(ord_item.get("financial_status") or "").strip().upper()
+            raw_v = str(ord_item.get("status") or "").strip().upper()
+            pay_v = str(ord_item.get("payout_status") or "").strip().upper()
+            return bool(
+                ord_item.get("is_paid")
+                or ord_item.get("paid_at")
+                or fs_v == "PAID"
+                or raw_v == "PAID"
+                or pay_v == "PAID"
+                or st_v in ("PAID", "COMPLETED")
+            )
+
+        def _is_refunded_order(ord_item: Dict[str, Any]) -> bool:
+            st_v = str(ord_item.get("submission_status") or "").strip().upper()
+            fs_v = str(ord_item.get("financial_status") or "").strip().upper()
+            raw_v = str(ord_item.get("status") or "").strip().upper()
+            return bool(ord_item.get("is_refunded")) or st_v == "REFUNDED" or fs_v == "REVERSED" or raw_v == "REFUNDED"
+
+        protected_available_keys = set()
+        if unwithdrawn_budget is not None and unwithdrawn_budget > 0:
+            newest_first = sorted(
+                displayed_orders,
+                key=lambda x: str(x.get("created_at") or x.get("purchase_date") or x.get("id") or ""),
+                reverse=True,
+            )
+            rem_avail = unwithdrawn_budget
+            for ord_item in newest_first:
+                if rem_avail <= 0:
+                    break
+                if _is_refunded_order(ord_item) or _is_explicitly_paid(ord_item):
+                    continue
+                k = _order_key(ord_item)
+                if k:
+                    protected_available_keys.add(k)
+                rem_avail -= _order_reward_paisa(ord_item)
+
         paid_order_keys = set()
         if total_paid_paisa > 0:
             sorted_by_date = sorted(
@@ -630,20 +689,25 @@ class PdfService:
                 key=lambda x: str(x.get("created_at") or x.get("purchase_date") or x.get("id") or ""),
             )
             rem_paid = total_paid_paisa
+            # First account for orders already explicitly marked PAID
+            for ord_item in sorted_by_date:
+                if _is_refunded_order(ord_item):
+                    continue
+                if _is_explicitly_paid(ord_item):
+                    k = _order_key(ord_item)
+                    if k:
+                        paid_order_keys.add(k)
+                    rem_paid -= _order_reward_paisa(ord_item)
+
             for ord_item in sorted_by_date:
                 if rem_paid <= 0:
                     break
-                fs_val = str(ord_item.get("financial_status") or "").upper()
-                if fs_val == "REVERSED" or str(ord_item.get("status")).upper() == "REFUNDED":
+                if _is_refunded_order(ord_item) or _is_explicitly_paid(ord_item):
                     continue
-                rew = int(ord_item.get("reward_amount_minor") or ord_item.get("reward_amount_paisa") or 0)
-                if rew <= 0 and (ord_item.get("rounded_amount") is not None or ord_item.get("amount") is not None):
-                    try:
-                        u_cnt = float(ord_item.get("rounded_amount") or ord_item.get("amount") or 1)
-                        rew = int(u_cnt * 100)
-                    except Exception:
-                        rew = 100
-                k = (ord_item.get("order_id_normalized") or ord_item.get("order_code") or ord_item.get("id") or "").strip()
+                k = _order_key(ord_item)
+                if k and k in protected_available_keys:
+                    continue
+                rew = _order_reward_paisa(ord_item)
                 if k:
                     paid_order_keys.add(k)
                 rem_paid -= rew
@@ -730,30 +794,14 @@ class PdfService:
             cat_clean = "Coupon" if cat_raw.lower() == "coupon" else "GPC"
             amt_str = f"{amt_clean} {cat_clean}"
 
-            # Actual status display for verified orders: Available vs Paid
-            oid_key = (o.get("order_id_normalized") or o.get("order_code") or o.get("id") or "").strip()
-            st = str(o.get("submission_status") or "").strip()
-            vs = str(o.get("verification_status") or "").strip()
-            fs = str(o.get("financial_status") or "").strip()
-            raw_s = str(o.get("status") or "").strip()
-            payout_s = str(o.get("payout_status") or "").strip()
+            # Actual status display for verified orders: Refunded vs Paid vs Available
+            oid_key = _order_key(o)
+            is_order_paid = _is_explicitly_paid(o) or (oid_key in paid_order_keys and oid_key not in protected_available_keys)
 
-            is_order_paid = (
-                bool(o.get("is_paid"))
-                or bool(o.get("paid_at"))
-                or fs.upper() == "PAID"
-                or raw_s.upper() == "PAID"
-                or payout_s.upper() == "PAID"
-                or st.upper() in ("PAID", "COMPLETED")
-                or oid_key in paid_order_keys
-            )
-
-            if is_order_paid:
-                status_display = "Paid"
-            elif raw_s.capitalize() == "Available":
-                status_display = "Available"
-            elif fs.upper() == "REVERSED" or raw_s.upper() == "REFUNDED":
+            if _is_refunded_order(o):
                 status_display = "Refunded"
+            elif is_order_paid:
+                status_display = "Paid"
             else:
                 status_display = "Available"
 

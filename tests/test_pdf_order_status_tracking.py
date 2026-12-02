@@ -247,6 +247,32 @@ class TestPdfOrderStatusTracking(unittest.TestCase):
         self.assertIn("Paid", pdf_str)
         self.assertIn("Available", pdf_str)
 
+    def test_unwithdrawn_order_stays_available_even_with_prior_lifetime_paid(self):
+        """Verified unwithdrawn orders covered by available_paisa must render as Available, never Paid."""
+        orders = [
+            {
+                "order_code": "ORD-UNWITHDRAWN-1",
+                "order_id_normalized": "GPA.1111-0000-0000-00001",
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                "item_type": "GPC",
+                "rounded_amount": 1.0,
+                "reward_amount_minor": 8000,
+                "created_at": "2026-12-02 10:00:00",
+            },
+        ]
+        pdf_bytes = PdfService.generate_all_orders_pdf(
+            user_name="TestUser",
+            telegram_id=123456,
+            orders=orders,
+            lifetime_paid_paisa=10000,
+            available_paisa=8000,
+            reserved_paisa=0,
+        )
+        pdf_str = pdf_bytes.decode("latin-1")
+        self.assertIn("(Available)", pdf_str)
+        self.assertNotIn("(Paid)", pdf_str)
+
     def test_parity_between_app_and_functions_app(self):
         """Ensures 100% SHA256 parity between app/ and functions/app/."""
         app_dir = os.path.join(self.project_root, "app")
