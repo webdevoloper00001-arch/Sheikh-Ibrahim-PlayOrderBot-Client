@@ -1725,8 +1725,156 @@ def get_authenticated_admin_session(
 # Phase 6: Service Resolution & Notification Utilities
 # -----------------------------------------------------------------------------
 
-def _safe_send_telegram_notification(chat_id: int, message_text: str, photo_base64: Optional[str] = None) -> None:
+def _extract_numeric_telegram_id(raw_val: Any) -> Optional[int]:
+    """Extracts an integer Telegram chat/user ID from int, numeric string, 'user_<id>', or 'telegram:<id>'."""
+    if raw_val is None or isinstance(raw_val, bool):
+        return None
+    if isinstance(raw_val, int):
+        return raw_val if raw_val != 0 else None
+    s = str(raw_val).strip()
+    if not s:
+        return None
+    for prefix in ("user_", "telegram:", "tg:"):
+        if s.lower().startswith(prefix):
+            s = s[len(prefix):].strip()
+    if re.match(r"^-?\d+$", s):
+        try:
+            val = int(s)
+            return val if val != 0 else None
+        except Exception:
+            return None
+    return None
+
+
+def _resolve_payout_recipient_chat_id(payout: Optional[Dict[str, Any]], repo: Optional[Any] = None) -> Optional[int]:
+    """Resolves the recipient's numeric Telegram chat_id from payout fields or repository user lookup."""
+    if not payout or not isinstance(payout, dict):
+        return None
+
+    candidates = [
+        payout.get("telegram_id"),
+        payout.get("chat_id"),
+        payout.get("user_telegram_id"),
+        payout.get("user_id"),
+        payout.get("uid"),
+    ]
+    nested_user = payout.get("user")
+    if isinstance(nested_user, dict):
+        candidates.extend([
+            nested_user.get("telegram_id"),
+            nested_user.get("chat_id"),
+            nested_user.get("user_id"),
+            nested_user.get("uid"),
+            nested_user.get("id"),
+        ])
+
+    for cand in candidates:
+        num = _extract_numeric_telegram_id(cand)
+        if num is not None:
+            return num
+
+    if repo is not None:
+        lookup_keys = [
+            payout.get("user_id"),
+            payout.get("uid"),
+            payout.get("username"),
+            nested_user.get("username") if isinstance(nested_user, dict) else None,
+        ]
+        for key in lookup_keys:
+            if not key:
+                continue
+            k_str = str(key).strip()
+            if not k_str:
+                continue
+            try:
+                u_rec = None
+                if hasattr(repo, "get_user"):
+                    u_rec = repo.get_user(k_str)
+                if not u_rec and hasattr(repo, "get_user_by_username"):
+                    u_rec = repo.get_user_by_username(k_str.lstrip("@"))
+                if isinstance(u_rec, dict):
+                    for uk in ("telegram_id", "chat_id", "uid", "user_id", "id"):
+                        num = _extract_numeric_telegram_id(u_rec.get(uk))
+                        if num is not None:
+                            return num
+            except Exception:
+                continue
+    return None
+
+
+def _prepare_telegram_photo_payload(raw_photo: str) -> Tuple[Optional[str], Any, str, str]:
+    """
+    Normalizes a payment proof photo into one of:
+    - ('url', url_str, '', '')
+    - ('bytes', bytes_obj, filename, mime_type)
+    - ('file_id', file_id_str, '', '')
+    """
+    s = str(raw_photo or "").strip()
+    if not s:
+        return None, None, "", ""
+
+    if s.startswith(("http://", "https://")):
+        return "url", s, "", ""
+
+    if os.path.isfile(s):
+        try:
+            with open(s, "rb") as fh:
+                raw_bytes = fh.read()
+            ext = os.path.splitext(s)[1].lower().lstrip(".") or "jpg"
+            mime = f"image/{'jpeg' if ext in ('jpg', 'jpeg') else ext}"
+            return "bytes", raw_bytes, os.path.basename(s) or f"payment_receipt.{ext}", mime
+        except Exception as f_exc:
+            logger.warning("Failed reading local payment proof file '%s': %s", s, f_exc)
+
+    mime_type = "image/jpeg"
+    ext = "jpg"
+    clean_b64 = s
+    if s.startswith("data:"):
+        header, _, body = s.partition(",")
+        clean_b64 = body
+        m = re.match(r"data:(image/[a-zA-Z0-9.+-]+);base64", header, re.IGNORECASE)
+        if m:
+            mime_type = m.group(1).lower()
+            sub = mime_type.split("/", 1)[1]
+            ext = "jpg" if sub == "jpeg" else sub
+
+    # Check if it's base64 image data vs a Telegram file_id
+    compact = re.sub(r"\s+", "", clean_b64)
+    if s.startswith("data:") or len(compact) > 96:
+        try:
+            import base64
+            img_bytes = base64.b64decode(compact, validate=True)
+            if img_bytes:
+                return "bytes", img_bytes, f"payment_receipt.{ext}", mime_type
+        except Exception:
+            pass
+
+    # Fallback: try permissive base64 decode if it does not look like a Telegram file_id,
+    # otherwise treat as Telegram file_id
+    if not re.match(r"^[A-Za-z0-9_-]{20,120}$", s):
+        try:
+            import base64
+            img_bytes = base64.b64decode(compact)
+            if img_bytes:
+                return "bytes", img_bytes, f"payment_receipt.{ext}", mime_type
+        except Exception:
+            pass
+
+    return "file_id", s, "", ""
+
+
+def _safe_send_telegram_notification(
+    chat_id: Any,
+    message_text: str,
+    photo_base64: Optional[str] = None,
+    bot_token: Optional[str] = None,
+) -> None:
     """Attempts to deliver a Telegram notification (photo or text) safely without failing the calling transaction."""
+    resolved_chat_id = _extract_numeric_telegram_id(chat_id)
+    if resolved_chat_id is None:
+        logger.warning("Cannot send Telegram notification: invalid or missing chat_id=%r", chat_id)
+        return
+
     try:
         try:
             from app.webhook import _bot_app, _run_coro
@@ -1734,62 +1882,151 @@ def _safe_send_telegram_notification(chat_id: int, message_text: str, photo_base
             _bot_app = None
             _run_coro = None
         caption = (message_text or "")[:1024]
-        if _bot_app is not None and hasattr(_bot_app, "bot") and _bot_app.bot:
-            if photo_base64:
+        photo_kind, photo_payload, photo_fname, photo_mime = (
+            _prepare_telegram_photo_payload(photo_base64) if photo_base64 else (None, None, "", "")
+        )
+
+        if _bot_app is not None and hasattr(_bot_app, "bot") and _bot_app.bot and _run_coro is not None:
+            if photo_kind is not None:
                 try:
-                    import base64
                     import io
-                    clean_b64 = str(photo_base64).split(",", 1)[1] if "," in str(photo_base64) else str(photo_base64)
-                    img_bytes = base64.b64decode(clean_b64.strip())
-                    photo_file = io.BytesIO(img_bytes)
-                    photo_file.name = "payment_receipt.jpg"
+                    if photo_kind == "bytes":
+                        photo_arg: Any = io.BytesIO(photo_payload)
+                        photo_arg.name = photo_fname or "payment_receipt.jpg"
+                    else:
+                        photo_arg = photo_payload
+
                     try:
-                        _run_coro(_bot_app.bot.send_photo(chat_id=chat_id, photo=photo_file, caption=caption, parse_mode="Markdown"))
+                        _run_coro(
+                            _bot_app.bot.send_photo(
+                                chat_id=resolved_chat_id,
+                                photo=photo_arg,
+                                caption=caption,
+                                parse_mode="Markdown",
+                            )
+                        )
                         return
-                    except Exception as m_exc:
-                        photo_file.seek(0)
-                        _run_coro(_bot_app.bot.send_photo(chat_id=chat_id, photo=photo_file, caption=caption, parse_mode=None))
+                    except Exception:
+                        if photo_kind == "bytes":
+                            photo_arg.seek(0)
+                        _run_coro(
+                            _bot_app.bot.send_photo(
+                                chat_id=resolved_chat_id,
+                                photo=photo_arg,
+                                caption=caption,
+                                parse_mode=None,
+                            )
+                        )
                         return
                 except Exception as p_exc:
-                    logger.warning("Failed sending payment proof photo to chat_id=%s, falling back to text: %s", chat_id, p_exc)
+                    logger.warning(
+                        "Failed sending payment proof photo via _bot_app to chat_id=%s, falling back: %s",
+                        resolved_chat_id,
+                        p_exc,
+                    )
+
             try:
-                _run_coro(_bot_app.bot.send_message(chat_id=chat_id, text=message_text, parse_mode="Markdown"))
-            except Exception:
-                _run_coro(_bot_app.bot.send_message(chat_id=chat_id, text=message_text, parse_mode=None))
+                try:
+                    _run_coro(
+                        _bot_app.bot.send_message(
+                            chat_id=resolved_chat_id,
+                            text=message_text,
+                            parse_mode="Markdown",
+                        )
+                    )
+                    return
+                except Exception:
+                    _run_coro(
+                        _bot_app.bot.send_message(
+                            chat_id=resolved_chat_id,
+                            text=message_text,
+                            parse_mode=None,
+                        )
+                    )
+                    return
+            except Exception as b_exc:
+                logger.warning(
+                    "Failed sending message via _bot_app to chat_id=%s, falling back to HTTP API: %s",
+                    resolved_chat_id,
+                    b_exc,
+                )
+
+        effective_token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN", "")).strip()
+        if not effective_token:
+            logger.warning(
+                "Telegram notification to chat_id=%s skipped: TELEGRAM_BOT_TOKEN is not configured.",
+                resolved_chat_id,
+            )
             return
 
-        bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-        if bot_token:
-            import httpx
-            import base64
-            url_base = f"https://api.telegram.org/bot{bot_token}"
-            if photo_base64:
-                try:
-                    clean_b64 = str(photo_base64).split(",", 1)[1] if "," in str(photo_base64) else str(photo_base64)
-                    img_bytes = base64.b64decode(clean_b64.strip())
-                    files = {"photo": ("payment_receipt.jpg", img_bytes, "image/jpeg")}
-                    data = {"chat_id": str(chat_id), "caption": caption, "parse_mode": "Markdown"}
-                    with httpx.Client(timeout=10.0) as client:
+        import httpx
+        url_base = f"https://api.telegram.org/bot{effective_token}"
+        if photo_kind is not None:
+            try:
+                with httpx.Client(timeout=15.0) as client:
+                    if photo_kind == "bytes":
+                        files = {"photo": (photo_fname or "payment_receipt.jpg", photo_payload, photo_mime or "image/jpeg")}
+                        data = {"chat_id": str(resolved_chat_id), "caption": caption, "parse_mode": "Markdown"}
                         resp = client.post(f"{url_base}/sendPhoto", data=data, files=files)
                         if resp.status_code == 200:
                             return
-                        # Fallback without Markdown parse mode if syntax error
-                        files = {"photo": ("payment_receipt.jpg", img_bytes, "image/jpeg")}
-                        data_plain = {"chat_id": str(chat_id), "caption": caption}
+                        logger.warning(
+                            "Telegram sendPhoto (Markdown) rejected for chat_id=%s: status=%s body=%s",
+                            resolved_chat_id,
+                            resp.status_code,
+                            getattr(resp, "text", ""),
+                        )
+                        files = {"photo": (photo_fname or "payment_receipt.jpg", photo_payload, photo_mime or "image/jpeg")}
+                        data_plain = {"chat_id": str(resolved_chat_id), "caption": caption}
                         resp2 = client.post(f"{url_base}/sendPhoto", data=data_plain, files=files)
                         if resp2.status_code == 200:
                             return
-                except Exception as p_err:
-                    logger.warning("HTTP fallback failed sending photo to chat_id=%s: %s", chat_id, p_err)
-            try:
-                data = {"chat_id": str(chat_id), "text": message_text, "parse_mode": "Markdown"}
-                with httpx.Client(timeout=10.0) as client:
-                    resp = client.post(f"{url_base}/sendMessage", json=data)
-                    if resp.status_code != 200:
-                        data.pop("parse_mode", None)
-                        client.post(f"{url_base}/sendMessage", json=data)
-            except Exception as m_err:
-                logger.warning("HTTP fallback failed sending message to chat_id=%s: %s", chat_id, m_err)
+                        logger.warning(
+                            "Telegram sendPhoto (plain) rejected for chat_id=%s: status=%s body=%s",
+                            resolved_chat_id,
+                            resp2.status_code,
+                            getattr(resp2, "text", ""),
+                        )
+                    else:
+                        payload_json = {"chat_id": str(resolved_chat_id), "photo": photo_payload, "caption": caption, "parse_mode": "Markdown"}
+                        resp = client.post(f"{url_base}/sendPhoto", json=payload_json)
+                        if resp.status_code == 200:
+                            return
+                        payload_json.pop("parse_mode", None)
+                        resp2 = client.post(f"{url_base}/sendPhoto", json=payload_json)
+                        if resp2.status_code == 200:
+                            return
+                        logger.warning(
+                            "Telegram sendPhoto (URL/file_id) rejected for chat_id=%s: status=%s body=%s",
+                            resolved_chat_id,
+                            resp2.status_code,
+                            getattr(resp2, "text", ""),
+                        )
+            except Exception as p_err:
+                logger.warning("HTTP fallback failed sending photo to chat_id=%s: %s", resolved_chat_id, p_err)
+
+        try:
+            data = {"chat_id": str(resolved_chat_id), "text": message_text, "parse_mode": "Markdown"}
+            with httpx.Client(timeout=15.0) as client:
+                resp = client.post(f"{url_base}/sendMessage", json=data)
+                if resp.status_code != 200:
+                    logger.warning(
+                        "Telegram sendMessage (Markdown) rejected for chat_id=%s: status=%s body=%s",
+                        resolved_chat_id,
+                        resp.status_code,
+                        getattr(resp, "text", ""),
+                    )
+                    data.pop("parse_mode", None)
+                    resp2 = client.post(f"{url_base}/sendMessage", json=data)
+                    if resp2.status_code != 200:
+                        logger.warning(
+                            "Telegram sendMessage (plain) rejected for chat_id=%s: status=%s body=%s",
+                            resolved_chat_id,
+                            resp2.status_code,
+                            getattr(resp2, "text", ""),
+                        )
+        except Exception as m_err:
+            logger.warning("HTTP fallback failed sending message to chat_id=%s: %s", resolved_chat_id, m_err)
     except Exception as exc:
         logger.warning(
             "Telegram notification to chat_id=%s failed: %s (financial transaction remains committed)",
@@ -6453,6 +6690,11 @@ def handle_admin_api_request(
                 or json_payload.get("screenshot")
                 or json_payload.get("payment_proof")
                 or json_payload.get("proof_image")
+                or json_payload.get("proof_screenshot_url")
+                or json_payload.get("payment_proof_url")
+                or json_payload.get("photo_url")
+                or json_payload.get("photo_file_id")
+                or json_payload.get("proof_file_id")
             )
             screenshot_b64 = str(raw_screenshot).strip() if raw_screenshot else None
             screenshot_fname = str(
@@ -6461,13 +6703,13 @@ def handle_admin_api_request(
                 or "payment_proof.jpg"
             ).strip()
 
+            recipient_chat_id = _resolve_payout_recipient_chat_id(payout, repo=repo)
+
             if screenshot_b64:
-                # Format both data_url and raw clean base64
-                if screenshot_b64.startswith("data:"):
-                    clean_b64 = screenshot_b64.split(",", 1)[1] if "," in screenshot_b64 else screenshot_b64
+                # Format both data_url and raw clean base64 (preserving URL/file_id when not base64)
+                if screenshot_b64.startswith(("data:", "http://", "https://")) or re.match(r"^[A-Za-z0-9_-]{20,120}$", screenshot_b64):
                     data_url = screenshot_b64
                 else:
-                    clean_b64 = screenshot_b64
                     data_url = f"data:image/jpeg;base64,{screenshot_b64}"
 
                 try:
@@ -6483,20 +6725,20 @@ def handle_admin_api_request(
                         )
                     if hasattr(repo, "invalidate_withdrawals_cache"):
                         repo.invalidate_withdrawals_cache()
-                    if payout.get("user_id") and hasattr(repo, "invalidate_users_cache"):
-                        repo.invalidate_users_cache(int(payout["user_id"]))
+                    if recipient_chat_id and hasattr(repo, "invalidate_users_cache"):
+                        repo.invalidate_users_cache(recipient_chat_id)
                 except Exception as up_exc:
                     logger.warning("Failed storing proof screenshot on payout %s: %s", payout_code, up_exc)
             else:
                 try:
                     if hasattr(repo, "invalidate_withdrawals_cache"):
                         repo.invalidate_withdrawals_cache()
-                    if payout.get("user_id") and hasattr(repo, "invalidate_users_cache"):
-                        repo.invalidate_users_cache(int(payout["user_id"]))
+                    if recipient_chat_id and hasattr(repo, "invalidate_users_cache"):
+                        repo.invalidate_users_cache(recipient_chat_id)
                 except Exception:
                     pass
 
-            if payout.get("user_id"):
+            if recipient_chat_id:
                 try:
                     from config import get_bot_display_name
                     bot_name = get_bot_display_name()
@@ -6506,7 +6748,7 @@ def handle_admin_api_request(
                 amt_bdt = float(Decimal(str(payout.get("amount_minor", 0))) / Decimal("100"))
                 method_name = payout.get("payment_method") or payout.get("method") or "MFS"
                 notif_text = (
-                    f"💸 **Payment Disbursed!**\n\n"
+                    f"💸 *Payment Disbursed!*\n\n"
                     f"Your withdrawal request `{payout_code}` for ৳{amt_bdt:.2f} BDT has been sent successfully via {bot_name}!\n\n"
                     f"• Method: `{method_name}`\n"
                     f"• Transaction ID / Ref: `{ref}`\n"
@@ -6518,9 +6760,16 @@ def handle_admin_api_request(
                     notif_text += "\n\n🧾 Payment receipt screenshot attached above."
 
                 _safe_send_telegram_notification(
-                    int(payout["user_id"]),
+                    recipient_chat_id,
                     notif_text,
                     photo_base64=screenshot_b64,
+                    bot_token=bot_token,
+                )
+            else:
+                logger.warning(
+                    "Withdrawal %s marked PAID, but recipient Telegram chat_id could not be resolved (user_id=%r).",
+                    payout_code,
+                    payout.get("user_id"),
                 )
 
             return (

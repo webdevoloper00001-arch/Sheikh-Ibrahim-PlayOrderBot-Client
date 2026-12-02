@@ -213,6 +213,59 @@ class TestWithdrawalMarkPaidScreenshot(unittest.TestCase):
             call_url2 = mock_client.post.call_args[0][0]
             self.assertIn("sendMessage", call_url2)
 
+    @patch("app.handlers.admin_api._safe_send_telegram_notification")
+    def test_mark_paid_resolves_prefixed_and_nested_telegram_id(self, mock_send_notif):
+        """Mark Paid resolves numeric Telegram ID from 'user_<id>' string or nested user/telegram_id fields."""
+        self.mock_repo.get_payout_by_code.return_value = {
+            "payout_code": "WTH-PREFIX-003",
+            "user_id": "user_55443322",
+            "status": "APPROVED",
+            "amount_minor": 75000,
+            "payment_method": "bKash",
+        }
+        self.mock_payout_service.admin_process_payout.return_value = (True, "PAID")
+
+        status, _, body = self.dispatch(
+            "/api/admin/withdrawals/WTH-PREFIX-003/mark-paid",
+            body={
+                "payment_reference": "TRX-PREFIX-333",
+                "screenshot_base64": self.sample_data_url,
+            },
+        )
+        self.assertEqual(status, 200)
+        self.assertTrue(json.loads(body.decode("utf-8"))["success"])
+        mock_send_notif.assert_called_once()
+        self.assertEqual(mock_send_notif.call_args[0][0], 55443322)
+        self.assertEqual(mock_send_notif.call_args[1]["photo_base64"], self.sample_data_url)
+
+    def test_safe_send_telegram_notification_falls_through_when_bot_app_fails_and_supports_url(self):
+        """If _bot_app fails, _safe_send_telegram_notification falls through to httpx API with bot_token and supports URLs."""
+        fake_webhook = types.ModuleType("app.webhook")
+        fake_bot = MagicMock()
+        fake_webhook._bot_app = types.SimpleNamespace(bot=fake_bot)
+        fake_webhook._run_coro = MagicMock(side_effect=RuntimeError("Event loop is closed"))
+
+        with patch.dict(sys.modules, {"app.webhook": fake_webhook}):
+            with patch("httpx.Client") as mock_client_cls:
+                mock_client = MagicMock()
+                mock_client_cls.return_value.__enter__.return_value = mock_client
+                mock_resp = MagicMock()
+                mock_resp.status_code = 200
+                mock_client.post.return_value = mock_resp
+
+                _safe_send_telegram_notification(
+                    chat_id="user_998877",
+                    message_text="Paid!",
+                    photo_base64="https://example.com/proof.jpg",
+                    bot_token="explicit-bot-token:XYZ",
+                )
+
+                mock_client.post.assert_called_once()
+                call_url = mock_client.post.call_args[0][0]
+                self.assertIn("explicit-bot-token:XYZ/sendPhoto", call_url)
+                self.assertEqual(mock_client.post.call_args[1]["json"]["chat_id"], "998877")
+                self.assertEqual(mock_client.post.call_args[1]["json"]["photo"], "https://example.com/proof.jpg")
+
 
 if __name__ == "__main__":
     unittest.main()

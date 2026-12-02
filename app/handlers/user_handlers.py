@@ -2039,7 +2039,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                 if ok and status_tag == "VERIFIED":
                     paisa = int(order_data.get("reward_amount_minor", 0) or 0)
                     total_credited_paisa += paisa
-                    cat = str(order_data.get("category") or "GPC").upper()
+                    cat = str(order_data.get("item_type") or order_data.get("order_type") or order_data.get("category") or "GPC").upper()
                     batch_results.append(f"{idx}. `{norm_id}`:\n   ✅ Verified (+৳{paisa / 100:.2f} BDT, {cat})")
                 elif not ok and ("DUPLICATE_FOUND" in status_tag or "DUPLICATE_TOKEN_FOUND" in status_tag):
                     claimant = "another user"

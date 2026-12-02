@@ -338,6 +338,15 @@ class GpcCouponService:
                     parsed = GpcCouponService.parse_price(val[val_key])
                     if parsed is not None:
                         return parsed
+
+            # Proto3 Money JSON omits zero-valued units/nanos (e.g. {"currencyCode": "USD"} for $0.00).
+            # Treat a currency-bearing Money object with no non-zero amount keys as Decimal("0.00")
+            # so $0.00 Coupon/promo orders are never mistaken for missing total_price (GPC).
+            if any(
+                k in val and val[k] is not None and str(val[k]).strip()
+                for k in ("currencyCode", "currency_code", "currency", "priceCurrency", "priceCurrencyCode")
+            ):
+                return Decimal("0.00")
         return None
 
     def extract_order_prices(
@@ -493,16 +502,93 @@ class GpcCouponService:
             return list_price, total_price, detected_curr
         return list_price, total_price
 
+    @staticmethod
+    def extract_tax_amount(order_dict: Any) -> Optional[Decimal]:
+        """Extracts tax amount from a Google Play orders.get response dict if present."""
+        if not order_dict or not isinstance(order_dict, dict):
+            return None
+        line_items = order_dict.get("lineItems")
+        if isinstance(line_items, list) and line_items and isinstance(line_items[0], dict):
+            first_item = line_items[0]
+            for tk in ("tax", "taxAmount", "tax_amount"):
+                if tk in first_item and first_item[tk] is not None:
+                    parsed = GpcCouponService.parse_price(first_item[tk])
+                    if parsed is not None:
+                        return parsed
+        for tk in ("tax", "taxAmount", "tax_amount"):
+            if tk in order_dict and order_dict[tk] is not None:
+                parsed = GpcCouponService.parse_price(order_dict[tk])
+                if parsed is not None:
+                    return parsed
+        return None
+
+    @staticmethod
+    def has_explicit_coupon_signal(order_dict: Any) -> bool:
+        """
+        Detects explicit Google Play coupon, promotion, discount, voucher, or Play Points
+        redemption signals in an orders.get payload so Coupon orders are never misclassified as GPC.
+        """
+        if not order_dict or not isinstance(order_dict, dict):
+            return False
+
+        def _check_container(d: Dict[str, Any]) -> bool:
+            # Play Points redemption
+            pts = d.get("pointsDetails") or d.get("points_details")
+            if isinstance(pts, dict):
+                for pk in ("pointsRedeemed", "points_redeemed", "points", "pointsApplied"):
+                    pval = pts.get(pk)
+                    if pval is not None:
+                        try:
+                            if Decimal(str(pval)) > Decimal("0"):
+                                return True
+                        except Exception:
+                            if str(pval).strip() not in ("", "0", "0.0"):
+                                return True
+
+            # Promotions / vouchers / coupon codes / discounts
+            for ck in ("coupon", "couponCode", "coupon_code", "voucher", "voucherCode", "promoCode", "promo_code"):
+                cval = d.get(ck)
+                if cval is not None and str(cval).strip() not in ("", "0", "false", "False", "null", "None"):
+                    return True
+
+            for dk in ("discount", "discountAmount", "discount_amount", "promotionDiscount", "couponDiscount"):
+                if dk in d and d[dk] is not None:
+                    d_dec = GpcCouponService.parse_price(d[dk])
+                    if d_dec is not None and d_dec > Decimal("0"):
+                        return True
+
+            for pk in ("promotions", "promotionDetails", "promotion_details", "appliedPromotions"):
+                pval = d.get(pk)
+                if isinstance(pval, list) and len(pval) > 0:
+                    return True
+                if isinstance(pval, dict) and len(pval) > 0:
+                    return True
+
+            return False
+
+        if _check_container(order_dict):
+            return True
+
+        line_items = order_dict.get("lineItems")
+        if isinstance(line_items, list):
+            for item in line_items:
+                if isinstance(item, dict) and _check_container(item):
+                    return True
+        return False
+
     def detect_order_category(
         self,
         list_price: Optional[Any],
         total_price: Optional[Any],
         threshold: Optional[Decimal] = None,
         currency: Optional[str] = "USD",
+        tax_amount: Optional[Any] = None,
+        explicit_coupon: bool = False,
     ) -> Tuple[Optional[str], Optional[Decimal]]:
         """
         Automatically classifies an order as GPC or Coupon by comparing List Price and Total.
-        - GPC if abs(list_price - total_price) <= threshold
+        - Explicit Coupon/promotion/points signal -> Coupon
+        - GPC if abs(list_price - total_price) <= threshold (accounting for tax if provided)
         - Coupon if abs(list_price - total_price) > threshold
 
         Returns: (category: str | None, difference: Decimal | None).
@@ -539,6 +625,21 @@ class GpcCouponService:
             return None, None
 
         diff = abs(lp - tp).quantize(Decimal("0.01"))
+
+        if explicit_coupon:
+            return "Coupon", diff
+
+        if tax_amount is not None:
+            tax_dec = self.parse_price(tax_amount)
+            if tax_dec is not None and tax_dec > Decimal("0") and tp >= tax_dec:
+                pre_tax_tp = (tp - tax_dec).quantize(Decimal("0.01"))
+                pre_tax_diff = abs(lp - pre_tax_tp).quantize(Decimal("0.01"))
+                # If tax masked a coupon discount (pre-tax paid is below list price by > threshold)
+                if pre_tax_tp < lp and pre_tax_diff > thresh:
+                    return "Coupon", pre_tax_diff
+                # If tax pushed a full-price GPC purchase above list price
+                if tp > lp and pre_tax_diff <= thresh:
+                    return "GPC", pre_tax_diff
 
         if diff <= thresh:
             return "GPC", diff

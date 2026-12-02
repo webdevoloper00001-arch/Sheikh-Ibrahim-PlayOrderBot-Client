@@ -636,6 +636,8 @@ class GooglePlayService:
         )
         if not order_currency and response:
             order_currency = gpc_svc.extract_currency(response)
+        tax_amount = gpc_svc.extract_tax_amount(response) if response else None
+        has_explicit_coupon = gpc_svc.has_explicit_coupon_signal(response) if response else False
 
         sanitized_details = {
             "order_id": api_order_id,
@@ -647,6 +649,8 @@ class GooglePlayService:
             "line_items_count": len(line_items),
             "list_price": str(list_price) if list_price is not None else None,
             "total_price": str(total_price) if total_price is not None else None,
+            "tax_amount": str(tax_amount) if tax_amount is not None else None,
+            "has_explicit_coupon": has_explicit_coupon,
             "currency": order_currency,
         }
 

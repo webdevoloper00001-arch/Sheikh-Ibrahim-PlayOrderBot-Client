@@ -1651,7 +1651,16 @@ class OrderService:
             order_currency = str(order_currency).strip().upper()
 
             # Strict Financial Safety Guard 4: Category Classification
-            detected_category, diff = self.gpc_coupon_service.detect_order_category(list_price, total_price, currency=order_currency)
+            s_details = verify_res.sanitized_details if isinstance(verify_res.sanitized_details, dict) else {}
+            tax_amt = s_details.get("tax_amount")
+            explicit_coupon = bool(s_details.get("has_explicit_coupon"))
+            detected_category, diff = self.gpc_coupon_service.detect_order_category(
+                list_price,
+                total_price,
+                currency=order_currency,
+                tax_amount=tax_amt,
+                explicit_coupon=explicit_coupon,
+            )
             if not detected_category or detected_category not in ("GPC", "Coupon"):
                 return self._create_manual_review_order(
                     order_code=order_code,
@@ -1793,6 +1802,7 @@ class OrderService:
                 "is_expired": False,
                 "item_type": item_type,
                 "order_type": item_type,
+                "category": item_type,
                 "currency": order_currency,
                 "list_price": float(list_price) if list_price is not None else None,
                 "total_price": float(total_price) if total_price is not None else None,

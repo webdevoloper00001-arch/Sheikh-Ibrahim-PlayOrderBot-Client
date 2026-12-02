@@ -503,6 +503,102 @@ class TestGooglePlayPriceSafety(unittest.TestCase):
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["pending_paisa"], 0)
         self.assertEqual(self.ledger_service.get_user_balance(self.user_id)["available_paisa"], 8000)
 
+    def test_12_proto3_zero_money_coupon_and_tax_signals_never_misclassify_as_gpc(self):
+        """12. Proto3 zero Money total, tax-masked discounts, and explicit promotion signals classify as Coupon, while tax-pushed GPC stays GPC."""
+        # A. 100% Coupon where Google Play proto3 omits units/nanos on total: {"currencyCode": "USD"}
+        zero_total_coupon_payload = {
+            "orderId": "GPA.1111-2222-3333-44452",
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "lineItems": [
+                {
+                    "productId": "sku_coupon_100",
+                    "listingPrice": {"currencyCode": "USD", "units": "2", "nanos": 990000000},
+                    "total": {"currencyCode": "USD"},
+                }
+            ],
+        }
+        self.mock_client.orders().get.return_value.execute.return_value = zero_total_coupon_payload
+        ok_a, tag_a, order_a = self.order_service.submit_order_by_id(
+            user_id=self.user_id,
+            raw_order_id="GPA.1111-2222-3333-44452",
+        )
+        self.assertTrue(ok_a)
+        self.assertEqual(tag_a, "VERIFIED")
+        self.assertEqual(order_a["item_type"], "Coupon")
+        self.assertEqual(order_a["category"], "Coupon")
+        self.assertEqual(order_a["total_price"], 0.0)
+
+        # B. Tax-masked Coupon: listingPrice=1.99, tax=0.85, total=1.84 (pre-tax paid=0.99 -> diff=1.00 > 0.20 -> Coupon)
+        tax_masked_coupon_payload = {
+            "orderId": "GPA.1111-2222-3333-44453",
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "lineItems": [
+                {
+                    "productId": "sku_tax_masked_coupon",
+                    "listingPrice": {"currencyCode": "USD", "units": "1", "nanos": 990000000},
+                    "tax": {"currencyCode": "USD", "units": "0", "nanos": 850000000},
+                    "total": {"currencyCode": "USD", "units": "1", "nanos": 840000000},
+                }
+            ],
+        }
+        self.mock_client.orders().get.return_value.execute.return_value = tax_masked_coupon_payload
+        ok_b, tag_b, order_b = self.order_service.submit_order_by_id(
+            user_id=self.user_id,
+            raw_order_id="GPA.1111-2222-3333-44453",
+        )
+        self.assertTrue(ok_b)
+        self.assertEqual(tag_b, "VERIFIED")
+        self.assertEqual(order_b["item_type"], "Coupon")
+
+        # C. Explicit Play Points / promotion signal -> Coupon even if total is close to listingPrice
+        points_coupon_payload = {
+            "orderId": "GPA.1111-2222-3333-44454",
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "pointsDetails": {"pointsRedeemed": 100},
+            "lineItems": [
+                {
+                    "productId": "sku_points_coupon",
+                    "listingPrice": {"currencyCode": "USD", "units": "1", "nanos": 990000000},
+                    "total": {"currencyCode": "USD", "units": "1", "nanos": 990000000},
+                }
+            ],
+        }
+        self.mock_client.orders().get.return_value.execute.return_value = points_coupon_payload
+        ok_c, tag_c, order_c = self.order_service.submit_order_by_id(
+            user_id=self.user_id,
+            raw_order_id="GPA.1111-2222-3333-44454",
+        )
+        self.assertTrue(ok_c)
+        self.assertEqual(tag_c, "VERIFIED")
+        self.assertEqual(order_c["item_type"], "Coupon")
+
+        # D. GPC purchase with 20% VAT tax: listingPrice=1.99, tax=0.40, total=2.39 -> pre-tax=1.99 -> GPC
+        tax_gpc_payload = {
+            "orderId": "GPA.1111-2222-3333-44455",
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "lineItems": [
+                {
+                    "productId": "sku_tax_gpc",
+                    "listingPrice": {"currencyCode": "USD", "units": "1", "nanos": 990000000},
+                    "tax": {"currencyCode": "USD", "units": "0", "nanos": 400000000},
+                    "total": {"currencyCode": "USD", "units": "2", "nanos": 390000000},
+                }
+            ],
+        }
+        self.mock_client.orders().get.return_value.execute.return_value = tax_gpc_payload
+        ok_d, tag_d, order_d = self.order_service.submit_order_by_id(
+            user_id=self.user_id,
+            raw_order_id="GPA.1111-2222-3333-44455",
+            receipt_screenshots=[{"file_id": "test_scr", "file_name": "receipt.jpg", "file_size": 1000, "mime_type": "image/jpeg"}],
+        )
+        self.assertTrue(ok_d)
+        self.assertEqual(tag_d, "VERIFIED")
+        self.assertEqual(order_d["item_type"], "GPC")
+
 
 if __name__ == "__main__":
     unittest.main()
