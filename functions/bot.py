@@ -146,7 +146,17 @@ def create_application(
     if firestore_repo is None:
         from app.database.sqlite_repo import SQLiteRepository
 
-        firestore_repo = SQLiteRepository(db_path=getattr(app_config, "database_path", None))
+        firestore_repo = SQLiteRepository(db_path=getattr(app_config, "database_path", None), use_mock=False)
+        try:
+            from app.services.backup_service import BackupService
+            BackupService.auto_restore_from_telegram_if_empty(
+                firestore_repo,
+                db=getattr(firestore_repo, "db", None),
+                admin_ids=getattr(app_config, "admin_ids", None),
+                bot_token=getattr(app_config, "bot_token", None),
+            )
+        except Exception as restore_exc:
+            logger.warning("Startup auto-restore check note: %s", restore_exc)
         ok, verify_msg = firestore_repo.verify_connection()
         if not ok:
             logger.warning("SQLite repository startup verification note: %s", verify_msg)
@@ -432,6 +442,22 @@ def main() -> None:
     import threading as _threading
     _threading.Thread(target=_polling_refund_watcher, name="polling-refund-watcher", daemon=True).start()
 
+    import atexit as _atexit
+    def _graceful_backup_atexit() -> None:
+        try:
+            from app.services.backup_service import BackupService
+            repo_ref = application.bot_data.get("firestore_repo") if application else None
+            if repo_ref is not None:
+                BackupService.flush_pending_auto_backup(
+                    repo_ref,
+                    db=getattr(repo_ref, "db", None),
+                    admin_ids=getattr(app_config, "admin_ids", None),
+                    bot_token=getattr(app_config, "bot_token", None),
+                )
+        except Exception:
+            pass
+    _atexit.register(_graceful_backup_atexit)
+
     logger.info("PlayOrderBot successfully initialized. Starting polling loop...")
     try:
         application.run_polling(allowed_updates=Update.ALL_TYPES, bootstrap_retries=3)
@@ -439,6 +465,7 @@ def main() -> None:
         if health_server:
             stop_health_server(health_server)
         try:
+            _graceful_backup_atexit()
             repo_ref = application.bot_data.get("firestore_repo") if application else None
             if repo_ref is not None and hasattr(repo_ref, "checkpoint_wal"):
                 repo_ref.checkpoint_wal("TRUNCATE")

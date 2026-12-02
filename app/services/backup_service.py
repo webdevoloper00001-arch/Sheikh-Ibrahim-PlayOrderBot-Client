@@ -34,6 +34,44 @@ SQLITE_HEADER_MAGIC = b"SQLite format 3\x00"
 
 _AUTO_BACKUP_LOCK = threading.Lock()
 _LAST_AUTO_BACKUP_TS: float = 0.0
+_DEBOUNCE_TIMER: Optional[threading.Timer] = None
+_DEBOUNCE_LOCK = threading.Lock()
+
+CRITICAL_BACKUP_COLLECTIONS: Set[str] = {
+    "users",
+    "balances",
+    "orders",
+    "withdrawals",
+    "ledger_transactions",
+    "settings",
+    "system_payment_methods",
+    "video_tutorials",
+    "admin_accounts",
+}
+
+
+def resolve_backup_chat_id(admin_ids: Optional[Set[int]] = None) -> Tuple[Optional[int], List[int]]:
+    """
+    Resolves the authoritative Telegram backup chat ID (BACKUP_CHAT_ID or primary ADMIN_IDS[0]),
+    along with the ordered list of all configured admin IDs.
+    """
+    ordered_admins: List[int] = []
+    if admin_ids:
+        ordered_admins = sorted(int(a) for a in admin_ids if str(a).strip().lstrip("-").isdigit())
+    if not ordered_admins:
+        raw_ids = os.getenv("TELEGRAM_ADMIN_IDS") or os.getenv("ADMIN_IDS") or ""
+        for part in raw_ids.split(","):
+            p = part.strip()
+            if p.lstrip("-").isdigit():
+                ordered_admins.append(int(p))
+
+    raw_backup_chat = os.getenv("BACKUP_CHAT_ID", "").strip()
+    if raw_backup_chat and raw_backup_chat.lstrip("-").isdigit():
+        return int(raw_backup_chat), ordered_admins
+
+    if ordered_admins:
+        return ordered_admins[0], ordered_admins
+    return None, ordered_admins
 
 
 def parse_multipart_backup_upload(
@@ -385,16 +423,17 @@ class BackupService:
                 return False, "THROTTLED", {"next_due_in_seconds": int(min_interval_seconds - (now_ts - _LAST_AUTO_BACKUP_TS))}
 
             token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
-            targets: List[int] = sorted(int(a) for a in (admin_ids or set()) if str(a).strip().lstrip("-").isdigit())
-            if not targets:
-                raw_ids = os.getenv("TELEGRAM_ADMIN_IDS", "")
-                for part in raw_ids.split(","):
-                    p = part.strip()
-                    if p.lstrip("-").isdigit():
-                        targets.append(int(p))
+            primary_chat_id, all_admins = resolve_backup_chat_id(admin_ids)
+            targets: List[int] = []
+            if primary_chat_id is not None:
+                targets.append(primary_chat_id)
+            if force:
+                for aid in all_admins:
+                    if aid not in targets:
+                        targets.append(aid)
 
             if not targets or (not token and bot is None):
-                return False, "Telegram bot token or admin IDs not configured for backup dispatch.", {}
+                return False, "Telegram bot token or admin/backup chat ID not configured for backup dispatch.", {}
 
             snap_bytes, fname, _, meta = cls.create_backup_snapshot(firestore_repo, db=db)
             bot_name = get_bot_display_name()
@@ -406,12 +445,19 @@ class BackupService:
             )
 
             sent_to: List[int] = []
+            pinned_in: List[int] = []
             errors: List[str] = []
             for chat_id in targets:
                 try:
                     if token:
-                        cls._post_telegram_document(token, chat_id, fname, snap_bytes, caption)
+                        msg_id = cls._post_telegram_document(token, chat_id, fname, snap_bytes, caption)
                         sent_to.append(chat_id)
+                        if chat_id == primary_chat_id and msg_id:
+                            try:
+                                cls._pin_telegram_message(token, chat_id, msg_id)
+                                pinned_in.append(chat_id)
+                            except Exception as pin_exc:
+                                logger.debug("pinChatMessage note for chat %s: %s", chat_id, pin_exc)
                 except Exception as exc:
                     errors.append(f"{chat_id}: {exc}")
 
@@ -421,10 +467,182 @@ class BackupService:
                     "filename": fname,
                     "size_bytes": len(snap_bytes),
                     "sent_to": sent_to,
+                    "pinned_in": pinned_in,
                     "errors": errors,
                     "format": meta.get("format"),
                 }
             return False, f"Failed to send backup to admins: {'; '.join(errors)}", {"errors": errors}
+
+    @classmethod
+    def schedule_debounced_auto_backup(
+        cls,
+        firestore_repo: Any,
+        db: Optional[Any] = None,
+        admin_ids: Optional[Set[int]] = None,
+        bot_token: Optional[str] = None,
+        delay_seconds: float = 30.0,
+    ) -> None:
+        """
+        Debounces automatic Telegram pinned backups on critical state mutations
+        so rapid writes coalesce into a single background backup after `delay_seconds`.
+        """
+        global _DEBOUNCE_TIMER
+        token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+        primary_chat_id, _ = resolve_backup_chat_id(admin_ids)
+        if not token or primary_chat_id is None:
+            return
+
+        def _run() -> None:
+            try:
+                cls.send_telegram_admin_backup(
+                    firestore_repo=firestore_repo,
+                    db=db,
+                    admin_ids=admin_ids,
+                    bot_token=token,
+                    force=False,
+                    min_interval_seconds=max(0.0, delay_seconds - 1.0),
+                )
+            except Exception as exc:
+                logger.debug("Debounced auto-backup note: %s", exc)
+
+        with _DEBOUNCE_LOCK:
+            if _DEBOUNCE_TIMER is not None:
+                try:
+                    _DEBOUNCE_TIMER.cancel()
+                except Exception:
+                    pass
+            timer = threading.Timer(max(0.05, float(delay_seconds)), _run)
+            timer.daemon = True
+            timer.start()
+            _DEBOUNCE_TIMER = timer
+
+    @classmethod
+    def flush_pending_auto_backup(
+        cls,
+        firestore_repo: Any,
+        db: Optional[Any] = None,
+        admin_ids: Optional[Set[int]] = None,
+        bot_token: Optional[str] = None,
+    ) -> Tuple[bool, str, Dict[str, Any]]:
+        """Cancels any pending debounce timer and immediately dispatches a pinned backup on shutdown."""
+        global _DEBOUNCE_TIMER
+        with _DEBOUNCE_LOCK:
+            if _DEBOUNCE_TIMER is not None:
+                try:
+                    _DEBOUNCE_TIMER.cancel()
+                except Exception:
+                    pass
+                _DEBOUNCE_TIMER = None
+        if cls._is_local_db_empty(firestore_repo, db=db):
+            return False, "SKIPPED_EMPTY_DB", {}
+        return cls.send_telegram_admin_backup(
+            firestore_repo=firestore_repo,
+            db=db,
+            admin_ids=admin_ids,
+            bot_token=bot_token,
+            force=True,
+        )
+
+    @staticmethod
+    def _is_local_db_empty(firestore_repo: Any, db: Optional[Any] = None) -> bool:
+        """Returns True only when local database has zero users and zero orders."""
+        if firestore_repo is not None:
+            mock_data = getattr(firestore_repo, "_mock_data", None) or {}
+            if len(mock_data.get("users") or {}) > 0 or len(mock_data.get("orders") or {}) > 0:
+                return False
+        target_db = getattr(firestore_repo, "db", None) or db
+        if target_db is not None:
+            try:
+                with target_db.get_connection() as conn:
+                    for tbl in ("users", "orders"):
+                        row = conn.execute(f"SELECT COUNT(*) FROM {tbl};").fetchone()
+                        if row and int(row[0]) > 0:
+                            return False
+            except Exception:
+                pass
+        return True
+
+    @classmethod
+    def auto_restore_from_telegram_if_empty(
+        cls,
+        firestore_repo: Any,
+        db: Optional[Any] = None,
+        admin_ids: Optional[Set[int]] = None,
+        bot_token: Optional[str] = None,
+    ) -> Tuple[bool, str, Dict[str, Any]]:
+        """
+        Zero-Touch Startup Auto-Restore:
+        If local database is empty (zero users & zero orders), fetches `getChat` on
+        BACKUP_CHAT_ID / ADMIN_IDS[0], downloads `pinned_message.document` via `getFile`,
+        validates integrity, and restores all records before serving traffic.
+        """
+        if not cls._is_local_db_empty(firestore_repo, db=db):
+            return False, "LOCAL_DB_NOT_EMPTY", {}
+
+        token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
+        chat_id, _ = resolve_backup_chat_id(admin_ids)
+        if not token or chat_id is None:
+            return False, "TELEGRAM_BACKUP_UNCONFIGURED", {}
+
+        try:
+            chat_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getChat?chat_id={chat_id}")
+            pinned = (chat_info.get("result") or {}).get("pinned_message") or {}
+            doc = pinned.get("document") or {}
+            file_id = doc.get("file_id")
+            if not file_id:
+                return False, "NO_PINNED_BACKUP_DOCUMENT", {}
+
+            file_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}")
+            file_path = (file_info.get("result") or {}).get("file_path")
+            if not file_path:
+                return False, "BACKUP_FILE_PATH_MISSING", {}
+
+            dl_url = f"https://api.telegram.org/file/bot{token}/{file_path}"
+            file_bytes = cls._telegram_download_bytes(dl_url)
+            ok, msg, details = cls.restore_backup_snapshot(
+                raw_bytes=file_bytes,
+                firestore_repo=firestore_repo,
+                db=db,
+                actor_id="startup_auto_restore",
+            )
+            if ok:
+                logger.info(
+                    "Zero-touch startup auto-restore completed from pinned Telegram backup (chat_id=%s, rows=%s).",
+                    chat_id,
+                    details.get("restored_rows"),
+                )
+            return ok, msg, details
+        except Exception as exc:
+            logger.warning("Zero-touch startup auto-restore note: %s", exc)
+            return False, f"AUTO_RESTORE_ERROR: {exc}", {}
+
+    @staticmethod
+    def _telegram_get_json(url: str) -> Dict[str, Any]:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    @staticmethod
+    def _telegram_download_bytes(url: str) -> bytes:
+        req = urllib.request.Request(url, method="GET")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.read()
+
+    @staticmethod
+    def _pin_telegram_message(bot_token: str, chat_id: int, message_id: int) -> None:
+        payload = json.dumps({
+            "chat_id": chat_id,
+            "message_id": int(message_id),
+            "disable_notification": True,
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            f"https://api.telegram.org/bot{bot_token}/pinChatMessage",
+            data=payload,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            resp.read()
 
     @staticmethod
     def _post_telegram_document(
@@ -433,7 +651,7 @@ class BackupService:
         filename: str,
         file_bytes: bytes,
         caption: str,
-    ) -> None:
+    ) -> Optional[int]:
         boundary = f"----PlayOrderBotBackup{int(time.time() * 1000)}"
         parts: List[bytes] = []
         for field_name, field_val in (("chat_id", str(chat_id)), ("caption", caption)):
@@ -465,3 +683,4 @@ class BackupService:
             resp_data = json.loads(resp.read().decode("utf-8"))
             if not resp_data.get("ok"):
                 raise RuntimeError(resp_data.get("description") or "Telegram sendDocument failed")
+            return (resp_data.get("result") or {}).get("message_id")

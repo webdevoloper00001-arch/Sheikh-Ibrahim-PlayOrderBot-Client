@@ -424,11 +424,17 @@ def _shutdown_webhook_runtime() -> None:
                     _run_coro(shut_res, timeout=5.0)
             except Exception as exc:
                 logger.warning("Graceful bot application shutdown error: %s", type(exc).__name__)
-        if _firestore_repo is not None and hasattr(_firestore_repo, "checkpoint_wal"):
+        if _firestore_repo is not None:
             try:
-                _firestore_repo.checkpoint_wal("TRUNCATE")
+                from app.services.backup_service import BackupService
+                BackupService.flush_pending_auto_backup(_firestore_repo)
             except Exception as exc:
-                logger.warning("WAL checkpoint on shutdown error: %s", exc)
+                logger.warning("Auto-backup flush on shutdown error: %s", exc)
+            if hasattr(_firestore_repo, "checkpoint_wal"):
+                try:
+                    _firestore_repo.checkpoint_wal("TRUNCATE")
+                except Exception as exc:
+                    logger.warning("WAL checkpoint on shutdown error: %s", exc)
     reset_webhook_runtime()
 
 
@@ -456,6 +462,11 @@ def get_webhook_repository() -> Optional[Any]:
             resolved_db_path = None
 
         repo = SQLiteRepository(db_path=resolved_db_path, use_mock=False)
+        try:
+            from app.services.backup_service import BackupService
+            BackupService.auto_restore_from_telegram_if_empty(repo, db=getattr(repo, "db", None))
+        except Exception as restore_exc:
+            logger.warning("Startup auto-restore check note: %s", restore_exc)
         _firestore_repo = repo
         return _firestore_repo
 

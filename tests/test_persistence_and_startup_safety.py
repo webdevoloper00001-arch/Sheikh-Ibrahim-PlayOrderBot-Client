@@ -286,6 +286,53 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
             digest = hashlib.sha256(fh.read()).hexdigest().upper()
         self.assertEqual(digest, EXPECTED_CLIENT_JS_SHA256)
 
+    def test_08_telegram_pinned_auto_backup_and_startup_auto_restore(self):
+        from unittest.mock import patch
+        src_db = self.tmp_dir / "data" / "src_pin.sqlite"
+        src_repo = SQLiteRepository(db_path=src_db, use_mock=False)
+        src_repo.get_or_create_user(900020, username="pinned_user", first_name="Pinned")
+        src_repo.set_setting("bot_display_name", "PinnedTestBot")
+        src_repo.checkpoint_wal("TRUNCATE")
+
+        snap_bytes, _, _, _ = BackupService.create_backup_snapshot(src_repo, db=src_repo.db)
+        os.environ["BACKUP_CHAT_ID"] = "-100999888777"
+        os.environ["TELEGRAM_BOT_TOKEN"] = "12345:PIN_TOKEN"
+
+        # 1. flush_pending_auto_backup sends document and pins message in BACKUP_CHAT_ID
+        with patch.object(BackupService, "_post_telegram_document", return_value=4242) as mock_send, \
+             patch.object(BackupService, "_pin_telegram_message") as mock_pin:
+            ok_flush, msg_flush, det_flush = BackupService.flush_pending_auto_backup(src_repo, db=src_repo.db)
+            self.assertTrue(ok_flush, msg_flush)
+            mock_send.assert_called()
+            mock_pin.assert_called_once_with("12345:PIN_TOKEN", -100999888777, 4242)
+            self.assertEqual(det_flush.get("pinned_in"), [-100999888777])
+
+        # 2. Zero-touch startup auto-restore on fresh empty DB via getChat -> pinned_message.document -> getFile
+        fresh_db = self.tmp_dir / "data" / "fresh_ephemeral.sqlite"
+        fresh_repo = SQLiteRepository(db_path=fresh_db, use_mock=False)
+        self.assertIsNone(fresh_repo.get_user_by_telegram_id(900020))
+
+        def _fake_get_json(url: str):
+            if "getChat" in url:
+                return {"ok": True, "result": {"pinned_message": {"document": {"file_id": "DOC_FILE_123"}}}}
+            if "getFile" in url:
+                return {"ok": True, "result": {"file_path": "documents/backup.db"}}
+            return {}
+
+        with patch.object(BackupService, "_telegram_get_json", side_effect=_fake_get_json), \
+             patch.object(BackupService, "_telegram_download_bytes", return_value=snap_bytes):
+            ok_res, msg_res, det_res = BackupService.auto_restore_from_telegram_if_empty(fresh_repo, db=fresh_repo.db)
+            self.assertTrue(ok_res, msg_res)
+            self.assertGreater(det_res.get("restored_rows", 0), 0)
+
+        self.assertIsNotNone(fresh_repo.get_user_by_telegram_id(900020))
+        self.assertEqual(fresh_repo.get_setting("bot_display_name"), "PinnedTestBot")
+
+        # 3. Non-empty DB must NEVER be overwritten by startup auto-restore
+        ok_skip, msg_skip, _ = BackupService.auto_restore_from_telegram_if_empty(fresh_repo, db=fresh_repo.db)
+        self.assertFalse(ok_skip)
+        self.assertEqual(msg_skip, "LOCAL_DB_NOT_EMPTY")
+
 
 if __name__ == "__main__":
     unittest.main()

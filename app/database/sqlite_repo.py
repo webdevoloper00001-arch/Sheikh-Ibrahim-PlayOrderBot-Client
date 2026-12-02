@@ -759,6 +759,14 @@ class SQLiteRepository(BaseRepository):
                 )
         except Exception as exc:
             logger.error("Failed to persist doc [%s/%s] to SQLite kv_store: %s", collection, doc_id, exc)
+            return
+        if not getattr(self, "_suppress_auto_backup", False):
+            try:
+                from app.services.backup_service import BackupService, CRITICAL_BACKUP_COLLECTIONS
+                if collection in CRITICAL_BACKUP_COLLECTIONS:
+                    BackupService.schedule_debounced_auto_backup(self, db=getattr(self, "db", None), delay_seconds=30.0)
+            except Exception:
+                pass
 
     def _delete_doc(self, collection: str, doc_id: str) -> None:
         """Deletes a document from the SQLite kv_store table."""
