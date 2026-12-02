@@ -281,6 +281,84 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             obj = parsed_p.get("profile") or parsed_p.get("user")
             self.assertTrue(bool(obj.get("created_at")))
 
+    def test_06_admin_users_missing_telegram_id_and_username_inspect(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        # 1. Username-only record (e.g. @popshotadmin) with no numeric ID anywhere
+        self.repo._mock_data["users"]["admin_popshot"] = {
+            "id": "",
+            "telegram_id": None,
+            "user_id": None,
+            "username": "popshotadmin",
+            "first_name": "Popshot Admin",
+        }
+        # 2. Record missing telegram_id on user doc, but present on order (@webdevoloper00001)
+        self.repo._mock_data["users"]["webdev_doc"] = {
+            "id": "",
+            "telegram_id": None,
+            "username": "@webdevoloper00001",
+            "first_name": "WebDev",
+        }
+        self.repo.create_order({
+            "order_code": "ORD-WEBDEV-1",
+            "user_id": 777888999,
+            "telegram_id": 777888999,
+            "username": "webdevoloper00001",
+            "order_id_normalized": "GPA.7778-8899-9000-00001",
+            "submission_status": "APPROVED",
+            "created_at": "2026-12-02 10:00:00",
+        })
+        # 3. Document-key-only user (@taseenus1)
+        self.repo._mock_data["users"]["legacy_taseenus1"] = {
+            "username": "taseenus1",
+            "first_name": "Taseen",
+        }
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889944
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "uid_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        st_list, _, body_list = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users?limit=50&offset=0",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_list, 200)
+        users_list = json.loads(body_list.decode("utf-8"))["users"]
+        by_uname = {str(u.get("username") or "").lstrip("@").lower(): u for u in users_list}
+
+        self.assertEqual(by_uname["webdevoloper00001"]["telegram_id"], 777888999)
+        self.assertNotEqual(by_uname["popshotadmin"]["telegram_id"], "N/A")
+        self.assertTrue(bool(by_uname["popshotadmin"]["telegram_id"]))
+        self.assertNotEqual(by_uname["taseenus1"]["telegram_id"], "N/A")
+        self.assertTrue(bool(by_uname["taseenus1"]["telegram_id"]))
+
+        # Inspect works by username, recovered numeric ID, and document key
+        for target in ("@popshotadmin", "popshotadmin", "777888999", "legacy_taseenus1", "taseenus1"):
+            st_i, _, body_i = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users/{target}/full-profile",
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st_i, 200, f"Inspect failed for {target}: {body_i.decode('utf-8', errors='ignore')}")
+            self.assertTrue(json.loads(body_i.decode("utf-8")).get("success"))
+
 
 if __name__ == "__main__":
     unittest.main()

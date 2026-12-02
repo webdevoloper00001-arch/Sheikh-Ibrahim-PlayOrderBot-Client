@@ -4227,8 +4227,53 @@ def handle_admin_api_request(
                     pass
             return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        def _lookup_user_record(raw_part: str) -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
-            parsed_uid = _extract_canonical_uid(raw_part)
+        def _build_username_uid_map() -> Dict[str, int]:
+            uname_map: Dict[str, int] = {}
+            collections_to_scan = []
+            for getter_name in ("get_all_orders", "get_all_withdrawals", "get_all_users"):
+                if hasattr(repo, getter_name):
+                    try:
+                        collections_to_scan.append(getattr(repo, getter_name)() or [])
+                    except Exception:
+                        pass
+            mock_data = getattr(repo, "_mock_data", None) or {}
+            for cname in ("orders", "withdrawals", "ledger_transactions", "admin_accounts"):
+                cval = mock_data.get(cname)
+                if isinstance(cval, dict):
+                    collections_to_scan.append(list(cval.values()))
+            for items in collections_to_scan:
+                for rec in items:
+                    if not isinstance(rec, dict):
+                        continue
+                    uname = str(rec.get("username") or rec.get("telegram_username") or "").strip().lstrip("@").lower()
+                    if not uname or uname in uname_map:
+                        continue
+                    for id_k in ("telegram_id", "uid", "user_id", "chat_id", "id"):
+                        cand_num = _extract_canonical_uid(rec.get(id_k))
+                        if cand_num is not None:
+                            uname_map[uname] = cand_num
+                            break
+            return uname_map
+
+        def _resolve_canonical_user_identifier(u_dict: Dict[str, Any], uname_map: Optional[Dict[str, int]] = None) -> Any:
+            for id_k in ("telegram_id", "uid", "user_id", "chat_id", "id"):
+                cand_num = _extract_canonical_uid(u_dict.get(id_k))
+                if cand_num is not None:
+                    return cand_num
+            uname_clean = str(u_dict.get("username") or "").strip().lstrip("@")
+            if uname_clean and uname_map and uname_clean.lower() in uname_map:
+                return uname_map[uname_clean.lower()]
+            for id_k in ("id", "uid", "user_id", "telegram_id"):
+                raw_s = str(u_dict.get(id_k) or "").strip()
+                if raw_s and raw_s.upper() != "N/A":
+                    return raw_s
+            if uname_clean:
+                return f"@{uname_clean}"
+            return "unknown"
+
+        def _lookup_user_record(raw_part: str) -> Tuple[Any, Optional[Dict[str, Any]]]:
+            raw_clean = urllib.parse.unquote(str(raw_part or "")).strip()
+            parsed_uid = _extract_canonical_uid(raw_clean)
             found = None
             if parsed_uid is not None:
                 if hasattr(repo, "get_user_by_telegram_id"):
@@ -4239,11 +4284,55 @@ def handle_admin_api_request(
                     found = repo.get_user(parsed_uid)
             if not isinstance(found, dict):
                 mock_users = getattr(repo, "_mock_data", {}).get("users", {}) if hasattr(repo, "_mock_data") else {}
-                for cand_key in (str(raw_part), str(parsed_uid) if parsed_uid is not None else "", f"user_{parsed_uid}" if parsed_uid is not None else ""):
+                for cand_key in (
+                    raw_clean,
+                    str(parsed_uid) if parsed_uid is not None else "",
+                    f"user_{parsed_uid}" if parsed_uid is not None else "",
+                ):
                     if cand_key and cand_key in mock_users and isinstance(mock_users[cand_key], dict):
                         found = dict(mock_users[cand_key])
                         break
-            return parsed_uid, (dict(found) if isinstance(found, dict) else None)
+            if not isinstance(found, dict):
+                target_norm = raw_clean.lstrip("@").lower()
+                candidates = []
+                if hasattr(repo, "get_all_users"):
+                    try:
+                        candidates.extend(repo.get_all_users() or [])
+                    except Exception:
+                        pass
+                mock_users = getattr(repo, "_mock_data", {}).get("users", {}) if hasattr(repo, "_mock_data") else {}
+                for doc_k, doc_v in mock_users.items():
+                    if isinstance(doc_v, dict):
+                        dv = dict(doc_v)
+                        dv.setdefault("id", doc_k)
+                        candidates.append(dv)
+                for cand in candidates:
+                    if not isinstance(cand, dict):
+                        continue
+                    c_uname = str(cand.get("username") or "").strip().lstrip("@").lower()
+                    c_ids = [
+                        str(cand.get(k) or "").strip().lower()
+                        for k in ("id", "uid", "user_id", "telegram_id")
+                    ]
+                    if (c_uname and c_uname == target_norm) or (raw_clean.lower() in c_ids):
+                        found = dict(cand)
+                        break
+                if not isinstance(found, dict) and parsed_uid is not None:
+                    uname_map = _build_username_uid_map()
+                    matched_unames = {un for un, u_num in uname_map.items() if u_num == parsed_uid}
+                    if matched_unames:
+                        for cand in candidates:
+                            if not isinstance(cand, dict):
+                                continue
+                            c_uname = str(cand.get("username") or "").strip().lstrip("@").lower()
+                            if c_uname and c_uname in matched_unames:
+                                found = dict(cand)
+                                break
+
+            if isinstance(found, dict):
+                eff_id = _resolve_canonical_user_identifier(found, _build_username_uid_map())
+                return eff_id, dict(found)
+            return (parsed_uid if parsed_uid is not None else raw_clean), None
 
         if len(parts) == 3 and norm_method == "GET":
             status = query_params.get("status", ["ALL"])[0]
@@ -4260,24 +4349,17 @@ def handle_admin_api_request(
                 limit=limit,
                 offset=offset,
             )
+            uname_uid_map = _build_username_uid_map()
             # Augment each user in list with balance info & canonical ID / created_at
             augmented_users = []
             for u in users_list:
                 u_item = dict(u) if isinstance(u, dict) else {}
-                uid = (
-                    _extract_canonical_uid(u_item.get("telegram_id"))
-                    or _extract_canonical_uid(u_item.get("user_id"))
-                    or _extract_canonical_uid(u_item.get("id"))
-                    or u_item.get("user_id")
-                    or u_item.get("id")
-                )
-                if uid is not None:
-                    try:
-                        uid_int = int(uid)
-                        u_item["user_id"] = uid_int
-                        u_item["telegram_id"] = uid_int
-                    except (ValueError, TypeError):
-                        pass
+                uid = _resolve_canonical_user_identifier(u_item, uname_uid_map)
+                u_item["user_id"] = uid
+                u_item["uid"] = uid
+                u_item["telegram_id"] = uid
+                if not u_item.get("id"):
+                    u_item["id"] = uid
                 u_item["created_at"] = _resolve_user_created_at(
                     u_item,
                     uid if isinstance(uid, int) else _extract_canonical_uid(uid),
@@ -4334,12 +4416,12 @@ def handle_admin_api_request(
 
         # User-specific endpoints
         if len(parts) >= 4:
-            target_user_id = _extract_canonical_uid(parts[3])
-            if target_user_id is None:
+            target_user_id, _resolved_user_pre = _lookup_user_record(parts[3])
+            if target_user_id is None or str(target_user_id).strip() == "" or str(target_user_id).strip().upper() == "N/A":
                 return (
                     400,
                     base_headers,
-                    json.dumps({"success": False, "error": "invalid_user_id", "message": "User ID must be an integer."}).encode("utf-8"),
+                    json.dumps({"success": False, "error": "invalid_user_id", "message": "Valid User ID or username is required."}).encode("utf-8"),
                 )
 
             # GET /api/admin/users/{user_id} — User profile
@@ -4520,9 +4602,15 @@ def handle_admin_api_request(
                     # 3. Retrieve Financial Balances & Metrics (Integer Paisa)
                     bal = None
                     if hasattr(repo, "get_user_balance"):
-                        bal = repo.get_user_balance(target_user_id)
+                        try:
+                            bal = repo.get_user_balance(target_user_id)
+                        except Exception:
+                            bal = None
                     if not isinstance(bal, dict) and hasattr(repo, "get_balance"):
-                        bal = repo.get_balance(target_user_id)
+                        try:
+                            bal = repo.get_balance(target_user_id)
+                        except Exception:
+                            bal = None
                     if not isinstance(bal, dict):
                         bal = {}
 
@@ -4650,7 +4738,10 @@ def handle_admin_api_request(
                     # 4. Retrieve Saved Payment Methods & Apply Role-Based Privacy Masking
                     raw_methods = None
                     if hasattr(repo, "get_user_payment_methods"):
-                        raw_methods = repo.get_user_payment_methods(target_user_id)
+                        try:
+                            raw_methods = repo.get_user_payment_methods(target_user_id)
+                        except Exception:
+                            raw_methods = None
                     if not isinstance(raw_methods, dict):
                         raw_methods = {}
 
@@ -4669,9 +4760,15 @@ def handle_admin_api_request(
                     # 5. Retrieve Order History & Calculate Summary
                     orders = []
                     if hasattr(repo, "list_orders_for_user"):
-                        orders = repo.list_orders_for_user(target_user_id, limit=100)
+                        try:
+                            orders = repo.list_orders_for_user(target_user_id, limit=100)
+                        except Exception:
+                            orders = []
                     elif hasattr(repo, "get_orders_by_user"):
-                        orders = repo.get_orders_by_user(target_user_id)
+                        try:
+                            orders = repo.get_orders_by_user(target_user_id)
+                        except Exception:
+                            orders = []
                     if not isinstance(orders, list):
                         orders = []
 
@@ -4768,9 +4865,15 @@ def handle_admin_api_request(
                     # 6. Retrieve Withdrawals & Mask Account Details for Non-Super Admin
                     withdrawals = []
                     if hasattr(repo, "list_payouts_for_user"):
-                        withdrawals = repo.list_payouts_for_user(target_user_id, limit=50)
+                        try:
+                            withdrawals = repo.list_payouts_for_user(target_user_id, limit=50)
+                        except Exception:
+                            withdrawals = []
                     elif hasattr(repo, "get_payouts_by_user"):
-                        withdrawals = repo.get_payouts_by_user(target_user_id)
+                        try:
+                            withdrawals = repo.get_payouts_by_user(target_user_id)
+                        except Exception:
+                            withdrawals = []
                     if not isinstance(withdrawals, list):
                         withdrawals = []
 

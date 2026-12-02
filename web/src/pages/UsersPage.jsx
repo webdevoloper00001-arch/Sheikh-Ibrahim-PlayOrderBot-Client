@@ -384,10 +384,13 @@ export function UsersPage() {
               </TableHead>
               <TableBody>
                 {users.map((u, idx) => {
-                  const rawUid = u.user_id ?? u.telegram_id ?? u.id;
-                  const resolvedUserId = typeof rawUid === 'string' && rawUid.startsWith('user_')
+                  const rawUid = u.telegram_id ?? u.uid ?? u.user_id ?? u.id ?? (u.username ? `@${String(u.username).replace(/^@/, '')}` : null);
+                  const cleanedUid = typeof rawUid === 'string' && rawUid.startsWith('user_')
                     ? rawUid.slice(5)
                     : rawUid;
+                  const resolvedUserId = (cleanedUid !== null && cleanedUid !== undefined && String(cleanedUid).trim() !== '' && String(cleanedUid).trim().toUpperCase() !== 'N/A')
+                    ? cleanedUid
+                    : (u.username ? `@${String(u.username).replace(/^@/, '')}` : null);
                   const rawJoinedDate = u.created_at || u.joined_at || u.registered_at || u.updated_at || u.last_active;
                   const formattedJoinedDate = rawJoinedDate
                     ? String(rawJoinedDate).split('T')[0].split(' ')[0]

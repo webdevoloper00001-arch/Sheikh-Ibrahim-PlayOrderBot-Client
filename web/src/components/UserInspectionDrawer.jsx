@@ -82,23 +82,14 @@ export function UserInspectionDrawer({
   const canonicalUserId = useMemo(() => {
     if (!userId) return null;
     if (typeof userId === 'object') {
-      const extracted = userId.user_id ?? userId.telegram_id ?? userId.id ?? null;
+      const extracted = userId.telegram_id ?? userId.uid ?? userId.user_id ?? userId.id ?? (userId.username ? `@${String(userId.username).replace(/^@/, '')}` : null);
       if (!extracted) return null;
-      try {
-        const n = parseInt(String(extracted).trim(), 10);
-        return isNaN(n) ? extracted : n;
-      } catch {
-        return extracted;
-      }
+      const s = String(extracted).trim();
+      return /^-?\d+$/.test(s) ? parseInt(s, 10) : s;
     }
     const str = String(userId).trim();
-    if (!str || str === 'undefined' || str === 'null') return null;
-    try {
-      const num = parseInt(str, 10);
-      return isNaN(num) ? str : num;
-    } catch {
-      return str;
-    }
+    if (!str || str === 'undefined' || str === 'null' || str.toUpperCase() === 'N/A') return null;
+    return /^-?\d+$/.test(str) ? parseInt(str, 10) : str;
   }, [userId]);
 
   const [activeTab, setActiveTab] = useState('overview');
