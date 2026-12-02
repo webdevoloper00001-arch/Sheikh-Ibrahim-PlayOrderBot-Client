@@ -35,6 +35,8 @@ try:
 except Exception:
     BD_TZ = timezone(timedelta(hours=6), name="BST")
 
+MIN_ORDER_CUTOFF_BD: datetime = datetime(2026, 12, 2, 14, 0, 0, tzinfo=BD_TZ)
+
 CANONICAL_METHODS: List[Tuple[str, str]] = [
     ("bkash", "bKash"),
     ("nagad", "Nagad"),
@@ -396,7 +398,7 @@ class PortfolioService:
         if p in ("today",):
             return (
                 "today",
-                f"Today ({today_start.strftime('%Y-%m-%d')}, Orders from 1:00 PM BST)",
+                f"Today ({today_start.strftime('%Y-%m-%d')})",
                 today_start,
                 today_end,
             )
@@ -468,22 +470,20 @@ class PortfolioService:
         return dt.astimezone(BD_TZ) if dt else None
 
     @staticmethod
-    def _is_before_today_1300_cutoff(ord_dict: Dict[str, Any], dt_bd: Optional[datetime], today_cutoff_1300_bd: datetime) -> bool:
+    def _is_before_today_1300_cutoff(ord_dict: Dict[str, Any], dt_bd: Optional[datetime], min_cutoff_bd: datetime) -> bool:
         """
-        Enforces today's 13:00:00 (1:00 PM Asia/Dhaka) cutoff for today's purchases/orders:
-        - Excludes any purchase/order occurring on today's BD date strictly before 13:00:00 BST.
-        - Counts purchases/orders occurring at or after 13:00:00 BST today (and historical days).
+        Enforces the fixed minimum purchase cutoff: 2026-12-02 14:00:00 (2:00 PM Asia/Dhaka):
+        - Excludes any purchase/order occurring strictly before 2026-12-02 14:00:00 BST.
+        - Counts all purchases/orders occurring at or after 2026-12-02 14:00:00 BST (including subsequent days).
         """
-        today_date = today_cutoff_1300_bd.date()
-        if dt_bd is not None and dt_bd.date() == today_date and dt_bd < today_cutoff_1300_bd:
+        if dt_bd is not None and dt_bd < min_cutoff_bd:
             return True
-        # Also verify explicit purchase_date if separate from fallback timestamp
         raw_p = ord_dict.get("purchase_date") or ord_dict.get("purchase_time_millis") or ord_dict.get("purchased_at")
         if raw_p is not None:
             p_utc = parse_iso_or_sql_dt(raw_p)
             if p_utc is not None:
                 p_bd = p_utc.astimezone(BD_TZ)
-                if p_bd.date() == today_date and p_bd < today_cutoff_1300_bd:
+                if p_bd < min_cutoff_bd:
                     return True
         return False
 
@@ -623,7 +623,7 @@ class PortfolioService:
                     cur_y += 1
 
         base_now = (now_utc or datetime.now(timezone.utc)).astimezone(BD_TZ)
-        today_cutoff_1300_bd = base_now.replace(hour=13, minute=0, second=0, microsecond=0)
+        today_cutoff_1300_bd = MIN_ORDER_CUTOFF_BD
         if not monthly_buckets:
             y_iter = base_now.year
             m_iter = base_now.month - 11

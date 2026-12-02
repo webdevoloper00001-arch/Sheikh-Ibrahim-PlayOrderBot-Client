@@ -34,26 +34,30 @@ try:
 except Exception:
     BD_TZ = timezone(timedelta(hours=6), name="BST")
 
+MIN_PURCHASE_CUTOFF_BST: datetime = datetime(2026, 12, 2, 14, 0, 0, tzinfo=BD_TZ)
+
+
+def check_min_purchase_cutoff_bst(
+    purchase_dt: datetime,
+    now_dt: Optional[datetime] = None,
+) -> Tuple[bool, datetime, datetime]:
+    """
+    Checks whether `purchase_dt` is before the fixed minimum purchase cutoff:
+    2026-12-02 14:00:00 Asia/Dhaka (UTC+06:00).
+    Returns: (is_before_cutoff: bool, purchase_bst: datetime, cutoff_bst: datetime)
+    """
+    if purchase_dt.tzinfo is None:
+        purchase_dt = purchase_dt.replace(tzinfo=timezone.utc)
+    purchase_bst = purchase_dt.astimezone(BD_TZ)
+    return (purchase_bst < MIN_PURCHASE_CUTOFF_BST), purchase_bst, MIN_PURCHASE_CUTOFF_BST
+
 
 def check_today_2pm_bst_cutoff(
     purchase_dt: datetime,
     now_dt: Optional[datetime] = None,
 ) -> Tuple[bool, datetime, datetime]:
-    """
-    Checks whether `purchase_dt` is before today's 14:00:00 (2:00 PM) Asia/Dhaka (UTC+06:00) cutoff.
-    Returns: (is_before_cutoff: bool, purchase_bst: datetime, today_2pm_bst: datetime)
-    """
-    if now_dt is None:
-        now_dt = datetime.now(timezone.utc)
-    elif now_dt.tzinfo is None:
-        now_dt = now_dt.replace(tzinfo=timezone.utc)
-    if purchase_dt.tzinfo is None:
-        purchase_dt = purchase_dt.replace(tzinfo=timezone.utc)
-
-    now_bst = now_dt.astimezone(BD_TZ)
-    purchase_bst = purchase_dt.astimezone(BD_TZ)
-    today_2pm_bst = now_bst.replace(hour=14, minute=0, second=0, microsecond=0)
-    return (purchase_bst < today_2pm_bst), purchase_bst, today_2pm_bst
+    """Alias for check_min_purchase_cutoff_bst (fixed 2026-12-02 14:00:00 Asia/Dhaka cutoff)."""
+    return check_min_purchase_cutoff_bst(purchase_dt, now_dt)
 
 
 
@@ -651,9 +655,9 @@ class OrderService:
                 order_dict["financial_status"] = "NOT_ELIGIBLE"
                 order_dict["reward_amount_minor"] = 0
                 order_dict["review_note"] = (
-                    f"Order purchased before 2:00 PM BST today "
+                    f"Order purchased before Dec 2, 2026 2:00 PM BST "
                     f"(purchased: {purchase_bst.strftime('%Y-%m-%d %H:%M:%S BST')}, "
-                    f"cutoff: {today_2pm_bst.strftime('%Y-%m-%d 14:00:00 BST')})"
+                    f"cutoff: {today_2pm_bst.strftime('%Y-%m-%d %H:%M:%S BST')})"
                 )
                 order_dict["verification_data"] = v_data
                 order_dict["updated_at"] = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
@@ -1337,13 +1341,13 @@ class OrderService:
                 )
                 return False, "PURCHASE_BEFORE_COMMON_START", dict(order_dict)
 
-            # Condition 1b: Must be purchased at or after 14:00:00 (2:00 PM) Asia/Dhaka today
+            # Condition 1b: Must be purchased at or after 2026-12-02 14:00:00 (2:00 PM) Asia/Dhaka
             now_dt = self.get_now()
             is_before_2pm_bst, purchase_bst, today_2pm_bst = check_today_2pm_bst_cutoff(purchase_utc, now_dt)
             if is_before_2pm_bst:
                 bst_str = purchase_bst.strftime("%Y-%m-%d %I:%M:%S %p BST")
-                cutoff_str = today_2pm_bst.strftime("%Y-%m-%d 14:00:00 BST")
-                note_2pm = f"Order purchased before 2:00 PM BST today (purchased: {bst_str}, cutoff: {cutoff_str})"
+                cutoff_str = today_2pm_bst.strftime("%Y-%m-%d %H:%M:%S BST")
+                note_2pm = f"Order purchased before Dec 2, 2026 2:00 PM BST (purchased: {bst_str}, cutoff: {cutoff_str})"
                 order_dict = {
                     "id": len(self._runtime_orders) + 1,
                     "order_code": order_code,

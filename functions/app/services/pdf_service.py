@@ -1131,7 +1131,7 @@ class PdfService:
         y -= 40
 
         meta_line_1 = escape_pdf_text(
-            f"Active Period: {period_label}   |   Timezone: Asia/Dhaka (UTC+06:00)   |   Today's Order Cutoff: 1:00 PM BST (13:00:00)"
+            f"Active Period: {period_label}   |   Timezone: Asia/Dhaka (UTC+06:00)   |   Order Cutoff: Dec 2, 2026 2:00 PM BST (14:00:00)"
         )
         ops.append(f"BT /F1 8.5 Tf 0.25 0.32 0.42 rg {start_x + 2:.2f} {y - 8:.2f} Td ({meta_line_1}) Tj ET")
         y -= 18

@@ -131,17 +131,17 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
         # Note: orders deliberately carry BOTH USD listed price AND BDT reward_amount_minor
         # to prove PortfolioService aggregates USD listed price (NOT BDT reward paisa!).
         self.repo._mock_data["orders"] = {
-            "ORD-GPC-BEFORE-1PM": {
-                "id": "ORD-GPC-BEFORE-1PM",
-                "order_code": "ORD-GPC-BEFORE-1PM",
+            "ORD-GPC-BEFORE-CUTOFF": {
+                "id": "ORD-GPC-BEFORE-CUTOFF",
+                "order_code": "ORD-GPC-BEFORE-CUTOFF",
                 "user_id": 5001,
                 "item_type": "GPC",
                 "submission_status": "APPROVED",
                 "financial_status": "CREDITED",
-                "list_price": 19.99,  # MUST BE EXCLUDED: 12:59:59 BST today (< 13:00:00 BST)
+                "list_price": 19.99,  # MUST BE EXCLUDED: 2026-12-02 13:59:59 BST (< 2026-12-02 14:00:00 BST)
                 "reward_amount_minor": 140000,
-                "purchase_date": "2026-12-01T06:59:59Z",  # 2026-12-01 12:59:59 BST
-                "created_at": "2026-12-01T08:00:00Z",
+                "purchase_date": "2026-12-02T07:59:59Z",  # 2026-12-02 13:59:59 BST
+                "created_at": "2026-12-02T08:00:00Z",
             },
             "ORD-GPC-1": {
                 "id": "ORD-GPC-1",
@@ -150,10 +150,10 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "item_type": "GPC",
                 "submission_status": "APPROVED",
                 "financial_status": "CREDITED",
-                "list_price": 4.99,          # $4.99 USD listed price (499 cents) — EXACTLY 13:00:00 BST today!
+                "list_price": 4.99,          # $4.99 USD listed price (499 cents) — EXACTLY 2026-12-02 14:00:00 BST!
                 "reward_amount_minor": 35000,
-                "purchase_date": "2026-12-01T07:00:00Z",  # 2026-12-01 13:00:00 BST (at cutoff -> COUNTED)
-                "created_at": "2026-12-01T07:00:00Z",
+                "purchase_date": "2026-12-02T08:00:00Z",  # 2026-12-02 14:00:00 BST (at cutoff -> COUNTED)
+                "created_at": "2026-12-02T08:00:00Z",
             },
             "ORD-GPC-2": {
                 "id": "ORD-GPC-2",
@@ -164,8 +164,8 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "financial_status": "CREDITED",
                 "product_id": "sku_pack_10",  # $9.99 USD via pricing_catalog fallback (999 cents)
                 "reward_amount_minor": 70000,
-                "purchase_date": "2026-11-28T05:00:00Z",  # 2026-11-28 11:00:00 BST (earlier day -> COUNTED)
-                "created_at": "2026-11-28T05:05:00Z",
+                "purchase_date": "2026-12-03T03:00:00Z",  # 2026-12-03 09:00:00 BST (next day morning -> COUNTED!)
+                "created_at": "2026-12-03T03:05:00Z",
             },
             "ORD-GPC-REF": {
                 "id": "ORD-GPC-REF",
@@ -178,8 +178,8 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "listed_price_usd": "$1.99",  # $1.99 USD refunded (199 cents)
                 "reward_amount_minor": 14000,
                 "reversed_paisa": 14000,
-                "purchase_date": "2026-12-01T07:30:00Z",  # 13:30:00 BST today -> COUNTED
-                "created_at": "2026-12-01T07:30:00Z",
+                "purchase_date": "2026-12-02T08:30:00Z",  # 2026-12-02 14:30:00 BST -> COUNTED
+                "created_at": "2026-12-02T08:30:00Z",
             },
             "ORD-CPN-1": {
                 "id": "ORD-CPN-1",
@@ -190,7 +190,7 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "financial_status": "CREDITED",
                 "usd_price": "2.50",         # $2.50 USD listed price (250 cents)
                 "reward_amount_minor": 15000,
-                "created_at": "2026-12-01T08:00:00Z",  # 14:00:00 BST today -> COUNTED
+                "created_at": "2026-12-02T09:00:00Z",  # 2026-12-02 15:00:00 BST -> COUNTED
             },
             "ORD-CPN-MISSING-USD": {
                 "id": "ORD-CPN-MISSING-USD",
@@ -201,7 +201,7 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "financial_status": "CREDITED",
                 # Missing USD price fields -> must safely contribute $0.00 (0 cents) without crashing
                 "reward_amount_minor": 6000,
-                "created_at": "2026-12-01T08:15:00Z",  # 14:15:00 BST today -> COUNTED
+                "created_at": "2026-12-02T09:15:00Z",  # 2026-12-02 15:15:00 BST -> COUNTED
             },
             "ORD-REJ-1": {
                 "id": "ORD-REJ-1",
@@ -211,7 +211,7 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "submission_status": "REJECTED",
                 "financial_status": "NOT_ELIGIBLE",
                 "price_usd": 50.00,  # Rejected -> must NOT count in active or refunded USD volume
-                "created_at": "2026-12-01T08:30:00Z",
+                "created_at": "2026-12-02T09:30:00Z",
             },
         }
 
@@ -223,8 +223,8 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "payment_method": "bKash",
                 "amount_minor": 10000,  # 100.00 BDT PAID
                 "status": "PAID",
-                "created_at": "2026-12-01T09:00:00Z",
-                "paid_at": "2026-12-01T09:10:00Z",
+                "created_at": "2026-12-02T09:00:00Z",
+                "paid_at": "2026-12-02T09:10:00Z",
             },
             "PAY-RK-1": {
                 "id": "PAY-RK-1",
@@ -233,8 +233,8 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "payment_method": "Rocket",
                 "amount_minor": 5000,  # 50.00 BDT PAID
                 "status": "PAID",
-                "created_at": "2026-12-01T09:20:00Z",
-                "paid_at": "2026-12-01T09:25:00Z",
+                "created_at": "2026-12-02T09:20:00Z",
+                "paid_at": "2026-12-02T09:25:00Z",
             },
             "PAY-UP-1": {
                 "id": "PAY-UP-1",
@@ -253,7 +253,7 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
                 "payment_method": "Nagad",
                 "amount_minor": 6000,  # 60.00 BDT PENDING
                 "status": "REQUESTED",
-                "created_at": "2026-12-01T09:30:00Z",
+                "created_at": "2026-12-02T09:30:00Z",
             },
         }
 
@@ -272,7 +272,7 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
             user_data={"user_id": self.admin_id, "username": "portfolio_admin", "role": "super_admin"},
             password_verified=True,
         )
-        self.fixed_now = datetime(2026, 12, 1, 11, 0, 0, tzinfo=timezone.utc)
+        self.fixed_now = datetime(2026, 12, 2, 11, 0, 0, tzinfo=timezone.utc)
 
     def _call(self, path: str) -> Tuple[int, Dict[str, str], bytes]:
         headers = {
@@ -346,8 +346,8 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
         self.assertEqual(by_m["rocket"]["paid_paisa"], 5000)
         self.assertEqual(by_m["nagad"]["pending_paisa"], 6000)
 
-        # 2. Last 7 Days (includes ORD-GPC-2 = $9.99 via catalog fallback + PAY-UP-1 = 50.00 BDT)
-        res_7d = svc.get_portfolio(period="7d", now_utc=self.fixed_now)
+        # 2. Last 7 Days (includes ORD-GPC-2 on 2026-12-03 09:00 AM BST = $9.99 via catalog fallback + PAY-UP-1 = 50.00 BDT)
+        res_7d = svc.get_portfolio(period="7d", now_utc=datetime(2026, 12, 3, 11, 0, 0, tzinfo=timezone.utc))
         self.assertEqual(len(res_7d["daily_rows"]), 7)
         self.assertEqual(res_7d["summary"]["gpc_count"], 2)
         self.assertEqual(res_7d["summary"]["gpc_usd_cents"], 499 + 999)  # 1498 cents = $14.98
@@ -357,32 +357,31 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
         self.assertEqual(res_7d["by_method"]["upay"]["paid_paisa"], 5000)
 
         # 3. Monthly (12-month history): check 2026-11 and 2026-12 USD & BDT buckets
-        res_monthly = svc.get_portfolio(period="monthly", now_utc=self.fixed_now)
+        res_monthly = svc.get_portfolio(period="monthly", now_utc=datetime(2026, 12, 3, 11, 0, 0, tzinfo=timezone.utc))
         m_map = {r["key"]: r for r in res_monthly["monthly_rows"]}
-        self.assertEqual(m_map["2026-11"]["gpc_usd"], "9.99")
+        self.assertEqual(m_map["2026-11"]["gpc_usd"], "0.00")
         self.assertEqual(m_map["2026-11"]["paid_bdt"], "50.00")
-        self.assertEqual(m_map["2026-12"]["net_usd"], "7.49")
+        self.assertEqual(m_map["2026-12"]["net_usd"], "17.48")
         self.assertEqual(m_map["2026-12"]["paid_bdt"], "150.00")
 
-        # 4. Custom Date Range (Nov 2026 only)
+        # 4. Custom Date Range (Nov 2026 only — pre-cutoff orders excluded, BDT payouts intact)
         res_custom = svc.get_portfolio(
             period="custom",
             start_date="2026-11-01",
             end_date="2026-11-30",
             now_utc=self.fixed_now,
         )
-        self.assertEqual(res_custom["summary"]["gpc_usd"], "9.99")
+        self.assertEqual(res_custom["summary"]["gpc_usd"], "0.00")
         self.assertEqual(res_custom["summary"]["coupon_usd"], "0.00")
         self.assertEqual(res_custom["summary"]["paid_bdt"], "50.00")
 
     def test_03_admin_api_portfolio_json_csv_and_backend_ledger_preserved(self):
-        # Pass fixed_now by testing live endpoint when today in real clock != 2026-12-01 OR check today_order_cutoff_bst
         st, _, body = self._call("/api/admin/portfolio?period=all")
         self.assertEqual(st, 200)
         parsed = json.loads(body.decode("utf-8"))
         self.assertTrue(parsed.get("success"))
         self.assertEqual(parsed.get("timezone"), "Asia/Dhaka")
-        self.assertTrue(str(parsed.get("today_order_cutoff_bst", "")).endswith("13:00:00"))
+        self.assertEqual(str(parsed.get("today_order_cutoff_bst", "")), "2026-12-02 14:00:00")
 
         # CSV export formats GPC/Coupon in USD ($) and payouts in BDT
         st_csv, hdrs_csv, csv_bytes = self._call("/api/admin/portfolio?period=all&format=csv")
@@ -425,7 +424,7 @@ class TestAdminPortfolioBackendUsdAndBdtAnalytics(unittest.TestCase):
             "Pending Payouts",
             "Net Balance Standing",
             "Asia/Dhaka",
-            "1:00 PM BST",
+            "Dec 2, 2026 2:00 PM BST",
             "Payment Method Breakdown",
             "Rocket",
             "Upay",

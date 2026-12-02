@@ -2041,7 +2041,7 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                         gpc_receipt_pending = (oid_item, order_data)
                     batch_results.append(f"{idx}. `{norm_id}`:\n   ⚠️ GPC receipt screenshot required")
                 elif not ok and "PURCHASE_BEFORE_TODAY_2PM_BST" in status_tag:
-                    batch_results.append(f"{idx}. `{norm_id}`:\n   ❌ Not accepted (Purchased before 2:00 PM BST today)")
+                    batch_results.append(f"{idx}. `{norm_id}`:\n   ❌ Not accepted (Purchased before Dec 2, 2026 2:00 PM BST)")
                 elif not ok and "ORDER_EXPIRED" in status_tag:
                     batch_results.append(f"{idx}. `{norm_id}`:\n   ❌ Expired (outside 60-day window)")
                 elif not ok and "REJECTED" in status_tag:

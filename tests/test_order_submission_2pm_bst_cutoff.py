@@ -144,32 +144,46 @@ class TestOrderSubmission2PmBstCutoff(unittest.TestCase):
         return svc
 
     def test_01_boundary_helper_asia_dhaka_14_00_00(self):
-        before_1s = datetime(2026, 12, 1, 13, 59, 59, tzinfo=BST_TZ)
-        at_cutoff = datetime(2026, 12, 1, 14, 0, 0, tzinfo=BST_TZ)
-        after_cutoff = datetime(2026, 12, 1, 16, 10, 0, tzinfo=BST_TZ)
-        yesterday = datetime(2026, 11, 30, 23, 59, 59, tzinfo=BST_TZ)
+        dec1_evening = datetime(2026, 12, 1, 18, 36, 25, tzinfo=BST_TZ)
+        dec2_before_1s = datetime(2026, 12, 2, 13, 59, 59, tzinfo=BST_TZ)
+        dec2_at_cutoff = datetime(2026, 12, 2, 14, 0, 0, tzinfo=BST_TZ)
+        dec3_morning = datetime(2026, 12, 3, 9, 0, 0, tzinfo=BST_TZ)
 
-        self.assertTrue(check_today_2pm_bst_cutoff(before_1s, self.now_utc)[0])
-        self.assertTrue(check_today_2pm_bst_cutoff(yesterday, self.now_utc)[0])
-        self.assertFalse(check_today_2pm_bst_cutoff(at_cutoff, self.now_utc)[0])
-        self.assertFalse(check_today_2pm_bst_cutoff(after_cutoff, self.now_utc)[0])
+        self.assertTrue(check_today_2pm_bst_cutoff(dec1_evening, self.now_utc)[0])
+        self.assertTrue(check_today_2pm_bst_cutoff(dec2_before_1s, self.now_utc)[0])
+        self.assertFalse(check_today_2pm_bst_cutoff(dec2_at_cutoff, self.now_utc)[0])
+        # Next day morning (9:00 AM BST) must NOT be blocked by a rolling 2 PM check
+        self.assertFalse(check_today_2pm_bst_cutoff(dec3_morning, datetime(2026, 12, 3, 3, 30, 0, tzinfo=timezone.utc))[0])
 
-    def test_02_submit_order_by_id_rejects_before_2pm_bst_today(self):
-        # 13:59:59 BST today -> MUST BE REJECTED
-        svc = self._make_service(datetime(2026, 12, 1, 13, 59, 59, tzinfo=BST_TZ))
-        ok, tag, order_data = svc.submit_order_by_id(
+    def test_02_submit_order_by_id_rejects_before_dec2_2pm_bst(self):
+        # (a) 2026-12-01 18:36:25 BST -> REJECTED
+        svc_a = self._make_service(datetime(2026, 12, 1, 18, 36, 25, tzinfo=BST_TZ))
+        svc_a.set_now(datetime(2026, 12, 2, 8, 30, 0, tzinfo=timezone.utc))
+        ok_a, tag_a, order_a = svc_a.submit_order_by_id(
             user_id=self.user_id,
-            raw_order_id="GPA.2026-1201-1359-59001",
+            raw_order_id="GPA.2026-1201-1836-25001",
             reward_amount_paisa=7000,
             require_price_info=False,
         )
-        self.assertFalse(ok)
-        self.assertEqual(tag, "PURCHASE_BEFORE_TODAY_2PM_BST")
-        self.assertIsNotNone(order_data)
-        self.assertEqual(order_data.get("submission_status"), "REJECTED")
-        self.assertEqual(order_data.get("verification_status"), "PURCHASE_BEFORE_TODAY_2PM_BST")
-        self.assertEqual(order_data.get("reward_amount_minor"), 0)
-        self.assertIn("2:00 PM BST", order_data.get("review_note", ""))
+        self.assertFalse(ok_a)
+        self.assertEqual(tag_a, "PURCHASE_BEFORE_TODAY_2PM_BST")
+        self.assertEqual(order_a.get("submission_status"), "REJECTED")
+        self.assertEqual(order_a.get("reward_amount_minor"), 0)
+
+        # (b) 2026-12-02 13:59:59 BST -> REJECTED
+        svc_b = self._make_service(datetime(2026, 12, 2, 13, 59, 59, tzinfo=BST_TZ))
+        svc_b.set_now(datetime(2026, 12, 2, 8, 30, 0, tzinfo=timezone.utc))
+        ok_b, tag_b, order_b = svc_b.submit_order_by_id(
+            user_id=self.user_id,
+            raw_order_id="GPA.2026-1202-1359-59002",
+            reward_amount_paisa=7000,
+            require_price_info=False,
+        )
+        self.assertFalse(ok_b)
+        self.assertEqual(tag_b, "PURCHASE_BEFORE_TODAY_2PM_BST")
+        self.assertEqual(order_b.get("submission_status"), "REJECTED")
+        self.assertEqual(order_b.get("reward_amount_minor"), 0)
+        self.assertIn("Dec 2, 2026 2:00 PM BST", order_b.get("review_note", ""))
         self.assertEqual(self.repo.get_user_balance(self.user_id).get("available_paisa", 0), 0)
 
     def test_03_submit_order_by_id_rejects_yesterday_via_purchased_at_field(self):
@@ -177,6 +191,7 @@ class TestOrderSubmission2PmBstCutoff(unittest.TestCase):
             datetime(2026, 11, 30, 18, 0, 0, tzinfo=BST_TZ),
             use_sanitized_only=True,
         )
+        svc.set_now(datetime(2026, 12, 2, 8, 30, 0, tzinfo=timezone.utc))
         ok, tag, order_data = svc.submit_order_by_id(
             user_id=self.user_id,
             raw_order_id="GPA.2026-1130-1800-00002",
@@ -187,12 +202,13 @@ class TestOrderSubmission2PmBstCutoff(unittest.TestCase):
         self.assertEqual(tag, "PURCHASE_BEFORE_TODAY_2PM_BST")
         self.assertEqual(order_data.get("submission_status"), "REJECTED")
 
-    def test_04_submit_order_by_id_accepts_at_and_after_2pm_bst_today(self):
-        # Exactly 14:00:00 BST today -> ACCEPTED
-        svc_exact = self._make_service(datetime(2026, 12, 1, 14, 0, 0, tzinfo=BST_TZ))
+    def test_04_submit_order_by_id_accepts_dec2_2pm_bst_and_subsequent_days(self):
+        # (c) Exactly 2026-12-02 14:00:00 BST -> ACCEPTED
+        svc_exact = self._make_service(datetime(2026, 12, 2, 14, 0, 0, tzinfo=BST_TZ))
+        svc_exact.set_now(datetime(2026, 12, 2, 8, 30, 0, tzinfo=timezone.utc))
         ok1, tag1, ord1 = svc_exact.submit_order_by_id(
             user_id=self.user_id,
-            raw_order_id="GPA.2026-1201-1400-00003",
+            raw_order_id="GPA.2026-1202-1400-00003",
             reward_amount_paisa=7000,
             require_price_info=False,
         )
@@ -201,11 +217,12 @@ class TestOrderSubmission2PmBstCutoff(unittest.TestCase):
         self.assertEqual(ord1.get("submission_status"), "APPROVED")
         self.assertGreater(ord1.get("reward_amount_minor", 0), 0)
 
-        # 16:30:00 BST today -> ACCEPTED
-        svc_after = self._make_service(datetime(2026, 12, 1, 16, 30, 0, tzinfo=BST_TZ))
-        ok2, tag2, ord2 = svc_after.submit_order_by_id(
+        # (d) 2026-12-03 09:00:00 BST (next day morning, before 2 PM) -> ACCEPTED
+        svc_next_day = self._make_service(datetime(2026, 12, 3, 9, 0, 0, tzinfo=BST_TZ))
+        svc_next_day.set_now(datetime(2026, 12, 3, 3, 30, 0, tzinfo=timezone.utc))
+        ok2, tag2, ord2 = svc_next_day.submit_order_by_id(
             user_id=self.user_id,
-            raw_order_id="GPA.2026-1201-1630-00004",
+            raw_order_id="GPA.2026-1203-0900-00004",
             reward_amount_paisa=7000,
             require_price_info=False,
         )
@@ -213,16 +230,17 @@ class TestOrderSubmission2PmBstCutoff(unittest.TestCase):
         self.assertEqual(tag2, "VERIFIED")
         self.assertEqual(ord2.get("submission_status"), "APPROVED")
 
-    def test_05_submit_order_also_enforces_2pm_bst_cutoff(self):
-        svc_before = self._make_service(datetime(2026, 12, 1, 10, 15, 0, tzinfo=BST_TZ))
+    def test_05_submit_order_also_enforces_dec2_2pm_bst_cutoff(self):
+        svc_before = self._make_service(datetime(2026, 12, 2, 10, 15, 0, tzinfo=BST_TZ))
+        svc_before.set_now(datetime(2026, 12, 2, 8, 30, 0, tzinfo=timezone.utc))
         ok_b, tag_b, _ = svc_before.submit_order(
             user_id=self.user_id,
             application_package="com.example.app",
             developer_reference="GooglePlay",
-            raw_order_id="GPA.2026-1201-1015-00005",
+            raw_order_id="GPA.2026-1202-1015-00005",
             purchase_token="tok-before-2pm",
             product_description="Test",
-            purchase_date="2026-12-01",
+            purchase_date="2026-12-02",
             auto_verify=True,
         )
         self.assertFalse(ok_b)
@@ -230,10 +248,10 @@ class TestOrderSubmission2PmBstCutoff(unittest.TestCase):
 
     def test_06_clear_english_bot_copy_and_client_js_untouched(self):
         for lang in ("en", "bn", "banglish"):
-            msg = get_message("order_before_today_2pm_bst", lang, purchase_time_bst="2026-12-01 01:59:59 PM BST")
-            self.assertIn("2:00 PM BST", msg)
+            msg = get_message("order_before_today_2pm_bst", lang, purchase_time_bst="2026-12-02 01:59:59 PM BST")
+            self.assertIn("December 2, 2026 at 2:00 PM BST", msg)
             self.assertIn("not accepted", msg)
-            self.assertIn("from 2:00 PM BST today onward", msg)
+            self.assertIn("from December 2, 2026 at 2:00 PM BST onward", msg)
 
         with open(os.path.join(PROJECT_ROOT, "app", "handlers", "user_handlers.py"), "r", encoding="utf-8") as fh:
             handlers_src = fh.read()
