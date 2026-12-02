@@ -413,8 +413,8 @@ def reset_webhook_runtime() -> None:
 
 
 def _shutdown_webhook_runtime() -> None:
-    """Gracefully shuts down initialized Application instance and resets background loop."""
-    global _bot_app
+    """Gracefully shuts down initialized Application instance and checkpoints persistent storage."""
+    global _bot_app, _firestore_repo
     with _state_lock:
         app = _bot_app
         if app is not None and getattr(app, "_initialized", False) and hasattr(app, "shutdown"):
@@ -424,6 +424,11 @@ def _shutdown_webhook_runtime() -> None:
                     _run_coro(shut_res, timeout=5.0)
             except Exception as exc:
                 logger.warning("Graceful bot application shutdown error: %s", type(exc).__name__)
+        if _firestore_repo is not None and hasattr(_firestore_repo, "checkpoint_wal"):
+            try:
+                _firestore_repo.checkpoint_wal("TRUNCATE")
+            except Exception as exc:
+                logger.warning("WAL checkpoint on shutdown error: %s", exc)
     reset_webhook_runtime()
 
 
@@ -442,9 +447,15 @@ def get_webhook_repository() -> Optional[Any]:
         if os.getenv("USE_FIRESTORE") is not None and not use_firestore and not allow_mock:
             raise RuntimeError("Webhook runtime requires persistent storage (USE_FIRESTORE=true).")
 
+        from pathlib import Path
         from app.database.sqlite_repo import SQLiteRepository
+        try:
+            from config import resolve_database_path
+            resolved_db_path = resolve_database_path(Path.cwd())
+        except Exception:
+            resolved_db_path = None
 
-        repo = SQLiteRepository()
+        repo = SQLiteRepository(db_path=resolved_db_path, use_mock=False)
         _firestore_repo = repo
         return _firestore_repo
 

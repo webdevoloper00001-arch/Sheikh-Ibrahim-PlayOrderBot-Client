@@ -426,6 +426,12 @@ def main() -> None:
     finally:
         if health_server:
             stop_health_server(health_server)
+        try:
+            repo_ref = application.bot_data.get("firestore_repo") if application else None
+            if repo_ref is not None and hasattr(repo_ref, "checkpoint_wal"):
+                repo_ref.checkpoint_wal("TRUNCATE")
+        except Exception as exc:
+            logger.warning("WAL checkpoint on polling shutdown note: %s", exc)
 
 
 if __name__ == "__main__":

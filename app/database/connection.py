@@ -22,6 +22,15 @@ class Database:
     def _ensure_parent_directory(self) -> None:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
+    def checkpoint_wal(self, mode: str = "PASSIVE") -> None:
+        """Safely checkpoints SQLite WAL frames into the primary database file without deleting data."""
+        safe_mode = mode.upper() if str(mode).upper() in ("PASSIVE", "FULL", "RESTART", "TRUNCATE") else "PASSIVE"
+        try:
+            with self.get_connection() as conn:
+                conn.execute(f"PRAGMA wal_checkpoint({safe_mode});")
+        except Exception as exc:
+            logger.debug("SQLite WAL checkpoint (%s) note: %s", safe_mode, exc)
+
     @contextmanager
     def get_connection(self) -> Generator[sqlite3.Connection, None, None]:
         """Provides an active database connection with row factory enabled."""
@@ -116,6 +125,7 @@ class Database:
 
         # Seed initial settings if absent
         self._seed_default_settings()
+        self.checkpoint_wal("PASSIVE")
 
     def _seed_default_settings(self) -> None:
         defaults = {

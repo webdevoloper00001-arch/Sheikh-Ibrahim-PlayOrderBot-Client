@@ -285,9 +285,13 @@ class AutoPersistCollection(dict):
         return res
 
     def clear(self) -> None:
+        if self._repo is not None and getattr(self._repo, "_persist_enabled", False):
+            logger.warning(
+                "Blocked AutoPersistCollection.clear(%s) under Permanent Zero Data Deletion Policy.",
+                self._collection,
+            )
+            return
         super().clear()
-        if self._repo is not None and hasattr(self._repo, "_clear_collection"):
-            self._repo._clear_collection(self._collection)
 
 
 class _MockDocSnapshot:
@@ -603,9 +607,16 @@ class SQLiteRepository(BaseRepository):
         elif not use_mock:
             explicit_path = (
                 (getattr(config, "database_path", None) if config else None)
-                or os.getenv("DATABASE_PATH")
-                or "data/playorderbot.sqlite"
+                or os.getenv("DATABASE_PATH", "").strip()
+                or os.getenv("SQLITE_DB_PATH", "").strip()
             )
+            if not explicit_path:
+                db_cand = Path("data/playorderbot.db")
+                sq_cand = Path("data/playorderbot.sqlite")
+                if db_cand.exists() and db_cand.stat().st_size > 0:
+                    explicit_path = str(db_cand)
+                else:
+                    explicit_path = str(sq_cand)
             self.db_path = Path(explicit_path)
             self.db = Database(self.db_path)
             self._persist_enabled = True
@@ -678,6 +689,7 @@ class SQLiteRepository(BaseRepository):
 
         # Hydrate from SQLite kv_store if persistence enabled
         if self._persist_enabled:
+            self._migrate_from_sibling_db_if_empty()
             self._load_from_sqlite()
 
         self.client = _MockFirestoreClient(self)
@@ -761,15 +773,86 @@ class SQLiteRepository(BaseRepository):
         except Exception as exc:
             logger.error("Failed to delete doc [%s/%s] from SQLite kv_store: %s", collection, doc_id, exc)
 
-    def _clear_collection(self, collection: str) -> None:
-        """Deletes all documents for a collection from SQLite kv_store."""
-        if not self._persist_enabled:
+    def checkpoint_wal(self, mode: str = "TRUNCATE") -> None:
+        """Flushes pending WAL frames safely to the primary SQLite database file."""
+        if getattr(self, "db", None) is not None and hasattr(self.db, "checkpoint_wal"):
+            self.db.checkpoint_wal(mode)
+
+    def _migrate_from_sibling_db_if_empty(self) -> None:
+        """
+        Non-destructively imports kv_store and settings from a sibling legacy database file
+        (playorderbot.db <-> playorderbot.sqlite) if the active kv_store is empty.
+        Never deletes, clears, or modifies the sibling source file.
+        """
+        if not self._persist_enabled or self.db is None:
             return
         try:
-            with self.db.transaction() as conn:
-                conn.execute("DELETE FROM kv_store WHERE collection = ?", (collection,))
+            with self.db.get_connection() as conn:
+                row = conn.execute("SELECT COUNT(*) AS cnt FROM kv_store").fetchone()
+                if row and int(row["cnt"]) > 0:
+                    return
+        except Exception:
+            return
+
+        sibling_name = (
+            "playorderbot.db"
+            if self.db_path.name == "playorderbot.sqlite"
+            else ("playorderbot.sqlite" if self.db_path.name == "playorderbot.db" else None)
+        )
+        if not sibling_name:
+            return
+        sibling_path = self.db_path.parent / sibling_name
+        try:
+            if not sibling_path.exists() or sibling_path.stat().st_size == 0:
+                return
+            src_conn = sqlite3.connect(sibling_path, timeout=5.0)
+            src_conn.row_factory = sqlite3.Row
+            try:
+                kv_rows = src_conn.execute(
+                    "SELECT collection, doc_id, data_json, updated_at FROM kv_store"
+                ).fetchall()
+                settings_rows = []
+                try:
+                    settings_rows = src_conn.execute(
+                        "SELECT key, value, updated_by, updated_at FROM settings"
+                    ).fetchall()
+                except sqlite3.Error:
+                    pass
+                if kv_rows or settings_rows:
+                    with self.db.transaction() as dst_conn:
+                        for r in kv_rows:
+                            dst_conn.execute(
+                                "INSERT OR IGNORE INTO kv_store (collection, doc_id, data_json, updated_at) VALUES (?, ?, ?, ?)",
+                                (r["collection"], r["doc_id"], r["data_json"], r["updated_at"]),
+                            )
+                        for s in settings_rows:
+                            dst_conn.execute(
+                                "INSERT OR IGNORE INTO settings (key, value, updated_by, updated_at) VALUES (?, ?, ?, ?)",
+                                (s["key"], s["value"], s["updated_by"], s["updated_at"]),
+                            )
+                    logger.info(
+                        "Non-destructively migrated %d kv_store rows and %d settings from %s to %s",
+                        len(kv_rows),
+                        len(settings_rows),
+                        sibling_path,
+                        self.db_path,
+                    )
+            finally:
+                src_conn.close()
         except Exception as exc:
-            logger.error("Failed to clear collection [%s] from SQLite kv_store: %s", collection, exc)
+            logger.warning("Sibling DB non-destructive migration note: %s", exc)
+
+    def _clear_collection(self, collection: str) -> None:
+        """
+        Blocked under Permanent Zero Data Deletion Policy when persistence is enabled.
+        Persisted SQLite kv_store rows must never be bulk-deleted.
+        """
+        if self._persist_enabled:
+            logger.warning(
+                "Blocked _clear_collection(%s) under Permanent Zero Data Deletion Policy.",
+                collection,
+            )
+            return
 
     def _load_from_sqlite(self) -> None:
         """Loads all documents from SQLite kv_store into in-memory collections."""

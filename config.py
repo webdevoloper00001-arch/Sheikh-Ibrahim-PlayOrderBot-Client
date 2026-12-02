@@ -27,6 +27,33 @@ except ImportError:
 logger = logging.getLogger("PlayOrderBot.Config")
 
 
+def resolve_database_path(base_dir: Optional[Path] = None) -> Path:
+    """
+    Resolves the authoritative SQLite database path without ever abandoning existing data.
+    Priority:
+    1. DATABASE_PATH or SQLITE_DB_PATH environment variables (resolved relative to base_dir if relative)
+    2. Existing non-empty data/playorderbot.db or data/playorderbot.sqlite
+    3. Default data/playorderbot.db
+    """
+    root = base_dir if base_dir is not None else Path.cwd()
+    for env_key in ("DATABASE_PATH", "SQLITE_DB_PATH"):
+        raw = os.getenv(env_key, "").strip()
+        if raw:
+            p = Path(raw)
+            return p if p.is_absolute() else (root / p)
+
+    db_candidate = root / "data" / "playorderbot.db"
+    sqlite_candidate = root / "data" / "playorderbot.sqlite"
+    try:
+        if db_candidate.exists() and db_candidate.stat().st_size > 0:
+            return db_candidate
+        if sqlite_candidate.exists() and sqlite_candidate.stat().st_size > 0:
+            return sqlite_candidate
+    except OSError:
+        pass
+    return db_candidate
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Strongly-typed application configuration."""
@@ -127,7 +154,7 @@ class AppConfig:
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "data_dir", self.base_dir / "data")
-        object.__setattr__(self, "database_path", self.data_dir / "playorderbot.db")
+        object.__setattr__(self, "database_path", resolve_database_path(self.base_dir))
         object.__setattr__(self, "evidence_dir", self.data_dir / "evidence")
 
     def is_admin(self, telegram_id: Any) -> bool:
@@ -169,6 +196,7 @@ class AppConfig:
     def ensure_directories(self) -> None:
         """Create runtime data directories safely if they do not exist."""
         self.data_dir.mkdir(parents=True, exist_ok=True)
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
         self.evidence_dir.mkdir(parents=True, exist_ok=True)
 
 
@@ -245,15 +273,19 @@ def get_bot_display_name(settings_service: Any = None) -> str:
             pass
 
     try:
-        custom_db = os.getenv("SQLITE_DB_PATH")
         candidates = []
-        if custom_db:
-            candidates.append(custom_db)
+        for env_key in ("DATABASE_PATH", "SQLITE_DB_PATH"):
+            val_env = os.getenv(env_key, "").strip()
+            if val_env:
+                candidates.append(val_env)
         candidates.extend([
             os.path.join(os.getcwd(), "data", "playorderbot.db"),
+            os.path.join(os.getcwd(), "data", "playorderbot.sqlite"),
             os.path.join(os.path.dirname(__file__), "data", "playorderbot.db"),
+            os.path.join(os.path.dirname(__file__), "data", "playorderbot.sqlite"),
             os.path.join(os.getcwd(), "playorderbot.db"),
             "data/playorderbot.db",
+            "data/playorderbot.sqlite",
             "playorderbot.db",
         ])
         for db_file in candidates:
@@ -424,15 +456,19 @@ def get_binance_usdt_bdt_rate(
         return _DYNAMIC_BINANCE_RATE
 
     try:
-        custom_db = os.getenv("SQLITE_DB_PATH")
         candidates = []
-        if custom_db:
-            candidates.append(custom_db)
+        for env_key in ("DATABASE_PATH", "SQLITE_DB_PATH"):
+            val_env = os.getenv(env_key, "").strip()
+            if val_env:
+                candidates.append(val_env)
         candidates.extend([
             os.path.join(os.getcwd(), "data", "playorderbot.db"),
+            os.path.join(os.getcwd(), "data", "playorderbot.sqlite"),
             os.path.join(os.path.dirname(__file__), "data", "playorderbot.db"),
+            os.path.join(os.path.dirname(__file__), "data", "playorderbot.sqlite"),
             os.path.join(os.getcwd(), "playorderbot.db"),
             "data/playorderbot.db",
+            "data/playorderbot.sqlite",
             "playorderbot.db",
         ])
         for db_file in candidates:
