@@ -333,6 +333,69 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
         self.assertFalse(ok_skip)
         self.assertEqual(msg_skip, "LOCAL_DB_NOT_EMPTY")
 
+    def test_09_full_multi_table_restore_and_empty_db_overwrite_protection(self):
+        from unittest.mock import patch
+
+        # 1. Empty DB must refuse to overwrite pinned Telegram backup
+        empty_db = self.tmp_dir / "data" / "empty_guard.sqlite"
+        empty_repo = SQLiteRepository(db_path=empty_db, use_mock=False)
+        os.environ["BACKUP_CHAT_ID"] = "-100999888777"
+        os.environ["TELEGRAM_BOT_TOKEN"] = "12345:GUARD_TOKEN"
+        with patch.object(BackupService, "_post_telegram_document") as mock_send:
+            ok_empty, msg_empty, _ = BackupService.send_telegram_admin_backup(
+                empty_repo,
+                db=empty_repo.db,
+                force=True,
+            )
+            self.assertFalse(ok_empty)
+            self.assertIn("REFUSED_EMPTY_DB", msg_empty)
+            mock_send.assert_not_called()
+
+        # 2. Multi-table relational + kv_store historical & current rows round-trip
+        src_db = self.tmp_dir / "data" / "full_src.sqlite"
+        src_repo = SQLiteRepository(db_path=src_db, use_mock=False)
+        with src_repo.db.transaction() as conn:
+            conn.execute(
+                "INSERT INTO users (id, telegram_id, username, first_name) VALUES (1, 910001, 'hist_user', 'Hist');"
+            )
+            conn.execute(
+                "INSERT INTO orders (id, order_code, user_id, application_package, developer_reference, order_id_normalized, product_description, purchase_date, submission_status) "
+                "VALUES (1, 'ORD-HIST-1', 1, 'com.example', 'GooglePlay', 'GPA.1111-2222-3333-00001', 'Historical Order', '2026-11-20', 'APPROVED');"
+            )
+            conn.execute(
+                "INSERT INTO orders (id, order_code, user_id, application_package, developer_reference, order_id_normalized, product_description, purchase_date, submission_status) "
+                "VALUES (2, 'ORD-CURR-2', 1, 'com.example', 'GooglePlay', 'GPA.1111-2222-3333-00002', 'Current Order', '2026-12-02', 'APPROVED');"
+            )
+            conn.execute(
+                "INSERT INTO ledger_entries (id, entry_code, user_id, entry_type, amount_minor, currency, created_by) "
+                "VALUES (1, 'LED-HIST-1', 1, 'ORDER_REWARD', 7000, 'BDT', 'SYSTEM');"
+            )
+        src_repo.set_setting("binance_usdt_bdt_rate", "134.5")
+        src_repo.checkpoint_wal("TRUNCATE")
+
+        snap_bytes, _, _, _ = BackupService.create_backup_snapshot(src_repo, db=src_repo.db)
+
+        dst_db = self.tmp_dir / "data" / "full_dst.sqlite"
+        dst_repo = SQLiteRepository(db_path=dst_db, use_mock=False)
+        ok_rest, msg_rest, det_rest = BackupService.restore_backup_snapshot(
+            snap_bytes,
+            dst_repo,
+            db=dst_repo.db,
+            actor_id="test_full_restore",
+        )
+        self.assertTrue(ok_rest, msg_rest)
+        for tbl in ("users", "orders", "ledger_entries", "settings"):
+            self.assertIn(tbl, det_rest.get("restored_tables", []))
+
+        with dst_repo.db.get_connection() as conn:
+            u_cnt = conn.execute("SELECT COUNT(*) FROM users WHERE telegram_id = 910001;").fetchone()[0]
+            o_cnt = conn.execute("SELECT COUNT(*) FROM orders WHERE order_code IN ('ORD-HIST-1', 'ORD-CURR-2');").fetchone()[0]
+            l_cnt = conn.execute("SELECT COUNT(*) FROM ledger_entries WHERE entry_code = 'LED-HIST-1';").fetchone()[0]
+            self.assertEqual(u_cnt, 1)
+            self.assertEqual(o_cnt, 2)
+            self.assertEqual(l_cnt, 1)
+        self.assertEqual(dst_repo.get_setting("binance_usdt_bdt_rate"), "134.5")
+
 
 if __name__ == "__main__":
     unittest.main()

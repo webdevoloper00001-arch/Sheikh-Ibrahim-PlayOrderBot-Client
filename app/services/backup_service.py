@@ -14,6 +14,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from email.parser import BytesParser
 from email.policy import default as email_default_policy
+import gzip
 import json
 import logging
 import os
@@ -254,6 +255,12 @@ class BackupService:
         if len(raw_bytes) > MAX_BACKUP_RESTORE_BYTES:
             return False, "Backup file exceeds 50 MB limit.", {}
 
+        if raw_bytes[:2] == b"\x1f\x8b":
+            try:
+                raw_bytes = gzip.decompress(raw_bytes)
+            except Exception as exc:
+                return False, f"Invalid gzip-compressed backup file: {exc}", {}
+
         # Case 1: SQLite binary backup
         if raw_bytes.startswith(SQLITE_HEADER_MAGIC):
             fd, tmp_name = tempfile.mkstemp(prefix="pob_restore_", suffix=".db")
@@ -284,42 +291,60 @@ class BackupService:
                     restored_rows = 0
                     restored_tables: List[str] = []
                     with target_db.transaction() as dst_conn:
-                        if "kv_store" in tables:
-                            kv_rows = src_conn.execute(
-                                "SELECT collection, doc_id, data_json, updated_at FROM kv_store"
+                        dst_tables = {
+                            str(r[0])
+                            for r in dst_conn.execute(
+                                "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';"
                             ).fetchall()
-                            for r in kv_rows:
-                                dst_conn.execute(
-                                    """
-                                    INSERT INTO kv_store (collection, doc_id, data_json, updated_at)
-                                    VALUES (?, ?, ?, ?)
-                                    ON CONFLICT(collection, doc_id) DO UPDATE SET
-                                        data_json = excluded.data_json,
-                                        updated_at = excluded.updated_at
-                                    """,
-                                    (r["collection"], r["doc_id"], r["data_json"], r["updated_at"]),
-                                )
-                            restored_rows += len(kv_rows)
-                            restored_tables.append("kv_store")
+                        }
+                        common_tables = sorted(t for t in tables if t in dst_tables and not t.startswith("sqlite_"))
+                        priority_order = [
+                            "kv_store",
+                            "settings",
+                            "users",
+                            "orders",
+                            "ledger_entries",
+                            "payout_requests",
+                            "system_payment_methods",
+                            "audit_logs",
+                            "support_tickets",
+                            "disputes",
+                            "announcements",
+                            "broadcast_campaigns",
+                            "admin_notes",
+                            "admin_sessions",
+                            "admin_recovery_codes",
+                            "bot_state",
+                        ]
+                        ordered_tables = [t for t in priority_order if t in common_tables] + [
+                            t for t in common_tables if t not in priority_order
+                        ]
 
-                        if "settings" in tables:
-                            s_rows = src_conn.execute(
-                                "SELECT key, value, updated_by, updated_at FROM settings"
-                            ).fetchall()
-                            for s in s_rows:
-                                dst_conn.execute(
-                                    """
-                                    INSERT INTO settings (key, value, updated_by, updated_at)
-                                    VALUES (?, ?, ?, ?)
-                                    ON CONFLICT(key) DO UPDATE SET
-                                        value = excluded.value,
-                                        updated_by = excluded.updated_by,
-                                        updated_at = excluded.updated_at
-                                    """,
-                                    (s["key"], s["value"], s["updated_by"], s["updated_at"]),
+                        dst_conn.execute("PRAGMA foreign_keys = OFF;")
+                        try:
+                            for tbl in ordered_tables:
+                                src_cols = [
+                                    str(r[1]) for r in src_conn.execute(f'PRAGMA table_info("{tbl}");').fetchall()
+                                ]
+                                dst_cols = {
+                                    str(r[1]) for r in dst_conn.execute(f'PRAGMA table_info("{tbl}");').fetchall()
+                                }
+                                shared_cols = [c for c in src_cols if c in dst_cols]
+                                if not shared_cols:
+                                    continue
+                                col_sql = ", ".join(f'"{c}"' for c in shared_cols)
+                                placeholders = ", ".join("?" for _ in shared_cols)
+                                rows = src_conn.execute(f'SELECT {col_sql} FROM "{tbl}";').fetchall()
+                                if not rows:
+                                    continue
+                                dst_conn.executemany(
+                                    f'INSERT OR REPLACE INTO "{tbl}" ({col_sql}) VALUES ({placeholders});',
+                                    [tuple(r[c] for c in shared_cols) for r in rows],
                                 )
-                            restored_rows += len(s_rows)
-                            restored_tables.append("settings")
+                                restored_rows += len(rows)
+                                restored_tables.append(tbl)
+                        finally:
+                            dst_conn.execute("PRAGMA foreign_keys = ON;")
                 finally:
                     src_conn.close()
 
@@ -434,6 +459,9 @@ class BackupService:
 
             if not targets or (not token and bot is None):
                 return False, "Telegram bot token or admin/backup chat ID not configured for backup dispatch.", {}
+
+            if cls._is_local_db_empty(firestore_repo, db=db):
+                return False, "REFUSED_EMPTY_DB: Local database is empty; refusing to overwrite pinned backup.", {}
 
             snap_bytes, fname, _, meta = cls.create_backup_snapshot(firestore_repo, db=db)
             bot_name = get_bot_display_name()
