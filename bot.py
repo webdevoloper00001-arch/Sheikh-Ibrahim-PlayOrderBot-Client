@@ -416,9 +416,9 @@ def main() -> None:
         if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
             return
         try:
-            interval = max(10.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "30")))
+            interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "43200")))
         except ValueError:
-            interval = 30.0
+            interval = 43200.0
         _time.sleep(8.0)
         logger.info("Polling mode immediate refund watcher started (interval=%ss).", interval)
         while True:

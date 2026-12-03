@@ -754,6 +754,36 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(results[0].get("status"), "COMPLETED")
         self.assertEqual(results[0].get("live_checked"), 6)
 
+    def test_13_refund_reconcile_12h_cooldown_and_admin_force_bypass(self):
+        from unittest.mock import MagicMock
+        from app.services.order_service import OrderService
+
+        gp_mock = MagicMock()
+        gp_mock.has_credentials.return_value = True
+        gp_mock.list_voided_purchases.return_value = {"voidedPurchases": []}
+        self.order_svc.google_play_service = gp_mock
+
+        # 1. First automatic run executes and persists last_refund_reconcile_at
+        r1 = self.order_svc.reconcile_voided_purchases(also_verify_recent_orders=False)
+        self.assertEqual(r1.get("status"), "COMPLETED")
+        self.assertIsNotNone(self.repo.get_setting("last_refund_reconcile_at"))
+
+        # 2. Immediate second automatic run (even from a fresh OrderService instance simulating restart)
+        # must skip due to 12-hour (43200s) cooldown
+        fresh_order_svc = OrderService(
+            ledger_service=self.ledger_svc,
+            firestore_repo=self.repo,
+            settings_service=self.settings_svc,
+            google_play_service=gp_mock,
+        )
+        r2 = fresh_order_svc.reconcile_voided_purchases(also_verify_recent_orders=False)
+        self.assertEqual(r2.get("status"), "COOLDOWN_SKIPPED")
+        self.assertGreater(r2.get("next_run_in_seconds", 0), 43000)
+
+        # 3. Manual Admin Panel sync (force=True) bypasses the 12-hour cooldown
+        r3 = fresh_order_svc.reconcile_voided_purchases(also_verify_recent_orders=False, force=True)
+        self.assertEqual(r3.get("status"), "COMPLETED")
+
 
 if __name__ == "__main__":
     unittest.main()

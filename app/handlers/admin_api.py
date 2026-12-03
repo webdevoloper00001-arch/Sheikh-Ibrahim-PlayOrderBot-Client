@@ -4072,7 +4072,7 @@ def handle_admin_api_request(
                     base_headers,
                     json.dumps({"success": False, "error": "service_unavailable", "message": "Order service unavailable."}).encode("utf-8"),
                 )
-            reconcile_stats = ord_svc.reconcile_voided_purchases()
+            reconcile_stats = ord_svc.reconcile_voided_purchases(force=True)
             if aud_svc and hasattr(aud_svc, "log"):
                 try:
                     aud_svc.log(
@@ -7529,7 +7529,7 @@ def handle_admin_api_request(
             }
             if ord_svc and hasattr(ord_svc, "reconcile_voided_purchases"):
                 try:
-                    reconcile_stats = ord_svc.reconcile_voided_purchases() or reconcile_stats
+                    reconcile_stats = ord_svc.reconcile_voided_purchases(force=True) or reconcile_stats
                 except Exception as rec_exc:
                     logger.warning("Refund sync reconciliation note: %s", rec_exc)
                     reconcile_stats["error"] = str(rec_exc)
