@@ -1178,6 +1178,100 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(dir_users["popshotadmin_no_num"]["balance_minor"], 50000)
         self.assertEqual(dir_users["popshotadmin_no_num"]["available_bdt"], 500.0)
 
+    def test_18_handle_keyed_user_balance_adjustment_and_orphan_ledger_backfill(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        # 1. Handle-keyed user @webdevoloper00001
+        self.repo.client.collection("users").document("@webdevoloper00001").set({
+            "id": "@webdevoloper00001",
+            "telegram_id": None,
+            "username": "webdevoloper00001",
+            "first_name": "Web Developer",
+        })
+        # 2. Handle-keyed user with an already-posted orphaned ledger entry (+500.00 BDT = 50000 paisa)
+        self.repo.client.collection("users").document("@orphan_ledger_u").set({
+            "id": "@orphan_ledger_u",
+            "telegram_id": None,
+            "username": "orphan_ledger_u",
+            "first_name": "Orphan Ledger",
+            "balance_paisa": 0,
+        })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-ORPHAN-500",
+            "user_id": "@orphan_ledger_u",
+            "account_id": "@orphan_ledger_u",
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 50000,
+            "lines": [
+                {"account_id": "Expense:AdminDiscretionary", "direction": "DEBIT", "amount_minor": 50000},
+                {"account_id": "Liability:UserBalance:@orphan_ledger_u", "direction": "CREDIT", "amount_minor": 50000},
+            ],
+            "reason": "Pre-existing +500 BDT adjustment",
+        })
+        self.repo.invalidate_users_cache()
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "bal_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # Post +500.00 BDT Confirm Ledger Mutation for @webdevoloper00001
+        st_adj, _, b_adj = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@webdevoloper00001/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({
+                "amount_paisa": 50000,
+                "direction": "CREDIT",
+                "reason": "Credit +500.00 BDT",
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_adj, 200, b_adj.decode("utf-8", errors="ignore"))
+        self.assertEqual(json.loads(b_adj.decode("utf-8"))["new_balance_paisa"], 50000)
+
+        # Verify GET /api/admin/users/@webdevoloper00001 immediately shows 500.00 BDT (50000 paisa)
+        st_get, _, b_get = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users/@webdevoloper00001",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_get, 200)
+        u_get = json.loads(b_get.decode("utf-8"))["user"]
+        self.assertEqual(u_get["balance_minor"], 50000)
+        self.assertEqual(u_get["available_bdt"], 500.0)
+
+        # Verify GET /api/admin/users shows 500.00 BDT for BOTH @webdevoloper00001 AND @orphan_ledger_u
+        st_dir, _, b_dir = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users?limit=50&offset=0",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_dir, 200)
+        by_uname = {str(u.get("username") or "").lstrip("@").lower(): u for u in json.loads(b_dir.decode("utf-8"))["users"]}
+        self.assertEqual(by_uname["webdevoloper00001"]["balance_minor"], 50000)
+        self.assertEqual(by_uname["webdevoloper00001"]["available_bdt"], 500.0)
+        self.assertEqual(by_uname["orphan_ledger_u"]["balance_minor"], 50000)
+        self.assertEqual(by_uname["orphan_ledger_u"]["available_bdt"], 500.0)
+
 
 if __name__ == "__main__":
     unittest.main()

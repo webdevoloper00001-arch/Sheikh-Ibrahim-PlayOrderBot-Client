@@ -4711,6 +4711,164 @@ def handle_admin_api_request(
                     return raw_fallback, dict(u_obj)
             return None, None
 
+        def _collect_user_balance_keys(user_obj: Optional[Dict[str, Any]], primary_key: Any = None) -> List[Any]:
+            keys: List[Any] = []
+            seen: set = set()
+
+            def _add_key(val: Any) -> None:
+                if val is None:
+                    return
+                s = str(val).strip()
+                if not s or s.upper() == "N/A":
+                    return
+                if s.lower().startswith("telegram:"):
+                    s = s[9:].strip()
+                if s not in seen:
+                    seen.add(s)
+                    keys.append(int(s) if s.lstrip("-").isdigit() else s)
+
+            _add_key(primary_key)
+            if isinstance(user_obj, dict):
+                for k in ("telegram_id", "user_id", "uid", "id"):
+                    _add_key(user_obj.get(k))
+                uname_raw = str(user_obj.get("username") or user_obj.get("telegram_username") or "").strip().lstrip("@")
+                if uname_raw:
+                    _add_key(f"@{uname_raw}")
+                    _add_key(uname_raw)
+            return keys
+
+        def _sum_ledger_balance_for_keys(cand_keys: List[Any]) -> Optional[int]:
+            if not cand_keys:
+                return None
+            norm_targets = set()
+            for ck in cand_keys:
+                s = str(ck).strip().lower()
+                if not s:
+                    continue
+                norm_targets.add(s)
+                norm_targets.add(s.lstrip("@"))
+                norm_targets.add(f"@{s.lstrip('@')}")
+                norm_targets.add(f"telegram:{s}")
+
+            txs: List[Dict[str, Any]] = []
+            try:
+                if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
+                    for d in repo.client.collection("ledger_transactions").stream():
+                        dt = d.to_dict() or {}
+                        if isinstance(dt, dict):
+                            txs.append(dt)
+            except Exception:
+                pass
+            if not txs:
+                mock_led = (getattr(repo, "_mock_data", None) or {}).get("ledger_transactions", {})
+                if isinstance(mock_led, dict):
+                    txs.extend([dict(v) for v in mock_led.values() if isinstance(v, dict)])
+
+            matched_any = False
+            net_avail = 0
+            for tx in txs:
+                tx_keys = [
+                    tx.get("user_id"),
+                    tx.get("telegram_id"),
+                    tx.get("account_id"),
+                    (tx.get("metadata") or {}).get("target_user_id") if isinstance(tx.get("metadata"), dict) else None,
+                ]
+                tx_matched = False
+                for tk in tx_keys:
+                    if tk is not None and str(tk).strip().lower() in norm_targets:
+                        tx_matched = True
+                        break
+                lines = tx.get("lines") or []
+                if not tx_matched and isinstance(lines, list):
+                    for line in lines:
+                        if not isinstance(line, dict):
+                            continue
+                        acc_id = str(line.get("account_id") or "")
+                        if acc_id.startswith("Liability:UserBalance:"):
+                            acc_user = acc_id.split(":", 2)[2].strip().lower()
+                            if acc_user in norm_targets:
+                                tx_matched = True
+                                break
+                if not tx_matched:
+                    continue
+
+                matched_any = True
+                if isinstance(lines, list) and lines:
+                    for line in lines:
+                        if not isinstance(line, dict):
+                            continue
+                        acc_id = str(line.get("account_id") or "")
+                        if acc_id.startswith("Liability:UserBalance:"):
+                            acc_user = acc_id.split(":", 2)[2].strip().lower()
+                            if acc_user in norm_targets or not any(str(k).strip().lower() in acc_user for k in norm_targets if False):
+                                amt = int(line.get("amount_minor") or 0)
+                                direction_l = str(line.get("direction") or "").upper()
+                                net_avail += amt if direction_l == "CREDIT" else -amt
+                elif tx.get("amount_minor") is not None:
+                    net_avail += int(tx.get("amount_minor") or 0)
+
+            return net_avail if matched_any else None
+
+        def _resolve_authoritative_user_balance(user_obj: Optional[Dict[str, Any]], primary_key: Any = None, backfill: bool = True) -> Dict[str, Any]:
+            cand_keys = _collect_user_balance_keys(user_obj, primary_key)
+            best_bal: Optional[Dict[str, Any]] = None
+            for ck in cand_keys:
+                b = None
+                if hasattr(repo, "get_user_balance"):
+                    try:
+                        b = repo.get_user_balance(ck)
+                    except Exception:
+                        b = None
+                if not isinstance(b, dict) and hasattr(repo, "get_balance"):
+                    try:
+                        b = repo.get_balance(ck)
+                    except Exception:
+                        b = None
+                if isinstance(b, dict):
+                    av = int(b.get("available_paisa") if b.get("available_paisa") is not None else b.get("balance_minor", 0) or 0)
+                    rs = int(b.get("reserved_paisa") if b.get("reserved_paisa") is not None else b.get("pending_minor", 0) or 0)
+                    if best_bal is None or av != 0 or rs != 0:
+                        best_bal = dict(b)
+                        if av != 0 or rs != 0:
+                            break
+            if best_bal is None:
+                best_bal = {}
+
+            avail_val = int(best_bal.get("available_paisa") if best_bal.get("available_paisa") is not None else best_bal.get("balance_minor", 0) or 0)
+            res_val = int(best_bal.get("reserved_paisa") if best_bal.get("reserved_paisa") is not None else best_bal.get("pending_minor", 0) or 0)
+
+            # Fallback 1: check user row fields if balances doc is 0
+            if avail_val == 0 and isinstance(user_obj, dict):
+                for uk in ("available_paisa", "balance_paisa", "balance_minor"):
+                    if user_obj.get(uk) is not None and int(user_obj.get(uk) or 0) != 0:
+                        avail_val = int(user_obj.get(uk) or 0)
+                        break
+
+            # Fallback 2: reconcile orphaned ledger_transactions onto balances & users when balance is 0
+            if avail_val == 0 and res_val == 0:
+                ledger_net = _sum_ledger_balance_for_keys(cand_keys)
+                if ledger_net is not None and ledger_net > 0:
+                    avail_val = ledger_net
+                    if backfill:
+                        for ck in cand_keys:
+                            if hasattr(repo, "update_balances"):
+                                try:
+                                    repo.update_balances(ck, available_paisa=avail_val, balance_minor=avail_val, balance_paisa=avail_val)
+                                except Exception:
+                                    pass
+                        if hasattr(repo, "update_user") and cand_keys:
+                            try:
+                                repo.update_user(cand_keys[0], available_paisa=avail_val, balance_paisa=avail_val, balance_minor=avail_val)
+                            except Exception:
+                                pass
+
+            best_bal["available_paisa"] = avail_val
+            best_bal["balance_minor"] = avail_val
+            best_bal["balance_paisa"] = avail_val
+            best_bal["reserved_paisa"] = res_val
+            best_bal["pending_minor"] = res_val
+            return best_bal
+
         if len(parts) == 3 and norm_method == "GET":
             status = query_params.get("status", ["ALL"])[0]
             search = query_params.get("search", [""])[0]
@@ -4766,17 +4924,12 @@ def handle_admin_api_request(
                 u_status = str(u_item.get("account_status") or u_item.get("status") or "ACTIVE").upper()
                 u_item["status"] = u_status
                 u_item["account_status"] = u_status
-                if uid and ("balance_minor" not in u_item or int(u_item.get("balance_minor") or 0) == 0):
-                    uid_for_bal = int(uid) if str(uid).lstrip("-").isdigit() else uid
-                    b = repo.get_balance(uid_for_bal) if hasattr(repo, "get_balance") else None
-                    if not isinstance(b, dict) and hasattr(repo, "get_user_balance"):
-                        b = repo.get_user_balance(uid_for_bal)
-                    if isinstance(b, dict):
-                        u_item["balance_minor"] = b.get("balance_minor") if b.get("balance_minor") is not None else b.get("available_paisa", 0)
-                        u_item["pending_minor"] = b.get("pending_minor") if b.get("pending_minor") is not None else b.get("reserved_paisa", 0)
-                    else:
-                        u_item["balance_minor"] = 0
-                        u_item["pending_minor"] = 0
+                if uid:
+                    b = _resolve_authoritative_user_balance(u_item, uid)
+                    u_item["balance_minor"] = b["balance_minor"]
+                    u_item["balance_paisa"] = b["balance_paisa"]
+                    u_item["available_paisa"] = b["available_paisa"]
+                    u_item["pending_minor"] = b["pending_minor"]
                 avail_minor = int(u_item.get("balance_minor") or 0)
                 res_minor = int(u_item.get("pending_minor") or 0)
                 u_item["balance_minor"] = avail_minor
@@ -4856,11 +5009,7 @@ def handle_admin_api_request(
                         json.dumps({"success": False, "error": "user_not_found", "message": "User not found."}).encode("utf-8"),
                     )
 
-                bal = (repo.get_user_balance(resolved_uid) if hasattr(repo, "get_user_balance") else None) if resolved_uid is not None else None
-                if not isinstance(bal, dict) and resolved_uid is not None:
-                    bal = repo.get_balance(resolved_uid) if hasattr(repo, "get_balance") else {}
-                if not isinstance(bal, dict):
-                    bal = {}
+                bal = _resolve_authoritative_user_balance(user, resolved_uid if resolved_uid is not None else target_user_id)
 
                 p_methods = (repo.get_user_payment_methods(resolved_uid) if hasattr(repo, "get_user_payment_methods") else None) if resolved_uid is not None else None
                 if not isinstance(p_methods, dict):
@@ -5022,19 +5171,7 @@ def handle_admin_api_request(
                     actor_role = getattr(session, "user_data", {}).get("role", "Super Admin" if is_super else "Support Agent")
 
                     # 3. Retrieve Financial Balances & Metrics (Integer Paisa)
-                    bal = None
-                    if hasattr(repo, "get_user_balance"):
-                        try:
-                            bal = repo.get_user_balance(eff_prof_key)
-                        except Exception:
-                            bal = None
-                    if not isinstance(bal, dict) and hasattr(repo, "get_balance"):
-                        try:
-                            bal = repo.get_balance(eff_prof_key)
-                        except Exception:
-                            bal = None
-                    if not isinstance(bal, dict):
-                        bal = {}
+                    bal = _resolve_authoritative_user_balance(user, eff_prof_key)
 
                     avail_minor = _safe_int_val(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
                     res_minor = _safe_int_val(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
@@ -6195,10 +6332,34 @@ def handle_admin_api_request(
                 if hasattr(usr_svc, "invalidate_user_cache"):
                     usr_svc.invalidate_user_cache(resolved_uid)
 
-                updated_bal = repo.get_user_balance(resolved_uid) if hasattr(repo, "get_user_balance") else None
-                if not isinstance(updated_bal, dict):
-                    updated_bal = repo.get_balance(resolved_uid) if hasattr(repo, "get_balance") else {}
+                updated_bal = _resolve_authoritative_user_balance(user, resolved_uid, backfill=False)
                 new_avail_paisa = int(updated_bal.get("available_paisa") if updated_bal.get("available_paisa") is not None else updated_bal.get("balance_minor", 0))
+                new_res_paisa = int(updated_bal.get("reserved_paisa") or 0)
+
+                # Mirror updated balance onto both the canonical users row and all linked balance keys
+                # so User Directory and User Inspector always display the authoritative balance immediately.
+                for mirror_key in _collect_user_balance_keys(user, resolved_uid):
+                    if hasattr(repo, "update_balances"):
+                        try:
+                            repo.update_balances(
+                                mirror_key,
+                                available_paisa=new_avail_paisa,
+                                balance_minor=new_avail_paisa,
+                                balance_paisa=new_avail_paisa,
+                                reserved_paisa=new_res_paisa,
+                            )
+                        except Exception:
+                            pass
+                    if hasattr(repo, "update_user"):
+                        try:
+                            repo.update_user(
+                                mirror_key,
+                                available_paisa=new_avail_paisa,
+                                balance_paisa=new_avail_paisa,
+                                balance_minor=new_avail_paisa,
+                            )
+                        except Exception:
+                            pass
 
                 return (
                     200,

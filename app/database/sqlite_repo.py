@@ -1156,7 +1156,7 @@ class SQLiteRepository(BaseRepository):
                     q = coll.where("telegram_id", "==", num_tid).limit(1)
                     matched = list(q.stream())
                     if matched:
-                        matched[0].reference.set(fields, merge=True)
+                        coll.document(matched[0].id).set(fields, merge=True)
                     else:
                         payload = dict(fields)
                         payload.setdefault("id", num_tid)
@@ -1164,7 +1164,7 @@ class SQLiteRepository(BaseRepository):
                         doc_ref.set(payload, merge=True)
                 else:
                     # Handle-keyed lookup across users collection
-                    target_ref = None
+                    target_doc_id = None
                     for snap in coll.stream():
                         sd = snap.to_dict() or {}
                         if (
@@ -1172,10 +1172,10 @@ class SQLiteRepository(BaseRepository):
                             or str(sd.get("username") or "").strip().lstrip("@").lower() == uname_norm
                             or str(sd.get("id") or "").strip().lstrip("@").lower() == uname_norm
                         ):
-                            target_ref = snap.reference
+                            target_doc_id = snap.id
                             break
-                    if target_ref is not None:
-                        target_ref.set(fields, merge=True)
+                    if target_doc_id is not None:
+                        coll.document(target_doc_id).set(fields, merge=True)
                     else:
                         payload = dict(fields)
                         payload.setdefault("id", doc_id)
@@ -1207,9 +1207,10 @@ class SQLiteRepository(BaseRepository):
         u = self.get_user_by_telegram_id(telegram_id)
         return u.get("first_name") if u else None
 
-    def get_user_payment_methods(self, telegram_id: int) -> Dict[str, Optional[str]]:
+    def get_user_payment_methods(self, telegram_id: Union[int, str]) -> Dict[str, Optional[str]]:
         """Retrieves stored payment credentials for a user."""
-        doc_id = str(int(telegram_id))
+        raw_t = str(telegram_id).strip()
+        doc_id = str(int(raw_t)) if raw_t.lstrip("-").isdigit() else raw_t
         default_methods = {
             "bkash": None,
             "nagad": None,
