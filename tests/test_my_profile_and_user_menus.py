@@ -1119,6 +1119,65 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(st_b_bal, 200, b_b_bal.decode("utf-8", errors="ignore"))
         self.assertEqual(json.loads(b_b_bal.decode("utf-8"))["new_balance_paisa"], 50000)
 
+        # Verify Change Standing Status & Add Internal Note also succeed for handle-only user
+        st_b_st, _, _ = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@popshotadmin_no_num/status",
+            headers=headers,
+            body_bytes=json.dumps({"status": "SUSPENDED", "reason": "Handle standing check"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_b_st, 200)
+        st_b_note, _, _ = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@popshotadmin_no_num/notes",
+            headers=headers,
+            body_bytes=json.dumps({"note": "Handle-only note", "category": "GENERAL"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertIn(st_b_note, (200, 201))
+
+        # Verify immediate reload on GET /full-profile and GET /users reflects persisted rates + +500.00 BDT balance
+        st_b_prof, _, b_b_prof = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users/@popshotadmin_no_num/full-profile",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_b_prof, 200, b_b_prof.decode("utf-8", errors="ignore"))
+        prof_b = json.loads(b_b_prof.decode("utf-8"))["profile"]
+        self.assertEqual(prof_b["custom_gpc_rate_bdt"], 90.0)
+        self.assertEqual(prof_b["custom_coupon_rate_bdt"], 90.0)
+        self.assertTrue(prof_b["custom_rate_enabled"])
+        fin_b = prof_b.get("financial_summary") or prof_b
+        self.assertEqual(fin_b["available_paisa"], 50000)
+        self.assertEqual(fin_b["available_bdt"], 500.0)
+
+        st_dir, _, b_dir = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users?limit=50&offset=0",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_dir, 200)
+        dir_users = {str(u.get("username") or "").lstrip("@").lower(): u for u in json.loads(b_dir.decode("utf-8"))["users"]}
+        self.assertEqual(dir_users["popshotadmin_no_num"]["balance_minor"], 50000)
+        self.assertEqual(dir_users["popshotadmin_no_num"]["available_bdt"], 500.0)
+
 
 if __name__ == "__main__":
     unittest.main()

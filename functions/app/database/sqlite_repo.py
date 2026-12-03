@@ -5254,7 +5254,14 @@ class SQLiteRepository(BaseRepository):
                     u["user_id"] = uid
                     u["telegram_id"] = uid
                     u["id"] = uid
-                bal = self.get_user_balance(uid) if uid else {}
+                    bal = self.get_user_balance(uid)
+                else:
+                    fallback_bkey = str(
+                        u.get("id")
+                        or u.get("user_id")
+                        or (f"@{str(u.get('username')).strip().lstrip('@')}" if u.get("username") else "")
+                    ).strip()
+                    bal = self.get_user_balance(fallback_bkey) if fallback_bkey else {}
                 avail_paisa = int(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
                 res_paisa = int(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
                 u["balance_minor"] = avail_paisa

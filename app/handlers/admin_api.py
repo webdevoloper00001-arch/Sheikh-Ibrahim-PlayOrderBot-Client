@@ -4641,7 +4641,7 @@ def handle_admin_api_request(
             1. If a numeric telegram_id exists on the user or in orders/withdrawals/ledger,
                backfills `telegram_id` onto the legacy user record (preserving all rows) and returns `int`.
             2. If the user exists in `users` with only a handle/string key, returns that canonical string key
-               instead of rejecting with 'does not have a valid numeric Telegram ID'.
+               so all admin mutations and reloads operate seamlessly.
             """
             uid_num = _extract_canonical_uid(user_identifier)
             u_obj = dict(pre_user) if isinstance(pre_user, dict) else None
@@ -4766,8 +4766,8 @@ def handle_admin_api_request(
                 u_status = str(u_item.get("account_status") or u_item.get("status") or "ACTIVE").upper()
                 u_item["status"] = u_status
                 u_item["account_status"] = u_status
-                if uid and "balance_minor" not in u_item:
-                    uid_for_bal = int(uid) if str(uid).isdigit() else uid
+                if uid and ("balance_minor" not in u_item or int(u_item.get("balance_minor") or 0) == 0):
+                    uid_for_bal = int(uid) if str(uid).lstrip("-").isdigit() else uid
                     b = repo.get_balance(uid_for_bal) if hasattr(repo, "get_balance") else None
                     if not isinstance(b, dict) and hasattr(repo, "get_user_balance"):
                         b = repo.get_user_balance(uid_for_bal)
@@ -4999,7 +4999,8 @@ def handle_admin_api_request(
 
                 try:
                     # 1. User Existence Verification (404 if missing)
-                    _, user = _lookup_user_record(parts[3])
+                    resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
+                    eff_prof_key = resolved_uid if resolved_uid is not None else target_user_id
 
                     if not user or not isinstance(user, dict):
                         return (
@@ -5024,12 +5025,12 @@ def handle_admin_api_request(
                     bal = None
                     if hasattr(repo, "get_user_balance"):
                         try:
-                            bal = repo.get_user_balance(target_user_id)
+                            bal = repo.get_user_balance(eff_prof_key)
                         except Exception:
                             bal = None
                     if not isinstance(bal, dict) and hasattr(repo, "get_balance"):
                         try:
-                            bal = repo.get_balance(target_user_id)
+                            bal = repo.get_balance(eff_prof_key)
                         except Exception:
                             bal = None
                     if not isinstance(bal, dict):
@@ -5639,15 +5640,15 @@ def handle_admin_api_request(
 
                 # Execute transition — balances, ledger, orders, and referrals are fully preserved
                 if hasattr(usr_svc, "set_account_status"):
-                    usr_svc.set_account_status(target_user_id, new_status)
+                    usr_svc.set_account_status(resolved_uid, new_status)
                 if hasattr(repo, "update_user"):
                     repo.update_user(resolved_uid, account_status=new_status, status=new_status, status_reason=reason)
                 if hasattr(repo, "invalidate_users_cache"):
-                    repo.invalidate_users_cache(target_user_id)
+                    repo.invalidate_users_cache(resolved_uid)
                 elif hasattr(repo, "invalidate_user_cache"):
-                    repo.invalidate_user_cache(target_user_id)
+                    repo.invalidate_user_cache(resolved_uid)
                 if hasattr(usr_svc, "invalidate_user_cache"):
-                    usr_svc.invalidate_user_cache(target_user_id)
+                    usr_svc.invalidate_user_cache(resolved_uid)
 
                 # Audit event resolution (Canonical USER_STATUS_CHANGE matching existing contract)
                 audit_action = "USER_STATUS_CHANGE"

@@ -1382,11 +1382,12 @@ class UserService:
             )
             return bool(new_state)
 
-    def set_account_status(self, telegram_id: int, status: str) -> bool:
+    def set_account_status(self, telegram_id: Any, status: str) -> bool:
         norm_status = str(status or "").strip().upper()
         if norm_status not in ("ACTIVE", "SUSPENDED", "BLOCKED", "TRUSTED"):
             return False
-        tid = int(telegram_id)
+        raw_t = str(telegram_id).strip()
+        tid: Any = int(raw_t) if raw_t.lstrip("-").isdigit() else raw_t
         is_blk = norm_status in ("SUSPENDED", "BLOCKED")
         updated = False
         if self.firestore_repo is not None:
@@ -1397,7 +1398,7 @@ class UserService:
                 is_blocked=is_blk,
             )
             updated = True
-        if self.db is not None:
+        if self.db is not None and isinstance(tid, int):
             try:
                 with self.db.transaction() as conn:
                     cursor = conn.execute(
