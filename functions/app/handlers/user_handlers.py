@@ -59,10 +59,10 @@ logger = logging.getLogger("PlayOrderBot.Handlers.User")
 
 
 def _log_handler_perf(handler_name: str, started_ts: float) -> None:
-    """Logs [HANDLER_PERF] diagnostics whenever a bot handler exceeds 1500ms."""
+    """Logs [BUTTON_TIMING] diagnostics whenever a bot button/handler exceeds 1000ms."""
     elapsed_ms = (time.perf_counter() - started_ts) * 1000.0
-    if elapsed_ms > 1500.0:
-        logger.warning("[HANDLER_PERF] handler=%s elapsed_ms=%.1f", handler_name, elapsed_ms)
+    if elapsed_ms > 1000.0:
+        logger.warning("[BUTTON_TIMING] action=%s elapsed_ms=%.1f", handler_name, elapsed_ms)
 
 # Conversation States for Order Submission
 ORDER_PACKAGE, ORDER_SKU, ORDER_TOKEN, ORDER_ID, ORDER_DESC, ORDER_CONFIRM = range(1, 7)
@@ -2866,13 +2866,12 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             _log_handler_perf("ref_handle_withdraw", _t0)
             return
 
-        # B. Bounded pre-withdrawal Google Play refund sync (max 4s) so Withdraw never stalls ~1 min
+        # B. Non-blocking background refund sync (600s cooldown) so Withdraw Balance returns immediately (<200ms)
         os_svc_w = context.bot_data.get("order_service")
         if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
             try:
-                await asyncio.wait_for(
-                    asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=10, min_interval_seconds=0.0),
-                    timeout=4.0,
+                asyncio.create_task(
+                    asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=10, min_interval_seconds=600.0)
                 )
             except Exception:
                 pass
@@ -3150,13 +3149,12 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 await query.edit_message_text(msg)
                 return
 
-        # Bounded pre-withdrawal Google Play refund sync (max 4s) so callback never stalls
+        # Non-blocking background refund sync (600s cooldown) so withdraw callback never stalls
         os_svc_w = context.bot_data.get("order_service")
         if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
             try:
-                await asyncio.wait_for(
-                    asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=10, min_interval_seconds=0.0),
-                    timeout=4.0,
+                asyncio.create_task(
+                    asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=10, min_interval_seconds=600.0)
                 )
             except Exception:
                 pass
@@ -3278,16 +3276,17 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
                 return
 
-            # Check balance again
-            # Immediate pre-withdrawal Google Play refund sync so refunded orders are deducted before reserving funds
+            # Non-blocking background refund sync (600s cooldown) so confirm callback never stalls on event loop
             os_svc_w = context.bot_data.get("order_service")
             if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
                 try:
-                    os_svc_w.check_user_orders_for_refunds(uid, max_orders=25, min_interval_seconds=0.0)
+                    asyncio.create_task(
+                        asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=10, min_interval_seconds=600.0)
+                    )
                 except Exception:
                     pass
 
-            bal = ls.get_user_balance(uid)
+            bal = await asyncio.to_thread(ls.get_user_balance, uid)
             avail_paisa = bal.get("available_paisa", 0)
             if amt_paisa > avail_paisa:
                 try:

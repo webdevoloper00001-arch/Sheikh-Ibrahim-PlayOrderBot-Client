@@ -28,6 +28,7 @@ DEFAULT_CURRENCIES: List[Dict[str, Any]] = [
     {"code": "JPY", "name": "Japanese Yen", "symbol": "¥", "ratio": "100.0", "status": "ACTIVE", "is_default": False},
     {"code": "AUD", "name": "Australian Dollar", "symbol": "A$", "ratio": "1.4", "status": "ACTIVE", "is_default": False},
     {"code": "GBP", "name": "British Pound", "symbol": "£", "ratio": "1.0", "status": "ACTIVE", "is_default": False},
+    {"code": "TWD", "name": "New Taiwan Dollar", "symbol": "NT$", "ratio": "32.2", "status": "ACTIVE", "is_default": False},
 ]
 
 DEFAULT_REWARD_RATES: Dict[str, Dict[str, Any]] = {

@@ -7,6 +7,7 @@ import calendar
 import json
 import logging
 import re
+import threading
 from datetime import datetime, timezone, timedelta
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
@@ -3756,6 +3757,8 @@ class OrderService:
         return ok, status_msg, updated_order
 
     _user_refund_check_ts: Dict[int, float] = {}
+    _order_refund_verified_ts: Dict[str, float] = {}
+    _reconcile_lock = threading.Lock()
 
     def sync_order_refund_status(
         self,
@@ -3892,7 +3895,7 @@ class OrderService:
                     refunded_orders.append(str(code))
         else:
             from concurrent.futures import ThreadPoolExecutor, as_completed
-            with ThreadPoolExecutor(max_workers=min(5, len(valid_items))) as pool:
+            with ThreadPoolExecutor(max_workers=min(8, len(valid_items))) as pool:
                 fut_map = {
                     pool.submit(self.sync_order_refund_status, o["order_code"], order_obj=o): o["order_code"]
                     for o in valid_items
@@ -3928,10 +3931,12 @@ class OrderService:
         start_time_millis: Optional[int] = None,
         also_verify_recent_orders: bool = True,
         max_live_verify: int = 50,
+        order_cooldown_seconds: float = 600.0,
     ) -> Dict[str, Any]:
         """
         Polls Google Play Voided Purchases API AND optionally live-verifies recent APPROVED/CREDITED
-        orders via orders.get so refunds are caught immediately without waiting for voidedpurchases lag.
+        orders via orders.get in parallel (ThreadPoolExecutor max_workers=8) so refunds are caught
+        quickly without piling up or blocking user requests.
         """
         if not self.google_play_service or not self.google_play_service.has_credentials():
             logger.info("Google Play service credentials not configured; skipping voided purchases reconciliation.")
@@ -3945,12 +3950,8 @@ class OrderService:
                 "status": "UNCONFIGURED",
             }
 
-        try:
-            voided_resp = self.google_play_service.list_voided_purchases(
-                start_time_millis=start_time_millis
-            )
-        except Exception as exc:
-            logger.error("Failed to query voided purchases API: %s", exc)
+        if not self._reconcile_lock.acquire(blocking=False):
+            logger.info("Skipping overlapping reconcile_voided_purchases run (already in progress).")
             return {
                 "checked": 0,
                 "refunded": 0,
@@ -3958,120 +3959,156 @@ class OrderService:
                 "unmatched": 0,
                 "live_checked": 0,
                 "live_refunded": 0,
-                "error": str(exc),
+                "status": "ALREADY_RUNNING",
             }
 
-        voided_list = voided_resp.get("voidedPurchases") or []
-        checked = len(voided_list)
-        refunded = 0
-        skipped = 0
-        unmatched = 0
-
-        for item in voided_list:
-            order_id = str(item.get("orderId") or "").strip().upper()
-            purchase_token = str(item.get("purchaseToken") or "").strip()
-            voided_reason = item.get("voidedReason", 0)
-            voided_source = item.get("voidedSource", 0)
-
-            # Match order
-            target_order = None
-            if self.firestore_repo is not None:
-                if order_id:
-                    target_order = self.firestore_repo.get_order_by_normalized_id(order_id)
-                if not target_order and purchase_token:
-                    target_order = self.firestore_repo.get_order_by_purchase_token(purchase_token)
-            if not target_order:
-                for o in self._runtime_orders.values():
-                    oid_norm = str(o.get("order_id_normalized") or "").strip().upper()
-                    if order_id and oid_norm == order_id:
-                        target_order = dict(o)
-                        break
-
-            if not target_order:
-                unmatched += 1
-                continue
-
-            order_code = target_order.get("order_code")
-            if (
-                target_order.get("submission_status") == "REFUNDED"
-                or target_order.get("financial_status") in ("REVERSED", "REFUNDED")
-                or target_order.get("is_refunded") is True
-            ):
-                skipped += 1
-                continue
-
-            reason_text = f"Google Play Voided Purchases API (reason={voided_reason}, source={voided_source})"
-            ok, _, _ = self.process_order_refund(
-                order_code=order_code,
-                admin_telegram_id=0,
-                reason=reason_text,
-                refund_source="VOIDED_PURCHASES_API",
-            )
-            if ok:
-                refunded += 1
-            else:
-                skipped += 1
-
-        # Step 2: Live orders.get check on recent APPROVED/CREDITED orders to catch immediate refunds
-        # before Google Play Voided Purchases API propagates them.
-        live_checked = 0
-        live_refunded = 0
-        if also_verify_recent_orders and hasattr(self.google_play_service, "verify_order_by_id"):
-            recent_orders: List[Dict[str, Any]] = []
+        try:
             try:
+                voided_resp = self.google_play_service.list_voided_purchases(
+                    start_time_millis=start_time_millis
+                )
+            except Exception as exc:
+                logger.error("Failed to query voided purchases API: %s", exc)
+                return {
+                    "checked": 0,
+                    "refunded": 0,
+                    "skipped": 0,
+                    "unmatched": 0,
+                    "live_checked": 0,
+                    "live_refunded": 0,
+                    "error": str(exc),
+                }
+
+            voided_list = voided_resp.get("voidedPurchases") or []
+            checked = len(voided_list)
+            refunded = 0
+            skipped = 0
+            unmatched = 0
+
+            for item in voided_list:
+                order_id = str(item.get("orderId") or "").strip().upper()
+                purchase_token = str(item.get("purchaseToken") or "").strip()
+                voided_reason = item.get("voidedReason", 0)
+                voided_source = item.get("voidedSource", 0)
+
+                # Match order
+                target_order = None
                 if self.firestore_repo is not None:
-                    if hasattr(self.firestore_repo, "list_all_orders"):
-                        recent_orders = self.firestore_repo.list_all_orders(limit=max_live_verify * 2) or []
-                    elif hasattr(self.firestore_repo, "list_orders"):
-                        recent_orders = self.firestore_repo.list_orders(limit=max_live_verify * 2) or []
-                    elif hasattr(self.firestore_repo, "list_orders_paginated"):
-                        paged = self.firestore_repo.list_orders_paginated(limit=max_live_verify * 2)
-                        if isinstance(paged, dict):
-                            recent_orders = paged.get("orders") or paged.get("items") or []
-                        elif isinstance(paged, tuple):
-                            recent_orders = paged[0] or []
-                if not recent_orders and self._runtime_orders:
-                    recent_orders = [dict(o) for o in self._runtime_orders.values()]
-            except Exception as list_exc:
-                logger.debug("reconcile_voided_purchases recent orders fetch note: %s", list_exc)
+                    if order_id:
+                        target_order = self.firestore_repo.get_order_by_normalized_id(order_id)
+                    if not target_order and purchase_token:
+                        target_order = self.firestore_repo.get_order_by_purchase_token(purchase_token)
+                if not target_order:
+                    for o in self._runtime_orders.values():
+                        oid_norm = str(o.get("order_id_normalized") or "").strip().upper()
+                        if order_id and oid_norm == order_id:
+                            target_order = dict(o)
+                            break
 
-            active_approved = [
-                o for o in recent_orders
-                if isinstance(o, dict)
-                and not o.get("is_refunded")
-                and str(o.get("submission_status") or "").upper() == "APPROVED"
-                and str(o.get("financial_status") or "").upper() == "CREDITED"
-                and str(o.get("order_id_normalized") or "").strip().upper().startswith("GPA.")
-            ]
-            active_approved.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
-            for ord_item in active_approved[:max(1, max_live_verify)]:
-                code = ord_item.get("order_code")
-                if not code:
+                if not target_order:
+                    unmatched += 1
                     continue
-                live_checked += 1
-                triggered, _, _ = self.sync_order_refund_status(code, order_obj=ord_item)
-                if triggered:
-                    live_refunded += 1
-                    refunded += 1
 
-        logger.info(
-            "Voided purchases & live refund reconciliation completed: checked=%d, live_checked=%d, refunded=%d (live=%d), skipped=%d, unmatched=%d",
-            checked,
-            live_checked,
-            refunded,
-            live_refunded,
-            skipped,
-            unmatched,
-        )
-        return {
-            "checked": checked,
-            "live_checked": live_checked,
-            "live_refunded": live_refunded,
-            "refunded": refunded,
-            "skipped": skipped,
-            "unmatched": unmatched,
-            "status": "COMPLETED",
-        }
+                order_code = target_order.get("order_code")
+                if (
+                    target_order.get("submission_status") == "REFUNDED"
+                    or target_order.get("financial_status") in ("REVERSED", "REFUNDED")
+                    or target_order.get("is_refunded") is True
+                ):
+                    skipped += 1
+                    continue
+
+                reason_text = f"Google Play Voided Purchases API (reason={voided_reason}, source={voided_source})"
+                ok, _, _ = self.process_order_refund(
+                    order_code=order_code,
+                    admin_telegram_id=0,
+                    reason=reason_text,
+                    refund_source="VOIDED_PURCHASES_API",
+                )
+                if ok:
+                    refunded += 1
+                else:
+                    skipped += 1
+
+            # Step 2: Parallel live orders.get check on recent APPROVED/CREDITED orders
+            # (skipping orders already verified within order_cooldown_seconds).
+            live_checked = 0
+            live_refunded = 0
+            if also_verify_recent_orders and hasattr(self.google_play_service, "verify_order_by_id"):
+                recent_orders: List[Dict[str, Any]] = []
+                try:
+                    if self.firestore_repo is not None:
+                        if hasattr(self.firestore_repo, "list_all_orders"):
+                            recent_orders = self.firestore_repo.list_all_orders(limit=max_live_verify * 2) or []
+                        elif hasattr(self.firestore_repo, "list_orders"):
+                            recent_orders = self.firestore_repo.list_orders(limit=max_live_verify * 2) or []
+                        elif hasattr(self.firestore_repo, "list_orders_paginated"):
+                            paged = self.firestore_repo.list_orders_paginated(limit=max_live_verify * 2)
+                            if isinstance(paged, dict):
+                                recent_orders = paged.get("orders") or paged.get("items") or []
+                            elif isinstance(paged, tuple):
+                                recent_orders = paged[0] or []
+                    if not recent_orders and self._runtime_orders:
+                        recent_orders = [dict(o) for o in self._runtime_orders.values()]
+                except Exception as list_exc:
+                    logger.debug("reconcile_voided_purchases recent orders fetch note: %s", list_exc)
+
+                import time as _time
+                now_ts = _time.time()
+                active_approved = [
+                    o for o in recent_orders
+                    if isinstance(o, dict)
+                    and not o.get("is_refunded")
+                    and str(o.get("submission_status") or "").upper() == "APPROVED"
+                    and str(o.get("financial_status") or "").upper() == "CREDITED"
+                    and str(o.get("order_id_normalized") or "").strip().upper().startswith("GPA.")
+                    and (
+                        order_cooldown_seconds <= 0
+                        or (now_ts - self._order_refund_verified_ts.get(str(o.get("order_code") or ""), 0.0)) >= order_cooldown_seconds
+                    )
+                ]
+                active_approved.sort(key=lambda x: str(x.get("created_at") or x.get("updated_at") or ""), reverse=True)
+                to_verify = [o for o in active_approved[:max(1, max_live_verify)] if o.get("order_code")]
+
+                if to_verify:
+                    from concurrent.futures import ThreadPoolExecutor, as_completed
+                    with ThreadPoolExecutor(max_workers=min(8, len(to_verify))) as pool:
+                        fut_map = {
+                            pool.submit(self.sync_order_refund_status, o["order_code"], order_obj=o): o["order_code"]
+                            for o in to_verify
+                        }
+                        for fut in as_completed(fut_map):
+                            code = str(fut_map[fut])
+                            live_checked += 1
+                            self._order_refund_verified_ts[code] = _time.time()
+                            try:
+                                triggered, _, _ = fut.result()
+                                if triggered:
+                                    live_refunded += 1
+                                    refunded += 1
+                            except Exception as sync_exc:
+                                logger.debug("Parallel reconcile sync error for %s: %s", code, sync_exc)
+
+            logger.info(
+                "Voided purchases & live refund reconciliation completed: checked=%d, live_checked=%d, refunded=%d (live=%d), skipped=%d, unmatched=%d",
+                checked,
+                live_checked,
+                refunded,
+                live_refunded,
+                skipped,
+                unmatched,
+            )
+            return {
+                "checked": checked,
+                "live_checked": live_checked,
+                "live_refunded": live_refunded,
+                "refunded": refunded,
+                "skipped": skipped,
+                "unmatched": unmatched,
+                "status": "COMPLETED",
+            }
+        finally:
+            self._reconcile_lock.release()
 
     def reconcile_misclassified_gpc_coupon_orders(self) -> Dict[str, int]:
         """

@@ -520,6 +520,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         orig_reg = wh_mod.register_webhook_sync
         orig_secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET")
         orig_disable_refund = os.environ.get("DISABLE_BACKGROUND_REFUND_SYNC")
+        orig_disable_verifier = os.environ.get("DISABLE_BACKGROUND_STARTUP_VERIFIER")
         started_servers = []
         orig_server_cls = wh_mod.ThreadingHTTPServer
 
@@ -534,6 +535,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
 
         os.environ["TELEGRAM_WEBHOOK_SECRET"] = "test_secret_smoke_123"
         os.environ["DISABLE_BACKGROUND_REFUND_SYNC"] = "1"
+        os.environ["DISABLE_BACKGROUND_STARTUP_VERIFIER"] = "1"
         wh_mod.get_webhook_application = _slow_get_app
         wh_mod.register_webhook_sync = lambda *a, **kw: True
         wh_mod.ThreadingHTTPServer = _capturing_server
@@ -582,6 +584,10 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
                 os.environ.pop("DISABLE_BACKGROUND_REFUND_SYNC", None)
             else:
                 os.environ["DISABLE_BACKGROUND_REFUND_SYNC"] = orig_disable_refund
+            if orig_disable_verifier is None:
+                os.environ.pop("DISABLE_BACKGROUND_STARTUP_VERIFIER", None)
+            else:
+                os.environ["DISABLE_BACKGROUND_STARTUP_VERIFIER"] = orig_disable_verifier
 
     def test_11_admin_balance_adjustment_numeric_and_username(self):
         import json
@@ -667,6 +673,86 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         )
         self.assertEqual(st3, 400, body3.decode("utf-8", errors="ignore"))
         self.assertNotIn("Internal server error", body3.decode("utf-8", errors="ignore"))
+
+    def test_12_reconcile_voided_purchases_parallel_and_skips_overlapping(self):
+        import threading
+        import time as _time
+        from unittest.mock import MagicMock
+
+        # 1. Verify ref_handle_withdraw returns in <0.5s even when check_user_orders_for_refunds sleeps 2.5s
+        self.user_svc.get_or_create_user(999125, username="fast_withdraw_u", first_name="Fast")
+        self.repo.update_user(999125, payment_methods=[{"id": "pm1", "type": "bkash", "number": "01700000001"}])
+
+        def _very_slow_refund(*args, **kwargs):
+            _time.sleep(2.5)
+            return {"checked": 1, "refunded": 0, "status": "COMPLETED"}
+
+        self.order_svc.check_user_orders_for_refunds = _very_slow_refund
+        from app.handlers.user_handlers import ref_handle_withdraw
+        upd = self._make_update(999125, "fast_withdraw_u", "Fast", text="💸 Withdraw Balance")
+        ctx = self._make_context()
+
+        loop = asyncio.new_event_loop()
+        try:
+            t0 = _time.perf_counter()
+            loop.run_until_complete(ref_handle_withdraw(upd, ctx))
+            elapsed = _time.perf_counter() - t0
+        finally:
+            pending = asyncio.all_tasks(loop)
+            for t in pending:
+                t.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.close()
+
+        self.assertLess(elapsed, 0.5, f"ref_handle_withdraw blocked for {elapsed:.2f}s")
+        upd.effective_message.reply_text.assert_awaited()
+
+        # 2. Verify reconcile_voided_purchases runs in parallel AND skips overlapping runs
+        gp_mock = MagicMock()
+        gp_mock.has_credentials.return_value = True
+        gp_mock.list_voided_purchases.return_value = {"voidedPurchases": []}
+        self.order_svc.google_play_service = gp_mock
+
+        for idx in range(6):
+            self.repo.create_order({
+                "order_code": f"ORD-PAR-{idx}",
+                "user_id": 999125,
+                "telegram_id": 999125,
+                "order_id_normalized": f"GPA.9999-0000-0000-0000{idx}",
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                "reward_amount_minor": 7000,
+                "created_at": f"2026-12-03 10:00:0{idx}",
+            })
+
+        entered = threading.Event()
+        release = threading.Event()
+
+        def _slow_sync(code, order_obj=None):
+            entered.set()
+            release.wait(timeout=2.0)
+            return False, "OK", order_obj
+
+        self.order_svc.sync_order_refund_status = _slow_sync
+        results = []
+
+        def _run_rec():
+            results.append(self.order_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=6))
+
+        t1 = threading.Thread(target=_run_rec, daemon=True)
+        t1.start()
+        self.assertTrue(entered.wait(timeout=2.0))
+
+        # Overlapping call must immediately return ALREADY_RUNNING without waiting
+        overlap_res = self.order_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=6)
+        self.assertEqual(overlap_res.get("status"), "ALREADY_RUNNING")
+
+        release.set()
+        t1.join(timeout=3.0)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0].get("status"), "COMPLETED")
+        self.assertEqual(results[0].get("live_checked"), 6)
 
 
 if __name__ == "__main__":

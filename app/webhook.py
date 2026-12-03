@@ -1406,14 +1406,19 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
             signal.signal(signal.SIGTERM, _handle_stop_signal)
 
     logger.info("PlayOrderBot HTTP webhook server listening on %s:%s", host, port)
+    stop_event = threading.Event()
 
     def _bg_startup_init() -> None:
+        if stop_event.is_set():
+            return
         app = None
         try:
             app = get_webhook_application()
         except Exception as init_exc:
             logger.exception("Background webhook application initialization failed: %s", init_exc)
 
+        if stop_event.is_set():
+            return
         if app is not None:
             try:
                 register_webhook_sync(app, secret_token=expected_secret)
@@ -1422,8 +1427,10 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
 
         # Background retry worker after server starts to ensure registration succeeded
         def _bg_registration_verifier() -> None:
-            import time
-            time.sleep(4.0)
+            if os.getenv("DISABLE_BACKGROUND_STARTUP_VERIFIER", "").strip().lower() in ("1", "true", "yes"):
+                return
+            if stop_event.wait(timeout=4.0):
+                return
             try:
                 active_app = app or get_webhook_application()
                 bot = getattr(active_app, "bot", active_app)
@@ -1440,16 +1447,16 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
 
         # Background live refund watcher: polls Google Play Voided Purchases API + live orders.get continuously
         def _bg_refund_watcher() -> None:
-            import time
             if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
                 return
             try:
                 interval = max(10.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "30")))
             except ValueError:
                 interval = 30.0
-            time.sleep(8.0)
+            if stop_event.wait(timeout=8.0):
+                return
             logger.info("Background immediate refund watcher started (interval=%ss).", interval)
-            while True:
+            while not stop_event.is_set():
                 try:
                     active_app = app or get_webhook_application()
                     bd = getattr(active_app, "bot_data", None) or {}
@@ -1462,7 +1469,8 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
                                 logger.info("Background refund watcher detected & processed %s refund(s).", stats.get("refunded"))
                 except Exception as r_exc:
                     logger.warning("Background refund watcher iteration error: %s", r_exc)
-                time.sleep(interval)
+                if stop_event.wait(timeout=interval):
+                    break
 
         threading.Thread(target=_bg_refund_watcher, name="bg-refund-watcher", daemon=True).start()
 
@@ -1471,6 +1479,7 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
     try:
         server.serve_forever()
     finally:
+        stop_event.set()
         server.server_close()
         _shutdown_webhook_runtime()
 
