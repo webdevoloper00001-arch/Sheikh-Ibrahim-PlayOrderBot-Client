@@ -342,12 +342,14 @@ class LedgerDAO:
         safe_limit = max(1, min(int(limit), max_limit))
         safe_offset = max(0, int(offset))
 
-        target_uid: Optional[int] = None
+        target_uid: Optional[Union[int, str]] = None
         if user_id is not None:
-            try:
-                target_uid = int(user_id)
-            except (ValueError, TypeError):
-                target_uid = None
+            raw_uid = str(user_id).strip()
+            if raw_uid and raw_uid.lower() not in ("none", "null"):
+                try:
+                    target_uid = int(raw_uid)
+                except (ValueError, TypeError):
+                    target_uid = raw_uid
 
         if self.client is not None:
             query = self.get_collection_ref()
@@ -389,9 +391,15 @@ class LedgerDAO:
         for r in records:
             if transaction_id and r.get("entry_code") != str(transaction_id).strip():
                 continue
-            if target_uid is not None and r.get("user_id") != target_uid:
-                continue
-            if not target_uid and account_id and r.get("account_id") != str(account_id).strip():
+            if target_uid is not None:
+                r_uid = r.get("user_id")
+                if isinstance(target_uid, int):
+                    if str(r_uid).strip() != str(target_uid):
+                        continue
+                else:
+                    if str(r_uid or "").strip().lower() != str(target_uid).lower():
+                        continue
+            if target_uid is None and account_id and r.get("account_id") != str(account_id).strip():
                 continue
             if entry_type and r.get("entry_type") != str(entry_type).strip():
                 continue
@@ -420,12 +428,14 @@ class LedgerDAO:
         end_date: Optional[str] = None,
     ) -> int:
         """Counts total ledger entries matching criteria."""
-        target_uid: Optional[int] = None
+        target_uid: Optional[Union[int, str]] = None
         if user_id is not None:
-            try:
-                target_uid = int(user_id)
-            except (ValueError, TypeError):
-                target_uid = None
+            raw_uid = str(user_id).strip()
+            if raw_uid and raw_uid.lower() not in ("none", "null"):
+                try:
+                    target_uid = int(raw_uid)
+                except (ValueError, TypeError):
+                    target_uid = raw_uid
 
         if self.client is not None:
             query = self.get_collection_ref()
@@ -454,9 +464,15 @@ class LedgerDAO:
         for r in self._mock_storage.values():
             if transaction_id and r.get("entry_code") != str(transaction_id).strip():
                 continue
-            if target_uid is not None and r.get("user_id") != target_uid:
-                continue
-            if not target_uid and account_id and r.get("account_id") != str(account_id).strip():
+            if target_uid is not None:
+                r_uid = r.get("user_id")
+                if isinstance(target_uid, int):
+                    if str(r_uid).strip() != str(target_uid):
+                        continue
+                else:
+                    if str(r_uid or "").strip().lower() != str(target_uid).lower():
+                        continue
+            if target_uid is None and account_id and r.get("account_id") != str(account_id).strip():
                 continue
             if entry_type and r.get("entry_type") != str(entry_type).strip():
                 continue

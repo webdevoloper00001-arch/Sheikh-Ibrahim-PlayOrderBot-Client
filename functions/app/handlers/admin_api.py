@@ -5316,20 +5316,82 @@ def handle_admin_api_request(
 
                     active_payment_methods = dict(raw_methods) if is_super else dict(masked_methods)
 
+                    # Build strict canonical identifier set for THIS single user only
+                    _strict_keys_ordered: list = []
+                    _strict_keys_lower: set = set()
+
+                    def _add_strict_key(val):
+                        if val is None or isinstance(val, bool):
+                            return
+                        s = str(val).strip()
+                        if not s or s.lower() in ("none", "null", "0", "n/a"):
+                            return
+                        if s not in _strict_keys_ordered:
+                            _strict_keys_ordered.append(s)
+                        _strict_keys_lower.add(s.lower())
+                        if s.startswith("@"):
+                            clean = s.lstrip("@")
+                            if clean and clean not in _strict_keys_ordered:
+                                _strict_keys_ordered.append(clean)
+                            if clean:
+                                _strict_keys_lower.add(clean.lower())
+                        elif not s.lstrip("-").isdigit():
+                            at_s = f"@{s}"
+                            if at_s not in _strict_keys_ordered:
+                                _strict_keys_ordered.append(at_s)
+                            _strict_keys_lower.add(at_s.lower())
+
+                    _add_strict_key(eff_prof_key)
+                    _add_strict_key(target_user_id)
+                    _add_strict_key(user.get("telegram_id"))
+                    _add_strict_key(user.get("id"))
+                    _add_strict_key(user.get("username"))
+
+                    def _record_belongs_to_user(rec: dict) -> bool:
+                        if not isinstance(rec, dict):
+                            return False
+                        for fld in ("user_id", "telegram_id", "username"):
+                            v = rec.get(fld)
+                            if v is not None and str(v).strip().lower() in _strict_keys_lower:
+                                return True
+                        acct = str(rec.get("account_id") or "").strip()
+                        if acct:
+                            tail = acct.split(":")[-1].strip().lower()
+                            if tail in _strict_keys_lower:
+                                return True
+                        entries_arr = rec.get("entries")
+                        if isinstance(entries_arr, list):
+                            for ent in entries_arr:
+                                if isinstance(ent, dict):
+                                    ea = str(ent.get("account_id") or "").strip()
+                                    if ea and ea.split(":")[-1].strip().lower() in _strict_keys_lower:
+                                        return True
+                        return False
+
                     # 5. Retrieve Order History & Calculate Summary
                     orders = []
-                    if hasattr(repo, "list_orders_for_user"):
-                        try:
-                            orders = repo.list_orders_for_user(target_user_id, limit=100)
-                        except Exception:
-                            orders = []
-                    elif hasattr(repo, "get_orders_by_user"):
-                        try:
-                            orders = repo.get_orders_by_user(target_user_id)
-                        except Exception:
-                            orders = []
-                    if not isinstance(orders, list):
-                        orders = []
+                    _seen_order_ids = set()
+                    for _qk in _strict_keys_ordered:
+                        _batch = []
+                        if hasattr(repo, "list_orders_for_user"):
+                            try:
+                                _batch = repo.list_orders_for_user(_qk, limit=100)
+                            except Exception:
+                                _batch = []
+                        elif hasattr(repo, "get_orders_by_user"):
+                            try:
+                                _batch = repo.get_orders_by_user(_qk)
+                            except Exception:
+                                _batch = []
+                        if isinstance(_batch, list):
+                            for _o in _batch:
+                                if isinstance(_o, dict) and _record_belongs_to_user(_o):
+                                    _oid = _o.get("order_code") or _o.get("id") or _o.get("order_id")
+                                    if _oid and _oid in _seen_order_ids:
+                                        continue
+                                    if _oid:
+                                        _seen_order_ids.add(_oid)
+                                    orders.append(_o)
 
                     approved_count = 0
                     rejected_count = 0
@@ -5423,18 +5485,28 @@ def handle_admin_api_request(
 
                     # 6. Retrieve Withdrawals & Mask Account Details for Non-Super Admin
                     withdrawals = []
-                    if hasattr(repo, "list_payouts_for_user"):
-                        try:
-                            withdrawals = repo.list_payouts_for_user(target_user_id, limit=50)
-                        except Exception:
-                            withdrawals = []
-                    elif hasattr(repo, "get_payouts_by_user"):
-                        try:
-                            withdrawals = repo.get_payouts_by_user(target_user_id)
-                        except Exception:
-                            withdrawals = []
-                    if not isinstance(withdrawals, list):
-                        withdrawals = []
+                    _seen_withdrawal_ids = set()
+                    for _qk in _strict_keys_ordered:
+                        _w_batch = []
+                        if hasattr(repo, "list_payouts_for_user"):
+                            try:
+                                _w_batch = repo.list_payouts_for_user(_qk, limit=50)
+                            except Exception:
+                                _w_batch = []
+                        elif hasattr(repo, "get_payouts_by_user"):
+                            try:
+                                _w_batch = repo.get_payouts_by_user(_qk)
+                            except Exception:
+                                _w_batch = []
+                        if isinstance(_w_batch, list):
+                            for _w in _w_batch:
+                                if isinstance(_w, dict) and _record_belongs_to_user(_w):
+                                    _wid = _w.get("payout_code") or _w.get("id") or _w.get("payout_id")
+                                    if _wid and _wid in _seen_withdrawal_ids:
+                                        continue
+                                    if _wid:
+                                        _seen_withdrawal_ids.add(_wid)
+                                    withdrawals.append(_w)
 
                     sanitized_withdrawals = []
                     w_paid_count = 0
@@ -5501,19 +5573,54 @@ def handle_admin_api_request(
                         "total_pending_bdt": _safe_minor_to_bdt(w_pending_paisa),
                     }
 
-                    # Retrieve user ledger transactions
+                    # Retrieve user ledger transactions (strictly scoped to THIS user's keys)
                     user_transactions = []
+                    _seen_tx_ids = set()
                     if hasattr(repo, "list_ledger_transactions_for_user"):
-                        try:
-                            user_transactions = repo.list_ledger_transactions_for_user(target_user_id, limit=50)
-                        except Exception as l_exc:
-                            logger.warning("Error fetching ledger transactions for user %s: %s", target_user_id, l_exc)
-                            user_transactions = []
-                    if not isinstance(user_transactions, list):
-                        user_transactions = []
+                        for _qk in _strict_keys_ordered:
+                            try:
+                                _tx_batch = repo.list_ledger_transactions_for_user(_qk, limit=50)
+                            except Exception as l_exc:
+                                logger.warning("Error fetching ledger transactions for user %s: %s", _qk, l_exc)
+                                _tx_batch = []
+                            if isinstance(_tx_batch, list):
+                                for _t in _tx_batch:
+                                    if isinstance(_t, dict) and _record_belongs_to_user(_t):
+                                        _tid_key = _t.get("entry_code") or _t.get("entry_id") or _t.get("transaction_id") or _t.get("id")
+                                        if _tid_key and _tid_key in _seen_tx_ids:
+                                            continue
+                                        if _tid_key:
+                                            _seen_tx_ids.add(_tid_key)
+                                        user_transactions.append(_t)
+                    user_transactions.sort(key=lambda x: str(x.get("created_at") or x.get("timestamp") or ""), reverse=True)
+                    user_transactions = user_transactions[:50]
                     for t in user_transactions:
                         if isinstance(t, dict):
                             t["amount_bdt"] = _safe_minor_to_bdt(t.get("amount_minor") or t.get("amount_paisa") or 0)
+                            _eid = t.get("entry_id") or t.get("entry_code") or t.get("transaction_id") or t.get("id")
+                            if _eid:
+                                t.setdefault("entry_id", _eid)
+                                t.setdefault("transaction_id", _eid)
+                            _ref_id = t.get("reference_id") or t.get("order_code") or t.get("payout_code") or t.get("entry_code")
+                            if _ref_id and not t.get("reference_id"):
+                                t["reference_id"] = _ref_id
+                            _etype = str(t.get("entry_type") or t.get("tx_type") or t.get("type") or "").upper()
+                            if "REFUND" in _etype or "REVERS" in _etype:
+                                t.setdefault("category", "refund")
+                            elif "PAYOUT" in _etype or "WITHDRAW" in _etype:
+                                t.setdefault("category", "withdrawal")
+                            elif "ORDER" in _etype or "REWARD" in _etype:
+                                t.setdefault("category", "order")
+                            else:
+                                t.setdefault("category", "ledger")
+                            if not t.get("description"):
+                                _desc_reason = str(t.get("reason") or "").strip()
+                                if _desc_reason:
+                                    t["description"] = _desc_reason
+                                elif _ref_id:
+                                    t["description"] = f"{_etype or 'Ledger Transaction'} ({_ref_id})"
+                                else:
+                                    t["description"] = f"{_etype or 'Ledger Transaction'}"
 
                     # 7. Referral Information
                     referrals_count = 0

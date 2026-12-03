@@ -3412,9 +3412,13 @@ class SQLiteRepository(BaseRepository):
 
         return None
 
-    def list_orders_for_user(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_orders_for_user(self, user_id: Union[int, str], limit: int = 50) -> List[Dict[str, Any]]:
         """Lists recent orders submitted by a user with resilient fallbacks."""
-        uid = int(user_id)
+        raw_uid = str(user_id).strip()
+        try:
+            uid: Union[int, str] = int(raw_uid)
+        except (ValueError, TypeError):
+            uid = raw_uid
         limit = max(1, limit)
         if not self.use_mock and self.client is not None:
             results: List[Dict[str, Any]] = []
@@ -3615,9 +3619,13 @@ class SQLiteRepository(BaseRepository):
             p["id"] = p.get("payout_code") or payout_code
         return p
 
-    def list_payouts_for_user(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_payouts_for_user(self, user_id: Union[int, str], limit: int = 50) -> List[Dict[str, Any]]:
         """Lists payouts for a given user ordered newest first, with robust multi-field matching."""
-        uid = int(user_id)
+        raw_uid = str(user_id).strip()
+        try:
+            uid: Union[int, str] = int(raw_uid)
+        except (ValueError, TypeError):
+            uid = raw_uid
         limit = max(1, limit)
         if not self.use_mock and self.client is not None:
             results: List[Dict[str, Any]] = []
@@ -4730,11 +4738,15 @@ class SQLiteRepository(BaseRepository):
         if payout_code in self._mock_data["withdrawals"]:
             self._mock_data["withdrawals"][payout_code].update(fields)
 
-    def list_ledger_transactions_for_user(self, user_id: int, limit: int = 50) -> List[Dict[str, Any]]:
+    def list_ledger_transactions_for_user(self, user_id: Union[int, str], limit: int = 50) -> List[Dict[str, Any]]:
         """Lists ledger transactions for a user. Delegates to LedgerDAO."""
         if hasattr(self, "ledger_dao") and self.ledger_dao is not None:
             return self.ledger_dao.list_entries(user_id=user_id, limit=limit)
-        uid = int(user_id)
+        raw_uid = str(user_id).strip()
+        try:
+            uid: Union[int, str] = int(raw_uid)
+        except (ValueError, TypeError):
+            uid = raw_uid
         if not self.use_mock and self.client is not None:
             results = []
             try:
@@ -4753,7 +4765,10 @@ class SQLiteRepository(BaseRepository):
                     results = []
             results.sort(key=lambda x: str(x.get("created_at") or x.get("timestamp") or ""), reverse=True)
             return results[:limit]
-        txs = [t for t in self._mock_data["ledger_transactions"].values() if t.get("user_id") == uid]
+        txs = [
+            t for t in self._mock_data["ledger_transactions"].values()
+            if str(t.get("user_id") or "").strip().lower() == str(uid).lower()
+        ]
         txs.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
         return txs[:limit]
 

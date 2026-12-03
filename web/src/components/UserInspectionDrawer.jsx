@@ -915,7 +915,7 @@ export function UserInspectionDrawer({
     const seen = new Set();
     const result = [];
     for (const tx of raw) {
-      const id = tx.entry_id || tx.transaction_id || tx.id;
+      const id = tx.entry_code || tx.entry_id || tx.transaction_id || tx.id;
       if (!id || !seen.has(id)) {
         if (id) seen.add(id);
         result.push(tx);
@@ -961,13 +961,13 @@ export function UserInspectionDrawer({
     const events = [];
 
     // 1. Orders
-    for (const ord of ordersList) {
-      const ordId = ord.order_code || ord.order_id || ord.id || 'N/A';
+    ordersList.forEach((ord, idx) => {
+      const ordId = ord.order_code || ord.order_id || ord.id || `row-${idx}`;
       const itype = ord.item_type || (ord.item_name && ord.item_name.includes('Coupon') ? 'COUPON' : 'GPC');
       const st = String(ord.status || 'PENDING').toUpperCase();
       const rAmount = ord.reward_bdt ?? (ord.reward_amount_bdt ?? (ord.reward_minor ? ord.reward_minor / 100 : (ord.reward_paisa ? ord.reward_paisa / 100 : 0)));
       events.push({
-        id: `order-${ordId}`,
+        id: `order-${ordId}-${idx}`,
         type: 'order',
         title: `Google Play Order: ${ord.order_id || ordId}`,
         itemType: itype,
@@ -975,69 +975,69 @@ export function UserInspectionDrawer({
         amountBdt: rAmount,
         isCredit: true,
         timestamp: ord.created_at || ord.submitted_at || null,
-        txId: ord.order_code || ord.order_id,
+        txId: ord.order_code || ord.order_id || null,
         raw: ord,
       });
-    }
+    });
 
     // 2. Withdrawals
-    for (const w of withdrawalsList) {
-      const wId = w.payout_code || w.id || w.payout_id || 'N/A';
+    withdrawalsList.forEach((w, idx) => {
+      const wId = w.payout_code || w.id || w.payout_id || `row-${idx}`;
       const method = w.payment_method || w.method || w.payout_method || 'Payout';
       const st = String(w.status || 'PENDING').toUpperCase();
       const wAmount = w.amount_bdt ?? (w.amount_minor ? w.amount_minor / 100 : (w.amount_paisa ? w.amount_paisa / 100 : 0));
       events.push({
-        id: `withdrawal-${wId}`,
+        id: `withdrawal-${wId}-${idx}`,
         type: 'withdrawal',
         title: `Withdrawal via ${method}`,
         status: st,
         amountBdt: wAmount,
         isCredit: false,
         account: w.wallet_masked || w.account_number_masked || w.recipient_wallet || null,
-        txId: w.transaction_id || wId,
+        txId: w.transaction_id || w.payout_code || w.id || null,
         rejectionReason: w.rejection_reason || null,
         timestamp: w.created_at || w.requested_at || null,
         raw: w,
       });
-    }
+    });
 
     // 3. Transactions / Ledger
-    for (const tx of transactionsList) {
-      const txId = tx.entry_id || tx.transaction_id || tx.id || 'N/A';
-      const rawType = String(tx.tx_type || tx.type || '').toUpperCase();
-      const isCredit = rawType === 'CREDIT' || (tx.amount_minor || 0) > 0;
+    transactionsList.forEach((tx, idx) => {
+      const resolvedTxId = tx.entry_code || tx.entry_id || tx.transaction_id || tx.reference_id || tx.id || null;
+      const rawType = String(tx.tx_type || tx.entry_type || tx.type || '').toUpperCase();
+      const isCredit = rawType === 'CREDIT' || rawType.includes('CREDIT') || (tx.amount_minor || 0) > 0;
       const amt = tx.amount_bdt ?? (Math.abs(tx.amount_minor || tx.amount_paisa || 0) / 100);
       events.push({
-        id: `tx-${txId}`,
+        id: `tx-${resolvedTxId || 'entry'}-${idx}`,
         type: 'ledger',
-        title: tx.description || `Ledger ${rawType || 'Transaction'}`,
+        title: tx.description || tx.reason || `Ledger ${rawType || 'Transaction'}`,
         status: 'RECORDED',
         amountBdt: amt,
         isCredit,
         referenceId: tx.reference_id || null,
-        txId: tx.transaction_id || txId,
+        txId: resolvedTxId,
         timestamp: tx.created_at || null,
         raw: tx,
       });
-    }
+    });
 
     // 4. Refunds
     const refundsRaw = Array.isArray(profile?.refunds) ? profile.refunds : [];
-    for (const ref of refundsRaw) {
-      const rId = ref.order_code || ref.order_id || ref.id || 'N/A';
+    refundsRaw.forEach((ref, idx) => {
+      const rId = ref.order_code || ref.order_id || ref.id || `row-${idx}`;
       const refAmt = ref.reversed_bdt ?? ((ref.reversed_paisa || 0) / 100);
       events.push({
-        id: `refund-${rId}`,
+        id: `refund-${rId}-${idx}`,
         type: 'refund',
         title: `Order Reversal Deduction: ${ref.order_id || rId}`,
         status: 'REFUNDED',
         amountBdt: refAmt,
         isCredit: false,
-        txId: ref.order_id || rId,
+        txId: ref.order_id || ref.order_code || null,
         timestamp: ref.created_at || null,
         raw: ref,
       });
-    }
+    });
 
     return events.sort((a, b) => {
       const timeA = a.timestamp ? new Date(a.timestamp).getTime() : 0;
@@ -2494,7 +2494,7 @@ export function UserInspectionDrawer({
                               const balBdt = typeof tx.balance_after_bdt === 'number'
                                 ? tx.balance_after_bdt
                                 : (tx.balance_after_paisa != null ? tx.balance_after_paisa / 100 : null);
-                              const entryId = tx.entry_id || tx.transaction_id || tx.id || `tx-${idx}`;
+                              const entryId = tx.entry_code || tx.entry_id || tx.transaction_id || tx.reference_id || tx.id || `tx-${idx}`;
 
                               return (
                                 <div

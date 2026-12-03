@@ -1354,6 +1354,121 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         wd_text = update_wd.effective_message.reply_text.call_args.args[0]
         self.assertIn("`500.00` BDT", wd_text)
 
+    def test_20_full_profile_activity_strictly_scoped_to_single_user(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        # User A: handle-keyed user @jibon20244 with ZERO activity
+        self.repo.client.collection("users").document("@jibon20244").set({
+            "id": "@jibon20244",
+            "telegram_id": None,
+            "username": "jibon20244",
+            "first_name": "Jibon Bike Lover",
+        })
+        # User B: numeric user 856055334 with an order, a withdrawal, and a ledger transaction
+        uid_b = 856055334
+        self.repo.client.collection("users").document(str(uid_b)).set({
+            "id": uid_b,
+            "telegram_id": uid_b,
+            "username": "popshotadmin",
+            "first_name": "Popshot",
+        })
+        self.repo.client.collection("orders").document("ORD-USERB-01").set({
+            "id": "ORD-USERB-01",
+            "order_code": "ORD-USERB-01",
+            "user_id": uid_b,
+            "telegram_id": uid_b,
+            "status": "APPROVED",
+            "reward_minor": 10000,
+            "created_at": "2026-12-03 10:00:00",
+        })
+        self.repo.client.collection("withdrawals").document("PAY-USERB-01").set({
+            "id": "PAY-USERB-01",
+            "payout_code": "PAY-USERB-01",
+            "user_id": uid_b,
+            "status": "PAID",
+            "amount_minor": 5000,
+            "method": "bkash",
+            "created_at": "2026-12-03 11:00:00",
+        })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-USERB-01",
+            "user_id": uid_b,
+            "account_id": f"Liability:UserBalance:{uid_b}",
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 10000,
+            "reason": "User B credit",
+            "created_at": "2026-12-03 12:00:00",
+        })
+
+        # User C: numeric user 44556677 with username @user_c_handle and its own ledger entry under handle
+        uid_c = 44556677
+        self.repo.client.collection("users").document(str(uid_c)).set({
+            "id": uid_c,
+            "telegram_id": uid_c,
+            "username": "user_c_handle",
+            "first_name": "User C",
+        })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-USERC-01",
+            "user_id": "@user_c_handle",
+            "account_id": "Liability:UserBalance:@user_c_handle",
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 25000,
+            "reason": "Bonus for User C",
+            "reference_id": "REF-USERC-99",
+            "created_at": "2026-12-03 13:00:00",
+        })
+        self.repo.invalidate_users_cache()
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "act_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # (a) @jibon20244 must have 0 orders, 0 withdrawals, 0 transactions, 0 refunds (no leak from User B or C)
+        st_a, _, b_a = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users/@jibon20244/full-profile",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_a, 200, b_a.decode("utf-8", errors="ignore"))
+        prof_a = json.loads(b_a.decode("utf-8"))["profile"]
+        self.assertEqual(prof_a["orders"], [])
+        self.assertEqual(prof_a["withdrawals"], [])
+        self.assertEqual(prof_a["transactions"], [])
+        self.assertEqual(prof_a["refunds"], [])
+
+        # (b) User C queried by numeric ID OR @username returns User C's enriched entry only
+        for qpath in (f"/api/admin/users/{uid_c}/full-profile", "/api/admin/users/@user_c_handle/full-profile"):
+            st_c, _, b_c = handle_admin_api_request(
+                method="GET",
+                path=qpath,
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st_c, 200, b_c.decode("utf-8", errors="ignore"))
+            prof_c = json.loads(b_c.decode("utf-8"))["profile"]
+            self.assertEqual(len(prof_c["transactions"]), 1)
+            tx_c = prof_c["transactions"][0]
+            self.assertEqual(tx_c["entry_id"], "ADJ-USERC-01")
+            self.assertEqual(tx_c["description"], "Bonus for User C")
+            self.assertEqual(tx_c["reference_id"], "REF-USERC-99")
+            self.assertEqual(tx_c["category"], "ledger")
+
 
 if __name__ == "__main__":
     unittest.main()
