@@ -221,6 +221,45 @@ class UserService:
                 pass
         return self._runtime_users_by_id.get(user_id)
 
+    def resolve_canonical_telegram_id(self, user_identifier: Any) -> Optional[int]:
+        """Safely resolves a numeric telegram_id or @username handle to canonical integer telegram_id."""
+        if user_identifier is None:
+            return None
+        if isinstance(user_identifier, int):
+            return user_identifier
+        raw_s = str(user_identifier).strip()
+        if raw_s.lower().startswith("user_"):
+            raw_s = raw_s[5:].strip()
+        elif raw_s.lower().startswith("telegram:"):
+            raw_s = raw_s[9:].strip()
+        if raw_s.lstrip("-").isdigit():
+            return int(raw_s)
+        uname_target = raw_s.lstrip("@").lower()
+        if not uname_target:
+            return None
+        if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_all_users"):
+            try:
+                for u in (self.firestore_repo.get_all_users() or []):
+                    if isinstance(u, dict) and str(u.get("username") or "").strip().lstrip("@").lower() == uname_target:
+                        for k in ("telegram_id", "user_id", "uid", "id"):
+                            v = u.get(k)
+                            if v is not None and str(v).strip().lstrip("-").isdigit():
+                                return int(str(v).strip())
+            except Exception:
+                pass
+        if self.db is not None:
+            try:
+                with self.db.get_connection() as conn:
+                    row = conn.execute(
+                        "SELECT telegram_id FROM users WHERE LOWER(LTRIM(COALESCE(username, ''), '@')) = ? LIMIT 1;",
+                        (uname_target,),
+                    ).fetchone()
+                    if row and row["telegram_id"] is not None:
+                        return int(row["telegram_id"])
+            except Exception:
+                pass
+        return None
+
     def get_user_by_telegram_id(self, telegram_id: int) -> Optional[Dict[str, Any]]:
         tid = int(telegram_id)
         if self.firestore_repo is not None:

@@ -4793,7 +4793,7 @@ def handle_admin_api_request(
 
             # GET /api/admin/users/{user_id} — User profile
             if len(parts) == 4 and norm_method == "GET":
-                _, user = _lookup_user_record(parts[3])
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
                 if not user or not isinstance(user, dict):
                     return (
@@ -4802,13 +4802,13 @@ def handle_admin_api_request(
                         json.dumps({"success": False, "error": "user_not_found", "message": "User not found."}).encode("utf-8"),
                     )
 
-                bal = repo.get_user_balance(target_user_id) if hasattr(repo, "get_user_balance") else None
-                if not isinstance(bal, dict):
-                    bal = repo.get_balance(target_user_id) if hasattr(repo, "get_balance") else {}
+                bal = (repo.get_user_balance(resolved_uid) if hasattr(repo, "get_user_balance") else None) if resolved_uid is not None else None
+                if not isinstance(bal, dict) and resolved_uid is not None:
+                    bal = repo.get_balance(resolved_uid) if hasattr(repo, "get_balance") else {}
                 if not isinstance(bal, dict):
                     bal = {}
 
-                p_methods = repo.get_user_payment_methods(target_user_id) if hasattr(repo, "get_user_payment_methods") else None
+                p_methods = (repo.get_user_payment_methods(resolved_uid) if hasattr(repo, "get_user_payment_methods") else None) if resolved_uid is not None else None
                 if not isinstance(p_methods, dict):
                     p_methods = {}
                 masked_methods = {k: mask_wallet_account(v) for k, v in p_methods.items() if v}

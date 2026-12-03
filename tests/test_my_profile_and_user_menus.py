@@ -911,6 +911,91 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(st3, 400)
         self.assertNotIn("Internal server error", b3.decode("utf-8", errors="ignore"))
 
+    def test_16_all_user_inspection_mutations_by_username_end_to_end(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        uid = 666889000
+        self.user_svc.get_or_create_user(uid, username="istehak_e2e", first_name="Istehak E2E")
+        self.assertEqual(self.user_svc.resolve_canonical_telegram_id("@istehak_e2e"), uid)
+        self.assertEqual(self.user_svc.resolve_canonical_telegram_id(str(uid)), uid)
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889988
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "e2e_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # 1. Custom Rate (toggle + reset) via @username
+        st_cr, _, _ = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@istehak_e2e/custom-rate",
+            headers=headers,
+            body_bytes=json.dumps({"custom_gpc_rate_bdt": 88, "custom_coupon_rate_bdt": 78, "enabled": True}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_cr, 200)
+        st_rst, _, b_rst = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@istehak_e2e/custom-rate",
+            headers=headers,
+            body_bytes=json.dumps({"reset": True}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_rst, 200)
+        self.assertFalse(json.loads(b_rst.decode("utf-8"))["custom_rate_enabled"])
+
+        # 2. Adjust Reward / Balance via @username
+        st_bal, _, b_bal = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@istehak_e2e/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({"amount_paisa": 50000, "direction": "CREDIT", "reason": "E2E test credit"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_bal, 200)
+        self.assertEqual(json.loads(b_bal.decode("utf-8"))["new_balance_paisa"], 50000)
+
+        # 3. Change Standing Status via @username
+        st_st, _, b_st = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@istehak_e2e/status",
+            headers=headers,
+            body_bytes=json.dumps({"status": "SUSPENDED", "reason": "E2E standing test"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_st, 200)
+        self.assertEqual(json.loads(b_st.decode("utf-8"))["status"], "SUSPENDED")
+
+        # 4. Add Internal Note via @username
+        st_n, _, b_n = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@istehak_e2e/notes",
+            headers=headers,
+            body_bytes=json.dumps({"note": "E2E internal admin note", "category": "GENERAL"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertIn(st_n, (200, 201))
+        self.assertTrue(json.loads(b_n.decode("utf-8"))["success"])
+
 
 if __name__ == "__main__":
     unittest.main()

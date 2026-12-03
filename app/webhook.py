@@ -247,6 +247,18 @@ def dispatch_admin_api_request(
                 "message": "Admin API module is not yet implemented (Phase 2+).",
             }).encode("utf-8"),
         )
+    except ValueError as val_exc:
+        logger.warning("Validation error processing Admin API request to '%s': %s", path, val_exc)
+        return (
+            400,
+            base_headers,
+            json.dumps({
+                "ok": False,
+                "success": False,
+                "error": str(val_exc),
+                "message": str(val_exc),
+            }).encode("utf-8"),
+        )
     except Exception as exc:
         from app.database.base_repository import is_quota_exceeded_error
         err_msg = str(exc).lower()
