@@ -4621,6 +4621,42 @@ def handle_admin_api_request(
                 return eff_id, dict(found)
             return (parsed_uid if parsed_uid is not None else raw_clean), None
 
+        def resolve_canonical_telegram_id(user_identifier: Any, pre_user: Optional[Dict[str, Any]] = None) -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
+            """
+            Resolves a numeric telegram_id (int/str) or @username handle (case-insensitive)
+            to `(canonical_int_telegram_id, user_dict)` without ever raising ValueError.
+            """
+            uid_num = _extract_canonical_uid(user_identifier)
+            u_obj = dict(pre_user) if isinstance(pre_user, dict) else None
+            if uid_num is None and isinstance(u_obj, dict):
+                for id_k in ("telegram_id", "user_id", "uid", "id"):
+                    uid_num = _extract_canonical_uid(u_obj.get(id_k))
+                    if uid_num is not None:
+                        break
+            if uid_num is None and user_identifier is not None:
+                uname_norm = str(user_identifier).strip().lstrip("@").lower()
+                if uname_norm:
+                    uname_map = _build_username_uid_map()
+                    if uname_norm in uname_map:
+                        uid_num = uname_map[uname_norm]
+            if uid_num is not None:
+                if not isinstance(u_obj, dict) and hasattr(repo, "get_user_by_telegram_id"):
+                    try:
+                        u_obj = repo.get_user_by_telegram_id(uid_num)
+                    except Exception:
+                        u_obj = None
+                if not isinstance(u_obj, dict) and hasattr(repo, "get_user_by_id"):
+                    try:
+                        u_obj = repo.get_user_by_id(uid_num)
+                    except Exception:
+                        u_obj = None
+                if not isinstance(u_obj, dict) and hasattr(repo, "get_user"):
+                    try:
+                        u_obj = repo.get_user(uid_num)
+                    except Exception:
+                        u_obj = None
+            return uid_num, (dict(u_obj) if isinstance(u_obj, dict) else None)
+
         if len(parts) == 3 and norm_method == "GET":
             status = query_params.get("status", ["ALL"])[0]
             search = query_params.get("search", [""])[0]
@@ -5444,13 +5480,7 @@ def handle_admin_api_request(
 
             # GET /api/admin/users/{user_id}/status — Current account status retrieval
             if len(parts) == 5 and parts[4] == "status" and norm_method == "GET":
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
                 if not user or not isinstance(user, dict):
                     return (
@@ -5466,7 +5496,7 @@ def handle_admin_api_request(
                     base_headers,
                     _safe_json_dumps({
                         "success": True,
-                        "user_id": target_user_id,
+                        "user_id": resolved_uid if resolved_uid is not None else target_user_id,
                         "status": raw_st,
                         "account_status": raw_st,
                         "is_blocked": is_blk,
@@ -5488,19 +5518,19 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
                 if not user or not isinstance(user, dict):
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
+                    )
+                if resolved_uid is None:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({"success": False, "error": "invalid_user_id", "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID."}).encode("utf-8"),
                     )
 
                 cur_status = str(user.get("account_status") or user.get("status") or "ACTIVE").upper()
@@ -5563,7 +5593,7 @@ def handle_admin_api_request(
                 if hasattr(usr_svc, "set_account_status"):
                     usr_svc.set_account_status(target_user_id, new_status)
                 if hasattr(repo, "update_user"):
-                    repo.update_user(target_user_id, account_status=new_status, status=new_status, status_reason=reason)
+                    repo.update_user(resolved_uid, account_status=new_status, status=new_status, status_reason=reason)
                 if hasattr(repo, "invalidate_users_cache"):
                     repo.invalidate_users_cache(target_user_id)
                 elif hasattr(repo, "invalidate_user_cache"):
@@ -5621,13 +5651,7 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
                 if not user or not isinstance(user, dict):
                     return (
@@ -5636,9 +5660,20 @@ def handle_admin_api_request(
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
                     )
 
+                if resolved_uid is None:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "invalid_user_id",
+                            "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID.",
+                        }).encode("utf-8"),
+                    )
+
                 raw_rate = json_payload.get("custom_rate_bdt") if "custom_rate_bdt" in json_payload else json_payload.get("rate_bdt")
-                raw_gpc = json_payload.get("custom_gpc_rate_bdt")
-                raw_coupon = json_payload.get("custom_coupon_rate_bdt")
+                raw_gpc = json_payload.get("custom_gpc_rate_bdt") if "custom_gpc_rate_bdt" in json_payload else json_payload.get("gpc_rate")
+                raw_coupon = json_payload.get("custom_coupon_rate_bdt") if "custom_coupon_rate_bdt" in json_payload else json_payload.get("coupon_rate")
                 enabled = bool(json_payload.get("enabled", True))
                 is_reset = bool(json_payload.get("reset", False))
 
@@ -5646,81 +5681,40 @@ def handle_admin_api_request(
                 gpc_float = None
                 coupon_float = None
 
+                def _parse_rate_or_existing(raw_val: Any, existing_val: Any, label: str) -> Tuple[Optional[float], Optional[Tuple[int, Dict[str, str], bytes]]]:
+                    if raw_val is not None and str(raw_val).strip() != "":
+                        try:
+                            val = round(float(str(raw_val).replace(",", "").strip()), 2)
+                        except (ValueError, TypeError):
+                            return None, (
+                                400,
+                                base_headers,
+                                json.dumps({"success": False, "error": "invalid_rate", "message": f"{label} must be a valid numeric value."}).encode("utf-8"),
+                            )
+                        if val <= 0 or val > 100000.0:
+                            return None, (
+                                400,
+                                base_headers,
+                                json.dumps({"success": False, "error": "invalid_rate", "message": f"{label} must be a positive number up to 100,000 BDT."}).encode("utf-8"),
+                            )
+                        return val, None
+                    if existing_val is not None and str(existing_val).strip() != "":
+                        try:
+                            return round(float(existing_val), 2), None
+                        except (ValueError, TypeError):
+                            return None, None
+                    return None, None
+
                 if not is_reset:
-                    # 1. Custom General / Master Rate
-                    if "custom_rate_bdt" in json_payload or "rate_bdt" in json_payload:
-                        if raw_rate is not None and str(raw_rate).strip() != "":
-                            try:
-                                rate_float = round(float(raw_rate), 2)
-                                if rate_float <= 0 or rate_float > 100000.0:
-                                    return (
-                                        400,
-                                        base_headers,
-                                        json.dumps({"success": False, "error": "invalid_rate", "message": "Custom rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
-                                    )
-                            except (ValueError, TypeError):
-                                return (
-                                    400,
-                                    base_headers,
-                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom rate must be a valid numeric value."}).encode("utf-8"),
-                                )
-                    else:
-                        ex_r = user.get("custom_rate_bdt")
-                        if ex_r is not None:
-                            try:
-                                rate_float = round(float(ex_r), 2)
-                            except (ValueError, TypeError):
-                                rate_float = None
-
-                    # 2. Custom GPC Rate
-                    if "custom_gpc_rate_bdt" in json_payload:
-                        if raw_gpc is not None and str(raw_gpc).strip() != "":
-                            try:
-                                gpc_float = round(float(raw_gpc), 2)
-                                if gpc_float <= 0 or gpc_float > 100000.0:
-                                    return (
-                                        400,
-                                        base_headers,
-                                        json.dumps({"success": False, "error": "invalid_rate", "message": "Custom GPC rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
-                                    )
-                            except (ValueError, TypeError):
-                                return (
-                                    400,
-                                    base_headers,
-                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom GPC rate must be a valid numeric value."}).encode("utf-8"),
-                                )
-                    else:
-                        ex_g = user.get("custom_gpc_rate_bdt")
-                        if ex_g is not None:
-                            try:
-                                gpc_float = round(float(ex_g), 2)
-                            except (ValueError, TypeError):
-                                gpc_float = None
-
-                    # 3. Custom Coupon Rate
-                    if "custom_coupon_rate_bdt" in json_payload:
-                        if raw_coupon is not None and str(raw_coupon).strip() != "":
-                            try:
-                                coupon_float = round(float(raw_coupon), 2)
-                                if coupon_float <= 0 or coupon_float > 100000.0:
-                                    return (
-                                        400,
-                                        base_headers,
-                                        json.dumps({"success": False, "error": "invalid_rate", "message": "Custom Coupon rate must be a positive number up to 100,000 BDT."}).encode("utf-8"),
-                                    )
-                            except (ValueError, TypeError):
-                                return (
-                                    400,
-                                    base_headers,
-                                    json.dumps({"success": False, "error": "invalid_rate", "message": "Custom Coupon rate must be a valid numeric value."}).encode("utf-8"),
-                                )
-                    else:
-                        ex_c = user.get("custom_coupon_rate_bdt")
-                        if ex_c is not None:
-                            try:
-                                coupon_float = round(float(ex_c), 2)
-                            except (ValueError, TypeError):
-                                coupon_float = None
+                    rate_float, err_resp = _parse_rate_or_existing(raw_rate, user.get("custom_rate_bdt"), "Custom rate")
+                    if err_resp:
+                        return err_resp
+                    gpc_float, err_resp = _parse_rate_or_existing(raw_gpc, user.get("custom_gpc_rate_bdt"), "Custom GPC rate")
+                    if err_resp:
+                        return err_resp
+                    coupon_float, err_resp = _parse_rate_or_existing(raw_coupon, user.get("custom_coupon_rate_bdt"), "Custom Coupon rate")
+                    if err_resp:
+                        return err_resp
 
                 has_any_rate = rate_float is not None or gpc_float is not None or coupon_float is not None
                 if "enabled" in json_payload:
@@ -5743,13 +5737,20 @@ def handle_admin_api_request(
                     "custom_rate_updated_by": auth_user_id,
                 }
                 if hasattr(repo, "update_user"):
-                    repo.update_user(target_user_id, **upd_fields)
+                    try:
+                        repo.update_user(resolved_uid, **upd_fields)
+                    except (ValueError, TypeError) as upd_exc:
+                        return (
+                            400,
+                            base_headers,
+                            json.dumps({"success": False, "error": "invalid_rate", "message": str(upd_exc)}).encode("utf-8"),
+                        )
                 if hasattr(repo, "invalidate_users_cache"):
-                    repo.invalidate_users_cache(target_user_id)
+                    repo.invalidate_users_cache(resolved_uid)
                 elif hasattr(repo, "invalidate_user_cache"):
-                    repo.invalidate_user_cache(target_user_id)
+                    repo.invalidate_user_cache(resolved_uid)
                 if hasattr(usr_svc, "invalidate_user_cache"):
-                    usr_svc.invalidate_user_cache(target_user_id)
+                    usr_svc.invalidate_user_cache(resolved_uid)
                 try:
                     from app.services.pricing_service import PricingService
                     PricingService.invalidate_all_caches()
@@ -5764,9 +5765,9 @@ def handle_admin_api_request(
                             action="USER_CUSTOM_RATE_UPDATED",
                             category="USER",
                             entity_type="user",
-                            entity_id=str(target_user_id),
+                            entity_id=str(resolved_uid),
                             details={
-                                "target_user_id": target_user_id,
+                                "target_user_id": resolved_uid,
                                 "custom_rate_bdt": rate_float if not is_reset else None,
                                 "custom_gpc_rate_bdt": gpc_float if not is_reset else None,
                                 "custom_coupon_rate_bdt": coupon_float if not is_reset else None,
@@ -5802,19 +5803,19 @@ def handle_admin_api_request(
                         json.dumps({"success": False, "error": "forbidden_insufficient_permissions", "message": "Access denied: Insufficient permissions to modify withdrawal limits."}).encode("utf-8"),
                     )
 
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
                 if not user or not isinstance(user, dict):
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
+                    )
+                if resolved_uid is None:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({"success": False, "error": "invalid_user_id", "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID."}).encode("utf-8"),
                     )
 
                 is_reset = bool(json_payload.get("reset", False))
@@ -5897,13 +5898,13 @@ def handle_admin_api_request(
                     }
 
                 if hasattr(repo, "update_user"):
-                    repo.update_user(target_user_id, **upd_fields)
+                    repo.update_user(resolved_uid, **upd_fields)
                 if hasattr(repo, "invalidate_user_cache"):
-                    repo.invalidate_user_cache(target_user_id)
+                    repo.invalidate_user_cache(resolved_uid)
                 if hasattr(repo, "invalidate_users_cache"):
-                    repo.invalidate_users_cache(target_user_id)
+                    repo.invalidate_users_cache(resolved_uid)
                 if hasattr(usr_svc, "invalidate_user_cache"):
-                    usr_svc.invalidate_user_cache(target_user_id)
+                    usr_svc.invalidate_user_cache(resolved_uid)
 
                 if aud_svc and hasattr(aud_svc, "log"):
                     try:
@@ -6219,19 +6220,19 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
                 if not user or not isinstance(user, dict):
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
+                    )
+                if resolved_uid is None:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({"success": False, "error": "invalid_user_id", "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID."}).encode("utf-8"),
                     )
 
                 note_text = str(json_payload.get("note") or "").strip()
@@ -6252,7 +6253,7 @@ def handle_admin_api_request(
                 admin_username = getattr(session, "user_data", {}).get("username")
 
                 created_note = repo.create_admin_note(
-                    user_id=target_user_id,
+                    user_id=resolved_uid,
                     note_text=note_text,
                     admin_id=auth_user_id,
                     category=category,
@@ -6302,19 +6303,19 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
                 if not user or not isinstance(user, dict):
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
+                    )
+                if resolved_uid is None:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({"success": False, "error": "invalid_user_id", "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID."}).encode("utf-8"),
                     )
 
                 try:
@@ -6323,7 +6324,7 @@ def handle_admin_api_request(
                 except (ValueError, TypeError):
                     limit, offset = 20, 0
 
-                notes, total = repo.list_admin_notes(target_user_id, limit=limit, offset=offset)
+                notes, total = repo.list_admin_notes(resolved_uid, limit=limit, offset=offset)
                 return (
                     200,
                     base_headers,

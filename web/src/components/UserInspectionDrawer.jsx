@@ -422,7 +422,8 @@ export function UserInspectionDrawer({
   // Handler: Add Administrative Note
   const handleAddNote = async (e) => {
     e.preventDefault();
-    if (!canonicalUserId) {
+    const targetId = resolvedAdjustTargetId || canonicalUserId;
+    if (!targetId) {
       setNoteError('No valid user selected.');
       return;
     }
@@ -437,7 +438,7 @@ export function UserInspectionDrawer({
     setNoteSubmitting(true);
     setNoteError(null);
     try {
-      const res = await usersApi.addNote(canonicalUserId, {
+      const res = await usersApi.addNote(targetId, {
         note: noteContent.trim(),
         category: noteCategory,
       });
@@ -457,7 +458,8 @@ export function UserInspectionDrawer({
 
   // Handler: Execute Account Standing Mutation
   const handleExecuteStatusChange = async () => {
-    if (!canonicalUserId) {
+    const targetId = resolvedAdjustTargetId || canonicalUserId;
+    if (!targetId) {
       setStatusError('No valid user selected.');
       return;
     }
@@ -468,7 +470,7 @@ export function UserInspectionDrawer({
     setStatusSubmitting(true);
     setStatusError(null);
     try {
-      const res = await usersApi.setStatus(canonicalUserId, {
+      const res = await usersApi.setStatus(targetId, {
         status: targetStatus,
         reason: statusReason.trim(),
       });
@@ -600,7 +602,8 @@ export function UserInspectionDrawer({
 
   // Handler: Save User-Specific Rate Override ("Users Wise Rate")
   const handleSaveCustomRate = async () => {
-    if (!canonicalUserId) return;
+    const targetId = resolvedAdjustTargetId || canonicalUserId;
+    if (!targetId) return;
     const rateNum = customRateInput !== '' ? parseFloat(customRateInput) : null;
     const gpcNum = customGpcRateInput !== '' ? parseFloat(customGpcRateInput) : null;
     const couponNum = customCouponRateInput !== '' ? parseFloat(customCouponRateInput) : null;
@@ -626,7 +629,7 @@ export function UserInspectionDrawer({
     setRateError(null);
     setRateSuccess(null);
     try {
-      const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
+      const data = await apiClient(`/api/admin/users/${encodeURIComponent(targetId)}/custom-rate`, {
         method: 'POST',
         body: JSON.stringify({
           custom_rate_bdt: rateNum,
@@ -652,7 +655,8 @@ export function UserInspectionDrawer({
 
   // Handler: Toggle Custom Rate Active/Disabled
   const handleToggleCustomRate = async () => {
-    if (!canonicalUserId) return;
+    const targetId = resolvedAdjustTargetId || canonicalUserId;
+    if (!targetId) return;
     const nextEnabled = !customRateEnabled;
     const gpcNum = customGpcRateInput !== '' ? parseFloat(customGpcRateInput) : (profile?.custom_gpc_rate_bdt != null ? parseFloat(profile.custom_gpc_rate_bdt) : null);
     const couponNum = customCouponRateInput !== '' ? parseFloat(customCouponRateInput) : (profile?.custom_coupon_rate_bdt != null ? parseFloat(profile.custom_coupon_rate_bdt) : null);
@@ -662,7 +666,7 @@ export function UserInspectionDrawer({
     setRateError(null);
     setRateSuccess(null);
     try {
-      const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
+      const data = await apiClient(`/api/admin/users/${encodeURIComponent(targetId)}/custom-rate`, {
         method: 'POST',
         body: JSON.stringify({
           custom_rate_bdt: rateNum,
@@ -688,12 +692,13 @@ export function UserInspectionDrawer({
 
   // Handler: Reset User-Specific Rate Override to Default
   const handleResetCustomRate = async () => {
-    if (!canonicalUserId) return;
+    const targetId = resolvedAdjustTargetId || canonicalUserId;
+    if (!targetId) return;
     setIsSavingRate(true);
     setRateError(null);
     setRateSuccess(null);
     try {
-      const data = await apiClient(`/api/admin/users/${canonicalUserId}/custom-rate`, {
+      const data = await apiClient(`/api/admin/users/${encodeURIComponent(targetId)}/custom-rate`, {
         method: 'POST',
         body: JSON.stringify({ reset: true }),
       });

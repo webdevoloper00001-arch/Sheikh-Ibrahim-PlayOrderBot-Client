@@ -840,6 +840,77 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(bal["available_paisa"], 0)
         self.assertEqual(bal["reserved_paisa"], 20000)
 
+    def test_15_admin_custom_rates_username_and_partial_fields(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        uid = 666888999
+        self.user_svc.get_or_create_user(uid, username="istehak2", first_name="Istehak")
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889977
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "rate_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # 1. Save only GPC rate via @istehak2 (with coupon_rate blank)
+        st1, _, b1 = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@istehak2/custom-rate",
+            headers=headers,
+            body_bytes=json.dumps({
+                "custom_gpc_rate_bdt": "85",
+                "custom_coupon_rate_bdt": "",
+                "enabled": True,
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st1, 200, b1.decode("utf-8", errors="ignore"))
+        p1 = json.loads(b1.decode("utf-8"))
+        self.assertTrue(p1["success"])
+        self.assertEqual(p1["custom_gpc_rate_bdt"], 85.0)
+        self.assertTrue(p1["custom_rate_enabled"])
+
+        # 2. Save only Coupon rate via numeric telegram_id (with gpc_rate null) -> preserves 85.0 GPC rate
+        st2, _, b2 = handle_admin_api_request(
+            method="POST",
+            path=f"/api/admin/users/{uid}/custom-rate",
+            headers=headers,
+            body_bytes=json.dumps({
+                "custom_gpc_rate_bdt": None,
+                "custom_coupon_rate_bdt": 75,
+                "enabled": True,
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st2, 200, b2.decode("utf-8", errors="ignore"))
+        p2 = json.loads(b2.decode("utf-8"))
+        self.assertEqual(p2["custom_gpc_rate_bdt"], 85.0)
+        self.assertEqual(p2["custom_coupon_rate_bdt"], 75.0)
+
+        # 3. Invalid non-numeric rate returns 400 (never 500 ValueError)
+        st3, _, b3 = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@istehak2/custom-rate",
+            headers=headers,
+            body_bytes=json.dumps({"custom_gpc_rate_bdt": "abc"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st3, 400)
+        self.assertNotIn("Internal server error", b3.decode("utf-8", errors="ignore"))
+
 
 if __name__ == "__main__":
     unittest.main()
