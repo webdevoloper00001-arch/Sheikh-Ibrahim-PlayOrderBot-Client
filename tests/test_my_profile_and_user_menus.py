@@ -448,6 +448,61 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
                 loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             loop.close()
 
+    def test_09_admin_users_directory_sorting(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        # Create 3 users with distinct balances, statuses, IDs, and joined timestamps
+        for uid, uname, bal, status, created in (
+            (100001, "user_zero", 0, "ACTIVE", "2026-11-20 10:00:00"),
+            (100002, "user_high", 97080, "BLOCKED", "2026-11-22 10:00:00"),
+            (100003, "user_mid", 25000, "SUSPENDED", "2026-11-21 10:00:00"),
+        ):
+            self.user_svc.get_or_create_user(uid, username=uname)
+            self.repo.update_user(uid, account_status=status, status=status, created_at=created)
+            self.repo.update_balances(uid, available_paisa=bal, balance_minor=bal)
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889955
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "sort_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        def _fetch(sort_by, sort_dir):
+            st, _, body = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users?sort_by={sort_by}&sort_dir={sort_dir}&limit=20&offset=0",
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st, 200)
+            return json.loads(body.decode("utf-8"))["users"]
+
+        # Available Balance desc -> highest (970.80) first, 0.00 last
+        by_bal_desc = _fetch("balance_minor", "desc")
+        self.assertEqual([u["telegram_id"] for u in by_bal_desc], [100002, 100003, 100001])
+
+        # Available Balance asc -> 0.00 first, 970.80 last
+        by_bal_asc = _fetch("balance_minor", "asc")
+        self.assertEqual([u["telegram_id"] for u in by_bal_asc], [100001, 100003, 100002])
+
+        # Telegram ID asc / desc
+        self.assertEqual([u["telegram_id"] for u in _fetch("user_id", "asc")], [100001, 100002, 100003])
+        self.assertEqual([u["telegram_id"] for u in _fetch("user_id", "desc")], [100003, 100002, 100001])
+
+        # Status asc -> ACTIVE, BLOCKED, SUSPENDED
+        self.assertEqual([u["status"] for u in _fetch("status", "asc")], ["ACTIVE", "BLOCKED", "SUSPENDED"])
+
+        # Joined desc -> newest first
+        self.assertEqual([u["telegram_id"] for u in _fetch("created_at", "desc")], [100002, 100003, 100001])
+
 
 if __name__ == "__main__":
     unittest.main()

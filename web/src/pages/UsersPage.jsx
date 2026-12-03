@@ -13,6 +13,8 @@ import {
   UserX,
   FileText,
   ArrowUpDown,
+  ArrowUp,
+  ArrowDown,
   Users,
   X,
 } from 'lucide-react';
@@ -127,9 +129,18 @@ export function UsersPage() {
       setSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setSortBy(field);
-      setSortDir('desc');
+      setSortDir(field === 'status' ? 'asc' : 'desc');
     }
     setOffset(0);
+  };
+
+  const renderSortIcon = (field) => {
+    if (sortBy !== field) {
+      return <ArrowUpDown className="w-3 h-3 text-slate-400" />;
+    }
+    return sortDir === 'asc'
+      ? <ArrowUp className="w-3.5 h-3.5 text-brand-600 font-bold" />
+      : <ArrowDown className="w-3.5 h-3.5 text-brand-600 font-bold" />;
   };
 
   const handleOpenUser = (userId) => {
@@ -345,7 +356,7 @@ export function UsersPage() {
                       className="flex items-center gap-1 font-semibold hover:text-slate-900 transition-colors"
                     >
                       Telegram ID
-                      <ArrowUpDown className={`w-3 h-3 ${sortBy === 'user_id' ? 'text-brand-600 font-bold' : 'text-slate-400'}`} />
+                      {renderSortIcon('user_id')}
                     </button>
                   </TableCell>
                   <TableCell isHeader>Name / Handle</TableCell>
@@ -356,7 +367,7 @@ export function UsersPage() {
                       className="flex items-center gap-1 font-semibold hover:text-slate-900 transition-colors"
                     >
                       Available Balance
-                      <ArrowUpDown className={`w-3 h-3 ${sortBy === 'balance_minor' ? 'text-brand-600 font-bold' : 'text-slate-400'}`} />
+                      {renderSortIcon('balance_minor')}
                     </button>
                   </TableCell>
                   <TableCell isHeader>
@@ -366,7 +377,7 @@ export function UsersPage() {
                       className="flex items-center gap-1 font-semibold hover:text-slate-900 transition-colors"
                     >
                       Status
-                      <ArrowUpDown className={`w-3 h-3 ${sortBy === 'status' ? 'text-brand-600 font-bold' : 'text-slate-400'}`} />
+                      {renderSortIcon('status')}
                     </button>
                   </TableCell>
                   <TableCell isHeader>
@@ -376,7 +387,7 @@ export function UsersPage() {
                       className="flex items-center gap-1 font-semibold hover:text-slate-900 transition-colors"
                     >
                       Joined
-                      <ArrowUpDown className={`w-3 h-3 ${sortBy === 'created_at' ? 'text-brand-600 font-bold' : 'text-slate-400'}`} />
+                      {renderSortIcon('created_at')}
                     </button>
                   </TableCell>
                   <TableCell isHeader className="text-right">Actions</TableCell>

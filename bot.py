@@ -203,6 +203,10 @@ def create_application(
         audit_service=audit_service,
         settings_service=settings_service,
     )
+    try:
+        order_service.reconcile_misclassified_gpc_coupon_orders()
+    except Exception as rec_exc:
+        logger.warning("Startup order reconciliation note: %s", rec_exc)
 
     from app.services.payment_method_service import PaymentMethodService
     pm_dao = getattr(firestore_repo, "payment_method_dao", None)

@@ -4073,4 +4073,229 @@ class OrderService:
             "status": "COMPLETED",
         }
 
+    def reconcile_misclassified_gpc_coupon_orders(self) -> Dict[str, int]:
+        """
+        Idempotent one-time historical reconciliation routine.
+        Scans approved/credited non-refunded orders with recorded list_price and total_price,
+        re-evaluates them with detect_order_category(), and corrects any misclassified
+        GPC <-> Coupon orders and user wallet/ledger balances without deleting any records.
+        """
+        scanned = 0
+        corrected = 0
+        net_delta_paisa = 0
+        repo = self.firestore_repo
+        if repo is None or not hasattr(repo, "get_all_orders") or self.gpc_coupon_service is None:
+            logger.info("[ORDER_RECONCILE] scanned=0 corrected=0 net_delta_paisa=0")
+            return {"scanned": 0, "corrected": 0, "net_delta_paisa": 0}
+
+        try:
+            all_orders = list(repo.get_all_orders() or [])
+        except Exception as exc:
+            logger.warning("[ORDER_RECONCILE] Failed listing orders: %s", exc)
+            return {"scanned": 0, "corrected": 0, "net_delta_paisa": 0}
+
+        def _has_reconcile_ledger(uid_int: int, idem_key: str, entry_code: str) -> bool:
+            try:
+                if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
+                    l_snap = repo.client.collection("ledger_transactions").document(entry_code).get()
+                    if getattr(l_snap, "exists", False):
+                        return True
+                    q = repo.client.collection("ledger_transactions").where("idempotency_key", "==", idem_key).limit(1).stream()
+                    for _ in q:
+                        return True
+            except Exception:
+                pass
+            try:
+                mock_led = (getattr(repo, "_mock_data", None) or {}).get("ledger_transactions", {})
+                if entry_code in mock_led:
+                    return True
+                for lv in mock_led.values():
+                    if isinstance(lv, dict) and lv.get("idempotency_key") == idem_key:
+                        return True
+            except Exception:
+                pass
+            try:
+                if hasattr(repo, "get_ledger_entries_for_user"):
+                    for lv in (repo.get_ledger_entries_for_user(uid_int, limit=500) or []):
+                        if isinstance(lv, dict) and (
+                            lv.get("idempotency_key") == idem_key or lv.get("entry_code") == entry_code
+                        ):
+                            return True
+            except Exception:
+                pass
+            if self.ledger_service is not None:
+                for lv in getattr(self.ledger_service, "_runtime_entries", []):
+                    if isinstance(lv, dict) and (
+                        lv.get("idempotency_key") == idem_key or lv.get("entry_code") == entry_code
+                    ):
+                        return True
+            return False
+
+        for o in all_orders:
+            if not isinstance(o, dict):
+                continue
+            sub_st = str(o.get("submission_status") or "").upper()
+            fin_st = str(o.get("financial_status") or "").upper()
+            if sub_st in ("REFUNDED", "VOIDED", "REJECTED") or fin_st in ("REFUNDED", "REVERSED", "VOIDED"):
+                continue
+            if o.get("is_refunded") or o.get("refunded_at"):
+                continue
+            if sub_st != "APPROVED" and fin_st != "CREDITED":
+                continue
+
+            order_code = str(o.get("order_code") or o.get("id") or "").strip()
+            if not order_code:
+                continue
+            raw_uid = o.get("user_id") or o.get("telegram_id")
+            try:
+                uid = int(str(raw_uid).strip())
+            except (ValueError, TypeError):
+                continue
+
+            scanned += 1
+            idem_key = f"reconcile_cat_{order_code}"
+            entry_code = f"TX-REC-{order_code}"
+            existing_note = str(o.get("review_note") or "").strip()
+            if "[RECONCILED_CATEGORY]" in existing_note or _has_reconcile_ledger(uid, idem_key, entry_code):
+                continue
+
+            v_data = o.get("verification_data") if isinstance(o.get("verification_data"), dict) else {}
+            lp_raw = o.get("list_price") if o.get("list_price") is not None else (
+                o.get("exact_list_price") if o.get("exact_list_price") is not None else v_data.get("list_price")
+            )
+            tp_raw = o.get("total_price") if o.get("total_price") is not None else v_data.get("total_price")
+            if lp_raw is None or tp_raw is None:
+                continue
+
+            tax_raw = o.get("tax") if o.get("tax") is not None else (
+                o.get("tax_amount") if o.get("tax_amount") is not None else (v_data.get("tax") or v_data.get("tax_amount"))
+            )
+            currency = str(o.get("currency") or o.get("currency_code") or v_data.get("currency") or v_data.get("currency_code") or "USD").strip().upper() or "USD"
+
+            lp_dec = self.gpc_coupon_service.parse_price(lp_raw)
+            tp_dec = self.gpc_coupon_service.parse_price(tp_raw)
+            if lp_dec is None or tp_dec is None or lp_dec <= Decimal("0") or tp_dec < Decimal("0"):
+                continue
+
+            true_category, _ = self.gpc_coupon_service.detect_order_category(
+                list_price=lp_dec,
+                total_price=tp_dec,
+                currency=currency,
+                tax_amount=tax_raw,
+                allow_any_currency=True,
+            )
+            if true_category not in ("GPC", "Coupon"):
+                continue
+
+            raw_cat = str(o.get("item_type") or o.get("category") or "").upper()
+            stored_cat = "GPC" if "GPC" in raw_cat else ("Coupon" if "COUPON" in raw_cat else None)
+
+            category_rate = self.gpc_coupon_service.get_rate(true_category, currency)
+            user_custom_paisa = self.get_custom_user_rate(uid, item_type=true_category)
+            if user_custom_paisa is not None and user_custom_paisa > 0:
+                category_rate = Decimal(str(user_custom_paisa)) / Decimal("100")
+
+            if (
+                hasattr(self.gpc_coupon_service, "pricing_service")
+                and self.gpc_coupon_service.pricing_service
+                and (user_custom_paisa is None or user_custom_paisa <= 0)
+            ):
+                reward_bdt, _, _ = self.gpc_coupon_service.pricing_service.calculate_reward_with_rules(
+                    lp_dec, true_category, currency
+                )
+            else:
+                reward_bdt = self.gpc_coupon_service.calculate_reward_bdt(
+                    lp_dec, true_category, category_rate, currency=currency
+                )
+            true_reward_paisa = int((reward_bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            if true_reward_paisa <= 0:
+                continue
+
+            if o.get("reward_amount_minor") is not None:
+                stored_reward_paisa = int(o.get("reward_amount_minor"))
+            elif o.get("reward_paisa") is not None:
+                stored_reward_paisa = int(o.get("reward_paisa"))
+            elif o.get("amount_bdt") is not None:
+                stored_reward_paisa = int((Decimal(str(o.get("amount_bdt"))) * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+            else:
+                stored_reward_paisa = 0
+
+            if stored_cat == true_category and stored_reward_paisa == true_reward_paisa:
+                continue
+
+            delta_paisa = true_reward_paisa - stored_reward_paisa
+            true_bdt_dec = Decimal(true_reward_paisa) / Decimal("100")
+            rec_note = (
+                f"[RECONCILED_CATEGORY] Corrected {stored_cat or 'Unknown'} -> {true_category} "
+                f"(List={lp_dec}, Total={tp_dec}, Reward={true_bdt_dec:.2f} BDT)"
+            )
+            new_note = f"{existing_note} | {rec_note}" if existing_note else rec_note
+
+            if hasattr(repo, "update_order"):
+                repo.update_order(
+                    order_code,
+                    item_type=true_category,
+                    category=true_category,
+                    reward_amount_minor=true_reward_paisa,
+                    reward_paisa=true_reward_paisa,
+                    amount_bdt=float(true_bdt_dec),
+                    review_note=new_note,
+                )
+
+            ledger_payload = {
+                "entry_code": entry_code,
+                "user_id": uid,
+                "telegram_id": uid,
+                "account_id": f"telegram:{uid}",
+                "entry_type": "CATEGORY_RECONCILIATION",
+                "amount_minor": delta_paisa,
+                "related_order_id": o.get("id"),
+                "order_code": order_code,
+                "idempotency_key": idem_key,
+                "created_by": "SYSTEM_RECONCILE",
+                "reason": rec_note,
+                "created_at": datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S"),
+            }
+            if hasattr(repo, "append_ledger_entry"):
+                repo.append_ledger_entry(ledger_payload)
+            elif self.ledger_service is not None:
+                self.ledger_service.append_entry(
+                    user_id=uid,
+                    entry_type="CATEGORY_RECONCILIATION",
+                    amount_minor=delta_paisa,
+                    created_by="SYSTEM_RECONCILE",
+                    related_order_id=o.get("id"),
+                    reason=rec_note,
+                    idempotency_key=idem_key,
+                )
+
+            if delta_paisa != 0 and hasattr(repo, "update_balances"):
+                bal = repo.get_user_balance(uid) if hasattr(repo, "get_user_balance") else (repo.get_balance(uid) if hasattr(repo, "get_balance") else {})
+                bal = bal if isinstance(bal, dict) else {}
+                cur_avail = int(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
+                cur_lifetime = int(bal.get("lifetime_credited_paisa") or 0)
+                new_avail = cur_avail + delta_paisa
+                new_lifetime = max(0, cur_lifetime + delta_paisa)
+                repo.update_balances(
+                    uid,
+                    available_paisa=new_avail,
+                    balance_minor=new_avail,
+                    lifetime_credited_paisa=new_lifetime,
+                )
+
+            corrected += 1
+            net_delta_paisa += delta_paisa
+
+        logger.info(
+            "[ORDER_RECONCILE] scanned=%d corrected=%d net_delta_paisa=%d",
+            scanned,
+            corrected,
+            net_delta_paisa,
+        )
+        return {
+            "scanned": scanned,
+            "corrected": corrected,
+            "net_delta_paisa": net_delta_paisa,
+        }
+
 

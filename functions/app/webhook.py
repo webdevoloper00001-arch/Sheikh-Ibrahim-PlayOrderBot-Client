@@ -467,6 +467,25 @@ def get_webhook_repository() -> Optional[Any]:
             BackupService.auto_restore_from_telegram_if_empty(repo, db=getattr(repo, "db", None))
         except Exception as restore_exc:
             logger.warning("Startup auto-restore check note: %s", restore_exc)
+        try:
+            from app.services.settings_service import SettingsService
+            from app.services.gpc_coupon_service import GpcCouponService
+            from app.services.ledger_service import LedgerService
+            from app.services.order_service import OrderService
+
+            _rec_settings = SettingsService(getattr(repo, "db", None), firestore_repo=repo)
+            _rec_gpc = GpcCouponService(_rec_settings)
+            _rec_ledger = LedgerService(getattr(repo, "db", None), firestore_repo=repo)
+            _rec_orders = OrderService(
+                getattr(repo, "db", None),
+                _rec_ledger,
+                gpc_coupon_service=_rec_gpc,
+                firestore_repo=repo,
+                settings_service=_rec_settings,
+            )
+            _rec_orders.reconcile_misclassified_gpc_coupon_orders()
+        except Exception as rec_exc:
+            logger.warning("Startup order reconciliation check note: %s", rec_exc)
         _firestore_repo = repo
         return _firestore_repo
 

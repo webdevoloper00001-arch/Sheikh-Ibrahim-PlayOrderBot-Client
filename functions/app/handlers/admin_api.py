@@ -4624,18 +4624,40 @@ def handle_admin_api_request(
         if len(parts) == 3 and norm_method == "GET":
             status = query_params.get("status", ["ALL"])[0]
             search = query_params.get("search", [""])[0]
+            sort_by = str(query_params.get("sort_by", ["created_at"])[0] or "created_at").strip().lower()
+            sort_dir = str(query_params.get("sort_dir", ["desc"])[0] or "desc").strip().lower()
+            if sort_dir not in ("asc", "desc"):
+                sort_dir = "desc"
             try:
                 limit = int(query_params.get("limit", [20])[0])
                 offset = int(query_params.get("offset", [0])[0])
             except (ValueError, TypeError):
                 limit, offset = 20, 0
+            limit = max(1, min(limit, 100))
+            offset = max(0, offset)
 
+            # Fetch full filtered user dataset so sorting & summary stats cover all matching users
             users_list, total = repo.list_users_paginated(
                 status=status,
                 search=search,
-                limit=limit,
-                offset=offset,
+                limit=100,
+                offset=0,
             )
+            users_list = list(users_list or [])
+            if total > len(users_list):
+                cur_off = len(users_list)
+                while cur_off < total:
+                    chunk, _ = repo.list_users_paginated(
+                        status=status,
+                        search=search,
+                        limit=100,
+                        offset=cur_off,
+                    )
+                    if not chunk:
+                        break
+                    users_list.extend(chunk)
+                    cur_off += len(chunk)
+
             uname_uid_map = _build_username_uid_map()
             # Augment each user in list with balance info & canonical ID / created_at
             augmented_users = []
@@ -4681,6 +4703,25 @@ def handle_admin_api_request(
                 u_item["display_name"] = u_disp
                 augmented_users.append(u_item)
 
+            reverse_sort = (sort_dir == "desc")
+
+            def _user_sort_key(u_obj: Dict[str, Any]):
+                uid_num = _extract_canonical_uid(u_obj.get("telegram_id") or u_obj.get("user_id") or u_obj.get("id"))
+                uid_tie = uid_num if uid_num is not None else 0
+                if sort_by in ("balance_minor", "available_bdt", "balance"):
+                    return (int(u_obj.get("balance_minor") or 0), uid_tie)
+                if sort_by in ("user_id", "telegram_id", "uid", "id"):
+                    if uid_num is not None:
+                        return (1, uid_num, "")
+                    return (0, 0, str(u_obj.get("user_id") or "").lower())
+                if sort_by in ("status", "account_status"):
+                    st_val = str(u_obj.get("account_status") or u_obj.get("status") or "ACTIVE").upper()
+                    return (st_val, uid_tie)
+                # Default: created_at / joined_at
+                return (str(u_obj.get("created_at") or ""), uid_tie)
+
+            augmented_users.sort(key=_user_sort_key, reverse=reverse_sort)
+
             user_stats = {
                 "total": total,
                 "active": sum(1 for u in augmented_users if str(u.get("account_status") or u.get("status") or "").upper() == "ACTIVE"),
@@ -4688,16 +4729,19 @@ def handle_admin_api_request(
                 "blocked": sum(1 for u in augmented_users if str(u.get("account_status") or u.get("status") or "").upper() == "BLOCKED" or u.get("is_blocked")),
                 "total_available_bdt": round(sum(float(u.get("available_bdt") or 0.0) for u in augmented_users), 2),
             }
+            paged_users = augmented_users[offset : offset + limit]
             return (
                 200,
                 base_headers,
                 _safe_json_dumps({
                     "success": True,
-                    "users": augmented_users,
+                    "users": paged_users,
                     "total": total,
                     "stats": user_stats,
                     "limit": limit,
                     "offset": offset,
+                    "sort_by": sort_by,
+                    "sort_dir": sort_dir,
                 }),
             )
 
