@@ -76,10 +76,10 @@ class LedgerService:
         reference_id: Optional[str] = None,
         transaction: Optional[Any] = None,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
-        """Executes an administrative balance adjustment through the DoubleEntryLedgerEngine."""
-        resolved_uid: Optional[int] = None
+        """Executes an administrative balance adjustment through the DoubleEntryLedgerEngine (supports numeric ID or handle)."""
+        resolved_key: Optional[Any] = None
         if isinstance(user_id, int):
-            resolved_uid = user_id
+            resolved_key = user_id
         else:
             raw_s = str(user_id or "").strip()
             if raw_s.lower().startswith("user_"):
@@ -87,39 +87,66 @@ class LedgerService:
             elif raw_s.lower().startswith("telegram:"):
                 raw_s = raw_s[9:].strip()
             if raw_s.lstrip("-").isdigit():
-                resolved_uid = int(raw_s)
+                resolved_key = int(raw_s)
             elif self.firestore_repo is not None:
                 uname_target = raw_s.lstrip("@").lower()
+                matched_handle_key: Optional[str] = None
                 if uname_target:
                     candidates = []
-                    if hasattr(self.firestore_repo, "get_all_users"):
-                        try:
-                            candidates.extend(self.firestore_repo.get_all_users() or [])
-                        except Exception:
-                            pass
-                    if hasattr(self.firestore_repo, "get_all_orders"):
-                        try:
-                            candidates.extend(self.firestore_repo.get_all_orders() or [])
-                        except Exception:
-                            pass
+                    for getter in ("get_all_orders", "get_all_withdrawals", "get_all_users"):
+                        if hasattr(self.firestore_repo, getter):
+                            try:
+                                candidates.extend(getattr(self.firestore_repo, getter)() or [])
+                            except Exception:
+                                pass
+                    mock_data = getattr(self.firestore_repo, "_mock_data", None) or {}
+                    for cname in ("orders", "withdrawals", "ledger_transactions", "users"):
+                        cval = mock_data.get(cname)
+                        if isinstance(cval, dict):
+                            for ck, cv in cval.items():
+                                if isinstance(cv, dict):
+                                    d_copy = dict(cv)
+                                    d_copy.setdefault("id", ck)
+                                    candidates.append(d_copy)
                     for rec in candidates:
                         if not isinstance(rec, dict):
                             continue
-                        rec_un = str(rec.get("username") or rec.get("telegram_username") or "").strip().lstrip("@").lower()
-                        if rec_un == uname_target:
-                            for k in ("telegram_id", "user_id", "uid", "id"):
+                        rec_un = str(
+                            rec.get("username")
+                            or rec.get("telegram_username")
+                            or rec.get("user_username")
+                            or rec.get("submitted_by_username")
+                            or ""
+                        ).strip().lstrip("@").lower()
+                        rec_id_norm = str(rec.get("id") or "").strip().lstrip("@").lower()
+                        if rec_un == uname_target or rec_id_norm == uname_target:
+                            for k in ("telegram_id", "user_id", "uid", "chat_id", "id"):
                                 v = rec.get(k)
                                 if v is not None and str(v).strip().lstrip("-").isdigit():
-                                    resolved_uid = int(str(v).strip())
+                                    resolved_key = int(str(v).strip())
                                     break
-                        if resolved_uid is not None:
+                            if resolved_key is None and matched_handle_key is None:
+                                cand_id = str(rec.get("id") or "").strip()
+                                matched_handle_key = cand_id if cand_id else f"@{uname_target}"
+                        if isinstance(resolved_key, int):
                             break
-        if resolved_uid is None:
-            return False, f"Cannot resolve numeric Telegram ID for user '{user_id}'.", None
+                    if isinstance(resolved_key, int) and hasattr(self.firestore_repo, "update_user"):
+                        try:
+                            self.firestore_repo.update_user(raw_s, telegram_id=resolved_key, user_id=resolved_key)
+                        except Exception:
+                            pass
+                    if resolved_key is None and matched_handle_key is not None:
+                        resolved_key = matched_handle_key
+                elif raw_s:
+                    resolved_key = raw_s
+            elif raw_s:
+                resolved_key = raw_s
+        if resolved_key is None or str(resolved_key).strip() == "":
+            return False, f"Cannot resolve user identifier '{user_id}'.", None
 
         if self.double_entry_engine is not None:
             return self.double_entry_engine.create_administrative_adjustment(
-                user_id=resolved_uid,
+                user_id=resolved_key,
                 amount_minor=amount_minor,
                 direction=direction,
                 reason=reason,

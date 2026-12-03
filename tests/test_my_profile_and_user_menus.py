@@ -656,7 +656,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(p2["new_balance_paisa"], 200000)
         self.assertEqual(self.repo.get_user_balance(uid)["available_paisa"], 200000)
 
-        # 3. Username-only user with no numeric telegram_id returns 400 (never 500 ValueError)
+        # 3. Existing handle-keyed user with no numeric telegram_id succeeds seamlessly via handle key (HTTP 200)
         st3, _, body3 = handle_admin_api_request(
             method="POST",
             path="/api/admin/users/@orphan_user/balance-adjustment",
@@ -671,8 +671,25 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             admin_ids={admin_id},
             firestore_repo=self.repo,
         )
-        self.assertEqual(st3, 400, body3.decode("utf-8", errors="ignore"))
-        self.assertNotIn("Internal server error", body3.decode("utf-8", errors="ignore"))
+        self.assertEqual(st3, 200, body3.decode("utf-8", errors="ignore"))
+        self.assertEqual(json.loads(body3.decode("utf-8"))["new_balance_paisa"], 100000)
+
+        # 4. Completely non-existent user returns 404 (never 500 ValueError)
+        st4, _, body4 = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@nonexistent_nobody_999/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({
+                "amount_paisa": 100000,
+                "direction": "CREDIT",
+                "reason": "jhf",
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st4, 404, body4.decode("utf-8", errors="ignore"))
 
     def test_12_reconcile_voided_purchases_parallel_and_skips_overlapping(self):
         import threading
@@ -995,6 +1012,112 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         )
         self.assertIn(st_n, (200, 201))
         self.assertTrue(json.loads(b_n.decode("utf-8"))["success"])
+
+    def test_17_popshotadmin_backfill_and_handle_keyed_mutations(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        # Scenario A: @popshotadmin stored with id="@popshotadmin" and matching ORD-0B2EC8D5 with user_id=856055334
+        self.repo.client.collection("users").document("@popshotadmin").set({
+            "id": "@popshotadmin",
+            "telegram_id": None,
+            "username": "popshotadmin",
+            "first_name": "Popshot Admin",
+        })
+        self.repo.create_order({
+            "order_code": "ORD-0B2EC8D5",
+            "user_id": 856055334,
+            "telegram_id": 856055334,
+            "username": "popshotadmin",
+            "order_id_normalized": "GPA.3352-7981-1668-56870",
+            "submission_status": "APPROVED",
+            "financial_status": "CREDITED",
+            "reward_amount_minor": 7070,
+        })
+        self.repo.invalidate_users_cache()
+
+        # Scenario B: @popshotadmin_no_num stored with id="@popshotadmin_no_num" and NO numeric ID anywhere
+        self.repo.client.collection("users").document("@popshotadmin_no_num").set({
+            "id": "@popshotadmin_no_num",
+            "telegram_id": None,
+            "username": "popshotadmin_no_num",
+            "first_name": "Handle Only User",
+        })
+        self.repo.invalidate_users_cache()
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889999
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "pop_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # --- Verify Scenario A (@popshotadmin -> backfills 856055334) ---
+        st_a_rate, _, b_a_rate = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@popshotadmin/custom-rate",
+            headers=headers,
+            body_bytes=json.dumps({"custom_gpc_rate_bdt": 90, "custom_coupon_rate_bdt": 90, "enabled": True}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_a_rate, 200, b_a_rate.decode("utf-8", errors="ignore"))
+        p_a_rate = json.loads(b_a_rate.decode("utf-8"))
+        self.assertEqual(p_a_rate["custom_gpc_rate_bdt"], 90.0)
+        self.assertEqual(p_a_rate["custom_coupon_rate_bdt"], 90.0)
+
+        # Confirm numeric telegram_id 856055334 was backfilled on user record
+        backfilled = self.repo.get_user_by_telegram_id(856055334)
+        self.assertIsNotNone(backfilled)
+        self.assertEqual(backfilled["telegram_id"], 856055334)
+        self.assertEqual(backfilled["custom_gpc_rate_bdt"], 90.0)
+
+        st_a_bal, _, b_a_bal = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@popshotadmin/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({"amount_paisa": 50000, "direction": "CREDIT", "reason": "Popshot credit +500 BDT"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_a_bal, 200, b_a_bal.decode("utf-8", errors="ignore"))
+        self.assertEqual(json.loads(b_a_bal.decode("utf-8"))["new_balance_paisa"], 50000)
+        self.assertEqual(self.repo.get_user_balance(856055334)["available_paisa"], 50000)
+
+        # --- Verify Scenario B (@popshotadmin_no_num -> no numeric ID anywhere, succeeds via handle key) ---
+        st_b_rate, _, b_b_rate = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@popshotadmin_no_num/custom-rate",
+            headers=headers,
+            body_bytes=json.dumps({"custom_gpc_rate_bdt": 90, "custom_coupon_rate_bdt": 90, "enabled": True}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_b_rate, 200, b_b_rate.decode("utf-8", errors="ignore"))
+        p_b_rate = json.loads(b_b_rate.decode("utf-8"))
+        self.assertEqual(p_b_rate["custom_gpc_rate_bdt"], 90.0)
+        self.assertEqual(p_b_rate["custom_coupon_rate_bdt"], 90.0)
+
+        st_b_bal, _, b_b_bal = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@popshotadmin_no_num/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({"amount_paisa": 50000, "direction": "CREDIT", "reason": "Handle-only credit +500 BDT"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_b_bal, 200, b_b_bal.decode("utf-8", errors="ignore"))
+        self.assertEqual(json.loads(b_b_bal.decode("utf-8"))["new_balance_paisa"], 50000)
 
 
 if __name__ == "__main__":

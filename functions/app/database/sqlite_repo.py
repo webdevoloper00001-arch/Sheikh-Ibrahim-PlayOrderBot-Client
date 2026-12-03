@@ -553,15 +553,15 @@ class SQLiteRepository(BaseRepository):
         cls.invalidate_withdrawals_cache()
 
     @classmethod
-    def invalidate_users_cache(cls, telegram_id: Optional[int] = None) -> None:
+    def invalidate_users_cache(cls, telegram_id: Optional[Any] = None) -> None:
         with cls._repo_cache_lock:
             cls._users_cache["docs"] = None
             cls._users_cache["timestamp"] = 0.0
             if telegram_id is not None:
+                cls._user_profile_cache.pop(str(telegram_id), None)
                 try:
-                    cls._user_profile_cache.pop(int(telegram_id), None)
-                    cls._user_profile_cache.pop(str(telegram_id), None)
-                except Exception:
+                    cls._user_profile_cache.pop(int(str(telegram_id).strip()), None)
+                except (ValueError, TypeError):
                     pass
             else:
                 cls._user_profile_cache.clear()
@@ -1105,36 +1105,97 @@ class SQLiteRepository(BaseRepository):
 
     get_user = get_user_by_telegram_id
 
-    def update_user(self, telegram_id: int, **fields: Any) -> None:
-        """Updates arbitrary user attributes non-destructively."""
-        self.invalidate_users_cache(telegram_id=int(telegram_id))
-        doc_id = str(int(telegram_id))
+    def update_user(self, telegram_id: Union[int, str], **fields: Any) -> None:
+        """Updates arbitrary user attributes non-destructively (supports numeric telegram_id or legacy handle/doc key)."""
+        raw_s = str(telegram_id).strip()
+        if raw_s.lower().startswith("user_"):
+            raw_s = raw_s[5:].strip()
+        elif raw_s.lower().startswith("telegram:"):
+            raw_s = raw_s[9:].strip()
+        is_num = raw_s.lstrip("-").isdigit()
+        num_tid: Optional[int] = int(raw_s) if is_num else None
+        doc_id = str(num_tid) if num_tid is not None else raw_s
+        uname_norm = raw_s.lstrip("@").lower() if not is_num else ""
+
+        self.invalidate_users_cache(telegram_id=num_tid if num_tid is not None else raw_s)
         fields["updated_at"] = _get_utc_now_str()
         if "is_blocked" not in fields and ("account_status" in fields or "status" in fields):
             st = str(fields.get("account_status") or fields.get("status") or "").upper()
             fields["is_blocked"] = st in ("BLOCKED", "SUSPENDED")
+
+        # Also update matching entry in _mock_data["users"] if present (used in hybrid tests)
+        mock_users = self._mock_data.get("users", {})
+        matched_mock_key = None
+        if doc_id in mock_users and isinstance(mock_users[doc_id], dict):
+            matched_mock_key = doc_id
+        else:
+            for mk, mv in list(mock_users.items()):
+                if not isinstance(mv, dict):
+                    continue
+                if num_tid is not None and str(mv.get("telegram_id") or mv.get("id") or "").strip() == str(num_tid):
+                    matched_mock_key = mk
+                    break
+                if uname_norm and (
+                    str(mk).strip().lstrip("@").lower() == uname_norm
+                    or str(mv.get("username") or "").strip().lstrip("@").lower() == uname_norm
+                    or str(mv.get("id") or "").strip().lstrip("@").lower() == uname_norm
+                ):
+                    matched_mock_key = mk
+                    break
+        if matched_mock_key is not None:
+            mock_users[matched_mock_key].update(fields)
+
         if not self.use_mock and self.client is not None:
             try:
-                doc_ref = self.client.collection("users").document(doc_id)
+                coll = self.client.collection("users")
+                doc_ref = coll.document(doc_id)
                 doc = doc_ref.get()
                 if doc.exists:
                     doc_ref.set(fields, merge=True)
-                else:
-                    # check if stored under query
-                    q = self.client.collection("users").where("telegram_id", "==", int(telegram_id)).limit(1)
+                elif num_tid is not None:
+                    q = coll.where("telegram_id", "==", num_tid).limit(1)
                     matched = list(q.stream())
                     if matched:
                         matched[0].reference.set(fields, merge=True)
                     else:
-                        doc_ref.set(fields, merge=True)
+                        payload = dict(fields)
+                        payload.setdefault("id", num_tid)
+                        payload.setdefault("telegram_id", num_tid)
+                        doc_ref.set(payload, merge=True)
+                else:
+                    # Handle-keyed lookup across users collection
+                    target_ref = None
+                    for snap in coll.stream():
+                        sd = snap.to_dict() or {}
+                        if (
+                            str(snap.id).strip().lstrip("@").lower() == uname_norm
+                            or str(sd.get("username") or "").strip().lstrip("@").lower() == uname_norm
+                            or str(sd.get("id") or "").strip().lstrip("@").lower() == uname_norm
+                        ):
+                            target_ref = snap.reference
+                            break
+                    if target_ref is not None:
+                        target_ref.set(fields, merge=True)
+                    else:
+                        payload = dict(fields)
+                        payload.setdefault("id", doc_id)
+                        if uname_norm and "username" not in payload:
+                            payload["username"] = uname_norm
+                        doc_ref.set(payload, merge=True)
             except Exception as exc:
                 logger.error("Firestore update_user error (%s): %s", doc_id, exc)
+            self.invalidate_users_cache(telegram_id=num_tid if num_tid is not None else raw_s)
             return
-        if doc_id not in self._mock_data["users"]:
-            self._mock_data["users"][doc_id] = {"id": int(telegram_id), "telegram_id": int(telegram_id)}
-        self._mock_data["users"][doc_id].update(fields)
-        self._persist_doc("users", doc_id, self._mock_data["users"][doc_id])
-        self.invalidate_users_cache(telegram_id=int(telegram_id))
+
+        target_key = matched_mock_key or doc_id
+        if target_key not in self._mock_data["users"]:
+            if num_tid is not None:
+                self._mock_data["users"][target_key] = {"id": num_tid, "telegram_id": num_tid}
+            else:
+                self._mock_data["users"][target_key] = {"id": doc_id, "username": uname_norm}
+        self._mock_data["users"][target_key].update(fields)
+        self._persist_doc("users", target_key, self._mock_data["users"][target_key])
+        self.invalidate_users_cache(telegram_id=num_tid if num_tid is not None else raw_s)
 
     def set_user_display_name(self, telegram_id: int, display_name: str) -> None:
         """Sets user display name."""
@@ -1338,17 +1399,22 @@ class SQLiteRepository(BaseRepository):
     # BALANCE & PRODUCT BALANCE OPERATIONS
     # -------------------------------------------------------------------------
 
-    def get_user_balance(self, user_id: int) -> Dict[str, Any]:
+    def get_user_balance(self, user_id: Union[int, str]) -> Dict[str, Any]:
         """
         Retrieves user financial balance in integer paisa and GPC/Coupon counts.
         Delegates data access to BalanceDAO.
         """
         if hasattr(self, "balance_dao") and self.balance_dao is not None:
             return self.balance_dao.get_balance(user_id)
-        doc_id = str(int(user_id))
+        raw_s = str(user_id).strip()
+        if raw_s.startswith("telegram:"):
+            raw_s = raw_s.split(":", 1)[1].strip()
+        is_num = raw_s.lstrip("-").isdigit()
+        uid_val: Union[int, str] = int(raw_s) if is_num else raw_s
+        doc_id = str(uid_val)
         defaults = {
-            "user_id": int(user_id),
-            "telegram_id": int(user_id),
+            "user_id": uid_val,
+            "telegram_id": uid_val,
             "available_paisa": 0,
             "reserved_paisa": 0,
             "outstanding_recovery_paisa": 0,
@@ -4527,7 +4593,7 @@ class SQLiteRepository(BaseRepository):
 
     def create_admin_note(
         self,
-        user_id: int,
+        user_id: Union[int, str],
         note_text: str,
         admin_id: int,
         category: str = "GENERAL",
@@ -4536,11 +4602,13 @@ class SQLiteRepository(BaseRepository):
         """Creates an immutable administrative note for a user."""
         note_id = f"NOTE-{uuid.uuid4().hex[:10].upper()}"
         now_str = _get_utc_now_str()
+        raw_u = str(user_id).strip()
+        uid_val: Union[int, str] = int(raw_u) if raw_u.lstrip("-").isdigit() else raw_u
         doc = {
             "note_id": note_id,
             "id": note_id,
-            "user_id": int(user_id),
-            "telegram_id": int(user_id),
+            "user_id": uid_val,
+            "telegram_id": uid_val,
             "admin_id": int(admin_id),
             "admin_username": admin_username or f"Admin_{admin_id}",
             "actor_id": f"telegram:{admin_id}",
@@ -4558,12 +4626,13 @@ class SQLiteRepository(BaseRepository):
 
     def list_admin_notes(
         self,
-        user_id: int,
+        user_id: Union[int, str],
         limit: int = 50,
         offset: int = 0,
     ) -> Tuple[List[Dict[str, Any]], int]:
         """Lists admin notes associated with a given user ordered newest first."""
-        uid = int(user_id)
+        raw_u = str(user_id).strip()
+        uid: Union[int, str] = int(raw_u) if raw_u.lstrip("-").isdigit() else raw_u
         if not self.use_mock and self.client is not None:
             col_name = self.get_collection_name("admin_notes")
             query = self.client.collection(col_name).where("user_id", "==", uid)
@@ -4574,7 +4643,7 @@ class SQLiteRepository(BaseRepository):
 
         notes = [
             dict(n) for n in self._mock_data.get("admin_notes", {}).values()
-            if int(n.get("user_id") or n.get("telegram_id") or 0) == uid
+            if str(n.get("user_id") if n.get("user_id") is not None else n.get("telegram_id") or "").strip() == str(uid)
         ]
         notes.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
         total = len(notes)
@@ -4621,17 +4690,19 @@ class SQLiteRepository(BaseRepository):
     # BALANCE CONVENIENCE OPERATIONS
     # -------------------------------------------------------------------------
 
-    def update_balances(self, user_id: int, **fields: Any) -> None:
+    def update_balances(self, user_id: Union[int, str], **fields: Any) -> None:
         """Updates balance document fields for a user. Delegates data access to BalanceDAO."""
         if hasattr(self, "balance_dao") and self.balance_dao is not None:
             self.balance_dao.update_balance_fields(user_id, **fields)
             return
-        doc_id = str(int(user_id))
+        raw_s = str(user_id).strip()
+        uid_val: Union[int, str] = int(raw_s) if raw_s.lstrip("-").isdigit() else raw_s
+        doc_id = str(uid_val)
         fields["updated_at"] = _get_utc_now_str()
         if not self.use_mock and self.client is not None:
             self.client.collection("balances").document(doc_id).set(fields, merge=True)
             return
-        b = self._mock_data["balances"].setdefault(doc_id, {"user_id": int(user_id), "telegram_id": int(user_id)})
+        b = self._mock_data["balances"].setdefault(doc_id, {"user_id": uid_val, "telegram_id": uid_val})
         b.update(fields)
 
     # -------------------------------------------------------------------------

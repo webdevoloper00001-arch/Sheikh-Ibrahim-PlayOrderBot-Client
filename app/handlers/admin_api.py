@@ -4523,8 +4523,14 @@ def handle_admin_api_request(
                         collections_to_scan.append(getattr(repo, getter_name)() or [])
                     except Exception:
                         pass
+            if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
+                for cname in ("ledger_transactions", "admin_accounts", "payouts"):
+                    try:
+                        collections_to_scan.append([d.to_dict() or {} for d in repo.client.collection(cname).stream()])
+                    except Exception:
+                        pass
             mock_data = getattr(repo, "_mock_data", None) or {}
-            for cname in ("orders", "withdrawals", "ledger_transactions", "admin_accounts"):
+            for cname in ("orders", "withdrawals", "ledger_transactions", "admin_accounts", "payouts"):
                 cval = mock_data.get(cname)
                 if isinstance(cval, dict):
                     collections_to_scan.append(list(cval.values()))
@@ -4532,7 +4538,14 @@ def handle_admin_api_request(
                 for rec in items:
                     if not isinstance(rec, dict):
                         continue
-                    uname = str(rec.get("username") or rec.get("telegram_username") or "").strip().lstrip("@").lower()
+                    uname = str(
+                        rec.get("username")
+                        or rec.get("telegram_username")
+                        or rec.get("user_username")
+                        or rec.get("submitted_by_username")
+                        or rec.get("handle")
+                        or ""
+                    ).strip().lstrip("@").lower()
                     if not uname or uname in uname_map:
                         continue
                     for id_k in ("telegram_id", "uid", "user_id", "chat_id", "id"):
@@ -4621,10 +4634,14 @@ def handle_admin_api_request(
                 return eff_id, dict(found)
             return (parsed_uid if parsed_uid is not None else raw_clean), None
 
-        def resolve_canonical_telegram_id(user_identifier: Any, pre_user: Optional[Dict[str, Any]] = None) -> Tuple[Optional[int], Optional[Dict[str, Any]]]:
+        def resolve_canonical_telegram_id(user_identifier: Any, pre_user: Optional[Dict[str, Any]] = None) -> Tuple[Optional[Any], Optional[Dict[str, Any]]]:
             """
             Resolves a numeric telegram_id (int/str) or @username handle (case-insensitive)
-            to `(canonical_int_telegram_id, user_dict)` without ever raising ValueError.
+            to `(canonical_key, user_dict)`:
+            1. If a numeric telegram_id exists on the user or in orders/withdrawals/ledger,
+               backfills `telegram_id` onto the legacy user record (preserving all rows) and returns `int`.
+            2. If the user exists in `users` with only a handle/string key, returns that canonical string key
+               instead of rejecting with 'does not have a valid numeric Telegram ID'.
             """
             uid_num = _extract_canonical_uid(user_identifier)
             u_obj = dict(pre_user) if isinstance(pre_user, dict) else None
@@ -4633,13 +4650,37 @@ def handle_admin_api_request(
                     uid_num = _extract_canonical_uid(u_obj.get(id_k))
                     if uid_num is not None:
                         break
-            if uid_num is None and user_identifier is not None:
-                uname_norm = str(user_identifier).strip().lstrip("@").lower()
-                if uname_norm:
+            if uid_num is None:
+                uname_candidates = []
+                if user_identifier is not None:
+                    uname_candidates.append(str(user_identifier).strip().lstrip("@").lower())
+                if isinstance(u_obj, dict):
+                    for uk in ("username", "telegram_username", "id"):
+                        uv = str(u_obj.get(uk) or "").strip().lstrip("@").lower()
+                        if uv:
+                            uname_candidates.append(uv)
+                if uname_candidates:
                     uname_map = _build_username_uid_map()
-                    if uname_norm in uname_map:
-                        uid_num = uname_map[uname_norm]
+                    for uc in uname_candidates:
+                        if uc and uc in uname_map:
+                            uid_num = uname_map[uc]
+                            break
             if uid_num is not None:
+                if isinstance(u_obj, dict):
+                    existing_tid = _extract_canonical_uid(u_obj.get("telegram_id"))
+                    if existing_tid != uid_num and hasattr(repo, "update_user"):
+                        try:
+                            legacy_key = str(u_obj.get("id") or user_identifier or "").strip()
+                            if legacy_key and not legacy_key.lstrip("-").isdigit():
+                                repo.update_user(legacy_key, telegram_id=uid_num, user_id=uid_num)
+                            merged = dict(u_obj)
+                            merged["telegram_id"] = uid_num
+                            merged["user_id"] = uid_num
+                            merged["id"] = uid_num
+                            repo.update_user(uid_num, **{k: v for k, v in merged.items() if k not in ("updated_at",)})
+                            u_obj = merged
+                        except Exception as bf_exc:
+                            logger.debug("Backfill telegram_id=%s note: %s", uid_num, bf_exc)
                 if not isinstance(u_obj, dict) and hasattr(repo, "get_user_by_telegram_id"):
                     try:
                         u_obj = repo.get_user_by_telegram_id(uid_num)
@@ -4655,7 +4696,20 @@ def handle_admin_api_request(
                         u_obj = repo.get_user(uid_num)
                     except Exception:
                         u_obj = None
-            return uid_num, (dict(u_obj) if isinstance(u_obj, dict) else None)
+                return uid_num, (dict(u_obj) if isinstance(u_obj, dict) else None)
+
+            if isinstance(u_obj, dict):
+                for k in ("id", "uid", "user_id"):
+                    kv = str(u_obj.get(k) or "").strip()
+                    if kv and kv.upper() != "N/A":
+                        return kv, dict(u_obj)
+                un_clean = str(u_obj.get("username") or "").strip().lstrip("@")
+                if un_clean:
+                    return f"@{un_clean}", dict(u_obj)
+                raw_fallback = str(user_identifier or "").strip()
+                if raw_fallback:
+                    return raw_fallback, dict(u_obj)
+            return None, None
 
         if len(parts) == 3 and norm_method == "GET":
             status = query_params.get("status", ["ALL"])[0]
@@ -5520,17 +5574,11 @@ def handle_admin_api_request(
 
                 resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
-                if not user or not isinstance(user, dict):
+                if not user or not isinstance(user, dict) or resolved_uid is None:
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
-                    )
-                if resolved_uid is None:
-                    return (
-                        400,
-                        base_headers,
-                        json.dumps({"success": False, "error": "invalid_user_id", "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID."}).encode("utf-8"),
                     )
 
                 cur_status = str(user.get("account_status") or user.get("status") or "ACTIVE").upper()
@@ -5653,22 +5701,11 @@ def handle_admin_api_request(
 
                 resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
-                if not user or not isinstance(user, dict):
+                if not user or not isinstance(user, dict) or resolved_uid is None:
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
-                    )
-
-                if resolved_uid is None:
-                    return (
-                        400,
-                        base_headers,
-                        json.dumps({
-                            "success": False,
-                            "error": "invalid_user_id",
-                            "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID.",
-                        }).encode("utf-8"),
                     )
 
                 raw_rate = json_payload.get("custom_rate_bdt") if "custom_rate_bdt" in json_payload else json_payload.get("rate_bdt")
@@ -5805,17 +5842,11 @@ def handle_admin_api_request(
 
                 resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
-                if not user or not isinstance(user, dict):
+                if not user or not isinstance(user, dict) or resolved_uid is None:
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
-                    )
-                if resolved_uid is None:
-                    return (
-                        400,
-                        base_headers,
-                        json.dumps({"success": False, "error": "invalid_user_id", "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID."}).encode("utf-8"),
                     )
 
                 is_reset = bool(json_payload.get("reset", False))
@@ -5971,37 +6002,13 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                user = dict(_resolved_user_pre) if isinstance(_resolved_user_pre, dict) else None
-                resolved_uid = _extract_canonical_uid(target_user_id)
-                if resolved_uid is None and isinstance(user, dict):
-                    for id_k in ("telegram_id", "user_id", "uid", "id"):
-                        resolved_uid = _extract_canonical_uid(user.get(id_k))
-                        if resolved_uid is not None:
-                            break
-                if resolved_uid is not None:
-                    if not isinstance(user, dict) and hasattr(repo, "get_user_by_telegram_id"):
-                        user = repo.get_user_by_telegram_id(resolved_uid)
-                    if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                        user = repo.get_user_by_id(resolved_uid)
-                    if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                        user = repo.get_user(resolved_uid)
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
-                if not user or not isinstance(user, dict):
+                if not user or not isinstance(user, dict) or resolved_uid is None:
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
-                    )
-
-                if resolved_uid is None:
-                    return (
-                        400,
-                        base_headers,
-                        json.dumps({
-                            "success": False,
-                            "error": "invalid_user_id",
-                            "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID.",
-                        }).encode("utf-8"),
                     )
 
                 # Amount extraction and integer paisa validation
@@ -6222,17 +6229,11 @@ def handle_admin_api_request(
 
                 resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
-                if not user or not isinstance(user, dict):
+                if not user or not isinstance(user, dict) or resolved_uid is None:
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
-                    )
-                if resolved_uid is None:
-                    return (
-                        400,
-                        base_headers,
-                        json.dumps({"success": False, "error": "invalid_user_id", "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID."}).encode("utf-8"),
                     )
 
                 note_text = str(json_payload.get("note") or "").strip()
@@ -6305,17 +6306,11 @@ def handle_admin_api_request(
 
                 resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
 
-                if not user or not isinstance(user, dict):
+                if not user or not isinstance(user, dict) or resolved_uid is None:
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
-                    )
-                if resolved_uid is None:
-                    return (
-                        400,
-                        base_headers,
-                        json.dumps({"success": False, "error": "invalid_user_id", "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID."}).encode("utf-8"),
                     )
 
                 try:

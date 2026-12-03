@@ -424,7 +424,7 @@ class DoubleEntryLedgerEngine:
 
     def create_administrative_adjustment(
         self,
-        user_id: int,
+        user_id: Union[int, str],
         amount_minor: int,
         direction: str,
         reason: str,
@@ -496,7 +496,7 @@ class DoubleEntryLedgerEngine:
             currency="BDT",
             metadata={
                 "adjustment_direction": norm_dir,
-                "target_user_id": int(user_id),
+                "target_user_id": int(str(user_id).strip()) if str(user_id).strip().lstrip("-").isdigit() else str(user_id).strip(),
                 "reason": str(reason).strip(),
             },
         )

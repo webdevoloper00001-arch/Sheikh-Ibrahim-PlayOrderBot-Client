@@ -221,8 +221,12 @@ class UserService:
                 pass
         return self._runtime_users_by_id.get(user_id)
 
-    def resolve_canonical_telegram_id(self, user_identifier: Any) -> Optional[int]:
-        """Safely resolves a numeric telegram_id or @username handle to canonical integer telegram_id."""
+    def resolve_canonical_telegram_id(self, user_identifier: Any) -> Optional[Any]:
+        """
+        Safely resolves a numeric telegram_id or @username handle to canonical integer telegram_id
+        (backfilling from orders/withdrawals/ledger when available), or falls back to the existing
+        user record's string key/handle if no numeric ID exists anywhere.
+        """
         if user_identifier is None:
             return None
         if isinstance(user_identifier, int):
@@ -237,16 +241,50 @@ class UserService:
         uname_target = raw_s.lstrip("@").lower()
         if not uname_target:
             return None
-        if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_all_users"):
-            try:
-                for u in (self.firestore_repo.get_all_users() or []):
-                    if isinstance(u, dict) and str(u.get("username") or "").strip().lstrip("@").lower() == uname_target:
+        fallback_handle_key: Optional[str] = None
+        if self.firestore_repo is not None:
+            for getter in ("get_all_orders", "get_all_withdrawals", "get_all_users"):
+                if hasattr(self.firestore_repo, getter):
+                    try:
+                        for rec in (getattr(self.firestore_repo, getter)() or []):
+                            if not isinstance(rec, dict):
+                                continue
+                            rec_un = str(
+                                rec.get("username")
+                                or rec.get("telegram_username")
+                                or rec.get("user_username")
+                                or ""
+                            ).strip().lstrip("@").lower()
+                            rec_id = str(rec.get("id") or "").strip().lstrip("@").lower()
+                            if rec_un == uname_target or rec_id == uname_target:
+                                for k in ("telegram_id", "user_id", "uid", "chat_id", "id"):
+                                    v = rec.get(k)
+                                    if v is not None and str(v).strip().lstrip("-").isdigit():
+                                        num_id = int(str(v).strip())
+                                        if hasattr(self.firestore_repo, "update_user"):
+                                            try:
+                                                self.firestore_repo.update_user(raw_s, telegram_id=num_id, user_id=num_id)
+                                            except Exception:
+                                                pass
+                                        return num_id
+                                if getter == "get_all_users" and fallback_handle_key is None:
+                                    cid = str(rec.get("id") or "").strip()
+                                    fallback_handle_key = cid if cid else f"@{uname_target}"
+                    except Exception:
+                        pass
+            mock_users = (getattr(self.firestore_repo, "_mock_data", None) or {}).get("users", {})
+            for mk, mv in mock_users.items():
+                if isinstance(mv, dict):
+                    if (
+                        str(mk).strip().lstrip("@").lower() == uname_target
+                        or str(mv.get("username") or "").strip().lstrip("@").lower() == uname_target
+                    ):
                         for k in ("telegram_id", "user_id", "uid", "id"):
-                            v = u.get(k)
+                            v = mv.get(k)
                             if v is not None and str(v).strip().lstrip("-").isdigit():
                                 return int(str(v).strip())
-            except Exception:
-                pass
+                        if fallback_handle_key is None:
+                            fallback_handle_key = str(mv.get("id") or mk).strip() or f"@{uname_target}"
         if self.db is not None:
             try:
                 with self.db.get_connection() as conn:
@@ -258,7 +296,7 @@ class UserService:
                         return int(row["telegram_id"])
             except Exception:
                 pass
-        return None
+        return fallback_handle_key
 
     def get_user_by_telegram_id(self, telegram_id: int) -> Optional[Dict[str, Any]]:
         tid = int(telegram_id)
