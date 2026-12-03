@@ -67,7 +67,7 @@ class LedgerService:
 
     def create_administrative_adjustment(
         self,
-        user_id: int,
+        user_id: Any,
         amount_minor: int,
         direction: str,
         reason: str,
@@ -77,9 +77,49 @@ class LedgerService:
         transaction: Optional[Any] = None,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         """Executes an administrative balance adjustment through the DoubleEntryLedgerEngine."""
+        resolved_uid: Optional[int] = None
+        if isinstance(user_id, int):
+            resolved_uid = user_id
+        else:
+            raw_s = str(user_id or "").strip()
+            if raw_s.lower().startswith("user_"):
+                raw_s = raw_s[5:].strip()
+            elif raw_s.lower().startswith("telegram:"):
+                raw_s = raw_s[9:].strip()
+            if raw_s.lstrip("-").isdigit():
+                resolved_uid = int(raw_s)
+            elif self.firestore_repo is not None:
+                uname_target = raw_s.lstrip("@").lower()
+                if uname_target:
+                    candidates = []
+                    if hasattr(self.firestore_repo, "get_all_users"):
+                        try:
+                            candidates.extend(self.firestore_repo.get_all_users() or [])
+                        except Exception:
+                            pass
+                    if hasattr(self.firestore_repo, "get_all_orders"):
+                        try:
+                            candidates.extend(self.firestore_repo.get_all_orders() or [])
+                        except Exception:
+                            pass
+                    for rec in candidates:
+                        if not isinstance(rec, dict):
+                            continue
+                        rec_un = str(rec.get("username") or rec.get("telegram_username") or "").strip().lstrip("@").lower()
+                        if rec_un == uname_target:
+                            for k in ("telegram_id", "user_id", "uid", "id"):
+                                v = rec.get(k)
+                                if v is not None and str(v).strip().lstrip("-").isdigit():
+                                    resolved_uid = int(str(v).strip())
+                                    break
+                        if resolved_uid is not None:
+                            break
+        if resolved_uid is None:
+            return False, f"Cannot resolve numeric Telegram ID for user '{user_id}'.", None
+
         if self.double_entry_engine is not None:
             return self.double_entry_engine.create_administrative_adjustment(
-                user_id=user_id,
+                user_id=resolved_uid,
                 amount_minor=amount_minor,
                 direction=direction,
                 reason=reason,

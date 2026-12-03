@@ -488,9 +488,27 @@ export function UserInspectionDrawer({
     }
   };
 
-  // Handler: Execute Balance Adjustment (Super Admin Only)
-  const handleExecuteBalanceAdjustment = async () => {
-    if (!canonicalUserId) {
+    const resolvedAdjustTargetId = useMemo(() => {
+      const candidates = [
+        profile?.telegram_id,
+        profile?.user_id,
+        profile?.uid,
+        profile?.id,
+        canonicalUserId,
+      ];
+      for (const c of candidates) {
+        if (c !== null && c !== undefined) {
+          const s = String(c).trim();
+          if (/^-?\d+$/.test(s)) return parseInt(s, 10);
+        }
+      }
+      return canonicalUserId;
+    }, [profile, canonicalUserId]);
+
+    // Handler: Execute Balance Adjustment (Super Admin Only)
+    const handleExecuteBalanceAdjustment = async () => {
+    const targetId = resolvedAdjustTargetId || canonicalUserId;
+    if (!targetId) {
       setBalanceError('No valid user selected.');
       return;
     }
@@ -517,7 +535,7 @@ export function UserInspectionDrawer({
         payload.reference_id = adjustmentReference.trim();
       }
 
-      const res = await usersApi.adjustBalance(canonicalUserId, payload);
+      const res = await usersApi.adjustBalance(targetId, payload);
       if (res && res.ok) {
         setBalanceConfirmOpen(false);
         setAdjustmentBdt('');
@@ -3027,7 +3045,10 @@ export function UserInspectionDrawer({
             <div className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs space-y-2">
               <div className="flex justify-between">
                 <span className="text-slate-500">User ID:</span>
-                <span className="font-mono font-bold text-slate-800">{canonicalUserId || 'N/A'}</span>
+                <span className="font-mono font-bold text-slate-800">
+                  {resolvedAdjustTargetId || canonicalUserId || 'N/A'}
+                  {profile?.username ? ` (@${String(profile.username).replace(/^@/, '')})` : ''}
+                </span>
               </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Current Balance:</span>

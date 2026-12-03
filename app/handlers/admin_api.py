@@ -5970,19 +5970,37 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                user = None
-                if hasattr(repo, "get_user_by_telegram_id"):
-                    user = repo.get_user_by_telegram_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
-                    user = repo.get_user_by_id(target_user_id)
-                if not isinstance(user, dict) and hasattr(repo, "get_user"):
-                    user = repo.get_user(target_user_id)
+                user = dict(_resolved_user_pre) if isinstance(_resolved_user_pre, dict) else None
+                resolved_uid = _extract_canonical_uid(target_user_id)
+                if resolved_uid is None and isinstance(user, dict):
+                    for id_k in ("telegram_id", "user_id", "uid", "id"):
+                        resolved_uid = _extract_canonical_uid(user.get(id_k))
+                        if resolved_uid is not None:
+                            break
+                if resolved_uid is not None:
+                    if not isinstance(user, dict) and hasattr(repo, "get_user_by_telegram_id"):
+                        user = repo.get_user_by_telegram_id(resolved_uid)
+                    if not isinstance(user, dict) and hasattr(repo, "get_user_by_id"):
+                        user = repo.get_user_by_id(resolved_uid)
+                    if not isinstance(user, dict) and hasattr(repo, "get_user"):
+                        user = repo.get_user(resolved_uid)
 
                 if not user or not isinstance(user, dict):
                     return (
                         404,
                         base_headers,
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
+                    )
+
+                if resolved_uid is None:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "invalid_user_id",
+                            "message": f"User '{target_user_id}' does not have a valid numeric Telegram ID.",
+                        }).encode("utf-8"),
                     )
 
                 # Amount extraction and integer paisa validation
@@ -6004,7 +6022,8 @@ def handle_admin_api_request(
                             }).encode("utf-8"),
                         )
                     try:
-                        raw_amount = int(Decimal(str(raw_bdt)) * 100)
+                        cleaned_bdt = str(raw_bdt).replace(",", "").replace("৳", "").replace("BDT", "").strip()
+                        raw_amount = int((Decimal(cleaned_bdt) * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
                     except Exception:
                         return (400, base_headers, json.dumps({"success": False, "error": "invalid_amount", "message": "Invalid amount_bdt."}).encode("utf-8"))
 
@@ -6020,7 +6039,11 @@ def handle_admin_api_request(
                     )
 
                 try:
-                    amount_paisa = int(raw_amount)
+                    if isinstance(raw_amount, str):
+                        cleaned_amt = raw_amount.replace(",", "").strip()
+                        amount_paisa = int(cleaned_amt)
+                    else:
+                        amount_paisa = int(raw_amount)
                 except (ValueError, TypeError):
                     return (
                         400,
@@ -6068,9 +6091,9 @@ def handle_admin_api_request(
                     )
 
                 # Check current balance for DEBIT
-                bal = repo.get_user_balance(target_user_id) if hasattr(repo, "get_user_balance") else None
+                bal = repo.get_user_balance(resolved_uid) if hasattr(repo, "get_user_balance") else None
                 if not isinstance(bal, dict):
-                    bal = repo.get_balance(target_user_id) if hasattr(repo, "get_balance") else {}
+                    bal = repo.get_balance(resolved_uid) if hasattr(repo, "get_balance") else {}
                 cur_avail_paisa = int(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
 
                 if direction == "DEBIT" and cur_avail_paisa < amount_paisa:
@@ -6095,15 +6118,26 @@ def handle_admin_api_request(
                         json.dumps({"success": False, "error": "ledger_service_unavailable", "message": "LedgerService is not initialized."}).encode("utf-8"),
                     )
 
-                ok, status_msg, journal_data = led_svc.create_administrative_adjustment(
-                    user_id=target_user_id,
-                    amount_minor=amount_paisa,
-                    direction=direction,
-                    reason=reason,
-                    actor_id=f"telegram:{auth_user_id}",
-                    idempotency_key=idempotency_key,
-                    reference_id=reference_id,
-                )
+                try:
+                    ok, status_msg, journal_data = led_svc.create_administrative_adjustment(
+                        user_id=resolved_uid,
+                        amount_minor=amount_paisa,
+                        direction=direction,
+                        reason=reason,
+                        actor_id=f"telegram:{auth_user_id}",
+                        idempotency_key=idempotency_key,
+                        reference_id=reference_id,
+                    )
+                except ValueError as val_exc:
+                    return (
+                        400,
+                        base_headers,
+                        json.dumps({
+                            "success": False,
+                            "error": "validation_error",
+                            "message": str(val_exc),
+                        }).encode("utf-8"),
+                    )
                 if not ok:
                     return (
                         400,
@@ -6126,7 +6160,7 @@ def handle_admin_api_request(
                             action="BALANCE_ADJUSTED",
                             category="FINANCIAL",
                             entity_type="user",
-                            entity_id=str(target_user_id),
+                            entity_id=str(resolved_uid),
                             details={
                                 "direction": direction,
                                 "amount_paisa": amount_paisa,
@@ -6146,15 +6180,15 @@ def handle_admin_api_request(
                         logger.warning("Failed to record balance adjustment audit log: %s", exc)
 
                 if hasattr(repo, "invalidate_users_cache"):
-                    repo.invalidate_users_cache(target_user_id)
+                    repo.invalidate_users_cache(resolved_uid)
                 elif hasattr(repo, "invalidate_user_cache"):
-                    repo.invalidate_user_cache(target_user_id)
+                    repo.invalidate_user_cache(resolved_uid)
                 if hasattr(usr_svc, "invalidate_user_cache"):
-                    usr_svc.invalidate_user_cache(target_user_id)
+                    usr_svc.invalidate_user_cache(resolved_uid)
 
-                updated_bal = repo.get_user_balance(target_user_id) if hasattr(repo, "get_user_balance") else None
+                updated_bal = repo.get_user_balance(resolved_uid) if hasattr(repo, "get_user_balance") else None
                 if not isinstance(updated_bal, dict):
-                    updated_bal = repo.get_balance(target_user_id) if hasattr(repo, "get_balance") else {}
+                    updated_bal = repo.get_balance(resolved_uid) if hasattr(repo, "get_balance") else {}
                 new_avail_paisa = int(updated_bal.get("available_paisa") if updated_bal.get("available_paisa") is not None else updated_bal.get("balance_minor", 0))
 
                 return (
@@ -6162,7 +6196,7 @@ def handle_admin_api_request(
                     base_headers,
                     _safe_json_dumps({
                         "success": True,
-                        "message": f"Successfully {direction.lower()}ed {amount_paisa} paisa to user {target_user_id}.",
+                        "message": f"Successfully {direction.lower()}ed {amount_paisa} paisa to user {resolved_uid}.",
                         "is_idempotent_replay": is_idempotent_replay,
                         "transaction": journal_data,
                         "previous_balance_paisa": cur_avail_paisa,

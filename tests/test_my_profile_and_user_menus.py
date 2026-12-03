@@ -583,6 +583,91 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             else:
                 os.environ["DISABLE_BACKGROUND_REFUND_SYNC"] = orig_disable_refund
 
+    def test_11_admin_balance_adjustment_numeric_and_username(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        # User with username @webdevoloper0001 and canonical numeric telegram_id 777888999
+        uid = 777888999
+        self.user_svc.get_or_create_user(uid, username="webdevoloper0001", first_name="WebDev")
+        # Legacy username-only user without numeric telegram_id
+        self.repo._mock_data["users"]["orphan_stub"] = {
+            "id": "",
+            "telegram_id": None,
+            "user_id": None,
+            "username": "orphan_user",
+            "first_name": "Orphan",
+        }
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889966
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "super_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # 1. Numeric telegram_id adjustment (+1000.00 BDT = 100000 paisa)
+        st1, _, body1 = handle_admin_api_request(
+            method="POST",
+            path=f"/api/admin/users/{uid}/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({
+                "amount_paisa": 100000,
+                "direction": "CREDIT",
+                "reason": "jhf",
+                "reference_id": "",
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st1, 200, body1.decode("utf-8", errors="ignore"))
+        p1 = json.loads(body1.decode("utf-8"))
+        self.assertTrue(p1["success"])
+        self.assertEqual(p1["new_balance_paisa"], 100000)
+
+        # 2. @username adjustment (@webdevoloper0001, +1000.00 BDT)
+        st2, _, body2 = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@webdevoloper0001/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({
+                "amount_paisa": 100000,
+                "direction": "CREDIT",
+                "reason": "jhf",
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st2, 200, body2.decode("utf-8", errors="ignore"))
+        p2 = json.loads(body2.decode("utf-8"))
+        self.assertTrue(p2["success"])
+        self.assertEqual(p2["new_balance_paisa"], 200000)
+        self.assertEqual(self.repo.get_user_balance(uid)["available_paisa"], 200000)
+
+        # 3. Username-only user with no numeric telegram_id returns 400 (never 500 ValueError)
+        st3, _, body3 = handle_admin_api_request(
+            method="POST",
+            path="/api/admin/users/@orphan_user/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({
+                "amount_paisa": 100000,
+                "direction": "CREDIT",
+                "reason": "jhf",
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st3, 400, body3.decode("utf-8", errors="ignore"))
+        self.assertNotIn("Internal server error", body3.decode("utf-8", errors="ignore"))
+
 
 if __name__ == "__main__":
     unittest.main()
