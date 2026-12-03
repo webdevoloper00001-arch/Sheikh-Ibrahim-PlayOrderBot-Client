@@ -113,6 +113,14 @@ class GpcCouponService:
                 try:
                     val = Decimal(str(raw).strip())
                     if val >= Decimal("0"):
+                        if val > DEFAULT_THRESHOLD_USD:
+                            logger.warning(
+                                "Configured threshold %s exceeds fixed boundary %s; capping to %s",
+                                val,
+                                DEFAULT_THRESHOLD_USD,
+                                DEFAULT_THRESHOLD_USD,
+                            )
+                            return DEFAULT_THRESHOLD_USD
                         return val
                     logger.warning("Configured threshold %s is negative; using default %s", val, DEFAULT_THRESHOLD_USD)
                 except (InvalidOperation, ValueError):
@@ -629,22 +637,22 @@ class GpcCouponService:
         if explicit_coupon:
             return "Coupon", diff
 
+        effective_total = tp
         if tax_amount is not None:
             tax_dec = self.parse_price(tax_amount)
             if tax_dec is not None and tax_dec > Decimal("0") and tp >= tax_dec:
-                pre_tax_tp = (tp - tax_dec).quantize(Decimal("0.01"))
-                pre_tax_diff = abs(lp - pre_tax_tp).quantize(Decimal("0.01"))
-                # If tax masked a coupon discount (pre-tax paid is below list price by > threshold)
-                if pre_tax_tp < lp and pre_tax_diff > thresh:
-                    return "Coupon", pre_tax_diff
-                # If tax pushed a full-price GPC purchase above list price
-                if tp > lp and pre_tax_diff <= thresh:
-                    return "GPC", pre_tax_diff
+                effective_total = (tp - tax_dec).quantize(Decimal("0.01"))
 
-        if diff <= thresh:
-            return "GPC", diff
+        discount = (lp - effective_total).quantize(Decimal("0.01"))
+        raw_discount = (lp - tp).quantize(Decimal("0.01"))
+        if discount > thresh or raw_discount > thresh:
+            return "Coupon", max(discount, raw_discount)
+
+        eff_diff = abs(lp - effective_total).quantize(Decimal("0.01"))
+        if eff_diff <= thresh:
+            return "GPC", eff_diff
         else:
-            return "Coupon", diff
+            return "Coupon", eff_diff
 
     @staticmethod
     def round_reward_amount(list_price: Any) -> Decimal:

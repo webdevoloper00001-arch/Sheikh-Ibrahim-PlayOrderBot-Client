@@ -421,12 +421,25 @@ class SettingsService:
     def _get_rate_candidates(self, key: str) -> List[str]:
         canon = RATE_ALIAS_MAP.get(key)
         candidates: List[str] = []
-        if canon in ("rate_usa_gpc_usd", "rate_gpc_bdt") or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc") or "gpc" in key.lower():
+        k_lower = str(key or "").strip().lower()
+        is_non_rate_setting = k_lower.startswith("gpc_coupon_threshold") or any(
+            tok in k_lower for tok in ("threshold", "boundary", "eligibility", "enabled", "screenshot", "limit", "window", "count")
+        )
+        if not is_non_rate_setting and (
+            canon in ("rate_usa_gpc_usd", "rate_gpc_bdt")
+            or key in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc")
+            or ("gpc" in k_lower and "rate" in k_lower)
+        ):
             # Authoritative BDT rate candidate always evaluated first
             for k in ("rate_gpc_bdt", "rate_usa_gpc_usd", "profile_rate_gpc_bdt", "rate_gpc", key):
                 if k not in candidates:
                     candidates.append(k)
-        elif canon in ("rate_coupon_usd", "rate_coupon_bdt") or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon") or "coupon" in key.lower() or key == "default_reward_bdt_paisa":
+        elif not is_non_rate_setting and (
+            canon in ("rate_coupon_usd", "rate_coupon_bdt")
+            or key in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon")
+            or ("coupon" in k_lower and "rate" in k_lower)
+            or key == "default_reward_bdt_paisa"
+        ):
             # Authoritative BDT rate candidate always evaluated first
             for k in ("rate_coupon_bdt", "rate_coupon_usd", "profile_rate_coupon_bdt", "rate_coupon", key):
                 if k not in candidates:
@@ -514,7 +527,11 @@ class SettingsService:
                 pass
 
         # Check reward_rates_config JSON if individual keys missed in persistent store
-        if any("coupon" in ck.lower() for ck in candidates) or any("gpc" in ck.lower() for ck in candidates):
+        is_rate_lookup = not str(key or "").strip().lower().startswith("gpc_coupon_threshold") and (
+            any("coupon" in ck.lower() and "threshold" not in ck.lower() for ck in candidates)
+            or any("gpc" in ck.lower() and "threshold" not in ck.lower() for ck in candidates)
+        )
+        if is_rate_lookup:
             cfg_raw = None
             if self.firestore_repo is not None:
                 try:
@@ -590,8 +607,20 @@ class SettingsService:
         # Build comprehensive sync key-value pairs
         sync_map: Dict[str, str] = {}
 
-        is_gpc = canon in ("rate_usa_gpc_usd", "rate_gpc_bdt") or clean_k in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc") or "gpc" in clean_k.lower()
-        is_coupon = canon in ("rate_coupon_usd", "rate_coupon_bdt") or clean_k in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon", "default_reward_bdt_paisa") or "coupon" in clean_k.lower()
+        clean_k_lower = clean_k.lower()
+        is_non_rate_key = clean_k_lower.startswith("gpc_coupon_threshold") or any(
+            tok in clean_k_lower for tok in ("threshold", "boundary", "eligibility", "enabled", "screenshot", "limit", "window", "count")
+        )
+        is_gpc = not is_non_rate_key and (
+            canon in ("rate_usa_gpc_usd", "rate_gpc_bdt")
+            or clean_k in ("rate_usa_gpc_usd", "rate_gpc_bdt", "profile_rate_gpc_bdt", "rate_gpc", "gpc")
+            or ("gpc" in clean_k_lower and "rate" in clean_k_lower)
+        )
+        is_coupon = not is_non_rate_key and (
+            canon in ("rate_coupon_usd", "rate_coupon_bdt")
+            or clean_k in ("rate_coupon_usd", "rate_coupon_bdt", "profile_rate_coupon_bdt", "rate_coupon", "coupon", "default_reward_bdt_paisa")
+            or ("coupon" in clean_k_lower and "rate" in clean_k_lower)
+        )
 
         if is_coupon:
             try:

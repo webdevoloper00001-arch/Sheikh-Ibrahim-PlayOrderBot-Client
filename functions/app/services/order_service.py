@@ -1882,7 +1882,7 @@ class OrderService:
                                 ?, ?, ?,
                                 ?, ?, ?, ?,
                                 'APPROVED', 'GOOGLE_API_CONFIRMED', 'CREDITED',
-                                ?, 0, CURRENT_TIMESTAMP, 'Auto-verified by Google Play Developer API orders.get',
+                                ?, 0, CURRENT_TIMESTAMP, ?,
                                 ?, CURRENT_TIMESTAMP
                             );
                             """,
@@ -1901,6 +1901,7 @@ class OrderService:
                                 float(rounded_amount) if rounded_amount is not None else None,
                                 float(category_rate) if category_rate is not None else None,
                                 paisa_to_credit,
+                                approval_fields["review_note"],
                                 v_data,
                             ),
                         )
