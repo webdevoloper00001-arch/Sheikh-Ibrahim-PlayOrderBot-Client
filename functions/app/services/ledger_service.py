@@ -145,7 +145,7 @@ class LedgerService:
             return False, f"Cannot resolve user identifier '{user_id}'.", None
 
         if self.double_entry_engine is not None:
-            return self.double_entry_engine.create_administrative_adjustment(
+            ok, code, entry = self.double_entry_engine.create_administrative_adjustment(
                 user_id=resolved_key,
                 amount_minor=amount_minor,
                 direction=direction,
@@ -155,6 +155,25 @@ class LedgerService:
                 reference_id=reference_id,
                 transaction=transaction,
             )
+            if ok and self.firestore_repo is not None:
+                try:
+                    bal = self.get_authoritative_user_balance(resolved_key)
+                    avail = int(bal.get("available_paisa", 0) or 0)
+                    sync_fields = {
+                        "balance_paisa": avail,
+                        "available_paisa": avail,
+                        "balance_minor": avail,
+                    }
+                    if hasattr(self.firestore_repo, "update_user"):
+                        self.firestore_repo.update_user(resolved_key, sync_fields)
+                        if isinstance(user_id, (int, str)) and str(user_id) != str(resolved_key):
+                            try:
+                                self.firestore_repo.update_user(user_id, sync_fields)
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+            return ok, code, entry
         return False, "ENGINE_NOT_INITIALIZED", None
 
     def append_entry(
@@ -239,6 +258,118 @@ class LedgerService:
                 logger.warning("DB append_entry fallback to in-memory: %s", exc)
 
         return entry_dict
+
+    def get_authoritative_user_balance(
+        self,
+        user_id: Any,
+        username: Optional[str] = None,
+        user_record: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, int]:
+        """
+        Resolves the authoritative user balance across numeric telegram_id,
+        handle keys (@username / username), and user record fallbacks.
+        """
+        candidates: list = []
+
+        def _add_candidate(val: Any) -> None:
+            if val is None:
+                return
+            if isinstance(val, int) and not isinstance(val, bool):
+                if val > 0 and val not in candidates:
+                    candidates.append(val)
+                return
+            s = str(val).strip()
+            if not s or s.lower() in ("none", "null", "0"):
+                return
+            if s.lstrip("-").isdigit():
+                iv = int(s)
+                if iv > 0 and iv not in candidates:
+                    candidates.append(iv)
+                if s not in candidates:
+                    candidates.append(s)
+                return
+            clean = s.lstrip("@")
+            for variant in (s, f"@{clean}", clean, f"@{clean.lower()}", clean.lower()):
+                if variant and variant not in candidates:
+                    candidates.append(variant)
+
+        _add_candidate(user_id)
+        if isinstance(user_record, dict):
+            _add_candidate(user_record.get("telegram_id"))
+            _add_candidate(user_record.get("id"))
+            _add_candidate(user_record.get("username"))
+        if username:
+            _add_candidate(username)
+
+        if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_user"):
+            for k in list(candidates):
+                try:
+                    u = self.firestore_repo.get_user(k)
+                    if isinstance(u, dict):
+                        _add_candidate(u.get("telegram_id"))
+                        _add_candidate(u.get("id"))
+                        _add_candidate(u.get("username"))
+                except Exception:
+                    pass
+
+        def _has_activity(b: Optional[Dict[str, Any]]) -> bool:
+            if not isinstance(b, dict):
+                return False
+            return any(
+                int(b.get(field, 0) or 0) != 0
+                for field in (
+                    "available_paisa",
+                    "reserved_paisa",
+                    "pending_paisa",
+                    "lifetime_credited_paisa",
+                    "lifetime_paid_paisa",
+                )
+            )
+
+        def _normalize(b: Dict[str, Any]) -> Dict[str, int]:
+            return {
+                "available_paisa": int(b.get("available_paisa", 0) or 0),
+                "reserved_paisa": int(b.get("reserved_paisa", 0) or 0),
+                "pending_paisa": int(b.get("pending_paisa", 0) or 0),
+                "lifetime_credited_paisa": int(b.get("lifetime_credited_paisa", 0) or 0),
+                "lifetime_paid_paisa": int(b.get("lifetime_paid_paisa", 0) or 0),
+            }
+
+        for k in candidates:
+            bal = self.get_user_balance(k)
+            if _has_activity(bal):
+                return _normalize(bal)
+
+        # Fallback to users.balance_paisa / available_paisa if ledger_balances is empty
+        if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_user"):
+            for k in candidates:
+                try:
+                    u = self.firestore_repo.get_user(k)
+                    if isinstance(u, dict):
+                        raw = u.get("available_paisa")
+                        if raw is None:
+                            raw = u.get("balance_paisa")
+                        if raw is None:
+                            raw = u.get("balance_minor")
+                        if raw is not None and int(raw or 0) != 0:
+                            avail = int(raw or 0)
+                            return {
+                                "available_paisa": avail,
+                                "reserved_paisa": int(u.get("reserved_paisa", 0) or 0),
+                                "pending_paisa": int(u.get("pending_paisa", 0) or 0),
+                                "lifetime_credited_paisa": max(avail, 0),
+                                "lifetime_paid_paisa": 0,
+                            }
+                except Exception:
+                    pass
+
+        return {
+            "available_paisa": 0,
+            "reserved_paisa": 0,
+            "pending_paisa": 0,
+            "lifetime_credited_paisa": 0,
+            "lifetime_paid_paisa": 0,
+        }
 
     def get_user_balance(self, user_id: int) -> Dict[str, int]:
         """

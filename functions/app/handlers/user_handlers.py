@@ -464,8 +464,19 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     # 4. Actual Available and Pending Balances from Ledger
     ls = context.bot_data.get("ledger_service")
+    bal = {}
     if ls:
-        bal = (await asyncio.to_thread(ls.get_user_balance, user_id)) or {}
+        if hasattr(ls, "get_authoritative_user_balance"):
+            bal = (
+                await asyncio.to_thread(
+                    ls.get_authoritative_user_balance,
+                    user_id,
+                    username=username,
+                    user_record=profile,
+                )
+            ) or {}
+        else:
+            bal = (await asyncio.to_thread(ls.get_user_balance, user_id)) or {}
         avail_paisa = int(bal.get("available_paisa", 0) or 0)
         pend_paisa = int(bal.get("pending_paisa", 0) or 0)
     else:
@@ -473,10 +484,21 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         pend_paisa = 0
 
     total_calc = (float(available_gpc_val) * float(gpc_rate)) + (float(available_coupon_val) * float(coupon_rate))
-    if float(total_calc).is_integer():
-        total_available_bdt_val = int(total_calc)
+    has_ledger_activity = bool(ls) and (
+        avail_paisa != 0
+        or int(bal.get("reserved_paisa", 0) or 0) != 0
+        or int(bal.get("lifetime_credited_paisa", 0) or 0) != 0
+        or int(bal.get("lifetime_paid_paisa", 0) or 0) != 0
+    )
+    if has_ledger_activity:
+        effective_total = avail_paisa / 100.0
     else:
-        total_available_bdt_val = round(total_calc, 2)
+        effective_total = total_calc
+
+    if float(effective_total).is_integer():
+        total_available_bdt_val = int(effective_total)
+    else:
+        total_available_bdt_val = round(effective_total, 2)
 
     def _fmt_amount(val):
         if isinstance(val, int):
@@ -2876,7 +2898,15 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             except Exception:
                 pass
 
-        bal = await asyncio.to_thread(ls.get_user_balance, uid)
+        if hasattr(ls, "get_authoritative_user_balance"):
+            bal = await asyncio.to_thread(
+                ls.get_authoritative_user_balance,
+                uid,
+                username=getattr(user, "username", None) if user else None,
+                user_record=profile,
+            )
+        else:
+            bal = await asyncio.to_thread(ls.get_user_balance, uid)
         avail_paisa = bal.get("available_paisa", 0)
         ss: Optional[SettingsService] = context.bot_data.get("settings_service")
         min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
@@ -3159,7 +3189,15 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
             except Exception:
                 pass
 
-        bal = await asyncio.to_thread(ls.get_user_balance, uid)
+        if hasattr(ls, "get_authoritative_user_balance"):
+            bal = await asyncio.to_thread(
+                ls.get_authoritative_user_balance,
+                uid,
+                username=getattr(user, "username", None) if user else None,
+                user_record=profile,
+            )
+        else:
+            bal = await asyncio.to_thread(ls.get_user_balance, uid)
         avail_paisa = bal.get("available_paisa", 0)
         avail_bdt = avail_paisa / 100.0
 

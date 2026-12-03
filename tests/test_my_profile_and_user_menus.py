@@ -1272,6 +1272,88 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(by_uname["orphan_ledger_u"]["balance_minor"], 50000)
         self.assertEqual(by_uname["orphan_ledger_u"]["available_bdt"], 500.0)
 
+    def test_19_admin_balance_credit_shows_in_my_profile_withdraw_and_available_vault(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+        from app.handlers.user_handlers import show_profile, ref_handle_withdraw
+
+        admin_id = 77777777
+        uid = 99887766
+        uname = "credited_profile_user"
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": uname,
+            "first_name": "Credited",
+            "language": "en",
+        })
+        self.user_svc.set_user_payment_method(uid, "bkash", "01711111111")
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "bal_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # Admin credits +500.00 BDT via Authoritative Balance Adjustment
+        st_adj, _, b_adj = handle_admin_api_request(
+            method="POST",
+            path=f"/api/admin/users/{uid}/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({
+                "amount_paisa": 50000,
+                "direction": "CREDIT",
+                "reason": "Manual reward credit",
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_adj, 200, b_adj.decode("utf-8", errors="ignore"))
+        self.assertEqual(json.loads(b_adj.decode("utf-8"))["new_balance_paisa"], 50000)
+
+        # 1. Admin Panel Available Vault (GET /api/admin/users/<id>) shows 500.00 BDT
+        st_get, _, b_get = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_get, 200)
+        u_get = json.loads(b_get.decode("utf-8"))["user"]
+        self.assertEqual(u_get["balance_minor"], 50000)
+        self.assertEqual(u_get["available_bdt"], 500.0)
+
+        # 2. Bot My Profile (show_profile) shows 500 BDT
+        update_prof = self._make_update(uid, uname, "Credited")
+        ctx = self._make_context()
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(show_profile(update_prof, ctx))
+        finally:
+            loop.close()
+        update_prof.effective_message.reply_text.assert_awaited()
+        prof_text = update_prof.effective_message.reply_text.call_args.args[0]
+        self.assertIn("Total: 500 BDT", prof_text)
+
+        # 3. Bot Withdraw Balance (ref_handle_withdraw) sees 500.00 BDT (50000 paisa)
+        update_wd = self._make_update(uid, uname, "Credited")
+        loop2 = asyncio.new_event_loop()
+        try:
+            loop2.run_until_complete(ref_handle_withdraw(update_wd, ctx))
+        finally:
+            loop2.close()
+        update_wd.effective_message.reply_text.assert_awaited()
+        wd_text = update_wd.effective_message.reply_text.call_args.args[0]
+        self.assertIn("`500.00` BDT", wd_text)
+
 
 if __name__ == "__main__":
     unittest.main()
