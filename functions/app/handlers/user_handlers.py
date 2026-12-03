@@ -9,6 +9,7 @@ from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import io
 import logging
 import re
+import time
 from typing import Any, Optional
 import uuid
 import telegram.error
@@ -55,6 +56,13 @@ from app.services.gpc_coupon_service import CURRENCY_CONVERSION_RATIOS
 from app.services.order_summary_service import generate_order_summary
 
 logger = logging.getLogger("PlayOrderBot.Handlers.User")
+
+
+def _log_handler_perf(handler_name: str, started_ts: float) -> None:
+    """Logs [HANDLER_PERF] diagnostics whenever a bot handler exceeds 1500ms."""
+    elapsed_ms = (time.perf_counter() - started_ts) * 1000.0
+    if elapsed_ms > 1500.0:
+        logger.warning("[HANDLER_PERF] handler=%s elapsed_ms=%.1f", handler_name, elapsed_ms)
 
 # Conversation States for Order Submission
 ORDER_PACKAGE, ORDER_SKU, ORDER_TOKEN, ORDER_ID, ORDER_DESC, ORDER_CONFIRM = range(1, 7)
@@ -253,7 +261,13 @@ async def _reject_if_suspended(
 # ==============================================================================
 
 async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    _t0 = time.perf_counter()
     query = update.callback_query
+    if query:
+        try:
+            await query.answer()
+        except Exception:
+            pass
     user = update.effective_user
     lang = get_user_lang(update, context)
     us: UserService = context.bot_data["user_service"]
@@ -261,16 +275,20 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     profile = None
     if user and hasattr(us, "sync_telegram_user"):
-        profile = us.sync_telegram_user(user)
+        profile = await asyncio.to_thread(us.sync_telegram_user, user)
     if not isinstance(profile, dict):
         user_id_val = user.id if (user and isinstance(getattr(user, "id", None), int)) else 0
         username_val = user.username if (user and isinstance(getattr(user, "username", None), str)) else None
         first_name_val = user.first_name if (user and isinstance(getattr(user, "first_name", None), str)) else None
-        profile = us.get_or_create_user(
-            user_id_val,
-            username_val,
-            first_name_val,
-        ) or {}
+        profile = (
+            await asyncio.to_thread(
+                us.get_or_create_user,
+                user_id_val,
+                username_val,
+                first_name_val,
+            )
+            or {}
+        )
     user_id = profile.get("id") or profile.get("telegram_id") or (user.id if user else 0)
 
     # 1. User Information (Actual Telegram account details)
@@ -438,7 +456,7 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             pass
 
     # 3. Available and Refunded Product Balances
-    product_balances = us.get_user_product_balances(user_id) or {}
+    product_balances = (await asyncio.to_thread(us.get_user_product_balances, user_id)) or {}
     available_gpc_val = product_balances.get("available_gpc", 0) or 0
     available_coupon_val = product_balances.get("available_coupon", 0) or 0
     refunded_gpc_val = product_balances.get("refunded_gpc", 0) or 0
@@ -447,7 +465,7 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     # 4. Actual Available and Pending Balances from Ledger
     ls = context.bot_data.get("ledger_service")
     if ls:
-        bal = ls.get_user_balance(user_id) or {}
+        bal = (await asyncio.to_thread(ls.get_user_balance, user_id)) or {}
         avail_paisa = int(bal.get("available_paisa", 0) or 0)
         pend_paisa = int(bal.get("pending_paisa", 0) or 0)
     else:
@@ -480,8 +498,8 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     pending_balance_bdt = f"{pend_paisa / 100.0:.2f}"
 
     # 5. Saved Payment Methods (Data-driven from UserService & Firestore)
-    methods = us.get_user_payment_methods(telegram_id)
-    bank_acct = us.get_user_bank_account(telegram_id)
+    methods = await asyncio.to_thread(us.get_user_payment_methods, telegram_id)
+    bank_acct = await asyncio.to_thread(us.get_user_bank_account, telegram_id)
 
     payment_sections = []
 
@@ -668,6 +686,7 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             reply_markup=get_reference_reply_keyboard(lang),
             parse_mode="Markdown",
         )
+    _log_handler_perf("show_profile", _t0)
 
 
 async def show_balance(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -2832,29 +2851,33 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
     if await _reject_if_suspended(update, context, lang, reply_markup=get_reference_reply_keyboard(lang)):
         return
 
+    _t0 = time.perf_counter()
     try:
-        profile = us.get_or_create_user(user.id, user.username, user.first_name)
+        profile = await asyncio.to_thread(us.get_or_create_user, user.id, user.username, user.first_name)
         uid = profile.get("id") or profile.get("telegram_id") or user.id
 
         # A. Check if user already has an active request in the queue
-        active = ps.get_user_active_payout(uid)
+        active = await asyncio.to_thread(ps.get_user_active_payout, uid)
         if active:
             active_id = active.get("payout_code") or active.get("id")
-            pos = ps.get_queue_position(active_id)
+            pos = await asyncio.to_thread(ps.get_queue_position, active_id)
             msg = get_message("ref_withdraw_in_queue", lang, position=pos)
             await update.effective_message.reply_text(msg, reply_markup=get_reference_reply_keyboard(lang))
+            _log_handler_perf("ref_handle_withdraw", _t0)
             return
 
-        # B. Check available balance and minimum threshold (50 BDT)
-        # Immediate pre-withdrawal Google Play refund sync so refunded orders are deducted before showing balance
+        # B. Bounded pre-withdrawal Google Play refund sync (max 4s) so Withdraw never stalls ~1 min
         os_svc_w = context.bot_data.get("order_service")
         if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
             try:
-                await asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=25, min_interval_seconds=0.0)
+                await asyncio.wait_for(
+                    asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=10, min_interval_seconds=0.0),
+                    timeout=4.0,
+                )
             except Exception:
                 pass
 
-        bal = ls.get_user_balance(uid)
+        bal = await asyncio.to_thread(ls.get_user_balance, uid)
         avail_paisa = bal.get("available_paisa", 0)
         ss: Optional[SettingsService] = context.bot_data.get("settings_service")
         min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
@@ -2892,7 +2915,7 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
             return
 
         # Screen 2: Check saved active payment methods synchronized with system configuration
-        methods = us.get_user_payment_methods(user.id)
+        methods = await asyncio.to_thread(us.get_user_payment_methods, user.id)
         bank_acct = us.get_user_bank_account(user.id)
         pm_svc = context.bot_data.get("payment_method_service")
         if pm_svc is None:
@@ -2997,9 +3020,14 @@ async def ref_handle_withdraw(update: Update, context: ContextTypes.DEFAULT_TYPE
 
 async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handles callbacks for direct withdrawal selection, amount cancellation, and confirmation."""
+    _t0 = time.perf_counter()
     query = update.callback_query
     if not query or not query.data:
         return
+    try:
+        await query.answer()
+    except Exception:
+        pass
 
     data = query.data
     user = update.effective_user
@@ -3014,7 +3042,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
     min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
     min_payout_bdt = min_payout_paisa / 100.0
 
-    profile = us.get_or_create_user(user.id, user.username, user.first_name)
+    profile = await asyncio.to_thread(us.get_or_create_user, user.id, user.username, user.first_name)
     uid = profile.get("id") or profile.get("telegram_id") or user.id
 
     u_min = profile.get("user_min_payout_paisa")
@@ -3041,7 +3069,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
     if data.startswith("withdraw_select:"):
         selected_key = data.split(":")[-1]  # bkash, nagad, bank, binance
-        methods = us.get_user_payment_methods(user.id)
+        methods = await asyncio.to_thread(us.get_user_payment_methods, user.id)
         bank_acct = us.get_user_bank_account(user.id)
 
         method_name = ""
@@ -3122,15 +3150,18 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 await query.edit_message_text(msg)
                 return
 
-        # Immediate pre-withdrawal Google Play refund sync so refunded orders are deducted before showing balance
+        # Bounded pre-withdrawal Google Play refund sync (max 4s) so callback never stalls
         os_svc_w = context.bot_data.get("order_service")
         if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
             try:
-                await asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=25, min_interval_seconds=0.0)
+                await asyncio.wait_for(
+                    asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=10, min_interval_seconds=0.0),
+                    timeout=4.0,
+                )
             except Exception:
                 pass
 
-        bal = ls.get_user_balance(uid)
+        bal = await asyncio.to_thread(ls.get_user_balance, uid)
         avail_paisa = bal.get("available_paisa", 0)
         avail_bdt = avail_paisa / 100.0
 
@@ -3706,6 +3737,7 @@ async def ref_handle_search_order(update: Update, context: ContextTypes.DEFAULT_
 
 async def ref_handle_search_order_input(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Processes Order ID lookup with strict privacy rules."""
+    _t0 = time.perf_counter()
     user = update.effective_user
     if not user or not update.effective_message:
         return
@@ -3716,10 +3748,10 @@ async def ref_handle_search_order_input(update: Update, context: ContextTypes.DE
     os: OrderService = context.bot_data["order_service"]
     config = context.bot_data.get("config")
 
-    profile = us.get_or_create_user(user.id, user.username, user.first_name)
+    profile = await asyncio.to_thread(us.get_or_create_user, user.id, user.username, user.first_name)
     context.user_data["awaiting_search_order_id"] = False
 
-    order = os.search_order(query_text)
+    order = await asyncio.to_thread(os.search_order, query_text)
 
     # Privacy Enforcement: ordinary users can only see their own orders
     is_admin = bool(config and callable(getattr(config, "is_admin", None)) and config.is_admin(user.id))
@@ -3897,7 +3929,7 @@ async def _render_payment_methods_screen(update: Update, context: ContextTypes.D
     ss: Optional[SettingsService] = context.bot_data.get("settings_service")
     _, binance_rate = _get_live_binance_rate(context)
 
-    methods = us.get_user_payment_methods(user.id)
+    methods = await asyncio.to_thread(us.get_user_payment_methods, user.id)
     raw_b_uid = (methods.get("binance_uid") or "").strip()
     raw_b_uname = (methods.get("binance_username") or "").strip()
     has_binance = bool(raw_b_uid and raw_b_uid != "Not set")
@@ -4958,13 +4990,15 @@ def _get_tutorial_service(context: Optional[ContextTypes.DEFAULT_TYPE]) -> Any:
 
 async def ref_handle_help(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """9. Help screen entrypoint with dynamic Admin-managed video tutorials."""
+    _t0 = time.perf_counter()
     lang = get_user_lang(update, context)
     text = get_message("ref_help_text", lang)
     ts = _get_tutorial_service(context)
-    active_tutorials = ts.list_tutorials(active_only=True) if ts else []
+    active_tutorials = (await asyncio.to_thread(ts.list_tutorials, active_only=True)) if ts else []
     reply_markup = get_help_tutorial_keyboard(lang, tutorials=active_tutorials)
     if update.effective_message:
         await _safe_reply_text(update.effective_message, text, reply_markup=reply_markup, parse_mode="Markdown")
+    _log_handler_perf("ref_handle_help", _t0)
 
 
 async def ref_help_tutorial_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

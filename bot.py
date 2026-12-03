@@ -220,12 +220,13 @@ def create_application(
         order_service=order_service,
     )
 
-    # Configure resilient HTTP request timeouts for Telegram Bot API
+    # Configure resilient HTTP request timeouts and connection pool for Telegram Bot API
     request = HTTPXRequest(
-        connect_timeout=getattr(app_config, "telegram_connect_timeout", 15.0),
-        read_timeout=getattr(app_config, "telegram_read_timeout", 20.0),
-        write_timeout=getattr(app_config, "telegram_write_timeout", 20.0),
-        pool_timeout=getattr(app_config, "telegram_pool_timeout", 10.0),
+        connection_pool_size=64,
+        connect_timeout=5.0,
+        read_timeout=15.0,
+        write_timeout=15.0,
+        pool_timeout=5.0,
     )
 
     # Build Application with high-concurrency update processing (webhook mode disables Updater background loop)

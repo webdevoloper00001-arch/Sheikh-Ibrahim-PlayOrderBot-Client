@@ -388,6 +388,66 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertLess(elapsed, 1.0, f"My Profile blocked for {elapsed:.2f}s waiting on refund sync")
         update.effective_message.reply_text.assert_awaited()
 
+    def test_08_all_menu_buttons_execute_fast_non_blocking(self):
+        import time as _time
+        from app.handlers.user_handlers import (
+            ref_handle_contact_admin,
+            ref_handle_help,
+            ref_handle_menu_text_message,
+            ref_handle_payment_method,
+            ref_handle_search_order_input,
+            ref_handle_withdraw,
+        )
+
+        # Ensure user exists and has a payment method so Withdraw & Payment Method exercise DB paths
+        self.user_svc.get_or_create_user(999124, username="menu_fast_user", first_name="Menu")
+        self.repo.update_user(999124, payment_methods=[{"id": "pm1", "type": "bkash", "number": "01700000000"}])
+
+        # Slow down check_user_orders_for_refunds slightly (0.4s) to verify ref_handle_withdraw
+        # runs it off the event loop via asyncio.to_thread and finishes well under 1.0s
+        def _slow_refund(*args, **kwargs):
+            _time.sleep(0.4)
+            return {"checked": 1, "refunded": 0, "status": "COMPLETED"}
+
+        self.order_svc.check_user_orders_for_refunds = _slow_refund
+
+        ctx = self._make_context()
+        ctx.bot_data["tutorial_service"] = MagicMock(list_tutorials=MagicMock(return_value=[]))
+
+        async def _run_all():
+            for fn, label in (
+                (ref_handle_withdraw, "💸 Withdraw Balance"),
+                (ref_handle_payment_method, "💳 Payment Method"),
+                (ref_handle_contact_admin, "👨‍💼 Contact Admin"),
+                (ref_handle_help, "❓ Help"),
+                (ref_handle_menu_text_message, "🏠 Main Menu"),
+            ):
+                upd = self._make_update(999124, "menu_fast_user", "Menu Fast", text=label)
+                t0 = _time.perf_counter()
+                await fn(upd, ctx)
+                elapsed = _time.perf_counter() - t0
+                self.assertLess(elapsed, 1.0, f"{fn.__name__} took {elapsed:.2f}s (>=1.0s)")
+                upd.effective_message.reply_text.assert_awaited()
+
+            # Search Order ID input
+            upd_search = self._make_update(999124, "menu_fast_user", "Menu Fast", text="GPA.0000-0000-0000-00000")
+            t0 = _time.perf_counter()
+            await ref_handle_search_order_input(upd_search, ctx)
+            elapsed = _time.perf_counter() - t0
+            self.assertLess(elapsed, 1.0, f"ref_handle_search_order_input took {elapsed:.2f}s (>=1.0s)")
+            upd_search.effective_message.reply_text.assert_awaited()
+
+        loop = asyncio.new_event_loop()
+        try:
+            loop.run_until_complete(_run_all())
+        finally:
+            pending = asyncio.all_tasks(loop)
+            for t in pending:
+                t.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.close()
+
 
 if __name__ == "__main__":
     unittest.main()
