@@ -794,8 +794,14 @@ def get_webhook_application() -> Any:
             repo = get_webhook_repository()
             app = create_application(firestore_repo=repo, is_webhook=True)
             _run_coro(_initialize_application_with_retry(app), timeout=90.0)
-            _run_coro(_configure_startup_menu_buttons(app), timeout=30.0)
-            _trigger_pending_orders_conversion_on_startup(repo)
+            try:
+                _run_coro(_configure_startup_menu_buttons(app), timeout=30.0)
+            except Exception as menu_exc:
+                logger.warning("Startup menu button configuration note: %s", menu_exc)
+            try:
+                _trigger_pending_orders_conversion_on_startup(repo)
+            except Exception as pend_exc:
+                logger.warning("Startup pending orders conversion note: %s", pend_exc)
             _bot_app = app
             logger.info("Initialized PlayOrderBot webhook Application (firestore=%s).", repo is not None)
         elif not getattr(_bot_app, "_initialized", False):
@@ -1386,8 +1392,8 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
             "TELEGRAM_WEBHOOK_SECRET must be configured before starting the webhook server."
         )
 
-    # Initialize eagerly so Firestore/config startup errors fail immediately.
-    app = get_webhook_application()
+    # Bind 0.0.0.0:$PORT immediately so Render health checks (/health, /) respond 200 OK right away
+    # without waiting on Telegram API / backup restore / order reconciliation.
     server = ThreadingHTTPServer((host, port), WebhookHTTPRequestHandler)
 
     if threading.current_thread() is threading.main_thread():
@@ -1401,52 +1407,66 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
 
     logger.info("PlayOrderBot HTTP webhook server listening on %s:%s", host, port)
 
-    # Automatically register Telegram Webhook now that server socket is bound and listening
-    register_webhook_sync(app, secret_token=expected_secret)
-
-    # Background retry worker after server starts to ensure registration succeeded
-    def _bg_registration_verifier() -> None:
-        import time
-        time.sleep(4.0)
+    def _bg_startup_init() -> None:
+        app = None
         try:
-            bot = getattr(app, "bot", app)
-            target_url = resolve_webhook_url() or "https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook"
-            clean_sec = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip().strip("'\"").strip()
-            wh = _run_coro(bot.get_webhook_info(), timeout=15.0)
-            if not getattr(wh, "url", None) or wh.url != target_url:
-                logger.info("Background verifier detected unregistered/mismatched webhook; registering now...")
-                register_webhook_sync(app, raw_url=target_url, secret_token=clean_sec)
-        except Exception as v_exc:
-            logger.warning("Background webhook verifier error: %s", v_exc)
+            app = get_webhook_application()
+        except Exception as init_exc:
+            logger.exception("Background webhook application initialization failed: %s", init_exc)
 
-    threading.Thread(target=_bg_registration_verifier, name="bg-webhook-verifier", daemon=True).start()
-
-    # Background live refund watcher: polls Google Play Voided Purchases API + live orders.get continuously
-    def _bg_refund_watcher() -> None:
-        import time
-        if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
-            return
-        try:
-            interval = max(10.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "30")))
-        except ValueError:
-            interval = 30.0
-        time.sleep(8.0)
-        logger.info("Background immediate refund watcher started (interval=%ss).", interval)
-        while True:
+        if app is not None:
             try:
-                bd = getattr(app, "bot_data", None) or {}
-                ord_svc = bd.get("order_service")
-                if ord_svc is not None and hasattr(ord_svc, "reconcile_voided_purchases"):
-                    gp_svc = getattr(ord_svc, "google_play_service", None)
-                    if gp_svc is not None and gp_svc.has_credentials():
-                        stats = ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=40)
-                        if stats.get("refunded", 0) > 0:
-                            logger.info("Background refund watcher detected & processed %s refund(s).", stats.get("refunded"))
-            except Exception as r_exc:
-                logger.warning("Background refund watcher iteration error: %s", r_exc)
-            time.sleep(interval)
+                register_webhook_sync(app, secret_token=expected_secret)
+            except Exception as reg_exc:
+                logger.warning("Initial register_webhook_sync note: %s", reg_exc)
 
-    threading.Thread(target=_bg_refund_watcher, name="bg-refund-watcher", daemon=True).start()
+        # Background retry worker after server starts to ensure registration succeeded
+        def _bg_registration_verifier() -> None:
+            import time
+            time.sleep(4.0)
+            try:
+                active_app = app or get_webhook_application()
+                bot = getattr(active_app, "bot", active_app)
+                target_url = resolve_webhook_url() or "https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook"
+                clean_sec = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip().strip("'\"").strip()
+                wh = _run_coro(bot.get_webhook_info(), timeout=15.0)
+                if not getattr(wh, "url", None) or wh.url != target_url:
+                    logger.info("Background verifier detected unregistered/mismatched webhook; registering now...")
+                    register_webhook_sync(active_app, raw_url=target_url, secret_token=clean_sec)
+            except Exception as v_exc:
+                logger.warning("Background webhook verifier error: %s", v_exc)
+
+        threading.Thread(target=_bg_registration_verifier, name="bg-webhook-verifier", daemon=True).start()
+
+        # Background live refund watcher: polls Google Play Voided Purchases API + live orders.get continuously
+        def _bg_refund_watcher() -> None:
+            import time
+            if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
+                return
+            try:
+                interval = max(10.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "30")))
+            except ValueError:
+                interval = 30.0
+            time.sleep(8.0)
+            logger.info("Background immediate refund watcher started (interval=%ss).", interval)
+            while True:
+                try:
+                    active_app = app or get_webhook_application()
+                    bd = getattr(active_app, "bot_data", None) or {}
+                    ord_svc = bd.get("order_service")
+                    if ord_svc is not None and hasattr(ord_svc, "reconcile_voided_purchases"):
+                        gp_svc = getattr(ord_svc, "google_play_service", None)
+                        if gp_svc is not None and gp_svc.has_credentials():
+                            stats = ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=40)
+                            if stats.get("refunded", 0) > 0:
+                                logger.info("Background refund watcher detected & processed %s refund(s).", stats.get("refunded"))
+                except Exception as r_exc:
+                    logger.warning("Background refund watcher iteration error: %s", r_exc)
+                time.sleep(interval)
+
+        threading.Thread(target=_bg_refund_watcher, name="bg-refund-watcher", daemon=True).start()
+
+    threading.Thread(target=_bg_startup_init, name="bg-webhook-startup", daemon=True).start()
 
     try:
         server.serve_forever()

@@ -503,6 +503,86 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         # Joined desc -> newest first
         self.assertEqual([u["telegram_id"] for u in _fetch("created_at", "desc")], [100002, 100003, 100001])
 
+    def test_10_webhook_server_binds_port_and_serves_health_immediately(self):
+        import json
+        import socket
+        import threading
+        import time as _time
+        import urllib.request
+        import app.webhook as wh_mod
+
+        # Pick an ephemeral localhost port
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            s.bind(("127.0.0.1", 0))
+            port = s.getsockname()[1]
+
+        orig_get_app = wh_mod.get_webhook_application
+        orig_reg = wh_mod.register_webhook_sync
+        orig_secret = os.environ.get("TELEGRAM_WEBHOOK_SECRET")
+        orig_disable_refund = os.environ.get("DISABLE_BACKGROUND_REFUND_SYNC")
+        started_servers = []
+        orig_server_cls = wh_mod.ThreadingHTTPServer
+
+        def _capturing_server(*args, **kwargs):
+            srv = orig_server_cls(*args, **kwargs)
+            started_servers.append(srv)
+            return srv
+
+        def _slow_get_app():
+            _time.sleep(2.5)
+            raise RuntimeError("Simulated slow/failing startup init")
+
+        os.environ["TELEGRAM_WEBHOOK_SECRET"] = "test_secret_smoke_123"
+        os.environ["DISABLE_BACKGROUND_REFUND_SYNC"] = "1"
+        wh_mod.get_webhook_application = _slow_get_app
+        wh_mod.register_webhook_sync = lambda *a, **kw: True
+        wh_mod.ThreadingHTTPServer = _capturing_server
+
+        try:
+            t = threading.Thread(
+                target=wh_mod.run_webhook_server,
+                kwargs={"host": "127.0.0.1", "port": port},
+                daemon=True,
+            )
+            t0 = _time.perf_counter()
+            t.start()
+
+            # Wait up to 1.0s for /health to respond 200 OK even while get_webhook_application is blocked/failing
+            resp_data = None
+            last_err = None
+            while _time.perf_counter() - t0 < 1.0:
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=0.5) as resp:
+                        self.assertEqual(resp.status, 200)
+                        resp_data = json.loads(resp.read().decode("utf-8"))
+                        break
+                except Exception as exc:
+                    last_err = exc
+                    _time.sleep(0.05)
+
+            elapsed = _time.perf_counter() - t0
+            self.assertIsNotNone(resp_data, f"/health did not respond 200 OK within 1.0s: {last_err}")
+            self.assertEqual(resp_data.get("status"), "ok")
+            self.assertLess(elapsed, 1.0)
+        finally:
+            for srv in started_servers:
+                try:
+                    srv.shutdown()
+                    srv.server_close()
+                except Exception:
+                    pass
+            wh_mod.get_webhook_application = orig_get_app
+            wh_mod.register_webhook_sync = orig_reg
+            wh_mod.ThreadingHTTPServer = orig_server_cls
+            if orig_secret is None:
+                os.environ.pop("TELEGRAM_WEBHOOK_SECRET", None)
+            else:
+                os.environ["TELEGRAM_WEBHOOK_SECRET"] = orig_secret
+            if orig_disable_refund is None:
+                os.environ.pop("DISABLE_BACKGROUND_REFUND_SYNC", None)
+            else:
+                os.environ["DISABLE_BACKGROUND_REFUND_SYNC"] = orig_disable_refund
+
 
 if __name__ == "__main__":
     unittest.main()
