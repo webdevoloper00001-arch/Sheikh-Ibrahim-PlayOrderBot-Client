@@ -36,6 +36,19 @@ CURRENCY_CONVERSION_RATIOS: Dict[str, Decimal] = {
     "GBP": Decimal("1"),
 }
 
+FALLBACK_USD_PER_LOCAL_RATIOS: Dict[str, Decimal] = {
+    **CURRENCY_CONVERSION_RATIOS,
+    "BDT": Decimal("120"),
+    "INR": Decimal("84"),
+    "PKR": Decimal("278"),
+    "IDR": Decimal("15800"),
+    "AED": Decimal("3.67"),
+    "MYR": Decimal("4.4"),
+    "PHP": Decimal("56"),
+    "TRY": Decimal("34"),
+    "BRL": Decimal("5.5"),
+}
+
 DEFAULT_THRESHOLD_USD = Decimal("0.20")
 DEFAULT_GPC_RATE = Decimal("80.0")
 DEFAULT_COUPON_RATE = Decimal("70.0")
@@ -592,15 +605,21 @@ class GpcCouponService:
         currency: Optional[str] = "USD",
         tax_amount: Optional[Any] = None,
         explicit_coupon: bool = False,
+        allow_any_currency: bool = False,
     ) -> Tuple[Optional[str], Optional[Decimal]]:
         """
-        Automatically classifies an order as GPC or Coupon by comparing List Price and Total.
+        Automatically classifies an order as GPC or Coupon by comparing List Price and Total
+        in USD-equivalent terms against the $0.20 USD boundary:
         - Explicit Coupon/promotion/points signal -> Coupon
-        - GPC if abs(list_price - total_price) <= threshold (accounting for tax if provided)
-        - Coupon if abs(list_price - total_price) > threshold
+        - effective_total = total_price - tax (when tax > 0 and total_price >= tax, else total_price)
+        - Converts raw_discount = list_price - effective_total to USD equivalent (discount_usd)
+          using configured currency ratio, fallback Play currency table, or relative ratio (> 15%)
+          for unknown currencies when allow_any_currency=True.
+        - discount_usd > threshold -> Coupon
+        - abs(list_price - effective_total)_usd <= threshold -> GPC
 
-        Returns: (category: str | None, difference: Decimal | None).
-        Returns: (None, None) safely if either price is missing, invalid, or negative.
+        Returns: (category: str | None, difference_usd: Decimal | None).
+        Returns: (None, None) safely if either price is missing, invalid, or currency unsupported.
         """
         if list_price is None or total_price is None:
             if list_price is not None and total_price is None:
@@ -610,11 +629,14 @@ class GpcCouponService:
             else:
                 return None, None
 
-        if not currency or str(currency).strip().upper() not in self.SUPPORTED_CURRENCIES:
-            logger.warning("Missing or unsupported currency '%s' in detect_order_category", currency)
+        if not currency or not str(currency).strip():
+            logger.warning("Missing currency '%s' in detect_order_category", currency)
             return None, None
 
         curr = str(currency).strip().upper()
+        if not allow_any_currency and not self.is_currency_supported(curr):
+            logger.warning("Missing or unsupported currency '%s' in detect_order_category", currency)
+            return None, None
 
         lp = self.parse_price(list_price)
         tp = self.parse_price(total_price)
@@ -627,15 +649,10 @@ class GpcCouponService:
             )
             return None, None
 
-        thresh = threshold if threshold is not None else self.get_threshold(currency=currency)
+        thresh = threshold if threshold is not None else self.get_threshold(currency="USD")
         if thresh is None or thresh < Decimal("0"):
             logger.warning("Invalid detection threshold %s; auto-classification blocked.", thresh)
             return None, None
-
-        diff = abs(lp - tp).quantize(Decimal("0.01"))
-
-        if explicit_coupon:
-            return "Coupon", diff
 
         effective_total = tp
         if tax_amount is not None:
@@ -643,16 +660,46 @@ class GpcCouponService:
             if tax_dec is not None and tax_dec > Decimal("0") and tp >= tax_dec:
                 effective_total = (tp - tax_dec).quantize(Decimal("0.01"))
 
-        discount = (lp - effective_total).quantize(Decimal("0.01"))
-        raw_discount = (lp - tp).quantize(Decimal("0.01"))
-        if discount > thresh or raw_discount > thresh:
-            return "Coupon", max(discount, raw_discount)
-
+        raw_discount = (lp - effective_total).quantize(Decimal("0.01"))
+        raw_total_discount = (lp - tp).quantize(Decimal("0.01"))
         eff_diff = abs(lp - effective_total).quantize(Decimal("0.01"))
-        if eff_diff <= thresh:
-            return "GPC", eff_diff
+
+        # Resolve currency -> USD conversion ratio (units of local currency per 1 USD)
+        usd_ratio: Optional[Decimal] = None
+        if curr == "USD":
+            usd_ratio = Decimal("1")
         else:
-            return "Coupon", eff_diff
+            if self.pricing_service and hasattr(self.pricing_service, "get_ratio"):
+                try:
+                    r = Decimal(str(self.pricing_service.get_ratio(curr)))
+                    if r > Decimal("0"):
+                        usd_ratio = r
+                except Exception:
+                    pass
+            if usd_ratio is None:
+                usd_ratio = CURRENCY_CONVERSION_RATIOS.get(curr) or FALLBACK_USD_PER_LOCAL_RATIOS.get(curr)
+
+        if usd_ratio is not None and usd_ratio > Decimal("0"):
+            discount_usd = (raw_discount / usd_ratio).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            total_discount_usd = (raw_total_discount / usd_ratio).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            eff_diff_usd = (eff_diff / usd_ratio).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        else:
+            # Unknown currency fallback: relative discount ratio > 15% -> Coupon
+            rel_ratio = (raw_discount / lp) if lp > Decimal("0") else Decimal("0")
+            if explicit_coupon or rel_ratio > Decimal("0.15"):
+                return "Coupon", raw_discount
+            return "GPC", eff_diff
+
+        if explicit_coupon:
+            return "Coupon", max(eff_diff_usd, discount_usd, Decimal("0.00"))
+
+        if discount_usd > thresh or total_discount_usd > thresh:
+            return "Coupon", max(discount_usd, total_discount_usd)
+
+        if eff_diff_usd <= thresh:
+            return "GPC", eff_diff_usd
+        else:
+            return "Coupon", eff_diff_usd
 
     @staticmethod
     def round_reward_amount(list_price: Any) -> Decimal:

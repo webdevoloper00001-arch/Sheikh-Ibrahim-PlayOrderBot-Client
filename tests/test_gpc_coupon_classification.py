@@ -111,6 +111,78 @@ class TestGpcCouponClassificationRegression(unittest.TestCase):
         self.assertIn("GPC: List=1.01, Total=0.90", order["review_note"])
         self.assertEqual(order["reward_amount_minor"], 8080)
 
+    def test_usd_list_1_01_total_0_85_classifies_as_gpc_80_80_bdt(self):
+        """USD List=1.01, Total=0.85 (discount=0.16 <= 0.20) must classify as GPC (80.80 BDT)."""
+        payload = {
+            "orderId": "GPA.3352-7981-1668-56872",
+            "state": "PROCESSED",
+            "purchaseTimeMillis": str(int(time.time() * 1000)),
+            "lineItems": [
+                {
+                    "productId": "sku_toolkit_3",
+                    "listingPrice": {"currencyCode": "USD", "units": "1", "nanos": 10000000},
+                    "total": {"currencyCode": "USD", "units": "0", "nanos": 850000000},
+                }
+            ],
+        }
+        self.mock_client.orders().get.return_value.execute.return_value = payload
+
+        ok, tag, order = self.order_service.submit_order_by_id(
+            user_id=self.user_id,
+            raw_order_id="GPA.3352-7981-1668-56872",
+            receipt_screenshots=[{"file_id": "scr_2", "file_name": "r2.jpg", "file_size": 100, "mime_type": "image/jpeg"}],
+        )
+        self.assertTrue(ok, f"Expected ok=True, got {tag}")
+        self.assertEqual(tag, "VERIFIED")
+        self.assertEqual(order["item_type"], "GPC")
+        self.assertEqual(order["reward_amount_minor"], 8080)
+
+    def test_non_usd_currencies_convert_to_usd_equivalent_for_classification(self):
+        """BDT, INR, EUR, HKD, and unknown currencies classify accurately using USD-equivalent $0.20 threshold."""
+        # BDT: 120 BDT listed vs 20 BDT total -> discount 100 BDT (~0.83 USD > 0.20) -> Coupon
+        cat_bdt_c, diff_bdt_c = self.gpc_coupon_service.detect_order_category(
+            Decimal("120"), Decimal("20"), currency="BDT", allow_any_currency=True
+        )
+        self.assertEqual(cat_bdt_c, "Coupon")
+        self.assertGreater(diff_bdt_c, Decimal("0.20"))
+
+        # BDT: 120 BDT listed vs 120 BDT total -> GPC
+        cat_bdt_g, diff_bdt_g = self.gpc_coupon_service.detect_order_category(
+            Decimal("120"), Decimal("120"), currency="BDT", allow_any_currency=True
+        )
+        self.assertEqual(cat_bdt_g, "GPC")
+        self.assertEqual(diff_bdt_g, Decimal("0.00"))
+
+        # INR: 100 INR listed vs 10 INR total -> Coupon; 100 vs 100 -> GPC
+        cat_inr_c, _ = self.gpc_coupon_service.detect_order_category(
+            Decimal("100"), Decimal("10"), currency="INR", allow_any_currency=True
+        )
+        self.assertEqual(cat_inr_c, "Coupon")
+        cat_inr_g, _ = self.gpc_coupon_service.detect_order_category(
+            Decimal("100"), Decimal("100"), currency="INR", allow_any_currency=True
+        )
+        self.assertEqual(cat_inr_g, "GPC")
+
+        # EUR: 2.00 EUR listed vs 0.50 EUR total -> Coupon; 2.00 vs 1.90 -> GPC
+        cat_eur_c, _ = self.gpc_coupon_service.detect_order_category(
+            Decimal("2.00"), Decimal("0.50"), currency="EUR"
+        )
+        self.assertEqual(cat_eur_c, "Coupon")
+        cat_eur_g, _ = self.gpc_coupon_service.detect_order_category(
+            Decimal("2.00"), Decimal("1.90"), currency="EUR"
+        )
+        self.assertEqual(cat_eur_g, "GPC")
+
+        # Unknown currency XYZ: relative discount > 15% -> Coupon, <= 15% -> GPC
+        cat_unk_c, _ = self.gpc_coupon_service.detect_order_category(
+            Decimal("100"), Decimal("50"), currency="XYZ", allow_any_currency=True
+        )
+        self.assertEqual(cat_unk_c, "Coupon")
+        cat_unk_g, _ = self.gpc_coupon_service.detect_order_category(
+            Decimal("100"), Decimal("98"), currency="XYZ", allow_any_currency=True
+        )
+        self.assertEqual(cat_unk_g, "GPC")
+
 
 if __name__ == "__main__":
     unittest.main()
