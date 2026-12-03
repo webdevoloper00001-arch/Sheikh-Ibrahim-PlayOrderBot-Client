@@ -23,7 +23,7 @@ from app.services.settings_service import SettingsService
 
 logger = logging.getLogger("PlayOrderBot.Services.GpcCoupon")
 
-SUPPORTED_CURRENCIES = {"USD", "HKD", "CHF", "SAR", "EUR", "JPY", "AUD", "GBP", "TWD"}
+SUPPORTED_CURRENCIES = {"USD", "HKD", "CHF", "SAR", "EUR", "JPY", "AUD", "GBP"}
 
 CURRENCY_CONVERSION_RATIOS: Dict[str, Decimal] = {
     "USD": Decimal("1"),
@@ -34,7 +34,6 @@ CURRENCY_CONVERSION_RATIOS: Dict[str, Decimal] = {
     "JPY": Decimal("100"),
     "AUD": Decimal("1.4"),
     "GBP": Decimal("1"),
-    "TWD": Decimal("32.2"),
 }
 
 FALLBACK_USD_PER_LOCAL_RATIOS: Dict[str, Decimal] = {
@@ -64,7 +63,6 @@ DEFAULT_RATES: Dict[str, Dict[str, Decimal]] = {
         "EUR": Decimal("70.0"),
         "JPY": Decimal("70.0"),
         "AUD": Decimal("70.0"),
-        "TWD": Decimal("70.0"),
     },
     "GPC": {
         "USD": Decimal("80.0"),
@@ -75,7 +73,6 @@ DEFAULT_RATES: Dict[str, Dict[str, Decimal]] = {
         "EUR": Decimal("80.0"),
         "JPY": Decimal("80.0"),
         "AUD": Decimal("80.0"),
-        "TWD": Decimal("80.0"),
     },
 }
 

@@ -284,41 +284,6 @@ class TestGpcCouponClassificationRegression(unittest.TestCase):
             SQLiteRepository.invalidate_all_caches()
             shutil.rmtree(tmp, ignore_errors=True)
 
-    def test_twd_currency_supported_and_classified_cleanly(self):
-        """TWD orders classify GPC vs Coupon cleanly with zero unsupported-currency warnings."""
-        import logging
-        self.assertTrue(self.gpc_coupon_service.is_currency_supported("TWD"))
-
-        with self.assertLogs("PlayOrderBot.Services.GpcCoupon", level="WARNING") as cm:
-            # Emit a dummy warning so assertLogs doesn't fail when NO TWD warning occurs
-            logging.getLogger("PlayOrderBot.Services.GpcCoupon").warning("SENTINEL_CHECK")
-            # TWD GPC: List=33.00 TWD, Total=33.00 TWD -> discount 0.00 -> GPC
-            cat_gpc, diff_gpc = self.gpc_coupon_service.detect_order_category(
-                Decimal("33.00"), Decimal("33.00"), currency="TWD"
-            )
-            # TWD Coupon: List=33.00 TWD, Total=1.00 TWD -> discount 32.00 TWD (~0.99 USD > 0.20) -> Coupon
-            cat_cpn, diff_cpn = self.gpc_coupon_service.detect_order_category(
-                Decimal("33.00"), Decimal("1.00"), currency="TWD"
-            )
-            # extract_order_prices with TWD
-            lp, tp, curr = self.gpc_coupon_service.extract_order_prices({
-                "lineItems": [{
-                    "listingPrice": {"currencyCode": "TWD", "units": "33", "nanos": 0},
-                    "total": {"currencyCode": "TWD", "units": "33", "nanos": 0},
-                }]
-            }, return_currency=True)
-
-        self.assertEqual(cat_gpc, "GPC")
-        self.assertEqual(diff_gpc, Decimal("0.00"))
-        self.assertEqual(cat_cpn, "Coupon")
-        self.assertGreater(diff_cpn, Decimal("0.20"))
-        self.assertEqual(curr, "TWD")
-        self.assertEqual(lp, Decimal("33.00"))
-        self.assertEqual(tp, Decimal("33.00"))
-        joined_logs = "\n".join(cm.output)
-        self.assertNotIn("Unsupported currency", joined_logs)
-        self.assertNotIn("TWD", joined_logs)
-
 
 if __name__ == "__main__":
     unittest.main()
