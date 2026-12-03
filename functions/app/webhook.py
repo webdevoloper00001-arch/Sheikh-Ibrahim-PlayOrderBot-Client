@@ -1288,13 +1288,36 @@ def handle_webhook_request(
         with _request_lock:
             app = get_webhook_application()
         update = Update.de_json(update_data, getattr(app, "bot", None))
-        _run_coro(_process_update_with_persistence(app, update))
-        processing_succeeded = True
-        if repo is not None and claim_token is not None and hasattr(repo, "complete_webhook_update"):
-            if not repo.complete_webhook_update(update_id, claim_token):
-                logger.warning("Lost ownership of webhook update_id=%s before completion.", update_id)
-                return 500, base_headers, json.dumps({"error": "claim_lost"}).encode("utf-8")
-        return 200, base_headers, json.dumps({"ok": True, "update_id": update_id}).encode("utf-8")
+        import concurrent.futures as _cf
+        loop = _get_or_start_loop()
+        future = asyncio.run_coroutine_threadsafe(_process_update_with_persistence(app, update), loop)
+        try:
+            future.result(timeout=2.0)
+            processing_succeeded = True
+            if repo is not None and claim_token is not None and hasattr(repo, "complete_webhook_update"):
+                if not repo.complete_webhook_update(update_id, claim_token):
+                    logger.warning("Lost ownership of webhook update_id=%s before completion.", update_id)
+                    return 500, base_headers, json.dumps({"error": "claim_lost"}).encode("utf-8")
+            return 200, base_headers, json.dumps({"ok": True, "update_id": update_id}).encode("utf-8")
+        except _cf.TimeoutError:
+            # Update is still executing asynchronously on the persistent event loop;
+            # return 200 OK immediately so Telegram does not retry and cause a retry storm.
+            def _on_bg_update_done(fut: Any) -> None:
+                try:
+                    fut.result()
+                    if repo is not None and claim_token is not None and hasattr(repo, "complete_webhook_update"):
+                        repo.complete_webhook_update(update_id, claim_token)
+                except Exception as bg_exc:
+                    logger.exception("Async webhook update_id=%s failed: %s", update_id, type(bg_exc).__name__)
+                    if repo is not None and claim_token is not None and hasattr(repo, "fail_webhook_update"):
+                        try:
+                            repo.fail_webhook_update(update_id, claim_token, error_type=type(bg_exc).__name__)
+                        except Exception:
+                            pass
+
+            future.add_done_callback(_on_bg_update_done)
+            processing_succeeded = True
+            return 200, base_headers, json.dumps({"ok": True, "update_id": update_id, "queued": True}).encode("utf-8")
     except Exception as exc:
         logger.exception("Error processing webhook update_id=%s: %s", update_id, type(exc).__name__)
         if repo is not None and not processing_succeeded and claim_token is not None and hasattr(repo, "fail_webhook_update"):

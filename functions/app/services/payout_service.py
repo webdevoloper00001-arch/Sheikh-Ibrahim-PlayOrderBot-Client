@@ -265,6 +265,7 @@ class PayoutService:
         min_payout_paisa: int = 5000,
         idempotency_key: Optional[str] = None,
         preferred_method: Optional[str] = None,
+        skip_live_refund_check: bool = False,
     ) -> Tuple[bool, str, Optional[Dict[str, Any]]]:
         """
         Creates a payout request and reserves the amount transactionally in the ledger.
@@ -278,8 +279,9 @@ class PayoutService:
                 None,
             )
 
-        # Pre-withdrawal immediate Google Play refund check to prevent withdrawing recently refunded funds
-        if self.order_service is not None and hasattr(self.order_service, "check_user_orders_for_refunds"):
+        # Pre-withdrawal Google Play refund check (skipped on interactive Telegram confirm callback
+        # which relies on SQLite balance + 12-hour background schedule to stay <200ms).
+        if not skip_live_refund_check and self.order_service is not None and hasattr(self.order_service, "check_user_orders_for_refunds"):
             try:
                 self.order_service.check_user_orders_for_refunds(user_id, max_orders=25, min_interval_seconds=0.0)
             except Exception as ref_exc:

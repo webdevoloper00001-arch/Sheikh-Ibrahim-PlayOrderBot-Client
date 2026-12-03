@@ -784,6 +784,62 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         r3 = fresh_order_svc.reconcile_voided_purchases(also_verify_recent_orders=False, force=True)
         self.assertEqual(r3.get("status"), "COMPLETED")
 
+    def test_14_confirm_withdrawal_callback_fast_non_blocking(self):
+        import time as _time
+        from app.handlers.user_handlers import ref_withdraw_callback
+
+        uid = 999126
+        self.user_svc.get_or_create_user(uid, username="wd_confirm_user", first_name="WD")
+        self.repo.update_balances(uid, available_paisa=20000, balance_minor=20000)
+
+        # Even if check_user_orders_for_refunds is slow, Confirm Withdrawal must NOT call/wait on it
+        called_refund = []
+        def _slow_refund(*args, **kwargs):
+            called_refund.append(True)
+            _time.sleep(5.0)
+            return {"checked": 1, "refunded": 0}
+        self.order_svc.check_user_orders_for_refunds = _slow_refund
+
+        upd = MagicMock()
+        upd.effective_user = MagicMock(id=uid, username="wd_confirm_user", first_name="WD", last_name="", full_name="WD")
+        query = MagicMock()
+        query.id = "cbq_wd_confirm_1"
+        query.data = "withdraw_confirm"
+        query.answer = AsyncMock()
+        query.edit_message_text = AsyncMock()
+        upd.callback_query = query
+        upd.effective_message = MagicMock()
+
+        ctx = self._make_context()
+        ctx.user_data = {
+            "lang": "en",
+            "withdraw_amount_paisa": 20000,
+            "withdraw_method": "bKash",
+            "withdraw_wallet": "01700000099",
+            "withdraw_min_paisa": 5000,
+        }
+
+        loop = asyncio.new_event_loop()
+        try:
+            t0 = _time.perf_counter()
+            loop.run_until_complete(ref_withdraw_callback(upd, ctx))
+            elapsed = _time.perf_counter() - t0
+        finally:
+            pending = asyncio.all_tasks(loop)
+            for t in pending:
+                t.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
+            loop.close()
+
+        self.assertLess(elapsed, 1.0, f"Confirm Withdrawal took {elapsed:.2f}s (>=1.0s)")
+        self.assertEqual(called_refund, [], "Confirm Withdrawal must not run live refund check")
+        query.answer.assert_awaited()
+        query.edit_message_text.assert_awaited()
+        bal = self.repo.get_user_balance(uid)
+        self.assertEqual(bal["available_paisa"], 0)
+        self.assertEqual(bal["reserved_paisa"], 20000)
+
 
 if __name__ == "__main__":
     unittest.main()

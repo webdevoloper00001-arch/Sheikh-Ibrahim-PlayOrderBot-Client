@@ -3261,38 +3261,20 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 return
 
             # Check if already has active payout
-            active = ps.get_user_active_payout(uid)
+            active = await asyncio.to_thread(ps.get_user_active_payout, uid)
             if active:
                 active_id = active.get("payout_code") or active.get("id")
-                pos = ps.get_queue_position(active_id)
+                pos = await asyncio.to_thread(ps.get_queue_position, active_id)
                 context.user_data["awaiting_withdraw_amount"] = False
                 context.user_data.pop("withdraw_method", None)
                 context.user_data.pop("withdraw_wallet", None)
                 context.user_data.pop("withdraw_amount_paisa", None)
-                try:
-                    await query.answer()
-                except Exception:
-                    pass
                 await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
                 return
-
-            # Non-blocking background refund sync (600s cooldown) so confirm callback never stalls on event loop
-            os_svc_w = context.bot_data.get("order_service")
-            if os_svc_w is not None and hasattr(os_svc_w, "check_user_orders_for_refunds"):
-                try:
-                    asyncio.create_task(
-                        asyncio.to_thread(os_svc_w.check_user_orders_for_refunds, uid, max_orders=10, min_interval_seconds=600.0)
-                    )
-                except Exception:
-                    pass
 
             bal = await asyncio.to_thread(ls.get_user_balance, uid)
             avail_paisa = bal.get("available_paisa", 0)
             if amt_paisa > avail_paisa:
-                try:
-                    await query.answer()
-                except Exception:
-                    pass
                 await query.edit_message_text(
                     get_message("ref_withdraw_amount_above_balance", lang, available_bdt=f"{avail_paisa / 100.0:.2f}")
                 )
@@ -3300,13 +3282,15 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
             idem_key = f"cbq_{query.id}"
             eff_min_paisa = context.user_data.get("withdraw_min_paisa", min_payout_paisa)
-            ok, resp_tag, payout = ps.request_payout(
+            ok, resp_tag, payout = await asyncio.to_thread(
+                ps.request_payout,
                 user_id=uid,
                 amount_paisa=amt_paisa,
                 payment_method=method,
                 recipient_wallet=wallet,
                 min_payout_paisa=eff_min_paisa,
                 idempotency_key=idem_key,
+                skip_live_refund_check=True,
             )
 
             context.user_data["awaiting_withdraw_amount"] = False
@@ -3314,17 +3298,12 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
             context.user_data.pop("withdraw_wallet", None)
             context.user_data.pop("withdraw_amount_paisa", None)
 
-            try:
-                await query.answer()
-            except Exception:
-                pass
-
             if not ok:
                 if "ACTIVE_PAYOUT_EXISTS" in str(resp_tag):
-                    active = ps.get_user_active_payout(uid)
+                    active = await asyncio.to_thread(ps.get_user_active_payout, uid)
                     if active:
                         active_id = active.get("payout_code") or active.get("id")
-                        pos = ps.get_queue_position(active_id)
+                        pos = await asyncio.to_thread(ps.get_queue_position, active_id)
                         await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
                         return
                 if "CONCURRENCY" in str(resp_tag).upper():
@@ -3338,7 +3317,7 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 return
 
             payout_id = payout.get("payout_code") or payout.get("id") if isinstance(payout, dict) else payout
-            pos = ps.get_queue_position(payout_id)
+            pos = await asyncio.to_thread(ps.get_queue_position, payout_id)
             amt_bdt = f"{amt_paisa / 100:.2f}"
             is_binance = str(method).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(method).strip().lower()
             if is_binance:
