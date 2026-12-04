@@ -1052,10 +1052,14 @@ class SQLiteRepository(BaseRepository):
         res["is_new"] = True
         return res
 
-    def get_user_by_telegram_id(self, telegram_id: int) -> Optional[Dict[str, Any]]:
-        """Retrieves user profile by Telegram ID with safe short TTL in-memory caching."""
-        doc_id = str(int(telegram_id))
-        tid = int(telegram_id)
+    def get_user_by_telegram_id(self, telegram_id: Union[int, str]) -> Optional[Dict[str, Any]]:
+        """Retrieves user profile by Telegram ID or handle with safe short TTL in-memory caching."""
+        raw_s = str(telegram_id).strip()
+        if not raw_s or raw_s.lower() in ("none", "null"):
+            return None
+        is_num = raw_s.lstrip("-").isdigit()
+        tid: Union[int, str] = int(raw_s) if is_num else raw_s
+        doc_id = str(tid)
         now = time.time()
         with self._repo_cache_lock:
             cached = self._user_profile_cache.get(tid)
@@ -1066,21 +1070,32 @@ class SQLiteRepository(BaseRepository):
             try:
                 doc = self.client.collection("users").document(doc_id).get()
                 if doc.exists:
-                    data = doc.to_dict() or {}
+                    data = dict(doc.to_dict() or {})
                     if "id" not in data:
-                        data["id"] = int(data.get("telegram_id") or doc_id)
+                        data["id"] = data.get("telegram_id") or doc_id
                     with self._repo_cache_lock:
                         self._user_profile_cache[tid] = {"data": dict(data), "timestamp": time.time()}
                     return data
-                # Query fallback if document ID is not numeric string
-                q = self.client.collection("users").where("telegram_id", "==", int(telegram_id)).limit(1)
-                for d in q.stream():
-                    data = d.to_dict() or {}
-                    if "id" not in data:
-                        data["id"] = int(data.get("telegram_id") or doc_id)
-                    with self._repo_cache_lock:
-                        self._user_profile_cache[tid] = {"data": dict(data), "timestamp": time.time()}
-                    return data
+                if is_num:
+                    q = self.client.collection("users").where("telegram_id", "==", int(tid)).limit(1)
+                    for d in q.stream():
+                        data = dict(d.to_dict() or {})
+                        if "id" not in data:
+                            data["id"] = data.get("telegram_id") or doc_id
+                        with self._repo_cache_lock:
+                            self._user_profile_cache[tid] = {"data": dict(data), "timestamp": time.time()}
+                        return data
+                else:
+                    clean_un = raw_s.lstrip("@").lower()
+                    for cand_doc in (f"@{clean_un}", clean_un):
+                        d_alt = self.client.collection("users").document(cand_doc).get()
+                        if d_alt.exists:
+                            data = dict(d_alt.to_dict() or {})
+                            if "id" not in data:
+                                data["id"] = data.get("telegram_id") or d_alt.id
+                            with self._repo_cache_lock:
+                                self._user_profile_cache[tid] = {"data": dict(data), "timestamp": time.time()}
+                            return data
                 return None
             except Exception as exc:
                 if is_quota_exceeded_error(exc):

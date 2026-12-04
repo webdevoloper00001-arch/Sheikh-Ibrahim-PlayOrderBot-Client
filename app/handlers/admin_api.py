@@ -3920,21 +3920,48 @@ def handle_admin_api_request(
             )
             normalized_orders = [_normalize_order_record(o) for o in orders_list]
 
-            # Augment normalized orders with user display name & handle
-            user_cache: Dict[Any, Any] = {}
+            # Augment normalized orders with user display name & handle (bulk-loaded to avoid N+1)
+            user_cache: Dict[str, Any] = {}
+            _ord_users: List[Dict[str, Any]] = []
+            if hasattr(repo, "get_all_users"):
+                try:
+                    _ord_users = repo.get_all_users() or []
+                except Exception:
+                    _ord_users = []
+            elif hasattr(repo, "list_users_paginated"):
+                try:
+                    _ord_users, _ = repo.list_users_paginated(limit=100, offset=0, include_balances=False)
+                except Exception:
+                    _ord_users = []
+            for u_rec in _ord_users:
+                if not isinstance(u_rec, dict):
+                    continue
+                for uk in (u_rec.get("id"), u_rec.get("telegram_id"), u_rec.get("user_id"), u_rec.get("username")):
+                    if uk is not None and str(uk).strip():
+                        uks = str(uk).strip().lower()
+                        user_cache[uks] = u_rec
+                        if not uks.startswith("@") and not uks.lstrip("-").isdigit():
+                            user_cache[f"@{uks}"] = u_rec
+                        elif uks.startswith("@"):
+                            user_cache[uks.lstrip("@")] = u_rec
+
             for o in normalized_orders:
                 uid = o.get("user_id") or o.get("telegram_id")
                 if uid:
-                    if uid not in user_cache:
+                    uid_l = str(uid).strip().lower()
+                    if uid_l not in user_cache:
                         u = None
-                        if hasattr(repo, "get_user"):
-                            u = repo.get_user(uid)
-                        if not u and hasattr(repo, "get_user_by_telegram_id"):
-                            u = repo.get_user_by_telegram_id(uid)
-                        if not u and hasattr(repo, "get_user_by_id"):
-                            u = repo.get_user_by_id(uid)
-                        user_cache[uid] = u if isinstance(u, dict) else {}
-                    u_prof = user_cache.get(uid, {})
+                        try:
+                            if hasattr(repo, "get_user"):
+                                u = repo.get_user(uid)
+                            if not u and hasattr(repo, "get_user_by_telegram_id"):
+                                u = repo.get_user_by_telegram_id(uid)
+                            if not u and hasattr(repo, "get_user_by_id"):
+                                u = repo.get_user_by_id(uid)
+                        except Exception:
+                            u = None
+                        user_cache[uid_l] = u if isinstance(u, dict) else {}
+                    u_prof = user_cache.get(uid_l, {})
                     u_disp = u_prof.get("display_name") or u_prof.get("first_name") or (f"@{str(u_prof.get('username')).strip().lstrip('@')}" if u_prof.get("username") else None)
                     if u_disp:
                         if not o.get("user_name"):
@@ -6184,9 +6211,11 @@ def handle_admin_api_request(
                 if hasattr(repo, "update_user"):
                     repo.update_user(resolved_uid, account_status=new_status, status=new_status, status_reason=reason)
                 if hasattr(repo, "invalidate_users_cache"):
-                    repo.invalidate_users_cache(resolved_uid)
+                    repo.invalidate_users_cache()
                 elif hasattr(repo, "invalidate_user_cache"):
                     repo.invalidate_user_cache(resolved_uid)
+                    if target_user_id is not None and str(target_user_id).strip() != str(resolved_uid).strip():
+                        repo.invalidate_user_cache(target_user_id)
                 if hasattr(usr_svc, "invalidate_user_cache"):
                     usr_svc.invalidate_user_cache(resolved_uid)
 
@@ -6317,6 +6346,17 @@ def handle_admin_api_request(
                 if hasattr(repo, "update_user"):
                     try:
                         repo.update_user(resolved_uid, **upd_fields)
+                        _extra_keys = [target_user_id, parts[3], (_resolved_user_pre or {}).get("id") if isinstance(_resolved_user_pre, dict) else None]
+                        for _ek in _extra_keys:
+                            if _ek is not None and str(_ek).strip() and str(_ek).strip() != str(resolved_uid).strip():
+                                try:
+                                    _doc_exists = False
+                                    if getattr(repo, "client", None) is not None:
+                                        _doc_exists = repo.client.collection("users").document(str(_ek).strip()).get().exists
+                                    if _doc_exists or repo.get_user(_ek) is not None:
+                                        repo.update_user(_ek, **upd_fields)
+                                except Exception:
+                                    pass
                     except (ValueError, TypeError) as upd_exc:
                         return (
                             400,
@@ -6324,9 +6364,11 @@ def handle_admin_api_request(
                             json.dumps({"success": False, "error": "invalid_rate", "message": str(upd_exc)}).encode("utf-8"),
                         )
                 if hasattr(repo, "invalidate_users_cache"):
-                    repo.invalidate_users_cache(resolved_uid)
+                    repo.invalidate_users_cache()
                 elif hasattr(repo, "invalidate_user_cache"):
                     repo.invalidate_user_cache(resolved_uid)
+                    if target_user_id is not None and str(target_user_id).strip() != str(resolved_uid).strip():
+                        repo.invalidate_user_cache(target_user_id)
                 if hasattr(usr_svc, "invalidate_user_cache"):
                     usr_svc.invalidate_user_cache(resolved_uid)
                 try:
@@ -6729,9 +6771,11 @@ def handle_admin_api_request(
                         logger.warning("Failed to record balance adjustment audit log: %s", exc)
 
                 if hasattr(repo, "invalidate_users_cache"):
-                    repo.invalidate_users_cache(resolved_uid)
+                    repo.invalidate_users_cache()
                 elif hasattr(repo, "invalidate_user_cache"):
                     repo.invalidate_user_cache(resolved_uid)
+                    if target_user_id is not None and str(target_user_id).strip() != str(resolved_uid).strip():
+                        repo.invalidate_user_cache(target_user_id)
                 if hasattr(usr_svc, "invalidate_user_cache"):
                     usr_svc.invalidate_user_cache(resolved_uid)
 
