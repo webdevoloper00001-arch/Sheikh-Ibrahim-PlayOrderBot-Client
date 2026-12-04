@@ -1469,6 +1469,308 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertEqual(tx_c["reference_id"], "REF-USERC-99")
             self.assertEqual(tx_c["category"], "ledger")
 
+    def test_21_users_list_defaults_to_highest_balance_first(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        for uid, uname, bal in [
+            (101001, "low_bal", 5000),
+            (101002, "top_bal", 97080),
+            (101003, "zero_bal", 0),
+            (101004, "mid_bal", 25000),
+        ]:
+            self.repo.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": uname,
+                "first_name": uname,
+                "created_at": "2026-12-01 10:00:00",
+            })
+            if bal > 0:
+                self.repo.append_ledger_entry({
+                    "entry_code": f"ADJ-SORT-{uid}",
+                    "user_id": uid,
+                    "account_id": f"Liability:UserBalance:{uid}",
+                    "entry_type": "ADMIN_ADJUSTMENT",
+                    "amount_minor": bal,
+                    "reason": "Seed balance",
+                    "created_at": "2026-12-03 10:00:00",
+                })
+        self.repo.invalidate_users_cache()
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "sort_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        st, _, body = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users?limit=20&offset=0",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st, 200)
+        data = json.loads(body.decode("utf-8"))
+        self.assertEqual(data["sort_by"], "balance_minor")
+        self.assertEqual(data["sort_dir"], "desc")
+        balances = [u["balance_minor"] for u in data["users"]]
+        self.assertEqual(balances, sorted(balances, reverse=True))
+        self.assertEqual(data["users"][0]["user_id"], 101002)
+        self.assertEqual(data["users"][0]["available_bdt"], 970.80)
+
+    def test_22_users_and_payouts_bulk_performance_under_200ms(self):
+        import json
+        import time as _time
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        for i in range(55):
+            uid = 200000 + i
+            self.repo.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": f"perf_user_{i}",
+                "first_name": f"Perf {i}",
+                "created_at": "2026-12-01 10:00:00",
+            })
+            self.repo.append_ledger_entry({
+                "entry_code": f"ADJ-PERF-{i}",
+                "user_id": uid,
+                "account_id": f"Liability:UserBalance:{uid}",
+                "entry_type": "ADMIN_ADJUSTMENT",
+                "amount_minor": (i + 1) * 1000,
+                "reason": "Perf seed",
+                "created_at": "2026-12-03 10:00:00",
+            })
+            self.repo.client.collection("withdrawals").document(f"PAY-PERF-{i}").set({
+                "id": f"PAY-PERF-{i}",
+                "payout_code": f"PAY-PERF-{i}",
+                "user_id": uid,
+                "status": "REQUESTED" if i % 2 == 0 else "PAID",
+                "amount_minor": 500,
+                "method": "bkash",
+                "created_at": f"2026-12-03 10:{i % 60:02d}:00",
+            })
+        self.repo.invalidate_users_cache()
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "perf_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        t0 = _time.perf_counter()
+        st_u, _, b_u = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users?limit=20&offset=0",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        elapsed_u_ms = (_time.perf_counter() - t0) * 1000.0
+        self.assertEqual(st_u, 200)
+        self.assertLess(elapsed_u_ms, 200.0, f"GET /api/admin/users took {elapsed_u_ms:.1f}ms")
+        users_res = json.loads(b_u.decode("utf-8"))
+        self.assertEqual(users_res["users"][0]["user_id"], 200054)
+        self.assertEqual(users_res["users"][0]["balance_minor"], 55000)
+
+        t1 = _time.perf_counter()
+        st_p, _, b_p = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/payouts?limit=20&offset=0",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        elapsed_p_ms = (_time.perf_counter() - t1) * 1000.0
+        self.assertEqual(st_p, 200)
+        self.assertLess(elapsed_p_ms, 200.0, f"GET /api/admin/payouts took {elapsed_p_ms:.1f}ms")
+        payouts_res = json.loads(b_p.decode("utf-8"))
+        self.assertEqual(len(payouts_res["withdrawals"]), 20)
+
+    def test_23_user_inspector_end_to_end_mixed_aliases(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        uid = 77665544
+        uname = "mixed_inspector"
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": uname,
+            "first_name": "Mixed",
+            "last_name": "Inspector",
+            "created_at": "2026-12-01 09:00:00",
+        })
+        self.user_svc.set_user_payment_method(uid, "bkash", "01799887766")
+
+        # 1 verified GPC order (under numeric uid), 1 verified Coupon order (under @username), 1 refunded GPC order (under uid)
+        self.repo.client.collection("orders").document("ORD-MIX-GPC-1").set({
+            "id": "ORD-MIX-GPC-1",
+            "order_code": "ORD-MIX-GPC-1",
+            "order_id": "GPA.1111-2222-3333-44441",
+            "user_id": uid,
+            "telegram_id": uid,
+            "item_type": "GPC",
+            "submission_status": "APPROVED",
+            "status": "APPROVED",
+            "reward_minor": 8000,
+            "created_at": "2026-12-03 08:00:00",
+        })
+        self.repo.client.collection("orders").document("ORD-MIX-COUP-1").set({
+            "id": "ORD-MIX-COUP-1",
+            "order_code": "ORD-MIX-COUP-1",
+            "order_id": "GPA.1111-2222-3333-44442",
+            "user_id": f"@{uname}",
+            "item_type": "COUPON",
+            "submission_status": "APPROVED",
+            "status": "APPROVED",
+            "reward_minor": 7000,
+            "created_at": "2026-12-03 08:05:00",
+        })
+        self.repo.client.collection("orders").document("ORD-MIX-REF-1").set({
+            "id": "ORD-MIX-REF-1",
+            "order_code": "ORD-MIX-REF-1",
+            "order_id": "GPA.1111-2222-3333-44443",
+            "user_id": uid,
+            "telegram_id": uid,
+            "item_type": "GPC",
+            "submission_status": "REFUNDED",
+            "status": "REFUNDED",
+            "is_refunded": True,
+            "reversed_paisa": 8000,
+            "created_at": "2026-12-03 08:10:00",
+        })
+
+        # 1 pending withdrawal (100 BDT) + 1 paid withdrawal (200 BDT)
+        self.repo.client.collection("withdrawals").document("PAY-MIX-PEND").set({
+            "id": "PAY-MIX-PEND",
+            "payout_code": "PAY-MIX-PEND",
+            "user_id": uid,
+            "status": "REQUESTED",
+            "amount_minor": 10000,
+            "method": "bkash",
+            "recipient_wallet": "01799887766",
+            "created_at": "2026-12-03 09:00:00",
+        })
+        self.repo.client.collection("withdrawals").document("PAY-MIX-PAID").set({
+            "id": "PAY-MIX-PAID",
+            "payout_code": "PAY-MIX-PAID",
+            "user_id": f"@{uname}",
+            "status": "PAID",
+            "amount_minor": 20000,
+            "method": "nagad",
+            "recipient_wallet": "01811223344",
+            "created_at": "2026-12-03 09:05:00",
+        })
+        self.repo.invalidate_users_cache()
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "insp_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # Admin credits +500.00 BDT via Authoritative Balance Adjustment
+        st_adj, _, _ = handle_admin_api_request(
+            method="POST",
+            path=f"/api/admin/users/@{uname}/balance-adjustment",
+            headers=headers,
+            body_bytes=json.dumps({
+                "amount_paisa": 50000,
+                "direction": "CREDIT",
+                "reason": "Inspector E2E credit",
+            }).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_adj, 200)
+
+        # Admin adds an internal note
+        st_note, _, _ = handle_admin_api_request(
+            method="POST",
+            path=f"/api/admin/users/{uid}/notes",
+            headers=headers,
+            body_bytes=json.dumps({"note": "Verified mixed-alias account"}).encode("utf-8"),
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertIn(st_note, (200, 201))
+
+        # Verify GET /api/admin/users/<id> AND GET /api/admin/users/@<uname>/full-profile
+        st_u, _, b_u = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_u, 200)
+        u_obj = json.loads(b_u.decode("utf-8"))["user"]
+        self.assertEqual(u_obj["available_bdt"], 500.0)
+        self.assertEqual(u_obj["pending_payouts_bdt"], 100.0)
+        self.assertEqual(u_obj["lifetime_disbursed_bdt"], 200.0)
+        self.assertEqual(u_obj["available_gpc"], 1)
+        self.assertEqual(u_obj["available_coupon"], 1)
+        self.assertEqual(u_obj["refunded_gpc"], 1)
+        self.assertEqual(u_obj["refunded_coupon"], 0)
+        self.assertEqual(len(u_obj["orders"]), 3)
+        self.assertEqual(len(u_obj["withdrawals"]), 2)
+        self.assertGreaterEqual(len(u_obj["transactions"]), 1)
+        self.assertGreaterEqual(len(u_obj["notes"]), 1)
+
+        st_fp, _, b_fp = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/@{uname}/full-profile",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_fp, 200)
+        fp = json.loads(b_fp.decode("utf-8"))["profile"]
+        self.assertEqual(fp["available_bdt"], 500.0)
+        self.assertEqual(fp["pending_bdt"], 100.0)
+        self.assertEqual(fp["lifetime_paid_bdt"], 200.0)
+        self.assertEqual(fp["product_balances"]["available_gpc"], 1)
+        self.assertEqual(fp["product_balances"]["available_coupon"], 1)
+        self.assertEqual(fp["product_balances"]["refunded_gpc"], 1)
+        self.assertEqual(fp["product_balances"]["refunded_coupon"], 0)
+        self.assertEqual(len(fp["orders"]), 3)
+        self.assertEqual(len(fp["withdrawals"]), 2)
+        self.assertEqual(len(fp["refunds"]), 1)
+        self.assertTrue(fp["payment_methods"].get("bkash"))
+        self.assertGreaterEqual(len(fp["historical_payout_methods"]), 2)
+        self.assertGreaterEqual(len(fp["notes"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

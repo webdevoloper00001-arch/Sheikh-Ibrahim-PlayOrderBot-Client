@@ -5181,6 +5181,7 @@ class SQLiteRepository(BaseRepository):
         search: Optional[str] = None,
         limit: int = 20,
         offset: int = 0,
+        include_balances: bool = True,
     ) -> Tuple[List[Dict[str, Any]], int]:
         """Lists users with server-side filtering, searching, and pagination."""
         limit = max(1, min(limit, 100))
@@ -5200,7 +5201,7 @@ class SQLiteRepository(BaseRepository):
                 try:
                     coll = self.client.collection("users")
                     for d in coll.stream():
-                        u_data = d.to_dict() or {}
+                        u_data = dict(d.to_dict() or {})
                         doc_id = d.id
                         if "id" not in u_data or not u_data.get("id"):
                             u_data["id"] = doc_id
@@ -5237,39 +5238,44 @@ class SQLiteRepository(BaseRepository):
                         ud["telegram_id"] = doc_id
                     raw_docs.append(ud)
 
-            # Filter by status across both account_status and status fields
-            if status and status.upper() not in ("ALL", ""):
-                target_st = status.upper()
-                raw_docs = [
-                    u for u in raw_docs
-                    if str(u.get("account_status") or u.get("status") or "ACTIVE").upper() == target_st
-                ]
+        # Filter by status across both account_status and status fields
+        if status and status.upper() not in ("ALL", ""):
+            target_st = status.upper()
+            raw_docs = [
+                u for u in raw_docs
+                if str(u.get("account_status") or u.get("status") or "ACTIVE").upper() == target_st
+            ]
 
-            if search and search.strip():
-                s_term = search.strip().lower()
-                raw_docs = [
-                    u for u in raw_docs
-                    if s_term in str(u.get("user_id", "")).lower()
-                    or s_term in str(u.get("telegram_id", "")).lower()
-                    or s_term in str(u.get("id", "")).lower()
-                    or s_term in str(u.get("username", "")).lower()
-                    or s_term in str(u.get("first_name", "")).lower()
-                    or s_term in str(u.get("last_name", "")).lower()
-                    or s_term in str(u.get("display_name", "")).lower()
-                ]
+        if search and search.strip():
+            s_term = search.strip().lower()
+            raw_docs = [
+                u for u in raw_docs
+                if s_term in str(u.get("user_id", "")).lower()
+                or s_term in str(u.get("telegram_id", "")).lower()
+                or s_term in str(u.get("id", "")).lower()
+                or s_term in str(u.get("username", "")).lower()
+                or s_term in str(u.get("first_name", "")).lower()
+                or s_term in str(u.get("last_name", "")).lower()
+                or s_term in str(u.get("display_name", "")).lower()
+            ]
 
-            raw_docs.sort(key=lambda x: str(x.get("created_at") or x.get("registered_at") or ""), reverse=True)
-            total = len(raw_docs)
-            paged = raw_docs[offset : offset + limit]
-            for u in paged:
-                try:
-                    uid = int(str(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0).strip())
-                except (ValueError, TypeError):
-                    uid = 0
+        raw_docs.sort(key=lambda x: str(x.get("created_at") or x.get("registered_at") or ""), reverse=True)
+        total = len(raw_docs)
+        paged = raw_docs[offset : offset + limit]
+        for u in paged:
+            try:
+                uid = int(str(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0).strip())
+            except (ValueError, TypeError):
+                uid = 0
+            if uid:
+                u["user_id"] = uid
+                u["telegram_id"] = uid
+                u["id"] = uid
+            u_status = str(u.get("account_status") or u.get("status") or "ACTIVE").upper()
+            u["status"] = u_status
+            u["account_status"] = u_status
+            if include_balances:
                 if uid:
-                    u["user_id"] = uid
-                    u["telegram_id"] = uid
-                    u["id"] = uid
                     bal = self.get_user_balance(uid)
                 else:
                     fallback_bkey = str(
@@ -5285,50 +5291,6 @@ class SQLiteRepository(BaseRepository):
                 u["available_bdt"] = float(Decimal(str(avail_paisa)) / Decimal("100"))
                 u["reserved_bdt"] = float(Decimal(str(res_paisa)) / Decimal("100"))
                 u["total_orders"] = self.count_orders_for_user(uid) if uid else 0
-                u_status = str(u.get("account_status") or u.get("status") or "ACTIVE").upper()
-                u["status"] = u_status
-                u["account_status"] = u_status
-            return paged, total
-
-        users = list(self._mock_data["users"].values())
-        if status and status.upper() not in ("ALL", ""):
-            users = [
-                u for u in users
-                if str(u.get("account_status") or u.get("status") or "ACTIVE").upper() == status.upper()
-            ]
-        if search and search.strip():
-            s_term = search.strip().lower()
-            users = [
-                u for u in users
-                if s_term in str(u.get("user_id", "")).lower()
-                or s_term in str(u.get("telegram_id", "")).lower()
-                or s_term in str(u.get("username", "")).lower()
-                or s_term in str(u.get("first_name", "")).lower()
-                or s_term in str(u.get("display_name", "")).lower()
-            ]
-        users.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
-        total = len(users)
-        paged = users[offset : offset + limit]
-        for u in paged:
-            try:
-                uid = int(str(u.get("user_id") or u.get("telegram_id") or u.get("id") or 0).strip())
-            except (ValueError, TypeError):
-                uid = 0
-            if uid:
-                u["user_id"] = uid
-                u["telegram_id"] = uid
-                u["id"] = uid
-            bal = self.get_user_balance(uid) if uid else {}
-            avail_paisa = int(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
-            res_paisa = int(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
-            u["balance_minor"] = avail_paisa
-            u["pending_minor"] = res_paisa
-            u["available_bdt"] = float(Decimal(str(avail_paisa)) / Decimal("100"))
-            u["reserved_bdt"] = float(Decimal(str(res_paisa)) / Decimal("100"))
-            u["total_orders"] = self.count_orders_for_user(uid) if uid else 0
-            u_status = str(u.get("account_status") or u.get("status") or "ACTIVE").upper()
-            u["status"] = u_status
-            u["account_status"] = u_status
         return paged, total
 
     # -------------------------------------------------------------------------

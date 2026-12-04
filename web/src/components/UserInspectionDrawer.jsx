@@ -2130,6 +2130,30 @@ export function UserInspectionDrawer({
                         ))}
                       </div>
                     )}
+
+                    {Array.isArray(profile?.historical_payout_methods) && profile.historical_payout_methods.length > 0 && (
+                      <div className="space-y-2 pt-2">
+                        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                          Historical Withdrawal Methods ({profile.historical_payout_methods.length})
+                        </h4>
+                        <div className="grid grid-cols-1 gap-2">
+                          {profile.historical_payout_methods.map((hm, hIdx) => (
+                            <div
+                              key={`${hm.method}-${hm.account}-${hIdx}`}
+                              className="p-3 bg-white rounded-xl border border-slate-200 flex justify-between items-center text-xs"
+                            >
+                              <div>
+                                <div className="font-bold text-slate-800">{hm.method}</div>
+                                <div className="font-mono text-slate-600 mt-0.5">{hm.account || 'N/A'}</div>
+                              </div>
+                              <Badge variant="neutral" size="sm">
+                                {hm.payout_count || 1} payout{(hm.payout_count || 1) === 1 ? '' : 's'}
+                              </Badge>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2161,7 +2185,7 @@ export function UserInspectionDrawer({
                     </div>
 
                     {/* Method Cards */}
-                    {Object.keys(paymentMethods).length === 0 ? (
+                    {Object.keys(paymentMethods).length === 0 && (!Array.isArray(profile?.historical_payout_methods) || profile.historical_payout_methods.length === 0) ? (
                       <div className="py-12 text-center text-xs text-slate-400 bg-slate-50 rounded-xl border border-dashed border-slate-200">
                         <CreditCard className="w-8 h-8 mx-auto text-slate-300 mb-2" />
                         No disbursement payment methods configured for this user.
@@ -2324,6 +2348,30 @@ export function UserInspectionDrawer({
                         )}
                       </div>
                     )}
+
+                    {Array.isArray(profile?.historical_payout_methods) && profile.historical_payout_methods.length > 0 && (
+                      <div className="space-y-2 pt-2">
+                        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                          Historical Withdrawal Methods ({profile.historical_payout_methods.length})
+                        </h4>
+                        <div className="grid grid-cols-1 gap-2">
+                          {profile.historical_payout_methods.map((hm, hIdx) => (
+                            <div
+                              key={`${hm.method}-${hm.account}-${hIdx}`}
+                              className="p-3 bg-white rounded-xl border border-slate-200 flex justify-between items-center text-xs"
+                            >
+                              <div>
+                                <div className="font-bold text-slate-800">{hm.method}</div>
+                                <div className="font-mono text-slate-600 mt-0.5">{hm.account || 'N/A'}</div>
+                              </div>
+                              <Badge variant="neutral" size="sm">
+                                {hm.payout_count || 1} payout{(hm.payout_count || 1) === 1 ? '' : 's'}
+                              </Badge>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -2377,6 +2425,30 @@ export function UserInspectionDrawer({
                             </div>
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    {Array.isArray(profile?.historical_payout_methods) && profile.historical_payout_methods.length > 0 && (
+                      <div className="space-y-2 pt-2">
+                        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                          Historical Withdrawal Methods ({profile.historical_payout_methods.length})
+                        </h4>
+                        <div className="grid grid-cols-1 gap-2">
+                          {profile.historical_payout_methods.map((hm, hIdx) => (
+                            <div
+                              key={`${hm.method}-${hm.account}-${hIdx}`}
+                              className="p-3 bg-white rounded-xl border border-slate-200 flex justify-between items-center text-xs"
+                            >
+                              <div>
+                                <div className="font-bold text-slate-800">{hm.method}</div>
+                                <div className="font-mono text-slate-600 mt-0.5">{hm.account || 'N/A'}</div>
+                              </div>
+                              <Badge variant="neutral" size="sm">
+                                {hm.payout_count || 1} payout{(hm.payout_count || 1) === 1 ? '' : 's'}
+                              </Badge>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -2746,6 +2818,30 @@ export function UserInspectionDrawer({
                             )}
                           </div>
                         ))}
+                      </div>
+                    )}
+
+                    {Array.isArray(profile?.historical_payout_methods) && profile.historical_payout_methods.length > 0 && (
+                      <div className="space-y-2 pt-2">
+                        <h4 className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                          Historical Withdrawal Methods ({profile.historical_payout_methods.length})
+                        </h4>
+                        <div className="grid grid-cols-1 gap-2">
+                          {profile.historical_payout_methods.map((hm, hIdx) => (
+                            <div
+                              key={`${hm.method}-${hm.account}-${hIdx}`}
+                              className="p-3 bg-white rounded-xl border border-slate-200 flex justify-between items-center text-xs"
+                            >
+                              <div>
+                                <div className="font-bold text-slate-800">{hm.method}</div>
+                                <div className="font-mono text-slate-600 mt-0.5">{hm.account || 'N/A'}</div>
+                              </div>
+                              <Badge variant="neutral" size="sm">
+                                {hm.payout_count || 1} payout{(hm.payout_count || 1) === 1 ? '' : 's'}
+                              </Badge>
+                            </div>
+                          ))}
+                        </div>
                       </div>
                     )}
                   </div>

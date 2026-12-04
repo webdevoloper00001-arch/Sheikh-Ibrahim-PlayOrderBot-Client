@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Wallet,
   XCircle,
@@ -299,7 +299,17 @@ export function WithdrawalsPage() {
     reader.readAsDataURL(file);
   };
 
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
   const fetchWithdrawals = useCallback(async () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const reqId = ++requestIdRef.current;
+
     setLoading(true);
     setError(null);
     try {
@@ -309,6 +319,9 @@ export function WithdrawalsPage() {
         limit,
         offset,
       });
+      if (controller.signal.aborted || reqId !== requestIdRef.current) {
+        return;
+      }
 
       if (res.ok) {
         const rawList = Array.isArray(res.withdrawals) ? res.withdrawals : [];
@@ -342,14 +355,24 @@ export function WithdrawalsPage() {
         setError(res.message || 'Failed to retrieve withdrawals.');
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted || reqId !== requestIdRef.current) {
+        return;
+      }
       setError(err?.message || 'Error querying withdrawals from database.');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [statusFilter, searchTerm, offset]);
 
   useEffect(() => {
     fetchWithdrawals();
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
   }, [fetchWithdrawals]);
 
   const handleSearchSubmit = (e) => {

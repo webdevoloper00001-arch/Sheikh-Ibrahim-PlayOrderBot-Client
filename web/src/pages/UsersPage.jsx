@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   UserCheck,
@@ -42,7 +42,7 @@ export function UsersPage() {
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [searchInput, setSearchInput] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
-  const [sortBy, setSortBy] = useState('created_at');
+  const [sortBy, setSortBy] = useState('balance_minor');
   const [sortDir, setSortDir] = useState('desc');
 
   const [users, setUsers] = useState([]);
@@ -65,7 +65,17 @@ export function UsersPage() {
   const [selectedUserId, setSelectedUserId] = useState(null);
   const [isDrawerOpen, setIsDrawerOpen] = useState(false);
 
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
   const fetchUsers = useCallback(async () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const reqId = ++requestIdRef.current;
+
     setLoading(true);
     setError(null);
     try {
@@ -77,6 +87,9 @@ export function UsersPage() {
         limit,
         offset,
       });
+      if (controller.signal.aborted || reqId !== requestIdRef.current) {
+        return;
+      }
 
       if (res.ok) {
         const rawUsers = Array.isArray(res.users) ? res.users : [];
@@ -108,14 +121,24 @@ export function UsersPage() {
         setError(res.message || 'Failed to retrieve users.');
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted || reqId !== requestIdRef.current) {
+        return;
+      }
       setError(err?.message || 'Error querying users from database.');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [statusFilter, searchTerm, sortBy, sortDir, offset]);
 
   useEffect(() => {
     fetchUsers();
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
   }, [fetchUsers]);
 
   const handleSearchSubmit = (e) => {
@@ -339,7 +362,7 @@ export function UsersPage() {
               setStatusFilter('ALL');
               setSearchInput('');
               setSearchTerm('');
-              setSortBy('created_at');
+              setSortBy('balance_minor');
               setSortDir('desc');
               setOffset(0);
             }}

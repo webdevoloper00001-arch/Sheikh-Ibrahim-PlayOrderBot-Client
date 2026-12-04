@@ -2285,6 +2285,7 @@ def handle_admin_api_request(
         "/api/admin/rates",
         "/api/admin/users",
         "/api/admin/withdrawals",
+        "/api/admin/payouts",
         "/api/admin/ledger",
         "/api/admin/audit-logs",
         "/api/admin/audit",
@@ -4872,7 +4873,7 @@ def handle_admin_api_request(
         if len(parts) == 3 and norm_method == "GET":
             status = query_params.get("status", ["ALL"])[0]
             search = query_params.get("search", [""])[0]
-            sort_by = str(query_params.get("sort_by", ["created_at"])[0] or "created_at").strip().lower()
+            sort_by = str(query_params.get("sort_by", ["balance_minor"])[0] or "balance_minor").strip().lower()
             sort_dir = str(query_params.get("sort_dir", ["desc"])[0] or "desc").strip().lower()
             if sort_dir not in ("asc", "desc"):
                 sort_dir = "desc"
@@ -4885,29 +4886,162 @@ def handle_admin_api_request(
             offset = max(0, offset)
 
             # Fetch full filtered user dataset so sorting & summary stats cover all matching users
-            users_list, total = repo.list_users_paginated(
-                status=status,
-                search=search,
-                limit=100,
-                offset=0,
-            )
+            try:
+                users_list, total = repo.list_users_paginated(
+                    status=status,
+                    search=search,
+                    limit=100,
+                    offset=0,
+                    include_balances=False,
+                )
+            except TypeError:
+                users_list, total = repo.list_users_paginated(
+                    status=status,
+                    search=search,
+                    limit=100,
+                    offset=0,
+                )
             users_list = list(users_list or [])
             if total > len(users_list):
                 cur_off = len(users_list)
                 while cur_off < total:
-                    chunk, _ = repo.list_users_paginated(
-                        status=status,
-                        search=search,
-                        limit=100,
-                        offset=cur_off,
-                    )
+                    try:
+                        chunk, _ = repo.list_users_paginated(
+                            status=status,
+                            search=search,
+                            limit=100,
+                            offset=cur_off,
+                            include_balances=False,
+                        )
+                    except TypeError:
+                        chunk, _ = repo.list_users_paginated(
+                            status=status,
+                            search=search,
+                            limit=100,
+                            offset=cur_off,
+                        )
                     if not chunk:
                         break
                     users_list.extend(chunk)
                     cur_off += len(chunk)
 
-            uname_uid_map = _build_username_uid_map()
-            # Augment each user in list with balance info & canonical ID / created_at
+            # Bulk-load orders, ledger_balances, and ledger_transactions ONCE (zero N+1 queries)
+            earliest_order_ts_by_uid: Dict[int, str] = {}
+            uname_uid_map: Dict[str, int] = {}
+            _bulk_orders = []
+            if hasattr(repo, "get_all_orders"):
+                try:
+                    _bulk_orders = repo.get_all_orders() or []
+                except Exception:
+                    _bulk_orders = []
+            for o in _bulk_orders:
+                if not isinstance(o, dict):
+                    continue
+                o_uid = _extract_canonical_uid(o.get("telegram_id") or o.get("user_id"))
+                if o_uid is not None:
+                    ts_raw = o.get("created_at") or o.get("purchase_date") or o.get("submitted_at")
+                    if ts_raw and str(ts_raw).strip():
+                        ts_s = str(ts_raw).strip()
+                        if o_uid not in earliest_order_ts_by_uid or ts_s < earliest_order_ts_by_uid[o_uid]:
+                            earliest_order_ts_by_uid[o_uid] = ts_s
+                    raw_un = o.get("username") or o.get("user_name")
+                    if raw_un and str(raw_un).strip():
+                        clean_un = str(raw_un).strip().lstrip("@").lower()
+                        if clean_un and clean_un not in uname_uid_map:
+                            uname_uid_map[clean_un] = o_uid
+            for u_rec in users_list:
+                if isinstance(u_rec, dict):
+                    u_uid = _extract_canonical_uid(u_rec.get("telegram_id") or u_rec.get("user_id") or u_rec.get("id"))
+                    raw_un = u_rec.get("username")
+                    if u_uid is not None and raw_un and str(raw_un).strip():
+                        clean_un = str(raw_un).strip().lstrip("@").lower()
+                        if clean_un and clean_un not in uname_uid_map:
+                            uname_uid_map[clean_un] = u_uid
+
+            # Bulk-load ledger_balances ONCE
+            bulk_bal_map: Dict[str, Dict[str, Any]] = {}
+            _b_dao = getattr(repo, "balance_dao", None)
+            if _b_dao is not None and getattr(_b_dao, "_mock_storage", None):
+                for bk, bv in _b_dao._mock_storage.items():
+                    if isinstance(bv, dict):
+                        bulk_bal_map[str(bk).strip().lower()] = dict(bv)
+                        if bv.get("user_id") is not None:
+                            bulk_bal_map[str(bv["user_id"]).strip().lower()] = dict(bv)
+            if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
+                _bal_colls = ["ledger_balances"]
+                if _b_dao is not None and hasattr(_b_dao, "get_collection_name"):
+                    try:
+                        _bc = _b_dao.get_collection_name()
+                        if _bc and _bc not in _bal_colls:
+                            _bal_colls.insert(0, _bc)
+                    except Exception:
+                        pass
+                for _bcn in _bal_colls:
+                    try:
+                        for doc in repo.client.collection(_bcn).stream():
+                            bv = doc.to_dict() if hasattr(doc, "to_dict") else None
+                            if isinstance(bv, dict):
+                                bulk_bal_map[str(doc.id).strip().lower()] = bv
+                                if bv.get("user_id") is not None:
+                                    bulk_bal_map[str(bv["user_id"]).strip().lower()] = bv
+                    except Exception:
+                        pass
+
+            # Bulk-load and aggregate ledger_transactions ONCE
+            bulk_tx_net: Dict[str, int] = {}
+            _all_txs_bulk: List[Dict[str, Any]] = []
+            _l_dao = getattr(repo, "ledger_dao", None)
+            if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
+                _led_colls = ["ledger_transactions"]
+                if _l_dao is not None and hasattr(_l_dao, "get_collection_name"):
+                    try:
+                        _lc = _l_dao.get_collection_name()
+                        if _lc and _lc not in _led_colls:
+                            _led_colls.insert(0, _lc)
+                    except Exception:
+                        pass
+                for _lcn in _led_colls:
+                    try:
+                        _batch_txs = [d.to_dict() or {} for d in repo.client.collection(_lcn).stream()]
+                        if _batch_txs:
+                            _all_txs_bulk.extend(_batch_txs)
+                    except Exception:
+                        pass
+            if not _all_txs_bulk and _l_dao is not None and getattr(_l_dao, "_mock_storage", None):
+                _all_txs_bulk = [dict(v) for v in _l_dao._mock_storage.values() if isinstance(v, dict)]
+            if not _all_txs_bulk:
+                _mock_led = (getattr(repo, "_mock_data", None) or {}).get("ledger_transactions", {})
+                if isinstance(_mock_led, dict):
+                    _all_txs_bulk = [dict(v) for v in _mock_led.values() if isinstance(v, dict)]
+            for tx in _all_txs_bulk:
+                if not isinstance(tx, dict):
+                    continue
+                lines = tx.get("lines") or []
+                if isinstance(lines, list) and lines:
+                    for line in lines:
+                        if not isinstance(line, dict):
+                            continue
+                        acc_id = str(line.get("account_id") or "")
+                        if acc_id.startswith("Liability:UserBalance:"):
+                            acc_user = acc_id.split(":")[-1].strip().lower()
+                            amt = int(line.get("amount_minor") or 0)
+                            direction_l = str(line.get("direction") or "").upper()
+                            delta = amt if direction_l == "CREDIT" else -amt
+                            bulk_tx_net[acc_user] = bulk_tx_net.get(acc_user, 0) + delta
+                            tx_uid = tx.get("user_id") or tx.get("telegram_id")
+                            if tx_uid is not None:
+                                tx_uid_l = str(tx_uid).strip().lower()
+                                if tx_uid_l != acc_user:
+                                    bulk_tx_net[tx_uid_l] = bulk_tx_net.get(tx_uid_l, 0) + delta
+                elif tx.get("amount_minor") is not None:
+                    tk = tx.get("user_id") or tx.get("telegram_id") or tx.get("account_id")
+                    if tk is not None:
+                        tks = str(tk).strip().lower()
+                        bulk_tx_net[tks] = bulk_tx_net.get(tks, 0) + int(tx.get("amount_minor") or 0)
+
+            now_iso_fallback = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+            # Augment each user in list in pure O(1) memory lookups
             augmented_users = []
             for u in users_list:
                 u_item = dict(u) if isinstance(u, dict) else {}
@@ -4917,19 +5051,57 @@ def handle_admin_api_request(
                 u_item["telegram_id"] = uid
                 if not u_item.get("id"):
                     u_item["id"] = uid
-                u_item["created_at"] = _resolve_user_created_at(
-                    u_item,
-                    uid if isinstance(uid, int) else _extract_canonical_uid(uid),
-                )
+
+                resolved_ts = None
+                for k in ("created_at", "joined_at", "registered_at", "updated_at", "last_active", "first_seen_at"):
+                    v = u_item.get(k)
+                    if v is not None and str(v).strip() and str(v).strip().upper() != "N/A":
+                        resolved_ts = str(v).strip()
+                        break
+                if not resolved_ts:
+                    uid_int = uid if isinstance(uid, int) else _extract_canonical_uid(uid)
+                    if uid_int is not None and uid_int in earliest_order_ts_by_uid:
+                        resolved_ts = earliest_order_ts_by_uid[uid_int]
+                u_item["created_at"] = resolved_ts or now_iso_fallback
+
                 u_status = str(u_item.get("account_status") or u_item.get("status") or "ACTIVE").upper()
                 u_item["status"] = u_status
                 u_item["account_status"] = u_status
                 if uid:
-                    b = _resolve_authoritative_user_balance(u_item, uid)
-                    u_item["balance_minor"] = b["balance_minor"]
-                    u_item["balance_paisa"] = b["balance_paisa"]
-                    u_item["available_paisa"] = b["available_paisa"]
-                    u_item["pending_minor"] = b["pending_minor"]
+                    cand_keys = _collect_user_balance_keys(u_item, uid)
+                    best_bal = None
+                    for ck in cand_keys:
+                        b_cand = bulk_bal_map.get(str(ck).strip().lower())
+                        if isinstance(b_cand, dict):
+                            if best_bal is None:
+                                best_bal = b_cand
+                            if int(b_cand.get("available_paisa", 0) or 0) != 0 or int(b_cand.get("reserved_paisa", 0) or 0) != 0:
+                                best_bal = b_cand
+                                break
+                    avail_minor = int((best_bal or {}).get("available_paisa") or (best_bal or {}).get("balance_minor") or 0)
+                    res_minor = int((best_bal or {}).get("reserved_paisa") or (best_bal or {}).get("pending_minor") or 0)
+                    if avail_minor == 0:
+                        tx_net = None
+                        for ck in cand_keys:
+                            ck_l = str(ck).strip().lower()
+                            if ck_l in bulk_tx_net:
+                                tx_net = (tx_net or 0) + bulk_tx_net[ck_l] if False else bulk_tx_net[ck_l]
+                                if tx_net != 0:
+                                    break
+                        if tx_net is not None and tx_net != 0:
+                            avail_minor = tx_net
+                    if avail_minor == 0:
+                        u_rec_bal = u_item.get("available_paisa")
+                        if u_rec_bal is None:
+                            u_rec_bal = u_item.get("balance_paisa")
+                        if u_rec_bal is None:
+                            u_rec_bal = u_item.get("balance_minor")
+                        if u_rec_bal is not None and int(u_rec_bal or 0) != 0:
+                            avail_minor = int(u_rec_bal or 0)
+                    u_item["balance_minor"] = avail_minor
+                    u_item["balance_paisa"] = avail_minor
+                    u_item["available_paisa"] = avail_minor
+                    u_item["pending_minor"] = res_minor
                 avail_minor = int(u_item.get("balance_minor") or 0)
                 res_minor = int(u_item.get("pending_minor") or 0)
                 u_item["balance_minor"] = avail_minor
@@ -4998,6 +5170,240 @@ def handle_admin_api_request(
                     json.dumps({"success": False, "error": "invalid_user_id", "message": "Valid User ID or username is required."}).encode("utf-8"),
                 )
 
+            def _get_user_identity_aliases(target_key: Any, u_rec: Optional[Dict[str, Any]] = None) -> Tuple[List[str], set]:
+                ordered: List[str] = []
+                lower_set: set = set()
+
+                def _add_alias(val: Any) -> None:
+                    if val is None or isinstance(val, bool):
+                        return
+                    s = str(val).strip()
+                    if not s or s.lower() in ("none", "null", "0", "n/a"):
+                        return
+                    if s not in ordered:
+                        ordered.append(s)
+                    lower_set.add(s.lower())
+                    if s.startswith("@"):
+                        clean = s.lstrip("@")
+                        if clean and clean not in ordered:
+                            ordered.append(clean)
+                        if clean:
+                            lower_set.add(clean.lower())
+                    elif not s.lstrip("-").isdigit():
+                        at_s = f"@{s}"
+                        if at_s not in ordered:
+                            ordered.append(at_s)
+                        lower_set.add(at_s.lower())
+
+                _add_alias(target_key)
+                if isinstance(u_rec, dict):
+                    _add_alias(u_rec.get("telegram_id"))
+                    _add_alias(u_rec.get("id"))
+                    _add_alias(u_rec.get("user_id"))
+                    _add_alias(u_rec.get("username"))
+
+                # Link numeric telegram_id <-> @username if orders/withdrawals have one for this user
+                if isinstance(u_rec, dict) and u_rec.get("username") and not _extract_canonical_uid(u_rec.get("telegram_id")):
+                    uname_clean = str(u_rec.get("username") or "").strip().lstrip("@").lower()
+                    if uname_clean:
+                        _u_map = _build_username_uid_map()
+                        if uname_clean in _u_map:
+                            _add_alias(_u_map[uname_clean])
+                return ordered, lower_set
+
+            def _record_belongs_to_aliases(rec: Any, lower_set: set) -> bool:
+                if not isinstance(rec, dict):
+                    return False
+                for fld in ("user_id", "telegram_id", "username"):
+                    v = rec.get(fld)
+                    if v is not None and str(v).strip().lower() in lower_set:
+                        return True
+                acct = str(rec.get("account_id") or "").strip()
+                if acct and acct.split(":")[-1].strip().lower() in lower_set:
+                    return True
+                for arr_key in ("entries", "lines"):
+                    arr = rec.get(arr_key)
+                    if isinstance(arr, list):
+                        for ent in arr:
+                            if isinstance(ent, dict):
+                                ea = str(ent.get("account_id") or "").strip()
+                                if ea and ea.split(":")[-1].strip().lower() in lower_set:
+                                    return True
+                return False
+
+            def _collect_user_orders_withdrawals_txs(aliases_ordered: List[str], aliases_lower: set) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+                orders_out: List[Dict[str, Any]] = []
+                seen_oids: set = set()
+                for qk in aliases_ordered:
+                    batch = []
+                    if hasattr(repo, "list_orders_for_user"):
+                        try:
+                            batch = repo.list_orders_for_user(qk, limit=200)
+                        except Exception:
+                            batch = []
+                    elif hasattr(repo, "get_orders_by_user"):
+                        try:
+                            batch = repo.get_orders_by_user(qk)
+                        except Exception:
+                            batch = []
+                    if isinstance(batch, list):
+                        for o in batch:
+                            if isinstance(o, dict) and _record_belongs_to_aliases(o, aliases_lower):
+                                oid = o.get("order_code") or o.get("id") or o.get("order_id")
+                                if oid and oid in seen_oids:
+                                    continue
+                                if oid:
+                                    seen_oids.add(oid)
+                                orders_out.append(o)
+                orders_out.sort(key=lambda x: str(x.get("created_at") or x.get("submitted_at") or ""), reverse=True)
+
+                withdrawals_out: List[Dict[str, Any]] = []
+                seen_wids: set = set()
+                for qk in aliases_ordered:
+                    w_batch = []
+                    if hasattr(repo, "list_payouts_for_user"):
+                        try:
+                            w_batch = repo.list_payouts_for_user(qk, limit=100)
+                        except Exception:
+                            w_batch = []
+                    elif hasattr(repo, "get_payouts_by_user"):
+                        try:
+                            w_batch = repo.get_payouts_by_user(qk)
+                        except Exception:
+                            w_batch = []
+                    if isinstance(w_batch, list):
+                        for w in w_batch:
+                            if isinstance(w, dict) and _record_belongs_to_aliases(w, aliases_lower):
+                                wid = w.get("payout_code") or w.get("id") or w.get("payout_id")
+                                if wid and wid in seen_wids:
+                                    continue
+                                if wid:
+                                    seen_wids.add(wid)
+                                withdrawals_out.append(w)
+                withdrawals_out.sort(key=lambda x: str(x.get("created_at") or x.get("requested_at") or ""), reverse=True)
+
+                txs_out: List[Dict[str, Any]] = []
+                seen_txids: set = set()
+                if hasattr(repo, "list_ledger_transactions_for_user"):
+                    for qk in aliases_ordered:
+                        try:
+                            tx_batch = repo.list_ledger_transactions_for_user(qk, limit=100)
+                        except Exception:
+                            tx_batch = []
+                        if isinstance(tx_batch, list):
+                            for t in tx_batch:
+                                if isinstance(t, dict) and _record_belongs_to_aliases(t, aliases_lower):
+                                    tid_k = t.get("entry_code") or t.get("entry_id") or t.get("transaction_id") or t.get("id")
+                                    if tid_k and tid_k in seen_txids:
+                                        continue
+                                    if tid_k:
+                                        seen_txids.add(tid_k)
+                                    txs_out.append(t)
+                txs_out.sort(key=lambda x: str(x.get("created_at") or x.get("timestamp") or ""), reverse=True)
+                return orders_out, withdrawals_out, txs_out
+
+            def _compute_product_breakdown_from_orders(orders_list: List[Dict[str, Any]], aliases_ordered: List[str], bal_dict: Dict[str, Any]) -> Tuple[int, int, int, int]:
+                if orders_list:
+                    a_gpc = 0
+                    a_coup = 0
+                    r_gpc = 0
+                    r_coup = 0
+                    for o in orders_list:
+                        if not isinstance(o, dict):
+                            continue
+                        st = str(o.get("submission_status") or o.get("status") or "").upper()
+                        f_st = str(o.get("financial_status") or "").upper()
+                        itype = str(o.get("item_type") or o.get("category") or "GPC").upper()
+                        is_coupon = ("COUPON" in itype or "IN_APP" in itype or "PLAY_POINT" in itype)
+                        rev_p = _safe_int_val(o.get("reversed_paisa") or 0)
+                        is_ref = bool(
+                            st in ("REFUNDED", "REVERSED", "VOIDED")
+                            or f_st in ("REVERSED", "REFUNDED", "VOIDED")
+                            or o.get("is_refunded")
+                            or rev_p > 0
+                        )
+                        is_ver = bool(st in ("APPROVED", "PROCESSED", "COMPLETED", "VERIFIED", "CREDITED") or f_st == "CREDITED")
+                        if is_ref:
+                            if is_coupon:
+                                r_coup += 1
+                            else:
+                                r_gpc += 1
+                        elif is_ver:
+                            if is_coupon:
+                                a_coup += 1
+                            else:
+                                a_gpc += 1
+                    return a_gpc, a_coup, r_gpc, r_coup
+                if hasattr(repo, "get_user_product_balances"):
+                    for qk in aliases_ordered:
+                        try:
+                            pb = repo.get_user_product_balances(qk) or {}
+                            if any(int(pb.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon")):
+                                return (
+                                    int(pb.get("available_gpc", 0) or 0),
+                                    int(pb.get("available_coupon", 0) or 0),
+                                    int(pb.get("refunded_gpc", 0) or 0),
+                                    int(pb.get("refunded_coupon", 0) or 0),
+                                )
+                        except Exception:
+                            pass
+                return (
+                    int(bal_dict.get("available_gpc", 0) or 0),
+                    int(bal_dict.get("available_coupon", 0) or 0),
+                    int(bal_dict.get("refunded_gpc", 0) or 0),
+                    int(bal_dict.get("refunded_coupon", 0) or 0),
+                )
+
+            def _collect_merged_payment_methods(aliases_ordered: List[str], u_rec: Dict[str, Any], w_list: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+                merged: Dict[str, Any] = {}
+                if hasattr(repo, "get_user_payment_methods"):
+                    for qk in aliases_ordered:
+                        try:
+                            pm = repo.get_user_payment_methods(qk)
+                            if isinstance(pm, dict):
+                                for pk, pv in pm.items():
+                                    if pv is not None and str(pv).strip() and pk not in merged:
+                                        merged[pk] = pv
+                        except Exception:
+                            pass
+                for inline_k in ("bkash", "nagad", "rocket", "upay", "cellfin_mobile_number", "cellfin_account_name", "binance_uid", "binance_username", "binance_pay_id", "bank_account_number", "bank_name", "bank_account_holder"):
+                    iv = u_rec.get(inline_k)
+                    if iv is not None and str(iv).strip() and inline_k not in merged:
+                        merged[inline_k] = iv
+                hist_map: Dict[str, Dict[str, Any]] = {}
+                for w in w_list:
+                    if not isinstance(w, dict):
+                        continue
+                    m_name = str(w.get("payment_method") or w.get("method") or w.get("payout_method") or "").strip()
+                    acct = str(w.get("recipient_wallet") or w.get("account_number") or w.get("wallet_details") or w.get("wallet_number") or w.get("bank_account_number") or w.get("binance_uid") or "").strip()
+                    if not m_name:
+                        continue
+                    hkey = f"{m_name.lower()}|{acct}"
+                    if hkey not in hist_map:
+                        hist_map[hkey] = {"method": m_name, "account": acct, "payout_count": 0}
+                    hist_map[hkey]["payout_count"] += 1
+                return merged, list(hist_map.values())
+
+            def _collect_user_notes(aliases_ordered: List[str], limit: int = 50) -> Tuple[List[Dict[str, Any]], int]:
+                if not hasattr(repo, "list_admin_notes"):
+                    return [], 0
+                notes_out: List[Dict[str, Any]] = []
+                seen_nids: set = set()
+                for qk in aliases_ordered:
+                    try:
+                        n_batch, _ = repo.list_admin_notes(qk, limit=limit, offset=0)
+                        if isinstance(n_batch, list):
+                            for n in n_batch:
+                                if isinstance(n, dict):
+                                    nid = n.get("id") or n.get("note_id") or f"{n.get('created_at')}|{n.get('content')}"
+                                    if nid not in seen_nids:
+                                        seen_nids.add(nid)
+                                        notes_out.append(n)
+                    except Exception:
+                        pass
+                notes_out.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
+                return notes_out[:limit], len(notes_out)
+
             # GET /api/admin/users/{user_id} — User profile
             if len(parts) == 4 and norm_method == "GET":
                 resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
@@ -5009,15 +5415,21 @@ def handle_admin_api_request(
                         json.dumps({"success": False, "error": "user_not_found", "message": "User not found."}).encode("utf-8"),
                     )
 
-                bal = _resolve_authoritative_user_balance(user, resolved_uid if resolved_uid is not None else target_user_id)
+                eff_key = resolved_uid if resolved_uid is not None else target_user_id
+                aliases_ordered, aliases_lower = _get_user_identity_aliases(eff_key, user)
+                bal = _resolve_authoritative_user_balance(user, eff_key)
 
-                p_methods = (repo.get_user_payment_methods(resolved_uid) if hasattr(repo, "get_user_payment_methods") else None) if resolved_uid is not None else None
-                if not isinstance(p_methods, dict):
-                    p_methods = {}
-                masked_methods = {k: mask_wallet_account(v) for k, v in p_methods.items() if v}
+                orders_u, withdrawals_u, txs_u = _collect_user_orders_withdrawals_txs(aliases_ordered, aliases_lower)
+                raw_methods, hist_methods = _collect_merged_payment_methods(aliases_ordered, user, withdrawals_u)
+                masked_methods = {k: mask_wallet_account(v) for k, v in raw_methods.items() if v}
+
+                avail_gpc_u, avail_coupon_u, ref_gpc_u, ref_coupon_u = _compute_product_breakdown_from_orders(orders_u, aliases_ordered, bal)
+                active_w_st = {"REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"}
+                w_pending_p = sum(_safe_int_val(w.get("amount_minor") or w.get("amount_paisa") or 0) for w in withdrawals_u if str(w.get("status") or "").upper() in active_w_st)
+                w_paid_p = sum(_safe_int_val(w.get("amount_minor") or w.get("amount_paisa") or 0) for w in withdrawals_u if str(w.get("status") or "").upper() == "PAID")
 
                 u_dict = dict(user)
-                resolved_created = _resolve_user_created_at(u_dict, target_user_id)
+                resolved_created = _resolve_user_created_at(u_dict, resolved_uid if isinstance(resolved_uid, int) else None)
                 u_dict["created_at"] = resolved_created
                 u_dict["registered_at"] = u_dict.get("registered_at") or resolved_created
                 u_status = str(u_dict.get("account_status") or u_dict.get("status") or "ACTIVE").upper()
@@ -5025,28 +5437,38 @@ def handle_admin_api_request(
                 u_dict["account_status"] = u_status
                 u_dict["is_blocked"] = bool(u_status in ("BLOCKED", "SUSPENDED") or u_dict.get("is_blocked"))
                 u_dict["user_id"] = target_user_id
-                u_dict["telegram_id"] = target_user_id
+                u_dict["telegram_id"] = resolved_uid if resolved_uid is not None else target_user_id
                 avail_minor = _safe_int_val(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
-                res_minor = _safe_int_val(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
-                life_minor = _safe_int_val(bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0))
+                res_minor = max(_safe_int_val(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0)), w_pending_p)
+                life_minor = max(_safe_int_val(bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0)), w_paid_p)
 
                 u_dict["available_bdt"] = _safe_minor_to_bdt(avail_minor)
                 u_dict["reserved_bdt"] = _safe_minor_to_bdt(res_minor)
+                u_dict["pending_bdt"] = _safe_minor_to_bdt(res_minor)
+                u_dict["pending_payouts_bdt"] = _safe_minor_to_bdt(res_minor)
                 u_dict["lifetime_paid_bdt"] = _safe_minor_to_bdt(life_minor)
+                u_dict["lifetime_disbursed_bdt"] = _safe_minor_to_bdt(life_minor)
                 u_dict["balance_minor"] = avail_minor
                 u_dict["pending_minor"] = res_minor
+                u_dict["available_gpc"] = avail_gpc_u
+                u_dict["available_coupon"] = avail_coupon_u
+                u_dict["refunded_gpc"] = ref_gpc_u
+                u_dict["refunded_coupon"] = ref_coupon_u
+                u_dict["product_balances"] = {
+                    "available_gpc": avail_gpc_u,
+                    "available_coupon": avail_coupon_u,
+                    "refunded_gpc": ref_gpc_u,
+                    "refunded_coupon": ref_coupon_u,
+                }
                 u_dict["payment_methods_masked"] = masked_methods
-
-                cnt = 0
-                if hasattr(repo, "count_orders_for_user") and callable(repo.count_orders_for_user):
-                    try:
-                        c_res = repo.count_orders_for_user(target_user_id)
-                        if isinstance(c_res, int):
-                            cnt = c_res
-                    except Exception:
-                        pass
-                u_dict["total_orders"] = cnt
-                return 200, base_headers, json.dumps({"success": True, "user": u_dict}).encode("utf-8")
+                u_dict["historical_payout_methods"] = hist_methods
+                u_dict["orders"] = orders_u
+                u_dict["withdrawals"] = withdrawals_u
+                u_dict["transactions"] = txs_u
+                u_notes, _ = _collect_user_notes(aliases_ordered, limit=50)
+                u_dict["notes"] = u_notes
+                u_dict["total_orders"] = len(orders_u)
+                return 200, base_headers, _safe_json_dumps({"success": True, "user": u_dict})
 
             # GET /api/admin/users/{user_id}/orders
             if len(parts) == 5 and parts[4] == "orders" and norm_method == "GET":
@@ -5171,25 +5593,23 @@ def handle_admin_api_request(
                     actor_role = getattr(session, "user_data", {}).get("role", "Super Admin" if is_super else "Support Agent")
 
                     # 3. Retrieve Financial Balances & Metrics (Integer Paisa)
+                    aliases_ordered, aliases_lower = _get_user_identity_aliases(eff_prof_key, user)
                     bal = _resolve_authoritative_user_balance(user, eff_prof_key)
+                    orders, withdrawals, user_transactions = _collect_user_orders_withdrawals_txs(aliases_ordered, aliases_lower)
 
                     avail_minor = _safe_int_val(bal.get("available_paisa") if bal.get("available_paisa") is not None else bal.get("balance_minor", 0))
                     res_minor = _safe_int_val(bal.get("reserved_paisa") if bal.get("reserved_paisa") is not None else bal.get("pending_minor", 0))
                     life_minor = _safe_int_val(bal.get("lifetime_paid_paisa") if bal.get("lifetime_paid_paisa") is not None else bal.get("lifetime_paid_minor", 0))
                     life_earned_minor = _safe_int_val(bal.get("lifetime_earned_paisa") if bal.get("lifetime_earned_paisa") is not None else bal.get("lifetime_earned_minor", 0))
 
-                    # Product balances (GPC & Coupon counts from Repo)
-                    prod_balances = {}
-                    if hasattr(repo, "get_user_product_balances"):
-                        try:
-                            prod_balances = repo.get_user_product_balances(target_user_id) or {}
-                        except Exception as pb_exc:
-                            logger.warning("Error fetching product balances for user %s: %s", target_user_id, pb_exc)
-                            prod_balances = {}
-                    avail_gpc = int(prod_balances.get("available_gpc", bal.get("available_gpc", 0)) or 0)
-                    avail_coupon = int(prod_balances.get("available_coupon", bal.get("available_coupon", 0)) or 0)
-                    ref_gpc = int(prod_balances.get("refunded_gpc", bal.get("refunded_gpc", 0)) or 0)
-                    ref_coupon = int(prod_balances.get("refunded_coupon", bal.get("refunded_coupon", 0)) or 0)
+                    active_w_statuses_pre = {"REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"}
+                    w_pending_pre = sum(_safe_int_val(w.get("amount_minor") or w.get("amount_paisa") or 0) for w in withdrawals if str(w.get("status") or "").upper() in active_w_statuses_pre)
+                    w_paid_pre = sum(_safe_int_val(w.get("amount_minor") or w.get("amount_paisa") or 0) for w in withdrawals if str(w.get("status") or "").upper() == "PAID")
+                    res_minor = max(res_minor, w_pending_pre)
+                    life_minor = max(life_minor, w_paid_pre)
+
+                    # Product balances (GPC & Coupon counts unified across all user aliases)
+                    avail_gpc, avail_coupon, ref_gpc, ref_coupon = _compute_product_breakdown_from_orders(orders, aliases_ordered, bal)
 
                     # Effective rates & real-bot formula calculation
                     from app.services.settings_service import DEFAULT_RATES
@@ -5294,15 +5714,8 @@ def handle_admin_api_request(
                         "calculated_product_reward_bdt": calc_bot_reward_bdt,
                     }
 
-                    # 4. Retrieve Saved Payment Methods & Apply Role-Based Privacy Masking
-                    raw_methods = None
-                    if hasattr(repo, "get_user_payment_methods"):
-                        try:
-                            raw_methods = repo.get_user_payment_methods(target_user_id)
-                        except Exception:
-                            raw_methods = None
-                    if not isinstance(raw_methods, dict):
-                        raw_methods = {}
+                    # 4. Retrieve Saved Payment Methods & Historical Payout Methods
+                    raw_methods, hist_payout_methods = _collect_merged_payment_methods(aliases_ordered, user, withdrawals)
 
                     # Create masked variants
                     masked_methods = {}
@@ -5316,83 +5729,7 @@ def handle_admin_api_request(
 
                     active_payment_methods = dict(raw_methods) if is_super else dict(masked_methods)
 
-                    # Build strict canonical identifier set for THIS single user only
-                    _strict_keys_ordered: list = []
-                    _strict_keys_lower: set = set()
-
-                    def _add_strict_key(val):
-                        if val is None or isinstance(val, bool):
-                            return
-                        s = str(val).strip()
-                        if not s or s.lower() in ("none", "null", "0", "n/a"):
-                            return
-                        if s not in _strict_keys_ordered:
-                            _strict_keys_ordered.append(s)
-                        _strict_keys_lower.add(s.lower())
-                        if s.startswith("@"):
-                            clean = s.lstrip("@")
-                            if clean and clean not in _strict_keys_ordered:
-                                _strict_keys_ordered.append(clean)
-                            if clean:
-                                _strict_keys_lower.add(clean.lower())
-                        elif not s.lstrip("-").isdigit():
-                            at_s = f"@{s}"
-                            if at_s not in _strict_keys_ordered:
-                                _strict_keys_ordered.append(at_s)
-                            _strict_keys_lower.add(at_s.lower())
-
-                    _add_strict_key(eff_prof_key)
-                    _add_strict_key(target_user_id)
-                    _add_strict_key(user.get("telegram_id"))
-                    _add_strict_key(user.get("id"))
-                    _add_strict_key(user.get("username"))
-
-                    def _record_belongs_to_user(rec: dict) -> bool:
-                        if not isinstance(rec, dict):
-                            return False
-                        for fld in ("user_id", "telegram_id", "username"):
-                            v = rec.get(fld)
-                            if v is not None and str(v).strip().lower() in _strict_keys_lower:
-                                return True
-                        acct = str(rec.get("account_id") or "").strip()
-                        if acct:
-                            tail = acct.split(":")[-1].strip().lower()
-                            if tail in _strict_keys_lower:
-                                return True
-                        entries_arr = rec.get("entries")
-                        if isinstance(entries_arr, list):
-                            for ent in entries_arr:
-                                if isinstance(ent, dict):
-                                    ea = str(ent.get("account_id") or "").strip()
-                                    if ea and ea.split(":")[-1].strip().lower() in _strict_keys_lower:
-                                        return True
-                        return False
-
-                    # 5. Retrieve Order History & Calculate Summary
-                    orders = []
-                    _seen_order_ids = set()
-                    for _qk in _strict_keys_ordered:
-                        _batch = []
-                        if hasattr(repo, "list_orders_for_user"):
-                            try:
-                                _batch = repo.list_orders_for_user(_qk, limit=100)
-                            except Exception:
-                                _batch = []
-                        elif hasattr(repo, "get_orders_by_user"):
-                            try:
-                                _batch = repo.get_orders_by_user(_qk)
-                            except Exception:
-                                _batch = []
-                        if isinstance(_batch, list):
-                            for _o in _batch:
-                                if isinstance(_o, dict) and _record_belongs_to_user(_o):
-                                    _oid = _o.get("order_code") or _o.get("id") or _o.get("order_id")
-                                    if _oid and _oid in _seen_order_ids:
-                                        continue
-                                    if _oid:
-                                        _seen_order_ids.add(_oid)
-                                    orders.append(_o)
-
+                    # 5. Process Order History & Summary (already collected across aliases)
                     approved_count = 0
                     rejected_count = 0
                     pending_count = 0
@@ -5483,31 +5820,7 @@ def handle_admin_api_request(
                         "total_refunded_bdt": _safe_minor_to_bdt(total_refunded_paisa),
                     }
 
-                    # 6. Retrieve Withdrawals & Mask Account Details for Non-Super Admin
-                    withdrawals = []
-                    _seen_withdrawal_ids = set()
-                    for _qk in _strict_keys_ordered:
-                        _w_batch = []
-                        if hasattr(repo, "list_payouts_for_user"):
-                            try:
-                                _w_batch = repo.list_payouts_for_user(_qk, limit=50)
-                            except Exception:
-                                _w_batch = []
-                        elif hasattr(repo, "get_payouts_by_user"):
-                            try:
-                                _w_batch = repo.get_payouts_by_user(_qk)
-                            except Exception:
-                                _w_batch = []
-                        if isinstance(_w_batch, list):
-                            for _w in _w_batch:
-                                if isinstance(_w, dict) and _record_belongs_to_user(_w):
-                                    _wid = _w.get("payout_code") or _w.get("id") or _w.get("payout_id")
-                                    if _wid and _wid in _seen_withdrawal_ids:
-                                        continue
-                                    if _wid:
-                                        _seen_withdrawal_ids.add(_wid)
-                                    withdrawals.append(_w)
-
+                    # 6. Process Withdrawals & Mask Account Details for Non-Super Admin
                     sanitized_withdrawals = []
                     w_paid_count = 0
                     w_pending_count = 0
@@ -5573,26 +5886,7 @@ def handle_admin_api_request(
                         "total_pending_bdt": _safe_minor_to_bdt(w_pending_paisa),
                     }
 
-                    # Retrieve user ledger transactions (strictly scoped to THIS user's keys)
-                    user_transactions = []
-                    _seen_tx_ids = set()
-                    if hasattr(repo, "list_ledger_transactions_for_user"):
-                        for _qk in _strict_keys_ordered:
-                            try:
-                                _tx_batch = repo.list_ledger_transactions_for_user(_qk, limit=50)
-                            except Exception as l_exc:
-                                logger.warning("Error fetching ledger transactions for user %s: %s", _qk, l_exc)
-                                _tx_batch = []
-                            if isinstance(_tx_batch, list):
-                                for _t in _tx_batch:
-                                    if isinstance(_t, dict) and _record_belongs_to_user(_t):
-                                        _tid_key = _t.get("entry_code") or _t.get("entry_id") or _t.get("transaction_id") or _t.get("id")
-                                        if _tid_key and _tid_key in _seen_tx_ids:
-                                            continue
-                                        if _tid_key:
-                                            _seen_tx_ids.add(_tid_key)
-                                        user_transactions.append(_t)
-                    user_transactions.sort(key=lambda x: str(x.get("created_at") or x.get("timestamp") or ""), reverse=True)
+                    # Enrich user ledger transactions (already strictly scoped to THIS user's aliases)
                     user_transactions = user_transactions[:50]
                     for t in user_transactions:
                         if isinstance(t, dict):
@@ -5703,6 +5997,7 @@ def handle_admin_api_request(
                         "calculated_product_reward_bdt": calc_bot_reward_bdt,
                         "payment_methods": active_payment_methods,
                         "payment_methods_masked": {k: mask_payment_account(v) for k, v in raw_methods.items() if v},
+                        "historical_payout_methods": hist_payout_methods,
                         "orders": sanitized_orders,
                         "orders_summary": orders_summary,
                         "withdrawals": sanitized_withdrawals,
@@ -5710,6 +6005,7 @@ def handle_admin_api_request(
                         "refunds": user_refunds,
                         "refunds_summary": refunds_summary,
                         "transactions": user_transactions,
+                        "notes": _collect_user_notes(aliases_ordered, limit=50)[0],
                         "referrals": referral_info,
                         "privacy_mode": "unmasked" if is_super else "masked",
                         "actor_role": actor_role,
@@ -6505,7 +6801,7 @@ def handle_admin_api_request(
                         json.dumps({"success": False, "error": "user_not_found", "message": f"User '{target_user_id}' not found."}).encode("utf-8"),
                     )
 
-                note_text = str(json_payload.get("note") or "").strip()
+                note_text = str(json_payload.get("note") or json_payload.get("content") or "").strip()
                 if not note_text:
                     return (
                         400,
@@ -6588,7 +6884,8 @@ def handle_admin_api_request(
                 except (ValueError, TypeError):
                     limit, offset = 20, 0
 
-                notes, total = repo.list_admin_notes(resolved_uid, limit=limit, offset=offset)
+                aliases_notes, _ = _get_user_identity_aliases(resolved_uid, user)
+                notes, total = _collect_user_notes(aliases_notes, limit=limit)
                 return (
                     200,
                     base_headers,
@@ -6604,7 +6901,7 @@ def handle_admin_api_request(
     # -------------------------------------------------------------------------
     # 8. WITHDRAWAL MANAGEMENT MODULE
     # -------------------------------------------------------------------------
-    if section == "withdrawals":
+    if section in ("withdrawals", "payouts"):
         # GET /api/admin/withdrawals — Paginated withdrawal list with FIFO ordering for pending
         if len(parts) == 3 and norm_method == "GET":
             # RBAC Permission Check
@@ -6681,21 +6978,35 @@ def handle_admin_api_request(
                         w["raw_status"] = cur_status
                         w["status"] = "REQUESTED"
 
-            # Augment withdrawals with user display name & handle
-            w_user_cache: Dict[Any, Any] = {}
+            # Bulk-load users ONCE to eliminate N+1 per-withdrawal user queries
+            w_user_cache: Dict[str, Any] = {}
+            _all_w_users: List[Dict[str, Any]] = []
+            if hasattr(repo, "get_all_users"):
+                try:
+                    _all_w_users = repo.get_all_users() or []
+                except Exception:
+                    _all_w_users = []
+            elif hasattr(repo, "list_users_paginated"):
+                try:
+                    _all_w_users, _ = repo.list_users_paginated(limit=100, offset=0)
+                except Exception:
+                    _all_w_users = []
+            for u_rec in _all_w_users:
+                if not isinstance(u_rec, dict):
+                    continue
+                for uk in (u_rec.get("id"), u_rec.get("telegram_id"), u_rec.get("user_id"), u_rec.get("username")):
+                    if uk is not None and str(uk).strip():
+                        uks = str(uk).strip().lower()
+                        w_user_cache[uks] = u_rec
+                        if not uks.startswith("@") and not uks.lstrip("-").isdigit():
+                            w_user_cache[f"@{uks}"] = u_rec
+                        elif uks.startswith("@"):
+                            w_user_cache[uks.lstrip("@")] = u_rec
+
             for w in withdrawals_list:
                 uid = w.get("user_id") or w.get("telegram_id")
                 if uid:
-                    if uid not in w_user_cache:
-                        u = None
-                        if hasattr(repo, "get_user"):
-                            u = repo.get_user(uid)
-                        if not u and hasattr(repo, "get_user_by_telegram_id"):
-                            u = repo.get_user_by_telegram_id(uid)
-                        if not u and hasattr(repo, "get_user_by_id"):
-                            u = repo.get_user_by_id(uid)
-                        w_user_cache[uid] = u if isinstance(u, dict) else {}
-                    u_prof = w_user_cache.get(uid, {})
+                    u_prof = w_user_cache.get(str(uid).strip().lower(), {})
                     u_disp = u_prof.get("display_name") or u_prof.get("first_name") or (f"@{str(u_prof.get('username')).strip().lstrip('@')}" if u_prof.get("username") else None)
                     if u_disp:
                         if not w.get("user_name"):
