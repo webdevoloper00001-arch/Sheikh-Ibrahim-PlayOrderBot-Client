@@ -1857,6 +1857,108 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertIn("• Coupon: 26.51", msg2)
         self.assertIn("• Total: 3260.50 BDT", msg2)
 
+    def test_25_balance_adjustment_requires_note_and_sends_telegram_notification(self):
+        import json
+        from unittest.mock import patch
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        uid = 77441122
+        uname = "notify_bal_user"
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": uname,
+            "first_name": "Notify User",
+        })
+        self.repo.invalidate_users_cache()
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "notif_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # (a) Empty / whitespace reason returns HTTP 400
+        for blank_reason in ("", "   "):
+            st_bad, _, b_bad = handle_admin_api_request(
+                method="POST",
+                path=f"/api/admin/users/{uid}/balance-adjustment",
+                headers=headers,
+                body_bytes=json.dumps({
+                    "amount_paisa": 50000,
+                    "direction": "CREDIT",
+                    "reason": blank_reason,
+                }).encode("utf-8"),
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st_bad, 400, b_bad.decode("utf-8", errors="ignore"))
+            self.assertEqual(json.loads(b_bad.decode("utf-8"))["error"], "missing_reason")
+
+        sent_notifications = []
+
+        def _fake_notify(chat_id, message_text, photo_base64=None, bot_token=None):
+            sent_notifications.append((chat_id, message_text))
+            return True
+
+        with patch("app.handlers.admin_api._safe_send_telegram_notification", side_effect=_fake_notify):
+            # (b) Credit +500.00 BDT with note -> Telegram notification sent with +500.00 BDT, note, and 500.00 BDT balance
+            st_cr, _, b_cr = handle_admin_api_request(
+                method="POST",
+                path=f"/api/admin/users/{uid}/balance-adjustment",
+                headers=headers,
+                body_bytes=json.dumps({
+                    "amount_paisa": 50000,
+                    "direction": "CREDIT",
+                    "reason": "Loyalty bonus for verified orders",
+                }).encode("utf-8"),
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st_cr, 200, b_cr.decode("utf-8", errors="ignore"))
+            cr_data = json.loads(b_cr.decode("utf-8"))
+            self.assertTrue(cr_data["telegram_notified"])
+            self.assertEqual(cr_data["new_balance_paisa"], 50000)
+            self.assertEqual(len(sent_notifications), 1)
+            cid1, txt1 = sent_notifications[0]
+            self.assertEqual(cid1, uid)
+            self.assertIn("+500.00 BDT", txt1)
+            self.assertIn("Note: Loyalty bonus for verified orders", txt1)
+            self.assertIn("Available Balance: 500.00 BDT", txt1)
+
+            # (c) Debit -200.00 BDT with note -> Telegram deduction notification sent with -200.00 BDT, note, and 300.00 BDT balance
+            st_db, _, b_db = handle_admin_api_request(
+                method="POST",
+                path=f"/api/admin/users/{uid}/balance-adjustment",
+                headers=headers,
+                body_bytes=json.dumps({
+                    "amount_paisa": 20000,
+                    "direction": "DEBIT",
+                    "reason": "Manual correction for duplicate credit",
+                }).encode("utf-8"),
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st_db, 200, b_db.decode("utf-8", errors="ignore"))
+            db_data = json.loads(b_db.decode("utf-8"))
+            self.assertTrue(db_data["telegram_notified"])
+            self.assertEqual(db_data["new_balance_paisa"], 30000)
+            self.assertEqual(len(sent_notifications), 2)
+            cid2, txt2 = sent_notifications[1]
+            self.assertEqual(cid2, uid)
+            self.assertIn("-200.00 BDT", txt2)
+            self.assertIn("Note: Manual correction for duplicate credit", txt2)
+            self.assertIn("Available Balance: 300.00 BDT", txt2)
+
 
 if __name__ == "__main__":
     unittest.main()

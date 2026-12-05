@@ -3004,15 +3004,21 @@ export function UserInspectionDrawer({
 
                           <div>
                             <label className="block text-xs font-semibold text-slate-700 mb-1">
-                              Mandatory Justification Reason <span className="text-rose-500">*</span>
+                              Audit Reason / Note (Sent to User via Telegram) <span className="text-rose-500">*</span>
                             </label>
                             <textarea
                               rows={2}
-                              placeholder="Audit explanation (e.g. Compensation for order verification delay, ticket #4912)..."
+                              required
+                              placeholder="Required note delivered to user via Telegram (e.g. Manual reward credit for ticket #4912)..."
                               value={adjustmentReason}
                               onChange={(e) => setAdjustmentReason(e.target.value)}
                               className="w-full text-xs rounded-xl border border-slate-200 p-2.5 bg-white focus:ring-2 focus:ring-brand-500 outline-none"
                             />
+                            {!adjustmentReason.trim() && (
+                              <p className="text-[11px] text-rose-600 mt-1">
+                                An audit reason / note is required before confirming this balance adjustment.
+                              </p>
+                            )}
                           </div>
 
                           <div>
@@ -3173,8 +3179,22 @@ export function UserInspectionDrawer({
                 </span>
               </div>
               <div className="pt-2 border-t border-slate-200">
-                <span className="text-slate-500 block text-[11px]">Audit Reason:</span>
-                <p className="font-medium text-slate-800 italic">{adjustmentReason}</p>
+                <span className="text-slate-500 block text-[11px]">
+                  Audit Reason / Note (Delivered to User via Telegram) <span className="text-rose-500">*</span>:
+                </span>
+                <textarea
+                  rows={2}
+                  required
+                  value={adjustmentReason}
+                  onChange={(e) => setAdjustmentReason(e.target.value)}
+                  placeholder="Enter mandatory note to send to the user..."
+                  className="w-full mt-1 text-xs rounded-lg border border-slate-200 p-2 bg-white focus:ring-2 focus:ring-brand-500 outline-none"
+                />
+                {!adjustmentReason.trim() && (
+                  <p className="text-[11px] text-rose-600 mt-1">
+                    A non-empty Audit Reason / Note is required to confirm this ledger mutation.
+                  </p>
+                )}
               </div>
             </div>
 
@@ -3198,6 +3218,7 @@ export function UserInspectionDrawer({
                 size="sm"
                 variant="primary"
                 isLoading={balanceSubmitting}
+                disabled={balanceSubmitting || !adjustmentReason.trim()}
                 onClick={handleExecuteBalanceAdjustment}
               >
                 Confirm Ledger Mutation

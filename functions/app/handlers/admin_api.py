@@ -6669,15 +6669,15 @@ def handle_admin_api_request(
                         }).encode("utf-8"),
                     )
 
-                reason = str(json_payload.get("reason") or "").strip()
-                if not reason or len(reason) < 3:
+                reason = str(json_payload.get("reason") or json_payload.get("note") or "").strip()
+                if not reason:
                     return (
                         400,
                         base_headers,
                         json.dumps({
                             "success": False,
                             "error": "missing_reason",
-                            "message": "A descriptive justification reason (minimum 3 characters) is required for balance adjustments.",
+                            "message": "A non-empty Audit Reason / Note is required for balance adjustments.",
                         }).encode("utf-8"),
                     )
 
@@ -6808,6 +6808,50 @@ def handle_admin_api_request(
                         except Exception:
                             pass
 
+                # Resolve numeric Telegram chat_id (including linked orders/withdrawals for handle-keyed users)
+                # and deliver direct Telegram notification safely without affecting the committed transaction.
+                telegram_notified = False
+                if not is_idempotent_replay:
+                    notify_chat_id = _extract_numeric_telegram_id(resolved_uid)
+                    if notify_chat_id is None and isinstance(user, dict):
+                        notify_chat_id = _extract_numeric_telegram_id(user.get("telegram_id")) or _extract_numeric_telegram_id(user.get("id"))
+                    if notify_chat_id is None:
+                        try:
+                            _aliases_ord, _ = _get_user_identity_aliases(resolved_uid, user)
+                            for _al in _aliases_ord:
+                                _cand_cid = _extract_numeric_telegram_id(_al)
+                                if _cand_cid is not None:
+                                    notify_chat_id = _cand_cid
+                                    break
+                        except Exception:
+                            pass
+                    if notify_chat_id is not None:
+                        amt_bdt_str = f"{Decimal(str(amount_paisa)) / Decimal('100'):.2f}"
+                        new_bal_bdt_str = f"{Decimal(str(new_avail_paisa)) / Decimal('100'):.2f}"
+                        if direction == "CREDIT":
+                            notify_msg = (
+                                "💰 Balance Credited by Admin\n\n"
+                                f"Amount: +{amt_bdt_str} BDT\n"
+                                f"Note: {reason}\n"
+                                f"Available Balance: {new_bal_bdt_str} BDT"
+                            )
+                        else:
+                            notify_msg = (
+                                "💸 Balance Deducted by Admin\n\n"
+                                f"Amount: -{amt_bdt_str} BDT\n"
+                                f"Note: {reason}\n"
+                                f"Available Balance: {new_bal_bdt_str} BDT"
+                            )
+                        try:
+                            telegram_notified = bool(_safe_send_telegram_notification(notify_chat_id, notify_msg))
+                        except Exception as n_exc:
+                            logger.warning(
+                                "Failed sending balance adjustment notification to chat_id=%s: %s",
+                                notify_chat_id,
+                                n_exc,
+                            )
+                            telegram_notified = False
+
                 return (
                     200,
                     base_headers,
@@ -6816,6 +6860,8 @@ def handle_admin_api_request(
                         "message": f"Successfully {direction.lower()}ed {amount_paisa} paisa to user {resolved_uid}.",
                         "is_idempotent_replay": is_idempotent_replay,
                         "transaction": journal_data,
+                        "reason": reason,
+                        "telegram_notified": telegram_notified,
                         "previous_balance_paisa": cur_avail_paisa,
                         "new_balance_paisa": new_avail_paisa,
                         "previous_balance_bdt": float(Decimal(str(cur_avail_paisa)) / Decimal("100")),
