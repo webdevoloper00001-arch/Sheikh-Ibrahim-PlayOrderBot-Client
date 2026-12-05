@@ -3073,6 +3073,117 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertEqual(prof["pending_bdt"], 0.0)
             self.assertEqual(prof["lifetime_paid_bdt"], 5000.0)
 
+    def test_40_zero_bot_profile_matches_admin_users_and_inspector_zero_no_500_ghost(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+        from app.handlers.user_handlers import show_profile
+
+        uid = 8560559988
+        uname = "ghost500_u"
+        # Stale user-row balance (500.00 BDT = 50000 paisa) + stale handle alias + orphaned ledger credit
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": uname,
+            "first_name": "GhostZero",
+            "language": "en",
+            "available_paisa": 50000,
+            "balance_paisa": 50000,
+            "balance_minor": 50000,
+        })
+        self.repo.client.collection("balances").document(str(uid)).set({
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 0,
+            "reserved_paisa": 0,
+            "lifetime_credited_paisa": 50000,
+            "lifetime_paid_paisa": 50000,
+            "available_gpc": 0,
+            "available_coupon": 0,
+        })
+        self.repo.client.collection("balances").document(f"@{uname}").set({
+            "user_id": f"@{uname}",
+            "available_paisa": 50000,
+            "reserved_paisa": 0,
+        })
+        self.repo.append_ledger_entry({
+            "entry_code": "TX-GHOST-500",
+            "user_id": uid,
+            "entry_type": "ORDER_CREDIT",
+            "amount_minor": 50000,
+            "reason": "Legacy credit before payout",
+        })
+        self.repo.invalidate_users_cache()
+
+        # 1. Bot My Profile shows 0 BDT
+        ctx = self._make_context()
+        u_prof = self._make_update(uid, uname, "GhostZero")
+        lp = asyncio.new_event_loop()
+        try:
+            lp.run_until_complete(show_profile(u_prof, ctx))
+        finally:
+            lp.close()
+        prof_txt = u_prof.effective_message.reply_text.call_args.args[0]
+        self.assertIn("Total: 0 BDT", prof_txt)
+
+        # 2. Admin Panel Users, User Detail, User Inspector, and Reconcile-Balance ALL report 0.00 BDT
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        nonce_reg = NonceRegistry()
+        admin_id = 889902
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "zero_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        st_l, _, b_l = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users?search={uname}&limit=20",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=nonce_reg,
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_l, 200)
+        users_found = json.loads(b_l.decode("utf-8"))["users"]
+        self.assertTrue(users_found)
+        self.assertEqual(users_found[0]["available_bdt"], 0.0)
+        self.assertEqual(users_found[0]["balance_minor"], 0)
+
+        for ep, key in ((f"/api/admin/users/{uid}", "user"), (f"/api/admin/users/{uid}/full-profile", "profile")):
+            st_e, _, b_e = handle_admin_api_request(
+                method="GET",
+                path=ep,
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=nonce_reg,
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st_e, 200)
+            obj = json.loads(b_e.decode("utf-8"))[key]
+            self.assertEqual(obj["available_bdt"], 0.0)
+            self.assertEqual(obj["balance_minor"], 0)
+
+        st_r, _, b_r = handle_admin_api_request(
+            method="POST",
+            path=f"/api/admin/users/{uid}/reconcile-balance",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=nonce_reg,
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_r, 200)
+        rec_data = json.loads(b_r.decode("utf-8"))
+        self.assertEqual(rec_data["available_paisa"], 0)
+        self.assertEqual(rec_data["available_bdt"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -468,7 +468,7 @@ class LedgerService:
             if _has_activity(bal):
                 return _normalize(bal)
 
-        # Fallback to users.balance_paisa / available_paisa if ledger_balances is empty
+        # Fallback to users.balance_paisa / available_paisa ONLY if no payouts already settled/reserved it
         if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_user"):
             for k in candidates:
                 try:
@@ -481,6 +481,20 @@ class LedgerService:
                             raw = u.get("balance_minor")
                         if raw is not None and int(raw or 0) != 0:
                             avail = int(raw or 0)
+                            # Verify stale user-row balance was not already withdrawn via PAID/active payouts
+                            w_settled_or_pending = 0
+                            if hasattr(self.firestore_repo, "query_collection_for_user_aliases"):
+                                for _w in (self.firestore_repo.query_collection_for_user_aliases("withdrawals", candidates, limit=200) or []):
+                                    if isinstance(_w, dict) and str(_w.get("status") or "").upper() in ("PAID", "REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"):
+                                        w_settled_or_pending += int(_w.get("amount_minor") or _w.get("amount_paisa") or 0)
+                            if w_settled_or_pending >= avail > 0:
+                                return {
+                                    "available_paisa": 0,
+                                    "reserved_paisa": 0,
+                                    "pending_paisa": 0,
+                                    "lifetime_credited_paisa": w_settled_or_pending,
+                                    "lifetime_paid_paisa": w_settled_or_pending,
+                                }
                             return {
                                 "available_paisa": avail,
                                 "reserved_paisa": int(u.get("reserved_paisa", 0) or 0),
@@ -498,6 +512,31 @@ class LedgerService:
             "lifetime_credited_paisa": 0,
             "lifetime_paid_paisa": 0,
         }
+
+    def reconcile_user_balance(
+        self,
+        user_id: Any,
+        username: Optional[str] = None,
+        user_record: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, int]:
+        """
+        Idempotently aligns `balances`, `users`, and handle-alias balance docs to the
+        canonical authoritative balance without deleting any historical records.
+        """
+        canonical = self.get_authoritative_user_balance(
+            user_id=user_id,
+            username=username,
+            user_record=user_record,
+        )
+        if self.firestore_repo is not None and hasattr(self.firestore_repo, "_sync_user_balance_aliases"):
+            try:
+                uid_key = user_id
+                if isinstance(user_record, dict):
+                    uid_key = user_record.get("telegram_id") or user_record.get("id") or user_id
+                self.firestore_repo._sync_user_balance_aliases(uid_key, canonical)
+            except Exception:
+                pass
+        return canonical
 
     def get_user_balance(self, user_id: int) -> Dict[str, int]:
         """

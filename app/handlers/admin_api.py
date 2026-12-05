@@ -5103,8 +5103,31 @@ def _handle_admin_api_request_inner(
             return net_avail if matched_any else None
 
         def _resolve_authoritative_user_balance(user_obj: Optional[Dict[str, Any]], primary_key: Any = None, backfill: bool = True) -> Dict[str, Any]:
+            # Delegate directly to the exact same canonical LedgerService engine used by Bot My Profile
+            try:
+                from app.services.ledger_service import LedgerService
+                l_svc = ledger_service or LedgerService(firestore_repo=repo)
+                u_name = user_obj.get("username") if isinstance(user_obj, dict) else None
+                eff_pk = primary_key
+                if eff_pk is None and isinstance(user_obj, dict):
+                    eff_pk = user_obj.get("telegram_id") or user_obj.get("user_id") or user_obj.get("id")
+                canon = l_svc.get_authoritative_user_balance(eff_pk, username=u_name, user_record=user_obj)
+                if isinstance(canon, dict):
+                    avail_val = int(canon.get("available_paisa", 0) or 0)
+                    res_val = int(canon.get("reserved_paisa", 0) or 0)
+                    out = dict(canon)
+                    out["available_paisa"] = avail_val
+                    out["balance_minor"] = avail_val
+                    out["balance_paisa"] = avail_val
+                    out["reserved_paisa"] = res_val
+                    out["pending_minor"] = res_val
+                    return out
+            except Exception:
+                pass
+
             cand_keys = _collect_user_balance_keys(user_obj, primary_key)
             best_bal: Optional[Dict[str, Any]] = None
+            has_bal_activity = False
             for ck in cand_keys:
                 b = None
                 if hasattr(repo, "get_user_balance"):
@@ -5120,9 +5143,12 @@ def _handle_admin_api_request_inner(
                 if isinstance(b, dict):
                     av = int(b.get("available_paisa") if b.get("available_paisa") is not None else b.get("balance_minor", 0) or 0)
                     rs = int(b.get("reserved_paisa") if b.get("reserved_paisa") is not None else b.get("pending_minor", 0) or 0)
-                    if best_bal is None or av != 0 or rs != 0:
+                    lc = int(b.get("lifetime_credited_paisa", 0) or 0)
+                    lp = int(b.get("lifetime_paid_paisa", 0) or 0)
+                    if best_bal is None or av != 0 or rs != 0 or lc != 0 or lp != 0:
                         best_bal = dict(b)
-                        if av != 0 or rs != 0:
+                        if av != 0 or rs != 0 or lc != 0 or lp != 0:
+                            has_bal_activity = True
                             break
             if best_bal is None:
                 best_bal = {}
@@ -5130,30 +5156,17 @@ def _handle_admin_api_request_inner(
             avail_val = int(best_bal.get("available_paisa") if best_bal.get("available_paisa") is not None else best_bal.get("balance_minor", 0) or 0)
             res_val = int(best_bal.get("reserved_paisa") if best_bal.get("reserved_paisa") is not None else best_bal.get("pending_minor", 0) or 0)
 
-            # Fallback 1: check user row fields if balances doc is 0
-            if avail_val == 0 and isinstance(user_obj, dict):
+            # Only fall back if canonical balances doc has ZERO activity (never resurrect spent/withdrawn 0 balances)
+            if not has_bal_activity and avail_val == 0 and res_val == 0 and isinstance(user_obj, dict):
                 for uk in ("available_paisa", "balance_paisa", "balance_minor"):
                     if user_obj.get(uk) is not None and int(user_obj.get(uk) or 0) != 0:
                         avail_val = int(user_obj.get(uk) or 0)
                         break
 
-            # Fallback 2: reconcile orphaned ledger_transactions onto balances & users when balance is 0
-            if avail_val == 0 and res_val == 0:
+            if not has_bal_activity and avail_val == 0 and res_val == 0:
                 ledger_net = _sum_ledger_balance_for_keys(cand_keys)
                 if ledger_net is not None and ledger_net > 0:
                     avail_val = ledger_net
-                    if backfill:
-                        for ck in cand_keys:
-                            if hasattr(repo, "update_balances"):
-                                try:
-                                    repo.update_balances(ck, available_paisa=avail_val, balance_minor=avail_val, balance_paisa=avail_val)
-                                except Exception:
-                                    pass
-                        if hasattr(repo, "update_user") and cand_keys:
-                            try:
-                                repo.update_user(cand_keys[0], available_paisa=avail_val, balance_paisa=avail_val, balance_minor=avail_val)
-                            except Exception:
-                                pass
 
             best_bal["available_paisa"] = avail_val
             best_bal["balance_minor"] = avail_val
@@ -5250,15 +5263,22 @@ def _handle_admin_api_request_inner(
                         if clean_un and clean_un not in uname_uid_map:
                             uname_uid_map[clean_un] = u_uid
 
-            # Bulk-load ledger_balances ONCE
+            # Bulk-load ledger_balances & SQLite balances ONCE
             bulk_bal_map: Dict[str, Dict[str, Any]] = {}
-            _b_dao = getattr(repo, "balance_dao", None)
-            if _b_dao is not None and getattr(_b_dao, "_mock_storage", None):
-                for bk, bv in _b_dao._mock_storage.items():
+            _mock_bal = (getattr(repo, "_mock_data", None) or {}).get("balances", {})
+            if isinstance(_mock_bal, dict):
+                for bk, bv in _mock_bal.items():
                     if isinstance(bv, dict):
                         bulk_bal_map[str(bk).strip().lower()] = dict(bv)
                         if bv.get("user_id") is not None:
                             bulk_bal_map[str(bv["user_id"]).strip().lower()] = dict(bv)
+            _b_dao = getattr(repo, "balance_dao", None)
+            if _b_dao is not None and getattr(_b_dao, "_mock_storage", None):
+                for bk, bv in _b_dao._mock_storage.items():
+                    if isinstance(bv, dict):
+                        bulk_bal_map.setdefault(str(bk).strip().lower(), dict(bv))
+                        if bv.get("user_id") is not None:
+                            bulk_bal_map.setdefault(str(bv["user_id"]).strip().lower(), dict(bv))
             if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
                 _bal_colls = ["ledger_balances"]
                 if _b_dao is not None and hasattr(_b_dao, "get_collection_name"):
@@ -5362,27 +5382,33 @@ def _handle_admin_api_request_inner(
                 if uid:
                     cand_keys = _collect_user_balance_keys(u_item, uid)
                     best_bal = None
+                    has_bal_activity = False
                     for ck in cand_keys:
                         b_cand = bulk_bal_map.get(str(ck).strip().lower())
                         if isinstance(b_cand, dict):
                             if best_bal is None:
                                 best_bal = b_cand
-                            if int(b_cand.get("available_paisa", 0) or 0) != 0 or int(b_cand.get("reserved_paisa", 0) or 0) != 0:
+                            _av = int(b_cand.get("available_paisa", 0) or 0)
+                            _rs = int(b_cand.get("reserved_paisa", 0) or 0)
+                            _lc = int(b_cand.get("lifetime_credited_paisa", 0) or 0)
+                            _lp = int(b_cand.get("lifetime_paid_paisa", 0) or 0)
+                            if _av != 0 or _rs != 0 or _lc != 0 or _lp != 0:
                                 best_bal = b_cand
+                                has_bal_activity = True
                                 break
                     avail_minor = int((best_bal or {}).get("available_paisa") or (best_bal or {}).get("balance_minor") or 0)
                     res_minor = int((best_bal or {}).get("reserved_paisa") or (best_bal or {}).get("pending_minor") or 0)
-                    if avail_minor == 0:
+                    if not has_bal_activity and avail_minor == 0:
                         tx_net = None
                         for ck in cand_keys:
                             ck_l = str(ck).strip().lower()
                             if ck_l in bulk_tx_net:
-                                tx_net = (tx_net or 0) + bulk_tx_net[ck_l] if False else bulk_tx_net[ck_l]
+                                tx_net = bulk_tx_net[ck_l]
                                 if tx_net != 0:
                                     break
                         if tx_net is not None and tx_net != 0:
                             avail_minor = tx_net
-                    if avail_minor == 0:
+                    if not has_bal_activity and avail_minor == 0:
                         u_rec_bal = u_item.get("available_paisa")
                         if u_rec_bal is None:
                             u_rec_bal = u_item.get("balance_paisa")
@@ -5695,6 +5721,30 @@ def _handle_admin_api_request_inner(
                         pass
                 notes_out.sort(key=lambda x: str(x.get("created_at") or ""), reverse=True)
                 return notes_out[:limit], len(notes_out)
+
+            # POST /api/admin/users/{user_id}/reconcile-balance — Idempotent canonical balance alignment
+            if len(parts) == 5 and parts[4] == "reconcile-balance" and norm_method == "POST":
+                resolved_uid, user = resolve_canonical_telegram_id(target_user_id, _resolved_user_pre)
+                if not user or not isinstance(user, dict):
+                    return (
+                        404,
+                        base_headers,
+                        json.dumps({"success": False, "error": "user_not_found", "message": "User not found."}).encode("utf-8"),
+                    )
+                eff_key = resolved_uid if resolved_uid is not None else target_user_id
+                from app.services.ledger_service import LedgerService
+                l_svc = ledger_service or LedgerService(firestore_repo=repo)
+                canon_bal = l_svc.reconcile_user_balance(eff_key, username=user.get("username"), user_record=user)
+                avail_m = int(canon_bal.get("available_paisa", 0) or 0)
+                res_m = int(canon_bal.get("reserved_paisa", 0) or 0)
+                return 200, base_headers, _safe_json_dumps({
+                    "success": True,
+                    "user_id": eff_key,
+                    "available_paisa": avail_m,
+                    "available_bdt": _safe_minor_to_bdt(avail_m),
+                    "reserved_paisa": res_m,
+                    "reserved_bdt": _safe_minor_to_bdt(res_m),
+                })
 
             # GET /api/admin/users/{user_id} — User profile
             if len(parts) == 4 and norm_method == "GET":
