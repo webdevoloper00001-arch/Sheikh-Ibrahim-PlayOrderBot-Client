@@ -977,7 +977,84 @@ class AdminSessionManager:
         self.firestore_repo = firestore_repo
         self._sessions: Dict[str, AdminSession] = {}  # token_digest -> AdminSession
         self._admin_session_map: Dict[int, List[str]] = {}  # user_id -> list of active token_digests
+        self._revoked_digests: Set[str] = set()
         self._lock = threading.RLock()
+
+    @staticmethod
+    def _get_signing_secret() -> bytes:
+        raw = (
+            os.getenv("ADMIN_SESSION_SECRET")
+            or os.getenv("ADMIN_API_SECRET")
+            or os.getenv("ADMIN_PASSWORD_HASH")
+            or os.getenv("TELEGRAM_BOT_TOKEN")
+            or "playorderbot-stateless-admin-session-v1"
+        )
+        return hashlib.sha256(f"pob-session-hmac:{raw}".encode("utf-8")).digest()
+
+    @classmethod
+    def _sign_stateless_token(
+        cls,
+        user_id: int,
+        user_data: Dict[str, Any],
+        created_at: float,
+        password_verified: bool,
+        ttl_seconds: float,
+    ) -> str:
+        import base64 as _b64
+        payload = {
+            "uid": int(user_id),
+            "role": str((user_data or {}).get("role") or "admin"),
+            "un": str((user_data or {}).get("username") or ""),
+            "pv": bool(password_verified),
+            "iat": int(created_at),
+            "exp": int(created_at + max(604800.0, float(ttl_seconds or 604800.0))),
+            "jti": secrets.token_hex(8),
+        }
+        payload_b64 = _b64.urlsafe_b64encode(
+            json.dumps(payload, separators=(",", ":"), sort_keys=True).encode("utf-8")
+        ).decode("ascii").rstrip("=")
+        sig = hmac.new(cls._get_signing_secret(), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+        return f"pob1.{payload_b64}.{sig}"
+
+    @classmethod
+    def _verify_stateless_token(cls, raw_token: str, now: float) -> Optional[AdminSession]:
+        import base64 as _b64
+        if not raw_token or not raw_token.startswith("pob1."):
+            return None
+        parts = raw_token.split(".")
+        if len(parts) != 3:
+            return None
+        _, payload_b64, recv_sig = parts
+        expected_sig = hmac.new(cls._get_signing_secret(), payload_b64.encode("ascii"), hashlib.sha256).hexdigest()
+        if not hmac.compare_digest(recv_sig, expected_sig):
+            return None
+        try:
+            padded = payload_b64 + "=" * (-len(payload_b64) % 4)
+            payload = json.loads(_b64.urlsafe_b64decode(padded.encode("ascii")).decode("utf-8"))
+        except Exception:
+            return None
+        if not isinstance(payload, dict):
+            return None
+        uid = int(payload.get("uid") or 0)
+        iat = float(payload.get("iat") or 0)
+        exp = float(payload.get("exp") or 0)
+        if uid <= 0 or exp <= 0 or now > exp:
+            return None
+        token_digest = cls.hash_token(raw_token)
+        u_data: Dict[str, Any] = {"user_id": uid, "role": payload.get("role") or "admin"}
+        if payload.get("un"):
+            u_data["username"] = payload["un"]
+        pv = bool(payload.get("pv", False))
+        return AdminSession(
+            token_digest=token_digest,
+            user_id=uid,
+            user_data=u_data,
+            created_at=iat if iat > 0 else now,
+            last_activity=now,
+            password_verified=pv,
+            password_verified_at=iat if pv else None,
+            revoked=False,
+        )
 
     @staticmethod
     def hash_token(raw_token: str) -> str:
@@ -1000,9 +1077,15 @@ class AdminSessionManager:
         if user_id <= 0:
             raise ValueError("user_id must be a positive integer")
 
-        raw_token = secrets.token_urlsafe(32)
-        token_digest = self.hash_token(raw_token)
         now = time.time() if now_ts is None else float(now_ts)
+        raw_token = self._sign_stateless_token(
+            user_id=user_id,
+            user_data=dict(user_data or {}),
+            created_at=now,
+            password_verified=password_verified,
+            ttl_seconds=self._idle_timeout,
+        )
+        token_digest = self.hash_token(raw_token)
 
         new_session = AdminSession(
             token_digest=token_digest,
@@ -1065,13 +1148,19 @@ class AdminSessionManager:
         now = time.time() if now_ts is None else float(now_ts)
 
         with self._lock:
+            if token_digest in self._revoked_digests:
+                return None
+
             session = self._sessions.get(token_digest)
 
-            # Rehydrate from Firestore if server restarted or session was created on another instance
+            # Rehydrate from SQLite/Firestore if server restarted or session was created on another instance
             if session is None and self.firestore_repo and hasattr(self.firestore_repo, "get_admin_session"):
                 try:
                     s_data = self.firestore_repo.get_admin_session(token_digest)
-                    if s_data and isinstance(s_data, dict) and not s_data.get("revoked", False):
+                    if s_data and isinstance(s_data, dict):
+                        if s_data.get("revoked", False):
+                            self._revoked_digests.add(token_digest)
+                            return None
                         loaded = AdminSession.from_dict(s_data)
                         if (now - loaded.last_activity) <= self._idle_timeout and (now - loaded.created_at) <= self._absolute_lifetime:
                             session = loaded
@@ -1086,6 +1175,21 @@ class AdminSessionManager:
                                 pass
                 except Exception as exc:
                     logger.warning("Failed to rehydrate admin session from Firestore: %s", exc)
+
+            # Stateless HMAC-SHA256 7-day token fallback across ephemeral container restarts
+            if session is None:
+                stateless_sess = self._verify_stateless_token(clean_token, now)
+                if stateless_sess is not None:
+                    session = stateless_sess
+                    self._sessions[token_digest] = session
+                    user_list = self._admin_session_map.setdefault(session.user_id, [])
+                    if token_digest not in user_list:
+                        user_list.append(token_digest)
+                    if self.firestore_repo and hasattr(self.firestore_repo, "save_admin_session"):
+                        try:
+                            self.firestore_repo.save_admin_session(token_digest, session.to_dict())
+                        except Exception:
+                            pass
 
             if session is None:
                 return None
@@ -1217,6 +1321,7 @@ class AdminSessionManager:
         token_digest = self.hash_token(clean_token)
 
         with self._lock:
+            self._revoked_digests.add(token_digest)
             session = self._sessions.pop(token_digest, None)
             user_id = session.user_id if session else None
             if user_id and user_id in self._admin_session_map:
@@ -1225,7 +1330,12 @@ class AdminSessionManager:
                 except ValueError:
                     pass
 
-            if self.firestore_repo and hasattr(self.firestore_repo, "delete_admin_session"):
+            if self.firestore_repo and hasattr(self.firestore_repo, "save_admin_session"):
+                try:
+                    self.firestore_repo.save_admin_session(token_digest, {"token_digest": token_digest, "revoked": True, "revoked_at": time.time()})
+                except Exception:
+                    pass
+            elif self.firestore_repo and hasattr(self.firestore_repo, "delete_admin_session"):
                 try:
                     self.firestore_repo.delete_admin_session(token_digest)
                 except Exception as exc:
@@ -2319,6 +2429,12 @@ def handle_admin_api_request(
                     continue
                 logger.warning("Normalized transient 503 on GET %s to safe 200 empty defaults.", norm_path)
                 return _build_safe_admin_get_fallback(norm_path, base_headers)
+            if is_admin_get and (
+                norm_path.endswith("/full-profile")
+                or norm_path in ("/api/admin/users", "/api/admin/withdrawals", "/api/admin/orders")
+            ):
+                import gc as _gc
+                _gc.collect()
             return st, resp_hdrs, resp_body
         except Exception as exc:
             err_msg = str(exc).lower()
@@ -5914,7 +6030,10 @@ def _handle_admin_api_request_inner(
                     sanitized_orders = []
                     for o in orders:
                         if isinstance(o, dict):
-                            o_item = dict(o)
+                            o_item = {
+                                k: v for k, v in o.items()
+                                if k not in ("raw_api_response", "raw_receipt", "screenshot_base64", "proof_image_base64", "raw_payload")
+                            }
                             st = str(o_item.get("status") or "").upper()
                             if st in ("APPROVED", "PROCESSED", "COMPLETED"):
                                 approved_count += 1
@@ -5984,8 +6103,8 @@ def _handle_admin_api_request_inner(
                         "refunded_orders": len(user_refunds),
                         "gpc_count": len(gpc_orders_list),
                         "coupon_count": len(coupon_orders_list),
-                        "gpc_orders": gpc_orders_list,
-                        "coupon_orders": coupon_orders_list,
+                        "gpc_orders": gpc_orders_list[:100],
+                        "coupon_orders": coupon_orders_list[:100],
                         "total_reward_earned_paisa": total_rewards_earned_minor,
                         "total_reward_earned_bdt": _safe_minor_to_bdt(total_rewards_earned_minor),
                     }
@@ -6062,8 +6181,9 @@ def _handle_admin_api_request_inner(
                         "total_pending_bdt": _safe_minor_to_bdt(w_pending_paisa),
                     }
 
-                    # Enrich user ledger transactions (already strictly scoped to THIS user's aliases)
-                    user_transactions = user_transactions[:50]
+                    # Enrich user ledger transactions (strictly scoped to THIS user's aliases, capped to latest 100)
+                    transactions_total_count = len(user_transactions)
+                    user_transactions = user_transactions[:100]
                     for t in user_transactions:
                         if isinstance(t, dict):
                             t["amount_bdt"] = _safe_minor_to_bdt(t.get("amount_minor") or t.get("amount_paisa") or 0)
@@ -6174,13 +6294,14 @@ def _handle_admin_api_request_inner(
                         "payment_methods": active_payment_methods,
                         "payment_methods_masked": {k: mask_payment_account(v) for k, v in raw_methods.items() if v},
                         "historical_payout_methods": hist_payout_methods,
-                        "orders": sanitized_orders,
+                        "orders": sanitized_orders[:100],
                         "orders_summary": orders_summary,
-                        "withdrawals": sanitized_withdrawals,
+                        "withdrawals": sanitized_withdrawals[:100],
                         "withdrawals_summary": withdrawals_summary,
-                        "refunds": user_refunds,
+                        "refunds": user_refunds[:100],
                         "refunds_summary": refunds_summary,
                         "transactions": user_transactions,
+                        "transactions_total": transactions_total_count,
                         "notes": _collect_user_notes(aliases_ordered, limit=50)[0],
                         "referrals": referral_info,
                         "privacy_mode": "unmasked" if is_super else "masked",

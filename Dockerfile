@@ -1,9 +1,11 @@
 # syntax=docker/dockerfile:1
 FROM python:3.12-slim
 
-# Avoid writing .pyc files, enable unbuffered logging, and set default HTTP port
+# Avoid writing .pyc files, enable unbuffered logging, low-memory malloc, and set default HTTP port
 ENV PYTHONDONTWRITEBYTECODE=1
 ENV PYTHONUNBUFFERED=1
+ENV PYTHONMALLOC=malloc
+ENV WEBHOOK_MAX_CONCURRENT_REQUESTS=32
 ENV PORT=8080
 
 WORKDIR /app

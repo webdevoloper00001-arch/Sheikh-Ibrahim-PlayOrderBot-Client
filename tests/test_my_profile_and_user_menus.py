@@ -2565,6 +2565,125 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
                 self.assertFalse(data.get("degraded"))
                 self.assertIsInstance(data.get(expected_key), list)
 
+    def test_33_user_inspector_large_history_bounded_payload_and_repeated_load(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        uid = 99112233
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": "heavy_history_user",
+            "first_name": "Heavy",
+            "language": "en",
+        })
+        self.repo.client.collection("balances").document(str(uid)).set({
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 1800000,
+            "available_gpc": 180,
+            "available_coupon": 0,
+        })
+        # Seed 180 orders with bulky raw_api_response payloads + 160 ledger transactions
+        for i in range(180):
+            code = f"ORD-HEAVY-{i:04d}"
+            self.repo.client.collection("orders").document(code).set({
+                "id": code,
+                "order_code": code,
+                "order_id_normalized": f"GPA.3300-0000-0000-{i:05d}",
+                "user_id": uid,
+                "telegram_id": uid,
+                "item_type": "GPC",
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                "reward_amount_minor": 10000,
+                "raw_api_response": "X" * 4096,
+                "created_at": f"2026-12-05 12:{(i // 60) % 60:02d}:{i % 60:02d}",
+            })
+        for j in range(160):
+            ecode = f"TX-HEAVY-{j:04d}"
+            self.repo.append_ledger_entry({
+                "entry_code": ecode,
+                "user_id": uid,
+                "entry_type": "ORDER_CREDIT",
+                "amount_minor": 10000,
+                "related_order_id": f"ORD-HEAVY-{j:04d}",
+                "reason": f"Heavy order {j}",
+            })
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        nonce_reg = NonceRegistry()
+        admin_id = 889977
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "heavy_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        for _ in range(5):
+            st, _, body = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users/{uid}/full-profile",
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=nonce_reg,
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st, 200)
+            payload = json.loads(body.decode("utf-8"))
+            prof = payload["profile"]
+            self.assertEqual(prof["orders_summary"]["total_orders"], 180)
+            self.assertLessEqual(len(prof["orders"]), 100)
+            self.assertLessEqual(len(prof["orders_summary"]["gpc_orders"]), 100)
+            self.assertLessEqual(len(prof["transactions"]), 100)
+            for o_item in prof["orders"]:
+                self.assertNotIn("raw_api_response", o_item)
+
+    def test_34_stateless_7_day_admin_session_survives_restart_fresh_repo(self):
+        import json
+        import time
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        admin_id = 889988
+        now_t = time.time()
+        mgr_before = AdminSessionManager(firestore_repo=self.repo)
+        token, _ = mgr_before.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "restart_admin", "role": "super_admin"},
+            now_ts=now_t,
+            password_verified=True,
+        )
+        self.assertTrue(token.startswith("pob1."))
+
+        # Simulate container restart with brand-new in-memory repo & fresh AdminSessionManager
+        fresh_repo = SQLiteRepository(use_mock=True)
+        mgr_after = AdminSessionManager(firestore_repo=fresh_repo)
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # Valid immediately after restart AND 6 days later (within 7-day 604800s TTL)
+        for offset_sec in (0, 6 * 86400):
+            st, _, body = handle_admin_api_request(
+                method="GET",
+                path="/api/admin/users?limit=10",
+                headers=headers,
+                body_bytes=b"",
+                now_ts=now_t + offset_sec,
+                session_manager=mgr_after,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=fresh_repo,
+            )
+            self.assertEqual(st, 200, f"Stateless session rejected at +{offset_sec}s: {body.decode('utf-8')}")
+            self.assertNotIn("Valid administrator authentication session required", body.decode("utf-8"))
+
+        # Explicit revocation immediately invalidates the stateless token
+        mgr_after.revoke_session(token)
+        self.assertIsNone(mgr_after.validate_session(token, now_ts=now_t + 10))
+
 
 if __name__ == "__main__":
     unittest.main()
