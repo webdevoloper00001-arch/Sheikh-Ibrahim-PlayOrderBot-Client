@@ -36,7 +36,7 @@ class Database:
         """Provides an active database connection with row factory and high-concurrency WAL PRAGMAs."""
         conn = sqlite3.connect(
             self.db_path,
-            timeout=15.0,
+            timeout=30.0,
             check_same_thread=False,
         )
         conn.row_factory = sqlite3.Row
@@ -44,7 +44,7 @@ class Database:
             "PRAGMA foreign_keys = ON;",
             "PRAGMA journal_mode = WAL;",
             "PRAGMA synchronous = NORMAL;",
-            "PRAGMA busy_timeout = 15000;",
+            "PRAGMA busy_timeout = 30000;",
             "PRAGMA cache_size = -64000;",
             "PRAGMA temp_store = MEMORY;",
             "PRAGMA mmap_size = 268435456;",

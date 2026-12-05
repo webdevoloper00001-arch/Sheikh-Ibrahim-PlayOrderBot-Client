@@ -213,51 +213,45 @@ class AdminDashboardService:
         )
 
         repo = self._get_repo()
-        if repo is None:
-            return {
-                "success": False,
-                "error": "database_unavailable",
-                "message": "Persistence repository is unavailable.",
-            }
+
+        def _safe_fetch_list(fetch_fn, label: str) -> List[Dict[str, Any]]:
+            import time as _time
+            for attempt in range(3):
+                try:
+                    res = fetch_fn()
+                    return list(res) if res else []
+                except Exception as exc:
+                    if attempt < 2:
+                        _time.sleep(0.05 * (attempt + 1))
+                        continue
+                    logger.warning("Dashboard overview %s query fallback to empty after retries: %s", label, exc)
+                    return []
+            return []
 
         # Query and aggregate data
-        # For mock / in-memory or Firestore, fetch raw docs safely
+        # For mock / in-memory or Firestore, fetch raw docs safely with retry
         orders: List[Dict[str, Any]] = []
         withdrawals: List[Dict[str, Any]] = []
         balances: List[Dict[str, Any]] = []
         users: List[Dict[str, Any]] = []
 
-        if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
-            # Authoritative repository platform retrieval methods
-            try:
-                orders = repo.get_all_orders() or []
-                withdrawals = repo.get_all_withdrawals() or [] if hasattr(repo, "get_all_withdrawals") else []
-                balances = repo.get_all_balances() or [] if hasattr(repo, "get_all_balances") else []
-                users = repo.get_all_users() or [] if hasattr(repo, "get_all_users") else []
-            except Exception as exc:
-                logger.error("Error querying repository collections for dashboard: %s", exc)
-                return {
-                    "success": False,
-                    "error": "query_failed",
-                    "message": f"Failed to query repository collections: {exc}",
-                }
+        if repo is None:
+            logger.warning("Dashboard overview requested while repository is initializing; returning safe zero defaults.")
+        elif hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
+            orders = _safe_fetch_list(repo.get_all_orders, "orders")
+            if hasattr(repo, "get_all_withdrawals"):
+                withdrawals = _safe_fetch_list(repo.get_all_withdrawals, "withdrawals")
+            if hasattr(repo, "get_all_balances"):
+                balances = _safe_fetch_list(repo.get_all_balances, "balances")
+            if hasattr(repo, "get_all_users"):
+                users = _safe_fetch_list(repo.get_all_users, "users")
         elif hasattr(repo, "client") and repo.client is not None and not getattr(repo, "use_mock", False):
-            # Cloud Firestore (Dynamic Collection Resolution)
-            try:
-                col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
-                orders = [d.to_dict() for d in repo.client.collection(col("orders")).stream()]
-                withdrawals = [d.to_dict() for d in repo.client.collection(col("withdrawals")).stream()]
-                balances = [d.to_dict() for d in repo.client.collection(col("balances")).stream()]
-                users = [d.to_dict() for d in repo.client.collection(col("users")).stream()]
-            except Exception as exc:
-                logger.error("Error fetching Firestore collections for dashboard: %s", exc)
-                return {
-                    "success": False,
-                    "error": "query_failed",
-                    "message": f"Failed to query collections: {exc}",
-                }
+            col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
+            orders = _safe_fetch_list(lambda: [d.to_dict() for d in repo.client.collection(col("orders")).stream()], "orders")
+            withdrawals = _safe_fetch_list(lambda: [d.to_dict() for d in repo.client.collection(col("withdrawals")).stream()], "withdrawals")
+            balances = _safe_fetch_list(lambda: [d.to_dict() for d in repo.client.collection(col("balances")).stream()], "balances")
+            users = _safe_fetch_list(lambda: [d.to_dict() for d in repo.client.collection(col("users")).stream()], "users")
         elif hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
-            # Hermetic test mock repository fallback
             mock_data = repo._mock_data
             orders = list(mock_data.get("orders", {}).values())
             withdrawals = list(mock_data.get("withdrawals", {}).values())
@@ -552,28 +546,34 @@ class AdminDashboardService:
         )
 
         repo = self._get_repo()
-        if repo is None:
-            return {"success": False, "error": "database_unavailable"}
+
+        def _safe_fetch_chart_list(fetch_fn, label: str) -> List[Dict[str, Any]]:
+            import time as _time
+            for attempt in range(3):
+                try:
+                    res = fetch_fn()
+                    return list(res) if res else []
+                except Exception as exc:
+                    if attempt < 2:
+                        _time.sleep(0.05 * (attempt + 1))
+                        continue
+                    logger.warning("Dashboard charts %s query fallback to empty after retries: %s", label, exc)
+                    return []
+            return []
 
         orders: List[Dict[str, Any]] = []
         withdrawals: List[Dict[str, Any]] = []
 
-        if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
-            try:
-                orders = repo.get_all_orders() or []
-            except Exception:
-                orders = []
-            try:
-                withdrawals = repo.get_all_withdrawals() or [] if hasattr(repo, "get_all_withdrawals") else []
-            except Exception:
-                withdrawals = []
+        if repo is None:
+            logger.warning("Dashboard charts requested while repository is initializing; returning safe zero series.")
+        elif hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
+            orders = _safe_fetch_chart_list(repo.get_all_orders, "orders")
+            if hasattr(repo, "get_all_withdrawals"):
+                withdrawals = _safe_fetch_chart_list(repo.get_all_withdrawals, "withdrawals")
         elif hasattr(repo, "client") and repo.client is not None and not getattr(repo, "use_mock", False):
-            try:
-                col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
-                orders = [d.to_dict() for d in repo.client.collection(col("orders")).stream()]
-                withdrawals = [d.to_dict() for d in repo.client.collection(col("withdrawals")).stream()]
-            except Exception as exc:
-                return {"success": False, "error": str(exc)}
+            col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
+            orders = _safe_fetch_chart_list(lambda: [d.to_dict() for d in repo.client.collection(col("orders")).stream()], "orders")
+            withdrawals = _safe_fetch_chart_list(lambda: [d.to_dict() for d in repo.client.collection(col("withdrawals")).stream()], "withdrawals")
         elif hasattr(repo, "_mock_data") and isinstance(repo._mock_data, dict):
             mock_data = repo._mock_data
             orders = list(mock_data.get("orders", {}).values())

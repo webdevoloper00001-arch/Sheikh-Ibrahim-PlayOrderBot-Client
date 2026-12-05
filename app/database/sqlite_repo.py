@@ -777,25 +777,33 @@ class SQLiteRepository(BaseRepository):
         """Reads the latest committed document directly from SQLite kv_store to prevent cross-worker/instance RAM staleness."""
         if not self._persist_enabled or getattr(self, "db", None) is None:
             return None
-        try:
-            with self.db.get_connection() as conn:
-                row = conn.execute(
-                    "SELECT data_json FROM kv_store WHERE collection = ? AND doc_id = ? LIMIT 1;",
-                    (collection, str(doc_id)),
-                ).fetchone()
-            if not row:
+        for attempt in range(3):
+            try:
+                with self.db.get_connection() as conn:
+                    row = conn.execute(
+                        "SELECT data_json FROM kv_store WHERE collection = ? AND doc_id = ? LIMIT 1;",
+                        (collection, str(doc_id)),
+                    ).fetchone()
+                if not row:
+                    return None
+                raw_json = row["data_json"] if hasattr(row, "keys") else row[0]
+                parsed = json.loads(raw_json)
+                if isinstance(parsed, dict):
+                    col_map = self._mock_data.get(collection)
+                    if isinstance(col_map, AutoPersistCollection):
+                        dict.__setitem__(col_map, str(doc_id), AutoPersistDoc(self, collection, str(doc_id), parsed))
+                    elif isinstance(col_map, dict):
+                        col_map[str(doc_id)] = dict(parsed)
+                    return dict(parsed)
                 return None
-            raw_json = row["data_json"] if hasattr(row, "keys") else row[0]
-            parsed = json.loads(raw_json)
-            if isinstance(parsed, dict):
-                col_map = self._mock_data.get(collection)
-                if isinstance(col_map, AutoPersistCollection):
-                    dict.__setitem__(col_map, str(doc_id), AutoPersistDoc(self, collection, str(doc_id), parsed))
-                elif isinstance(col_map, dict):
-                    col_map[str(doc_id)] = dict(parsed)
-                return dict(parsed)
-        except Exception:
-            return None
+            except sqlite3.OperationalError as op_exc:
+                msg = str(op_exc).lower()
+                if ("locked" in msg or "busy" in msg) and attempt < 2:
+                    time.sleep(0.05 * (attempt + 1))
+                    continue
+                return None
+            except Exception:
+                return None
         return None
 
     def _persist_doc(self, collection: str, doc_id: str, data: Dict[str, Any]) -> None:

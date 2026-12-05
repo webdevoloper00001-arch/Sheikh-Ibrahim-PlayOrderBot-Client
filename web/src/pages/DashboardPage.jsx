@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Users,
   ShoppingCart,
@@ -94,8 +94,58 @@ export function DashboardPage({ onNavigate }) {
 
   const [activities, setActivities] = useState([]);
   const [chartError, setChartError] = useState(null);
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
+  const isTransientError = (resOrErr) => {
+    const status = resOrErr?.status ?? resOrErr?.statusCode;
+    const msg = String(resOrErr?.message || '');
+    return (
+      status === 503 ||
+      status === 502 ||
+      status === 504 ||
+      status === 429 ||
+      /\b(503|502|504|429)\b/.test(msg) ||
+      /network|timeout|temporarily unavailable/i.test(msg)
+    );
+  };
+
+  const fetchWithTransientRetry = useCallback(async (fn, signal) => {
+    const delays = [600, 1200, 2000];
+    let lastRes = null;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      if (signal?.aborted) return { ok: false, aborted: true };
+      try {
+        const res = await fn();
+        if (signal?.aborted) return { ok: false, aborted: true };
+        if (res && res.ok !== false) return res;
+        lastRes = res;
+        if (attempt < delays.length && isTransientError(res)) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+        return res;
+      } catch (err) {
+        if (signal?.aborted || err?.name === 'AbortError') return { ok: false, aborted: true };
+        lastRes = { ok: false, message: err?.message || 'Network request failed.' };
+        if (attempt < delays.length && isTransientError(err)) {
+          await new Promise((resolve) => setTimeout(resolve, delays[attempt]));
+          continue;
+        }
+        return lastRes;
+      }
+    }
+    return lastRes || { ok: false, message: 'Temporary service error.' };
+  }, []);
 
   const loadData = useCallback(async (isRefresh = false) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const reqId = ++requestIdRef.current;
+
     if (isRefresh) setRefreshing(true);
     else setLoading(true);
     setError(null);
@@ -103,18 +153,23 @@ export function DashboardPage({ onNavigate }) {
 
     try {
       const [ovRes, chRes, actRes] = await Promise.all([
-        dashboardApi.getOverview(period),
-        dashboardApi.getCharts(period === '30d' || period === 'this_month' ? 30 : 7),
-        dashboardApi.getRecentActivity(15),
+        fetchWithTransientRetry(() => dashboardApi.getOverview(period), controller.signal),
+        fetchWithTransientRetry(
+          () => dashboardApi.getCharts(period === '30d' || period === 'this_month' ? 30 : 7),
+          controller.signal
+        ),
+        fetchWithTransientRetry(() => dashboardApi.getRecentActivity(15), controller.signal),
       ]);
 
-      if (ovRes.ok && ovRes.overview) {
+      if (controller.signal.aborted || reqId !== requestIdRef.current) return;
+
+      if (ovRes?.ok && ovRes.overview) {
         setOverview(ovRes.overview);
-      } else if (!ovRes.ok) {
+      } else if (ovRes && !ovRes.ok && !ovRes.aborted) {
         setError(ovRes.message || 'Failed to load dashboard overview.');
       }
 
-      if (chRes.ok && chRes.charts && typeof chRes.charts === 'object') {
+      if (chRes?.ok && chRes.charts && typeof chRes.charts === 'object') {
         setChartError(null);
         const rawDatasets = chRes.charts.datasets || {};
         const safeLabels = Array.isArray(chRes.charts.labels) ? chRes.charts.labels : [];
@@ -142,23 +197,31 @@ export function DashboardPage({ onNavigate }) {
               : [],
           },
         });
-      } else if (!chRes.ok) {
+      } else if (chRes && !chRes.ok && !chRes.aborted) {
         setChartError(chRes.message || 'Unable to load analytics series data.');
       }
 
-      if (actRes.ok && Array.isArray(actRes.activities)) {
+      if (actRes?.ok && Array.isArray(actRes.activities)) {
         setActivities(actRes.activities);
       }
     } catch (err) {
+      if (controller.signal.aborted || reqId !== requestIdRef.current) return;
       setError(err?.message || 'Unexpected error while loading dashboard metrics.');
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  }, [period]);
+  }, [period, fetchWithTransientRetry]);
 
   useEffect(() => {
     loadData();
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
   }, [loadData]);
 
   const chartLabels = Array.isArray(charts?.labels) && charts.labels.length > 0

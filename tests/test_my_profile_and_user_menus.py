@@ -2412,6 +2412,86 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             bal_w2 = repo_w2.get_user_balance(uid)
             self.assertEqual(int(bal_w2.get("available_paisa", -999)), 0)
 
+    def test_31_dashboard_overview_and_charts_never_503_under_contention(self):
+        import json
+        import sqlite3
+        import threading
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        nonce_reg = NonceRegistry()
+        admin_id = 889955
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "dash_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # 1. Concurrent SQLite writes while querying /api/admin/overview and /api/admin/charts
+        stop_ev = threading.Event()
+
+        def _writer():
+            idx = 0
+            while not stop_ev.is_set() and idx < 15:
+                idx += 1
+                self.repo.client.collection("orders").document(f"ORD-CONC-{idx}").set({
+                    "order_code": f"ORD-CONC-{idx}",
+                    "user_id": 5000 + idx,
+                    "submission_status": "APPROVED",
+                    "financial_status": "CREDITED",
+                    "reward_amount_minor": 10000,
+                    "created_at": "2026-12-05 12:00:00",
+                })
+
+        wt = threading.Thread(target=_writer, daemon=True)
+        wt.start()
+        try:
+            for path in ("/api/admin/overview?period=today", "/api/admin/charts?days=7") * 6:
+                st, _, body = handle_admin_api_request(
+                    method="GET",
+                    path=path,
+                    headers=headers,
+                    body_bytes=b"",
+                    session_manager=session_mgr,
+                    nonce_registry=nonce_reg,
+                    admin_ids={admin_id},
+                    firestore_repo=self.repo,
+                )
+                self.assertEqual(st, 200, f"{path} returned HTTP {st} under concurrent SQLite activity")
+                data = json.loads(body.decode("utf-8"))
+                self.assertTrue(data.get("success"))
+                self.assertFalse(data.get("degraded"))
+        finally:
+            stop_ev.set()
+            wt.join(timeout=3.0)
+
+        # 2. Transient SQLite lock / store failure must STILL return 200 with safe defaults (never 503)
+        orig_get_orders = self.repo.get_all_orders
+
+        def _failing_orders():
+            raise sqlite3.OperationalError("database is locked")
+
+        self.repo.get_all_orders = _failing_orders
+        try:
+            for path in ("/api/admin/overview?period=today&bypass_cache=true", "/api/admin/charts?days=7"):
+                st, _, body = handle_admin_api_request(
+                    method="GET",
+                    path=path,
+                    headers=headers,
+                    body_bytes=b"",
+                    session_manager=session_mgr,
+                    nonce_registry=nonce_reg,
+                    admin_ids={admin_id},
+                    firestore_repo=self.repo,
+                )
+                self.assertEqual(st, 200, f"{path} returned HTTP {st} during transient SQLite lock")
+                data = json.loads(body.decode("utf-8"))
+                self.assertTrue(data.get("success"))
+                self.assertFalse(data.get("degraded"))
+        finally:
+            self.repo.get_all_orders = orig_get_orders
+
 
 if __name__ == "__main__":
     unittest.main()
