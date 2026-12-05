@@ -1908,7 +1908,11 @@ async def withdraw_amount_received(update: Update, context: ContextTypes.DEFAULT
 
 async def withdraw_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) -> int:
     query = update.callback_query
-    await query.answer()
+    if query:
+        try:
+            await query.answer("Processing withdrawal...")
+        except Exception:
+            pass
     user = update.effective_user
     lang = get_user_lang(update, context)
 
@@ -1919,51 +1923,79 @@ async def withdraw_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if await _reject_if_suspended(update, context, lang, edit_query=True):
         return ConversationHandler.END
 
-    profile = us.get_or_create_user(user.id)
-    uid = profile.get("id") or profile.get("telegram_id") or user.id
-    method = context.user_data.get("withdraw_method", "bKash")
-    wallet = context.user_data.get("withdraw_wallet", "")
-    amt_paisa = context.user_data.get("withdraw_amount_paisa", 0)
-    min_paisa = ss.get_int("min_payout_bdt_paisa", 5000)
-
-    raw_uid = getattr(update, "update_id", None)
-    idem_key: Optional[str] = None
-    if isinstance(raw_uid, int) and not isinstance(raw_uid, bool):
-        idem_key = f"upd_{raw_uid}"
-    elif query is not None and getattr(query, "id", None):
-        idem_key = f"cbq_{query.id}"
-
-    success, msg, payout_row = ps.request_payout(
-        user_id=uid,
-        amount_paisa=amt_paisa,
-        payment_method=method,
-        recipient_wallet=wallet,
-        min_payout_paisa=min_paisa,
-        idempotency_key=idem_key,
-    )
-
-    if not success:
-        if "CONCURRENCY" in str(msg).upper():
-            busy_msg = get_message("withdraw_server_busy", lang)
-            await query.edit_message_text(busy_msg, reply_markup=get_back_to_menu_keyboard(lang))
-            return ConversationHandler.END
-        if "DAILY_LIMIT_REACHED" in str(msg):
-            clean_msg = str(msg).split("DAILY_LIMIT_REACHED:", 1)[-1].strip()
-            await query.edit_message_text(f"⚠️ {clean_msg}", reply_markup=get_back_to_menu_keyboard(lang))
-            return ConversationHandler.END
-        await query.edit_message_text(f"❌ {msg}", reply_markup=get_back_to_menu_keyboard(lang))
+    if context.user_data.get("withdraw_in_flight"):
         return ConversationHandler.END
+    context.user_data["withdraw_in_flight"] = True
+    try:
+        try:
+            if query:
+                await query.edit_message_reply_markup(reply_markup=None)
+        except Exception:
+            pass
 
-    ack_text = get_message(
-        "withdraw_submitted_success",
-        lang,
-        payout_code=payout_row["payout_code"],
-        amount_bdt=f"{amt_paisa / 100.0:.2f}",
-        method=method,
-        wallet=wallet,
-    )
-    await query.edit_message_text(ack_text, reply_markup=get_back_to_menu_keyboard(lang), parse_mode="Markdown")
-    return ConversationHandler.END
+        profile = await asyncio.to_thread(us.get_or_create_user, user.id)
+        uid = profile.get("id") or profile.get("telegram_id") or user.id
+        method = context.user_data.get("withdraw_method", "bKash")
+        wallet = context.user_data.get("withdraw_wallet", "")
+        amt_paisa = int(round(float(context.user_data.get("withdraw_amount_paisa", 0) or 0)))
+        min_paisa = await asyncio.to_thread(ss.get_int, "min_payout_bdt_paisa", 5000)
+
+        raw_uid = getattr(update, "update_id", None)
+        idem_key: Optional[str] = None
+        if isinstance(raw_uid, int) and not isinstance(raw_uid, bool):
+            idem_key = f"upd_{raw_uid}"
+        elif query is not None and getattr(query, "id", None):
+            idem_key = f"cbq_{query.id}"
+
+        success, msg, payout_row = await asyncio.to_thread(
+            ps.request_payout,
+            user_id=uid,
+            amount_paisa=amt_paisa,
+            payment_method=method,
+            recipient_wallet=wallet,
+            min_payout_paisa=min_paisa,
+            idempotency_key=idem_key,
+            skip_live_refund_check=True,
+        )
+
+        if not success:
+            if "CONCURRENCY" in str(msg).upper():
+                busy_msg = get_message("withdraw_server_busy", lang)
+                await query.edit_message_text(busy_msg, reply_markup=get_back_to_menu_keyboard(lang))
+                return ConversationHandler.END
+            if "DAILY_LIMIT_REACHED" in str(msg):
+                clean_msg = str(msg).split("DAILY_LIMIT_REACHED:", 1)[-1].strip()
+                await query.edit_message_text(f"⚠️ {clean_msg}", reply_markup=get_back_to_menu_keyboard(lang))
+                return ConversationHandler.END
+            await query.edit_message_text(f"❌ {msg}", reply_markup=get_back_to_menu_keyboard(lang))
+            return ConversationHandler.END
+
+        ack_text = get_message(
+            "withdraw_submitted_success",
+            lang,
+            payout_code=payout_row["payout_code"],
+            amount_bdt=f"{amt_paisa / 100.0:.2f}",
+            method=method,
+            wallet=wallet,
+        )
+        try:
+            await query.edit_message_text(ack_text, reply_markup=get_back_to_menu_keyboard(lang), parse_mode="Markdown")
+        except Exception:
+            await query.edit_message_text(ack_text, reply_markup=get_back_to_menu_keyboard(lang))
+        return ConversationHandler.END
+    except Exception as wd_exc:
+        logger.exception("Unhandled error in withdraw_confirmed: %s", wd_exc)
+        if query:
+            try:
+                await query.edit_message_text(
+                    "⚠️ Unable to complete your withdrawal right now. Please tap Withdraw Balance and try again.",
+                    reply_markup=get_back_to_menu_keyboard(lang),
+                )
+            except Exception:
+                pass
+        return ConversationHandler.END
+    finally:
+        context.user_data["withdraw_in_flight"] = False
 
 
 # ==============================================================================

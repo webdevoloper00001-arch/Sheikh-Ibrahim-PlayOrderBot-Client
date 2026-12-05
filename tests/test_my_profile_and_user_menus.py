@@ -3184,6 +3184,58 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(rec_data["available_paisa"], 0)
         self.assertEqual(rec_data["available_bdt"], 0.0)
 
+    def test_41_atomic_reject_payout_persists_to_sqlite_and_syncs_aliases(self):
+        import os
+        import tempfile
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.services.ledger_service import LedgerService
+
+        uid = 8560557711
+        uname = "reject_sync_u"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "reject_sync.db")
+            repo1 = SQLiteRepository(db_path=db_path)
+            repo1.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": uname,
+                "first_name": "RejectSync",
+            })
+            repo1.client.collection("balances").document(str(uid)).set({
+                "user_id": uid,
+                "telegram_id": uid,
+                "available_paisa": 25000,
+                "reserved_paisa": 0,
+                "available_gpc": 2,
+                "available_coupon": 1,
+            })
+
+            ok_res, _ = repo1.atomic_reserve_payout(
+                user_id=uid,
+                payout_code="PAY-REJECT-SYNC-1",
+                amount_minor=25000,
+                payment_method="bKash",
+                recipient_wallet="01711002233",
+            )
+            self.assertTrue(ok_res)
+
+            ok_rej, tag_rej = repo1.atomic_reject_payout(
+                payout_code="PAY-REJECT-SYNC-1",
+                admin_telegram_id=999,
+                review_note="Invalid wallet verification",
+            )
+            self.assertTrue(ok_rej, tag_rej)
+
+            # Verify from fresh SQLiteRepository instance (simulating restart)
+            repo2 = SQLiteRepository(db_path=db_path)
+            ls2 = LedgerService(firestore_repo=repo2)
+            bal2 = ls2.get_authoritative_user_balance(uid, username=uname)
+            self.assertEqual(int(bal2["available_paisa"]), 25000)
+            self.assertEqual(int(bal2["reserved_paisa"]), 0)
+            p_doc = repo2._read_fresh_doc("withdrawals", "PAY-REJECT-SYNC-1")
+            self.assertIsNotNone(p_doc)
+            self.assertEqual(p_doc.get("status"), "REJECTED")
+
 
 if __name__ == "__main__":
     unittest.main()

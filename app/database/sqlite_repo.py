@@ -2921,16 +2921,19 @@ class SQLiteRepository(BaseRepository):
                 logger.exception("Unexpected error in atomic_approve_payout (%s): %s", payout_code, exc)
                 return False, f"TRANSACTION_FAILED: {exc}"
 
-        # Mock Mode
-        p = self._mock_data["withdrawals"].get(payout_code)
+        # Mock / SQLite Mode
+        fresh_p = self._read_fresh_doc("withdrawals", payout_code)
+        p = dict(fresh_p) if isinstance(fresh_p, dict) else self._mock_data["withdrawals"].get(payout_code)
         if not p:
             return False, "PAYOUT_NOT_FOUND"
+        p = dict(p)
         if p.get("status") not in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING"):
             return False, "INVALID_STATUS"
 
         uid = int(p["user_id"])
         amount_minor = int(p["amount_minor"])
-        b = self._mock_data["balances"].setdefault(str(uid), {})
+        fresh_b = self._read_fresh_doc("balances", str(uid))
+        b = dict(fresh_b) if isinstance(fresh_b, dict) else dict(self._mock_data["balances"].setdefault(str(uid), {}))
         cur_reserved = int(b.get("reserved_paisa", 0))
         cur_avail = int(b.get("available_paisa", 0))
         cur_res_gpc = b.get("reserved_gpc", 0)
@@ -2951,12 +2954,14 @@ class SQLiteRepository(BaseRepository):
         b["reserved_coupon"] = _sub_price(cur_res_coupon, r_coupon)
         b["active_payout_code"] = None
         b["updated_at"] = now_str
+        self._sync_user_balance_aliases(uid, b)
 
         p["status"] = "REJECTED"
         p["reviewed_by"] = int(admin_telegram_id)
         p["reviewed_at"] = now_str
         p["review_note"] = review_note
         p["updated_at"] = now_str
+        self._mock_data["withdrawals"][payout_code] = dict(p)
 
         self._mock_data["ledger_transactions"][entry_code] = {
             "entry_code": entry_code,

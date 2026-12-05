@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   RotateCcw,
   Search,
@@ -123,15 +123,57 @@ export function RefundsPage() {
     }
   };
 
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
   const fetchRefunds = useCallback(async () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const reqId = ++requestIdRef.current;
+
     setIsLoading(true);
     setError(null);
     try {
-      const res = await disputesApi.list({
-        status: activeTab,
-        limit: 100,
-        offset: (page - 1) * pageSize,
-      });
+      let res = null;
+      const retryDelays = [600, 1200, 2000];
+      const withTimeout = (promise, ms = 12000) =>
+        Promise.race([
+          promise,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Request timeout after 12000ms')), ms)),
+        ]);
+      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+        try {
+          res = await withTimeout(
+            disputesApi.list({
+              status: activeTab,
+              limit: 100,
+              offset: (page - 1) * pageSize,
+            }),
+            12000
+          );
+        } catch (fetchErr) {
+          res = { ok: false, status: fetchErr?.status, message: fetchErr?.message || 'Network request failed.' };
+        }
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
+          return;
+        }
+        const msgStr = String(res?.message || '');
+        const isTransient = res && res.ok === false && (
+          [429, 502, 503, 504].includes(Number(res?.status)) ||
+          /\b(429|502|503|504)\b/.test(msgStr) ||
+          /network|timeout|temporarily unavailable/i.test(msgStr)
+        );
+        if (!isTransient || attempt === retryDelays.length) {
+          break;
+        }
+        await new Promise((r) => setTimeout(r, retryDelays[attempt]));
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
+          return;
+        }
+      }
       if (res && res.disputes) {
         const rawList = Array.isArray(res.disputes) ? res.disputes : [];
         const seenCodes = new Set();
@@ -173,6 +215,11 @@ export function RefundsPage() {
 
   useEffect(() => {
     fetchRefunds();
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
   }, [fetchRefunds]);
 
   const handleTabChange = (tabId) => {
