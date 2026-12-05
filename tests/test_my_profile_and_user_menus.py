@@ -2307,6 +2307,111 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(st_fp, 200)
         self.assertEqual(json.loads(b_fp.decode("utf-8"))["profile"]["available_bdt"], 3159.50)
 
+    def test_30_refund_notification_sent_strictly_once_across_scans_and_workers(self):
+        import os
+        import tempfile
+        from unittest.mock import MagicMock, patch
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.services.google_play_service import VerificationResult, VerificationStatus
+        from app.services.order_service import OrderService
+
+        gpa_id = "GPA.3358-1447-5744-54581"
+        order_code = "ORD-REFUND-ONCE-1"
+        uid = 77889911
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "refund_once.db")
+            repo_w1 = SQLiteRepository(db_path=db_path)
+            repo_w1.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": "refund_once_user",
+                "first_name": "RefundOnce",
+                "language": "en",
+            })
+            repo_w1.client.collection("balances").document(str(uid)).set({
+                "user_id": uid,
+                "telegram_id": uid,
+                "available_paisa": 10000,
+                "lifetime_credited_paisa": 10000,
+                "available_gpc": 1,
+                "available_coupon": 0,
+            })
+            repo_w1.client.collection("orders").document(order_code).set({
+                "id": order_code,
+                "order_code": order_code,
+                "order_id_normalized": gpa_id,
+                "user_id": uid,
+                "telegram_id": uid,
+                "item_type": "GPC",
+                "list_price": 1,
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                "reward_amount_minor": 10000,
+                "is_refunded": False,
+                "created_at": "2026-12-05 12:00:00",
+            })
+
+            fake_gp = MagicMock()
+            fake_gp.has_credentials.return_value = True
+            fake_gp.list_voided_purchases.return_value = {
+                "voidedPurchases": [
+                    {"orderId": gpa_id, "voidedReason": 1, "voidedSource": 0}
+                ]
+            }
+            fake_gp.verify_order_by_id.return_value = VerificationResult(
+                status=VerificationStatus.PURCHASE_CANCELED,
+                order_state="REFUNDED",
+                message="Order refunded by Google Play",
+                sanitized_details={"is_refunded": True, "has_refund_details": True},
+            )
+
+            ord_svc_w1 = OrderService(firestore_repo=repo_w1, google_play_service=fake_gp)
+            repo_w2 = SQLiteRepository(db_path=db_path)
+            ord_svc_w2 = OrderService(firestore_repo=repo_w2, google_play_service=fake_gp)
+
+            with patch("app.handlers.admin_api._safe_send_telegram_notification") as mock_send:
+                # 3 consecutive refund scans on Worker 1
+                res1 = ord_svc_w1.reconcile_voided_purchases(force=True, order_cooldown_seconds=0)
+                res2 = ord_svc_w1.reconcile_voided_purchases(force=True, order_cooldown_seconds=0)
+                res3 = ord_svc_w1.reconcile_voided_purchases(force=True, order_cooldown_seconds=0)
+
+                # Independent second SQLiteRepository worker instance scanning & retrying
+                res_w2 = ord_svc_w2.reconcile_voided_purchases(force=True, order_cooldown_seconds=0)
+                ok_dup, tag_dup, _ = ord_svc_w2.process_order_refund(order_code, admin_telegram_id=0, reason="dup check")
+                # Even a direct _notify_refund_to_user call on Worker 2 must be blocked by SQLite claim
+                ord_svc_w2._notify_refund_to_user(
+                    {"order_code": order_code, "order_id_normalized": gpa_id, "user_id": uid, "reversed_paisa": 10000},
+                    {"available_paisa": 0, "refunded_gpc": 1, "refunded_coupon": 0},
+                )
+
+                self.assertEqual(res1["refunded"], 1)
+                self.assertEqual(res2["refunded"], 0)
+                self.assertEqual(res3["refunded"], 0)
+                self.assertEqual(res_w2["refunded"], 0)
+                self.assertFalse(ok_dup)
+                self.assertEqual(tag_dup, "ALREADY_REFUNDED")
+
+                # Strictly ONCE across all 3 scans + 2nd worker + direct retry!
+                self.assertEqual(mock_send.call_count, 1)
+                sent_chat_id, sent_msg = mock_send.call_args.args[0], mock_send.call_args.args[1]
+                self.assertEqual(sent_chat_id, uid)
+                self.assertIn("Order Refund Notification", sent_msg)
+                self.assertIn(gpa_id, sent_msg)
+
+            # Verify fresh SQLite state on Worker 2
+            fresh_ord = repo_w2._read_fresh_doc("orders", order_code)
+            self.assertIsNotNone(fresh_ord)
+            self.assertEqual(fresh_ord.get("status"), "refunded")
+            self.assertEqual(fresh_ord.get("submission_status"), "REFUNDED")
+            self.assertTrue(fresh_ord.get("refund_notified"))
+            self.assertTrue(bool(fresh_ord.get("refund_notified_at")))
+            fresh_claim = repo_w2._read_fresh_doc("refund_notifications", f"refund_notif:{gpa_id}")
+            self.assertIsNotNone(fresh_claim)
+            # Balance deducted strictly once (10000 - 10000 = 0, not negative)
+            bal_w2 = repo_w2.get_user_balance(uid)
+            self.assertEqual(int(bal_w2.get("available_paisa", -999)), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

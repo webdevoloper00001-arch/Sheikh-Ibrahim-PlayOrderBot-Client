@@ -2895,6 +2895,94 @@ class SQLiteRepository(BaseRepository):
         self.invalidate_users_cache(uid)
         return True, "SUCCESS"
 
+    def claim_refund_notification(
+        self,
+        order_code: str = "",
+        order_id_normalized: str = "",
+    ) -> bool:
+        """
+        Atomically claims the right to send `⚠️ Order Refund Notification` for an order
+        using fresh SQLite state + `INSERT OR IGNORE` into `kv_store` (`refund_notifications`).
+        Returns True strictly ONCE across retries, restarts, and concurrent workers;
+        returns False on every subsequent attempt.
+        """
+        code_clean = str(order_code or "").strip()
+        norm_clean = str(order_id_normalized or "").strip().upper()
+        primary_key = norm_clean or code_clean
+        if not primary_key:
+            return False
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        claim_doc_id = f"refund_notif:{primary_key}"
+        alt_claim_doc_id = f"refund_notif:{code_clean}" if (code_clean and code_clean != primary_key) else ""
+
+        with self._mock_lock:
+            # 1. Check fresh SQLite order doc first
+            fresh_order = None
+            if code_clean:
+                fresh_order = self._read_fresh_doc("orders", code_clean)
+                if fresh_order is None:
+                    raw_o = self._mock_data.get("orders", {}).get(code_clean)
+                    if isinstance(raw_o, dict):
+                        fresh_order = dict(raw_o)
+            if isinstance(fresh_order, dict):
+                if fresh_order.get("refund_notified") is True or bool(fresh_order.get("refund_notified_at")):
+                    return False
+
+            # 2. Check in-memory/fresh kv_store claim keys
+            notif_col = self._mock_data.setdefault("refund_notifications", {})
+            if claim_doc_id in notif_col or (alt_claim_doc_id and alt_claim_doc_id in notif_col):
+                return False
+            if self._read_fresh_doc("refund_notifications", claim_doc_id) is not None:
+                return False
+            if alt_claim_doc_id and self._read_fresh_doc("refund_notifications", alt_claim_doc_id) is not None:
+                return False
+
+            claim_payload = {
+                "key": claim_doc_id,
+                "order_code": code_clean,
+                "order_id_normalized": norm_clean,
+                "refund_notified": True,
+                "refund_notified_at": now_iso,
+            }
+
+            # 3. Atomic SQLite INSERT OR IGNORE (cross-worker / cross-process safe)
+            if self._persist_enabled and getattr(self, "db", None) is not None:
+                try:
+                    serialized = json.dumps(claim_payload, default=str)
+                    with self.db.transaction() as conn:
+                        cur = conn.execute(
+                            "INSERT OR IGNORE INTO kv_store (collection, doc_id, data_json, updated_at) VALUES (?, ?, ?, ?);",
+                            ("refund_notifications", claim_doc_id, serialized, now_iso),
+                        )
+                        if cur.rowcount == 0:
+                            return False
+                        if alt_claim_doc_id:
+                            conn.execute(
+                                "INSERT OR IGNORE INTO kv_store (collection, doc_id, data_json, updated_at) VALUES (?, ?, ?, ?);",
+                                ("refund_notifications", alt_claim_doc_id, serialized, now_iso),
+                            )
+                except Exception as exc:
+                    logger.warning("claim_refund_notification SQLite claim failed for %s: %s", primary_key, exc)
+                    return False
+
+            notif_col[claim_doc_id] = dict(claim_payload)
+            if alt_claim_doc_id:
+                notif_col[alt_claim_doc_id] = dict(claim_payload)
+
+            # 4. Mark order doc in SQLite as refunded & notified
+            if code_clean and isinstance(fresh_order, dict):
+                fresh_order["status"] = "refunded"
+                fresh_order["refund_status"] = "refunded"
+                fresh_order["submission_status"] = "REFUNDED"
+                fresh_order["is_refunded"] = True
+                fresh_order["refund_notified"] = True
+                fresh_order["refund_notified_at"] = now_iso
+                fresh_order["updated_at"] = now_iso
+                self._mock_data["orders"][code_clean] = dict(fresh_order)
+
+            return True
+
     def atomic_refund_order(
         self,
         order_code: str,
@@ -2930,9 +3018,13 @@ class SQLiteRepository(BaseRepository):
 
                 # Idempotency check: strictly refuse repeated deductions
                 if (
-                    o_data.get("submission_status") == "REFUNDED"
-                    or o_data.get("financial_status") in ("REVERSED", "REFUNDED")
+                    str(o_data.get("submission_status") or "").upper() in ("REFUNDED", "VOIDED")
+                    or str(o_data.get("status") or "").lower() in ("refunded", "voided")
+                    or str(o_data.get("refund_status") or "").lower() in ("refunded", "voided")
+                    or str(o_data.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED", "VOIDED")
                     or o_data.get("is_refunded") is True
+                    or o_data.get("refund_notified") is True
+                    or bool(o_data.get("refund_notified_at"))
                 ):
                     return False, "ALREADY_REFUNDED"
 
@@ -2942,6 +3034,8 @@ class SQLiteRepository(BaseRepository):
                 # If order was never credited (e.g. pending or rejected), mark refunded with zero deduction
                 if f_status != "CREDITED" or reward_minor <= 0:
                     txn.update(order_ref, {
+                        "status": "refunded",
+                        "refund_status": "refunded",
                         "submission_status": "REFUNDED",
                         "financial_status": "NOT_ELIGIBLE" if f_status != "CREDITED" else "REVERSED",
                         "is_refunded": True,
@@ -2991,6 +3085,8 @@ class SQLiteRepository(BaseRepository):
                 txn.update(balance_ref, updates)
 
                 txn.update(order_ref, {
+                    "status": "refunded",
+                    "refund_status": "refunded",
                     "submission_status": "REFUNDED",
                     "financial_status": "REVERSED",
                     "is_refunded": True,
@@ -3039,18 +3135,25 @@ class SQLiteRepository(BaseRepository):
                 logger.warning("Transaction error in atomic_refund_order (%s): %s", order_code, exc)
                 return False, "TRANSACTION_CONCURRENCY_ERROR"
 
-        # Mock Mode
+        # Mock / SQLite Mode
         with self._mock_lock:
-            o = self._mock_data["orders"].get(order_code)
+            fresh_o = self._read_fresh_doc("orders", order_code)
+            o = dict(fresh_o) if isinstance(fresh_o, dict) else self._mock_data["orders"].get(order_code)
             if not o:
                 return False, "ORDER_NOT_FOUND"
+            o = dict(o)
 
-            # Idempotency check: strictly refuse repeated deductions
+            # Idempotency check: strictly refuse repeated deductions across workers/restarts
             if (
-                o.get("submission_status") == "REFUNDED"
-                or o.get("financial_status") in ("REVERSED", "REFUNDED")
+                str(o.get("submission_status") or "").upper() in ("REFUNDED", "VOIDED")
+                or str(o.get("status") or "").lower() in ("refunded", "voided")
+                or str(o.get("refund_status") or "").lower() in ("refunded", "voided")
+                or str(o.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED", "VOIDED")
                 or o.get("is_refunded") is True
+                or o.get("refund_notified") is True
+                or bool(o.get("refund_notified_at"))
             ):
+                self._mock_data["orders"][order_code] = dict(o)
                 return False, "ALREADY_REFUNDED"
 
             f_status = o.get("financial_status")
@@ -3067,6 +3170,8 @@ class SQLiteRepository(BaseRepository):
                     if str(uid_uncred) in self._mock_data.get("balances", {}):
                         self._mock_data["balances"][str(uid_uncred)]["pending_paisa"] = new_pend
                         self._mock_data["balances"][str(uid_uncred)]["updated_at"] = now_str
+                o["status"] = "refunded"
+                o["refund_status"] = "refunded"
                 o["submission_status"] = "REFUNDED"
                 o["financial_status"] = "NOT_ELIGIBLE" if f_status != "CREDITED" else "REVERSED"
                 o["is_refunded"] = True
@@ -3078,6 +3183,7 @@ class SQLiteRepository(BaseRepository):
                 o["reviewed_at"] = now_str
                 o["review_note"] = review_note
                 o["updated_at"] = now_str
+                self._mock_data["orders"][order_code] = dict(o)
                 if self.db is not None:
                     try:
                         with self.db.transaction() as conn:
@@ -3168,6 +3274,8 @@ class SQLiteRepository(BaseRepository):
                 "updated_at": now_str,
             }
 
+            o["status"] = "refunded"
+            o["refund_status"] = "refunded"
             o["submission_status"] = "REFUNDED"
             o["financial_status"] = "REVERSED"
             o["is_refunded"] = True
@@ -3180,6 +3288,7 @@ class SQLiteRepository(BaseRepository):
             o["review_note"] = review_note
             o["reversal_tx_id"] = entry_code
             o["updated_at"] = now_str
+            self._mock_data["orders"][order_code] = dict(o)
 
             self._mock_data["ledger_transactions"][entry_code] = {
                 "entry_code": entry_code,

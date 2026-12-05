@@ -3451,28 +3451,78 @@ class OrderService:
             "total_credited_bdt": f"{total_credited_paisa / 100:.2f}",
         }
 
+    _notified_refund_keys: set = set()
+    _notified_refund_lock = threading.Lock()
+
+    @staticmethod
+    def _is_order_already_refunded_or_notified(order_data: Optional[Dict[str, Any]]) -> bool:
+        if not isinstance(order_data, dict):
+            return False
+        return (
+            str(order_data.get("status") or "").strip().lower() in ("refunded", "voided", "reversed")
+            or str(order_data.get("refund_status") or "").strip().lower() in ("refunded", "voided", "reversed")
+            or str(order_data.get("submission_status") or "").strip().upper() in ("REFUNDED", "VOIDED")
+            or str(order_data.get("financial_status") or "").strip().upper() in ("REVERSED", "REFUNDED", "VOIDED")
+            or order_data.get("is_refunded") is True
+            or order_data.get("refund_notified") is True
+            or bool(order_data.get("refund_notified_at"))
+        )
+
     def _notify_refund_to_user(
         self,
         order_data: Dict[str, Any],
         user_balance: Optional[Dict[str, Any]] = None,
     ) -> None:
-        """Constructs and safely sends Telegram notification to user when an order is refunded."""
+        """
+        Constructs and safely sends Telegram notification to user when an order is refunded.
+        Enforces strict once-only delivery via atomic SQLite claim (`claim_refund_notification`)
+        so repeated scans, retries, restarts, or concurrent workers NEVER send duplicates.
+        """
         try:
             from app.handlers.admin_api import _safe_send_telegram_notification
             uid = order_data.get("user_id") or order_data.get("telegram_id")
             if not uid:
                 return
+            if order_data.get("refund_notified") is True or bool(order_data.get("refund_notified_at")):
+                return
+
+            order_code = str(order_data.get("order_code") or "").strip()
+            gpa_id = (
+                order_data.get("order_id_normalized")
+                or order_data.get("google_play_order_id")
+                or order_code
+                or "N/A"
+            )
+            norm_key = str(gpa_id).strip().upper()
+
+            # Atomic DB claim before sending Telegram message
+            if self.firestore_repo is not None and hasattr(self.firestore_repo, "claim_refund_notification"):
+                claimed = self.firestore_repo.claim_refund_notification(
+                    order_code=order_code,
+                    order_id_normalized=norm_key if norm_key != "N/A" else "",
+                )
+                if not claimed:
+                    logger.info(
+                        "Skipping duplicate refund notification for order %s (%s): already claimed/notified.",
+                        order_code or "N/A",
+                        norm_key,
+                    )
+                    return
+                if order_code and order_code in self._runtime_orders:
+                    self._runtime_orders[order_code]["refund_notified"] = True
+                    self._runtime_orders[order_code]["status"] = "refunded"
+            else:
+                claim_token = f"refund_notif:{norm_key or order_code}"
+                with self._notified_refund_lock:
+                    if claim_token in self._notified_refund_keys:
+                        return
+                    self._notified_refund_keys.add(claim_token)
+
             uid_str = str(uid).strip()
             for prefix in ("user_", "telegram:", "tg:"):
                 if uid_str.lower().startswith(prefix):
                     uid_str = uid_str[len(prefix):].strip()
             chat_id = int(uid_str)
-            gpa_id = (
-                order_data.get("order_id_normalized")
-                or order_data.get("google_play_order_id")
-                or order_data.get("order_code")
-                or "N/A"
-            )
             rev_paisa = int(order_data.get("reversed_paisa") or 0)
             unrec_paisa = int(order_data.get("unrecovered_paisa") or 0)
             orig_reward = int(order_data.get("reward_amount_minor") or (rev_paisa + unrec_paisa))
@@ -3738,12 +3788,12 @@ class OrderService:
         if not order_code:
             return False, "INVALID_ORDER_CODE", None
 
-        # Check idempotency before executing
-        if (
-            target_order.get("submission_status") == "REFUNDED"
-            or target_order.get("financial_status") in ("REVERSED", "REFUNDED")
-            or target_order.get("is_refunded") is True
-        ):
+        # Check idempotency against fresh SQLite state before executing
+        if self.firestore_repo is not None and hasattr(self.firestore_repo, "_read_fresh_doc"):
+            fresh_rtdn = self.firestore_repo._read_fresh_doc("orders", str(order_code))
+            if isinstance(fresh_rtdn, dict):
+                target_order = fresh_rtdn
+        if self._is_order_already_refunded_or_notified(target_order):
             logger.info("Order %s already marked REFUNDED/REVERSED; RTDN event ignored idempotently.", order_code)
             return True, "ALREADY_REFUNDED", target_order
 
@@ -3776,21 +3826,23 @@ class OrderService:
             return False, "UNCONFIGURED", order_obj
 
         target_order = dict(order_obj) if isinstance(order_obj, dict) else None
-        if target_order is None and self.firestore_repo is not None:
-            target_order = self.firestore_repo.get_order_by_code(order_code_or_id)
-            if not target_order:
-                target_order = self.firestore_repo.get_order_by_normalized_id(str(order_code_or_id).strip().upper())
+        if self.firestore_repo is not None:
+            fresh_code = str((target_order or {}).get("order_code") or order_code_or_id or "").strip()
+            if fresh_code and hasattr(self.firestore_repo, "_read_fresh_doc"):
+                fresh_doc = self.firestore_repo._read_fresh_doc("orders", fresh_code)
+                if isinstance(fresh_doc, dict):
+                    target_order = fresh_doc
+            if target_order is None:
+                target_order = self.firestore_repo.get_order_by_code(order_code_or_id)
+                if not target_order:
+                    target_order = self.firestore_repo.get_order_by_normalized_id(str(order_code_or_id).strip().upper())
         if target_order is None:
             target_order = self._runtime_orders.get(order_code_or_id)
 
         if not target_order:
             return False, "ORDER_NOT_FOUND", None
 
-        if (
-            str(target_order.get("submission_status") or "").upper() == "REFUNDED"
-            or str(target_order.get("financial_status") or "").upper() in ("REVERSED", "REFUNDED")
-            or target_order.get("is_refunded") is True
-        ):
+        if self._is_order_already_refunded_or_notified(target_order):
             return False, "ALREADY_REFUNDED", target_order
 
         gpa_id = str(
@@ -3870,10 +3922,10 @@ class OrderService:
             for o in all_u_orders:
                 if not isinstance(o, dict):
                     continue
+                if self._is_order_already_refunded_or_notified(o):
+                    continue
                 sub_st = str(o.get("submission_status") or "").upper()
                 fin_st = str(o.get("financial_status") or "").upper()
-                if o.get("is_refunded") is True or sub_st == "REFUNDED" or fin_st in ("REVERSED", "REFUNDED"):
-                    continue
                 if sub_st == "APPROVED" or fin_st == "CREDITED":
                     candidate_orders.append(o)
         except Exception as exc:
@@ -4043,11 +4095,11 @@ class OrderService:
                     continue
 
                 order_code = target_order.get("order_code")
-                if (
-                    target_order.get("submission_status") == "REFUNDED"
-                    or target_order.get("financial_status") in ("REVERSED", "REFUNDED")
-                    or target_order.get("is_refunded") is True
-                ):
+                if order_code and self.firestore_repo is not None and hasattr(self.firestore_repo, "_read_fresh_doc"):
+                    fresh_target = self.firestore_repo._read_fresh_doc("orders", str(order_code))
+                    if isinstance(fresh_target, dict):
+                        target_order = fresh_target
+                if self._is_order_already_refunded_or_notified(target_order):
                     skipped += 1
                     continue
 
@@ -4091,7 +4143,7 @@ class OrderService:
                 active_approved = [
                     o for o in recent_orders
                     if isinstance(o, dict)
-                    and not o.get("is_refunded")
+                    and not self._is_order_already_refunded_or_notified(o)
                     and str(o.get("submission_status") or "").upper() == "APPROVED"
                     and str(o.get("financial_status") or "").upper() == "CREDITED"
                     and str(o.get("order_id_normalized") or "").strip().upper().startswith("GPA.")
