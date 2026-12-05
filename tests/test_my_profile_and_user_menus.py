@@ -2684,6 +2684,81 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         mgr_after.revoke_session(token)
         self.assertIsNone(mgr_after.validate_session(token, now_ts=now_t + 10))
 
+    def test_35_automated_refund_check_24h_once_per_day_persists_across_restarts(self):
+        import os
+        import tempfile
+        from unittest.mock import MagicMock, patch
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.services.order_service import OrderService
+
+        gpa_id = "GPA.3358-9999-8888-77777"
+        order_code = "ORD-24H-ONCE-1"
+        uid = 66554477
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "refund_24h.db")
+            repo1 = SQLiteRepository(db_path=db_path)
+            repo1.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": "daily_refund_u",
+                "first_name": "Daily",
+            })
+            repo1.client.collection("balances").document(str(uid)).set({
+                "user_id": uid,
+                "telegram_id": uid,
+                "available_paisa": 10000,
+                "available_gpc": 1,
+                "available_coupon": 0,
+            })
+            repo1.client.collection("orders").document(order_code).set({
+                "id": order_code,
+                "order_code": order_code,
+                "order_id_normalized": gpa_id,
+                "user_id": uid,
+                "telegram_id": uid,
+                "item_type": "GPC",
+                "list_price": 1,
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                "reward_amount_minor": 10000,
+                "is_refunded": False,
+                "created_at": "2026-12-05 12:00:00",
+            })
+
+            fake_gp = MagicMock()
+            fake_gp.has_credentials.return_value = True
+            fake_gp.list_voided_purchases.return_value = {
+                "voidedPurchases": [{"orderId": gpa_id, "voidedReason": 1, "voidedSource": 0}]
+            }
+
+            svc1 = OrderService(firestore_repo=repo1, google_play_service=fake_gp)
+            svc1._last_global_reconcile_at = 0.0
+
+            with patch("app.handlers.admin_api._safe_send_telegram_notification") as mock_send:
+                # 1. First automatic daily scan executes and sends notification strictly once
+                r1 = svc1.reconcile_voided_purchases(also_verify_recent_orders=False)
+                self.assertEqual(r1["status"], "COMPLETED")
+                self.assertEqual(r1["refunded"], 1)
+                self.assertEqual(mock_send.call_count, 1)
+                self.assertEqual(fake_gp.list_voided_purchases.call_count, 1)
+
+                # Verify last_refund_scan_at persisted in SQLite settings
+                saved_ts = repo1.get_setting("last_refund_scan_at")
+                self.assertTrue(bool(saved_ts and float(saved_ts) > 0))
+
+                # 2. Simulated server restart with brand-new SQLiteRepository + OrderService
+                repo2 = SQLiteRepository(db_path=db_path)
+                svc2 = OrderService(firestore_repo=repo2, google_play_service=fake_gp)
+                svc2._last_global_reconcile_at = 0.0
+
+                r2 = svc2.reconcile_voided_purchases(also_verify_recent_orders=False)
+                self.assertEqual(r2["status"], "COOLDOWN_SKIPPED")
+                self.assertGreater(r2.get("next_run_in_seconds", 0), 86000)
+                # Google Play API was NOT called again and notification was NOT sent again
+                self.assertEqual(fake_gp.list_voided_purchases.call_count, 1)
+                self.assertEqual(mock_send.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

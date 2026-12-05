@@ -3991,8 +3991,8 @@ class OrderService:
         """
         Polls Google Play Voided Purchases API AND optionally live-verifies recent APPROVED/CREDITED
         orders via orders.get in parallel (ThreadPoolExecutor max_workers=8).
-        Automatic runs enforce a 12-hour (43200s) persistent cooldown in SQLite settings
-        (`last_refund_reconcile_at`) unless `force=True` (manual Admin Panel sync).
+        Automatic runs enforce a 24-hour (86400s — once per day) persistent cooldown in SQLite settings
+        (`last_refund_scan_at` / `last_refund_reconcile_at`) unless `force=True` (manual Admin Panel sync).
         """
         if not self.google_play_service or not self.google_play_service.has_credentials():
             logger.info("Google Play service credentials not configured; skipping voided purchases reconciliation.")
@@ -4008,20 +4008,21 @@ class OrderService:
 
         import time as _time
         now_ts = _time.time()
-        eff_interval = 0.0 if force else (43200.0 if min_interval_seconds is None else float(min_interval_seconds))
+        eff_interval = 0.0 if force else (86400.0 if min_interval_seconds is None else float(min_interval_seconds))
         if eff_interval > 0:
             last_ts = float(getattr(self, "_last_global_reconcile_at", 0.0) or 0.0)
             if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_setting"):
-                try:
-                    raw_last = self.firestore_repo.get_setting("last_refund_reconcile_at")
-                    if raw_last is not None and str(raw_last).strip():
-                        last_ts = max(last_ts, float(str(raw_last).strip()))
-                except Exception:
-                    pass
+                for setting_key in ("last_refund_scan_at", "last_refund_reconcile_at"):
+                    try:
+                        raw_last = self.firestore_repo.get_setting(setting_key)
+                        if raw_last is not None and str(raw_last).strip():
+                            last_ts = max(last_ts, float(str(raw_last).strip()))
+                    except Exception:
+                        pass
             if last_ts > 0 and (now_ts - last_ts) < eff_interval:
                 remaining = round(eff_interval - (now_ts - last_ts), 1)
                 logger.info(
-                    "Skipping automatic reconcile_voided_purchases (12h cooldown active, next_run_in=%.1fs).",
+                    "Skipping automatic reconcile_voided_purchases (24h cooldown active, next_run_in=%.1fs).",
                     remaining,
                 )
                 return {
@@ -4177,10 +4178,11 @@ class OrderService:
             done_ts = _time.time()
             self._last_global_reconcile_at = done_ts
             if self.firestore_repo is not None and hasattr(self.firestore_repo, "set_setting"):
-                try:
-                    self.firestore_repo.set_setting("last_refund_reconcile_at", str(done_ts))
-                except Exception:
-                    pass
+                for setting_key in ("last_refund_scan_at", "last_refund_reconcile_at"):
+                    try:
+                        self.firestore_repo.set_setting(setting_key, str(done_ts))
+                    except Exception:
+                        pass
 
             logger.info(
                 "Voided purchases & live refund reconciliation completed: checked=%d, live_checked=%d, refunded=%d (live=%d), skipped=%d, unmatched=%d",

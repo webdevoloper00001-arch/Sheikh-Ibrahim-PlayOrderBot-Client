@@ -1507,9 +1507,9 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
             if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
                 return
             try:
-                interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "43200")))
+                interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "86400")))
             except ValueError:
-                interval = 43200.0
+                interval = 86400.0
             if stop_event.wait(timeout=8.0):
                 return
             logger.info("Background immediate refund watcher started (interval=%ss).", interval)
