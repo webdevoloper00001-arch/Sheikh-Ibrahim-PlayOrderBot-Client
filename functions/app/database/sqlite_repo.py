@@ -1514,8 +1514,19 @@ class SQLiteRepository(BaseRepository):
     get_balance = get_user_balance
 
     def get_user_product_balances(self, user_id: int) -> Dict[str, int]:
-        """Returns GPC and Coupon counts for profile screen."""
-        b = self.get_user_balance(user_id)
+        """Returns GPC and Coupon counts for profile screen, unified across balances & ledger_balances."""
+        b_dao = self.get_user_balance(user_id)
+        b_raw = (self._mock_data.get("balances", {}) or {}).get(str(user_id).strip(), {})
+        # Prefer whichever record has higher lifetime_credited_paisa or settled zero state
+        b = b_dao
+        if isinstance(b_raw, dict) and b_raw:
+            raw_av = int(b_raw.get("available_paisa", 0) or 0)
+            raw_lp = int(b_raw.get("lifetime_paid_paisa", 0) or 0)
+            raw_lc = int(b_raw.get("lifetime_credited_paisa", 0) or 0)
+            dao_lc = int((b_dao or {}).get("lifetime_credited_paisa", 0) or 0)
+            dao_lp = int((b_dao or {}).get("lifetime_paid_paisa", 0) or 0)
+            if (raw_av == 0 and raw_lp > 0) or raw_lc > dao_lc or raw_lp > dao_lp:
+                b = b_raw
         return {
             "available_gpc": b.get("available_gpc", 0),
             "gpc_balance": b.get("available_gpc", 0),
@@ -1733,6 +1744,12 @@ class SQLiteRepository(BaseRepository):
             try:
                 res = _txn(transaction)
                 if res:
+                    try:
+                        snap_b = balance_ref.get()
+                        if snap_b.exists:
+                            self._sync_user_balance_aliases(uid, snap_b.to_dict() or {})
+                    except Exception:
+                        pass
                     self.invalidate_orders_cache()
                     self.invalidate_users_cache(uid)
                 return res
@@ -1928,6 +1945,12 @@ class SQLiteRepository(BaseRepository):
             try:
                 res = _txn(transaction)
                 if res:
+                    try:
+                        snap_b = balance_ref.get()
+                        if snap_b.exists:
+                            self._sync_user_balance_aliases(uid, snap_b.to_dict() or {})
+                    except Exception:
+                        pass
                     self.invalidate_orders_cache()
                     self.invalidate_users_cache(uid)
                 return res
@@ -2078,6 +2101,12 @@ class SQLiteRepository(BaseRepository):
             try:
                 res = _txn(transaction)
                 if res:
+                    try:
+                        snap_b = balance_ref.get()
+                        if snap_b.exists:
+                            self._sync_user_balance_aliases(uid, snap_b.to_dict() or {})
+                    except Exception:
+                        pass
                     self.invalidate_orders_cache()
                     self.invalidate_users_cache(uid)
                 return res
@@ -2200,6 +2229,12 @@ class SQLiteRepository(BaseRepository):
             try:
                 res = _txn(transaction)
                 if res:
+                    try:
+                        snap_b = balance_ref.get()
+                        if snap_b.exists:
+                            self._sync_user_balance_aliases(uid, snap_b.to_dict() or {})
+                    except Exception:
+                        pass
                     self.invalidate_orders_cache()
                     self.invalidate_users_cache(uid)
                 return res
@@ -2416,6 +2451,12 @@ class SQLiteRepository(BaseRepository):
                     transaction = self.client.transaction()
                     res = _txn(transaction)
                     if isinstance(res, tuple) and res[0] is True:
+                        try:
+                            snap_b = self.client.collection("balances").document(doc_id).get()
+                            if snap_b.exists:
+                                self._sync_user_balance_aliases(uid, snap_b.to_dict() or {})
+                        except Exception:
+                            pass
                         self.invalidate_withdrawals_cache()
                         self.invalidate_users_cache(uid)
                     return res
@@ -2909,6 +2950,13 @@ class SQLiteRepository(BaseRepository):
                 res = _txn(transaction)
                 resolved_uid = txn_meta_cmp.get("uid")
                 if res and (res[0] if isinstance(res, tuple) else res):
+                    if resolved_uid is not None:
+                        try:
+                            snap_b = self.client.collection("balances").document(str(resolved_uid)).get()
+                            if snap_b.exists:
+                                self._sync_user_balance_aliases(resolved_uid, snap_b.to_dict() or {})
+                        except Exception:
+                            pass
                     self.invalidate_orders_cache()
                     if resolved_uid is not None:
                         self.invalidate_users_cache(resolved_uid)

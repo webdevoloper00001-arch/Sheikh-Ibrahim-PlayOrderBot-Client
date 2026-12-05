@@ -3326,6 +3326,69 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertEqual(st_fp, 200)
             self.assertEqual(json.loads(b_fp.decode("utf-8"))["profile"]["available_bdt"], 0.0)
 
+    def test_43_order_verified_2_01_coupon_matches_my_profile_non_mock_production(self):
+        import os
+        import tempfile
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.handlers.user_handlers import show_profile
+        from app.services.ledger_service import LedgerService
+        from app.services.user_service import UserService
+
+        uid = 8560551234
+        uname = "coupon3272_u"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "prod_coupon.db")
+            repo = SQLiteRepository(db_path=db_path, use_mock=False)
+            repo.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": uname,
+                "first_name": "CouponProd",
+                "language": "en",
+            })
+            seed_bal = {
+                "user_id": uid,
+                "telegram_id": uid,
+                "available_paisa": 363850,
+                "lifetime_credited_paisa": 363850,
+                "available_gpc": 0,
+                "available_coupon": 30.71,
+            }
+            repo.client.collection("balances").document(str(uid)).set(dict(seed_bal))
+            repo.client.collection("ledger_balances").document(str(uid)).set(dict(seed_bal))
+
+            # Verify a 2.01 Coupon (+180.90 BDT = 18090 paisa) order in production use_mock=False mode
+            ok = repo.atomic_credit_order(
+                user_id=uid,
+                order_code="ORD-COUPON-3272",
+                amount_minor=18090,
+                item_type="COUPON",
+                order_updates={
+                    "order_id_normalized": "GPA.3395-6166-4376-12444",
+                    "list_price": 2.01,
+                    "item_type": "COUPON",
+                },
+            )
+            self.assertTrue(ok)
+
+            # Immediately call Bot My Profile (show_profile) -> must show 32.72 Coupon & 3819.40 BDT (never 30.71 / 3638.50)
+            ctx = self._make_context()
+            ctx.bot_data["firestore_repo"] = repo
+            ctx.bot_data["user_service"] = UserService(firestore_repo=repo)
+            ctx.bot_data["ledger_service"] = LedgerService(firestore_repo=repo, balance_dao=repo.balance_dao)
+
+            u_prof = self._make_update(uid, uname, "CouponProd")
+            lp = asyncio.new_event_loop()
+            try:
+                lp.run_until_complete(show_profile(u_prof, ctx))
+            finally:
+                lp.close()
+            prof_txt = u_prof.effective_message.reply_text.call_args.args[0]
+            self.assertIn("Coupon: 32.72", prof_txt)
+            self.assertIn("Total: 3819.40 BDT", prof_txt)
+            self.assertNotIn("30.71", prof_txt)
+            self.assertNotIn("3638.50", prof_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

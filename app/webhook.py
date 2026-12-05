@@ -77,11 +77,24 @@ STATIC_MIME_TYPES: Dict[str, str] = {
 
 
 def get_frontend_dist_dir() -> str:
-    """Returns absolute path to frontend dist directory (configurable via ADMIN_WEB_DIST_DIR)."""
+    """
+    Returns absolute path to frontend dist directory, resolving automatically across
+    ADMIN_WEB_DIST_DIR, <repo>/web/dist, <cwd>/web/dist, and parent directories
+    so deployments (including functions/ runs) never fail with missing-asset 404s.
+    """
     override = os.getenv("ADMIN_WEB_DIST_DIR", "").strip()
-    if override:
+    if override and os.path.isdir(override):
         return os.path.abspath(override)
-    return os.path.abspath(os.path.join(os.path.dirname(os.path.dirname(__file__)), "web", "dist"))
+    base_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    candidates = [
+        os.path.join(base_dir, "web", "dist"),
+        os.path.join(os.path.dirname(base_dir), "web", "dist"),
+        os.path.join(os.getcwd(), "web", "dist"),
+    ]
+    for cand in candidates:
+        if os.path.isfile(os.path.join(cand, "index.html")):
+            return os.path.abspath(cand)
+    return os.path.abspath(candidates[0])
 
 
 def _safe_resolve_asset_path(assets_dir: str, rel_path: str) -> Optional[str]:
