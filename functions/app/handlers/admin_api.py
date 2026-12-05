@@ -5263,29 +5263,44 @@ def _handle_admin_api_request_inner(
                         if clean_un and clean_un not in uname_uid_map:
                             uname_uid_map[clean_un] = u_uid
 
-            # Bulk-load ledger_balances & SQLite balances ONCE
+            # Bulk-load ledger_balances & SQLite balances ONCE (preferring settled zero over stale non-zero)
             bulk_bal_map: Dict[str, Dict[str, Any]] = {}
-            _mock_bal = (getattr(repo, "_mock_data", None) or {}).get("balances", {})
-            if isinstance(_mock_bal, dict):
-                for bk, bv in _mock_bal.items():
-                    if isinstance(bv, dict):
-                        bulk_bal_map[str(bk).strip().lower()] = dict(bv)
-                        if bv.get("user_id") is not None:
-                            bulk_bal_map[str(bv["user_id"]).strip().lower()] = dict(bv)
+
+            def _merge_bulk_bal(k_raw: Any, bv: Dict[str, Any]) -> None:
+                dk_l = str(k_raw).strip().lower()
+                existing_bv = bulk_bal_map.get(dk_l)
+                if existing_bv is not None:
+                    ex_av = int(existing_bv.get("available_paisa", 0) or 0)
+                    ex_lp = int(existing_bv.get("lifetime_paid_paisa", 0) or 0)
+                    ex_rs = int(existing_bv.get("reserved_paisa", 0) or 0)
+                    if ex_av == 0 and (ex_lp > 0 or ex_rs > 0):
+                        return
+                bulk_bal_map[dk_l] = dict(bv)
+                if bv.get("user_id") is not None:
+                    uk_l = str(bv["user_id"]).strip().lower()
+                    if uk_l != dk_l:
+                        _ex_u = bulk_bal_map.get(uk_l)
+                        if not (_ex_u and int(_ex_u.get("available_paisa", 0) or 0) == 0 and (int(_ex_u.get("lifetime_paid_paisa", 0) or 0) > 0 or int(_ex_u.get("reserved_paisa", 0) or 0) > 0)):
+                            bulk_bal_map[uk_l] = dict(bv)
+
+            for _mcol in ("balances", "ledger_balances"):
+                _mock_bal = (getattr(repo, "_mock_data", None) or {}).get(_mcol, {})
+                if isinstance(_mock_bal, dict):
+                    for bk, bv in _mock_bal.items():
+                        if isinstance(bv, dict):
+                            _merge_bulk_bal(bk, bv)
             _b_dao = getattr(repo, "balance_dao", None)
             if _b_dao is not None and getattr(_b_dao, "_mock_storage", None):
                 for bk, bv in _b_dao._mock_storage.items():
                     if isinstance(bv, dict):
-                        bulk_bal_map.setdefault(str(bk).strip().lower(), dict(bv))
-                        if bv.get("user_id") is not None:
-                            bulk_bal_map.setdefault(str(bv["user_id"]).strip().lower(), dict(bv))
+                        _merge_bulk_bal(bk, bv)
             if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
-                _bal_colls = ["ledger_balances"]
+                _bal_colls = ["balances", "ledger_balances"]
                 if _b_dao is not None and hasattr(_b_dao, "get_collection_name"):
                     try:
                         _bc = _b_dao.get_collection_name()
                         if _bc and _bc not in _bal_colls:
-                            _bal_colls.insert(0, _bc)
+                            _bal_colls.append(_bc)
                     except Exception:
                         pass
                 for _bcn in _bal_colls:
@@ -5293,9 +5308,19 @@ def _handle_admin_api_request_inner(
                         for doc in repo.client.collection(_bcn).stream():
                             bv = doc.to_dict() if hasattr(doc, "to_dict") else None
                             if isinstance(bv, dict):
-                                bulk_bal_map[str(doc.id).strip().lower()] = bv
+                                dk_l = str(doc.id).strip().lower()
+                                existing_bv = bulk_bal_map.get(dk_l)
+                                # Prefer settled zero balance (available==0 & lifetime_paid>0/reserved>0) over stale non-zero
+                                if existing_bv is not None:
+                                    ex_av = int(existing_bv.get("available_paisa", 0) or 0)
+                                    ex_lp = int(existing_bv.get("lifetime_paid_paisa", 0) or 0)
+                                    ex_rs = int(existing_bv.get("reserved_paisa", 0) or 0)
+                                    if ex_av == 0 and (ex_lp > 0 or ex_rs > 0):
+                                        continue
+                                bulk_bal_map[dk_l] = bv
                                 if bv.get("user_id") is not None:
-                                    bulk_bal_map[str(bv["user_id"]).strip().lower()] = bv
+                                    uk_l = str(bv["user_id"]).strip().lower()
+                                    bulk_bal_map[uk_l] = bulk_bal_map.get(dk_l, bv)
                     except Exception:
                         pass
 
@@ -5381,23 +5406,25 @@ def _handle_admin_api_request_inner(
                 u_item["account_status"] = u_status
                 if uid:
                     cand_keys = _collect_user_balance_keys(u_item, uid)
-                    best_bal = None
-                    has_bal_activity = False
+                    settled_zero = None
+                    first_active = None
                     for ck in cand_keys:
                         b_cand = bulk_bal_map.get(str(ck).strip().lower())
                         if isinstance(b_cand, dict):
-                            if best_bal is None:
-                                best_bal = b_cand
-                            _av = int(b_cand.get("available_paisa", 0) or 0)
-                            _rs = int(b_cand.get("reserved_paisa", 0) or 0)
+                            _av = int(b_cand.get("available_paisa") if b_cand.get("available_paisa") is not None else b_cand.get("balance_minor", 0) or 0)
+                            _rs = int(b_cand.get("reserved_paisa") if b_cand.get("reserved_paisa") is not None else b_cand.get("pending_minor", 0) or 0)
                             _lc = int(b_cand.get("lifetime_credited_paisa", 0) or 0)
                             _lp = int(b_cand.get("lifetime_paid_paisa", 0) or 0)
                             if _av != 0 or _rs != 0 or _lc != 0 or _lp != 0:
-                                best_bal = b_cand
-                                has_bal_activity = True
-                                break
-                    avail_minor = int((best_bal or {}).get("available_paisa") or (best_bal or {}).get("balance_minor") or 0)
-                    res_minor = int((best_bal or {}).get("reserved_paisa") or (best_bal or {}).get("pending_minor") or 0)
+                                if _av == 0 and (_lp > 0 or _rs > 0):
+                                    if settled_zero is None:
+                                        settled_zero = b_cand
+                                elif first_active is None:
+                                    first_active = b_cand
+                    best_bal = settled_zero or first_active
+                    has_bal_activity = best_bal is not None
+                    avail_minor = int((best_bal or {}).get("available_paisa") if (best_bal or {}).get("available_paisa") is not None else (best_bal or {}).get("balance_minor", 0) or 0)
+                    res_minor = int((best_bal or {}).get("reserved_paisa") if (best_bal or {}).get("reserved_paisa") is not None else (best_bal or {}).get("pending_minor", 0) or 0)
                     if not has_bal_activity and avail_minor == 0:
                         tx_net = None
                         for ck in cand_keys:

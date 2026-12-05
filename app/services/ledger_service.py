@@ -463,10 +463,28 @@ class LedgerService:
             except Exception:
                 pass
 
+        # Check both BalanceDAO (ledger_balances) and repository balances collection across all user aliases.
+        # If any candidate has a settled/paid/reserved zero balance (lifetime_paid_paisa > 0 and available_paisa == 0),
+        # prefer that canonical settled state over any stale alias/other-collection 500 BDT doc.
+        settled_zero_match = None
+        first_active_match = None
+        repo_balances_map = (getattr(self.firestore_repo, "_mock_data", None) or {}).get("balances", {}) if self.firestore_repo is not None else {}
         for k in candidates:
-            bal = self.get_user_balance(k)
-            if _has_activity(bal):
-                return _normalize(bal)
+            bal_dao_res = self.get_user_balance(k)
+            bal_raw_res = repo_balances_map.get(str(k).strip()) if isinstance(repo_balances_map, dict) else None
+            for cand_b in (bal_raw_res, bal_dao_res):
+                if _has_activity(cand_b):
+                    norm_b = _normalize(cand_b)
+                    if norm_b["available_paisa"] == 0 and (norm_b["lifetime_paid_paisa"] > 0 or norm_b["reserved_paisa"] > 0):
+                        if settled_zero_match is None:
+                            settled_zero_match = norm_b
+                    elif first_active_match is None:
+                        first_active_match = norm_b
+
+        if settled_zero_match is not None:
+            return settled_zero_match
+        if first_active_match is not None:
+            return first_active_match
 
         # Fallback to users.balance_paisa / available_paisa ONLY if no payouts already settled/reserved it
         if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_user"):
@@ -537,6 +555,29 @@ class LedgerService:
             except Exception:
                 pass
         return canonical
+
+    def reconcile_all_user_balances(self, limit: int = 2000) -> int:
+        """
+        Idempotent startup/on-demand reconciliation pass across all users:
+        aligns `balances`, `ledger_balances`, `users`, and alias docs to the exact canonical
+        authoritative balance without deleting or dropping any historical records.
+        """
+        if self.firestore_repo is None or not hasattr(self.firestore_repo, "get_all_users"):
+            return 0
+        reconciled = 0
+        try:
+            users = self.firestore_repo.get_all_users(limit=limit) or []
+            for u in users:
+                if not isinstance(u, dict):
+                    continue
+                uid = u.get("telegram_id") or u.get("user_id") or u.get("id")
+                if uid is None:
+                    continue
+                self.reconcile_user_balance(uid, username=u.get("username"), user_record=u)
+                reconciled += 1
+        except Exception as exc:
+            logger.warning("reconcile_all_user_balances note: %s", exc)
+        return reconciled
 
     def get_user_balance(self, user_id: int) -> Dict[str, int]:
         """

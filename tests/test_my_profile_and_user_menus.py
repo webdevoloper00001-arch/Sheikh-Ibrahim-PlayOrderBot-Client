@@ -3236,6 +3236,96 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertIsNotNone(p_doc)
             self.assertEqual(p_doc.get("status"), "REJECTED")
 
+    def test_42_ledger_balances_vs_balances_mismatch_reconciles_to_zero_everywhere(self):
+        import json
+        import os
+        import tempfile
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+        from app.services.ledger_service import LedgerService
+
+        uid = 8560554433
+        uname = "lb_mismatch_u"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "lb_mismatch.db")
+            repo1 = SQLiteRepository(db_path=db_path)
+            repo1.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": uname,
+                "first_name": "LBMismatch",
+                "available_paisa": 50000,
+                "balance_paisa": 50000,
+            })
+            # Settled 0 balance in `balances`, while stale 500.00 BDT (50000 paisa) remains in `ledger_balances` & `@username`
+            repo1.client.collection("balances").document(str(uid)).set({
+                "user_id": uid,
+                "telegram_id": uid,
+                "available_paisa": 0,
+                "reserved_paisa": 0,
+                "lifetime_credited_paisa": 50000,
+                "lifetime_paid_paisa": 50000,
+            })
+            repo1.client.collection("ledger_balances").document(str(uid)).set({
+                "user_id": uid,
+                "available_paisa": 50000,
+                "reserved_paisa": 0,
+                "lifetime_credited_paisa": 50000,
+                "lifetime_paid_paisa": 0,
+            })
+            repo1.client.collection("ledger_balances").document(f"@{uname}").set({
+                "user_id": f"@{uname}",
+                "available_paisa": 50000,
+                "reserved_paisa": 0,
+            })
+
+            # 1. Startup/on-demand reconcile_all_user_balances aligns everything to 0 without deleting rows
+            ls1 = LedgerService(firestore_repo=repo1, balance_dao=repo1.balance_dao)
+            count = ls1.reconcile_all_user_balances()
+            self.assertGreaterEqual(count, 1)
+
+            # 2. Fresh repository instance (restart) -> Bot, Admin Users, and User Inspector ALL show 0.00 BDT
+            repo2 = SQLiteRepository(db_path=db_path)
+            ls2 = LedgerService(firestore_repo=repo2, balance_dao=repo2.balance_dao)
+            bal2 = ls2.get_authoritative_user_balance(uid, username=uname)
+            self.assertEqual(int(bal2["available_paisa"]), 0)
+
+            session_mgr = AdminSessionManager(firestore_repo=repo2)
+            admin_id = 889903
+            token, _ = session_mgr.create_session(
+                user_id=admin_id,
+                user_data={"user_id": admin_id, "username": "lb_admin", "role": "super_admin"},
+                password_verified=True,
+            )
+            headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+            st_u, _, b_u = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users?search={uname}&limit=20",
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=repo2,
+            )
+            self.assertEqual(st_u, 200)
+            u_row = json.loads(b_u.decode("utf-8"))["users"][0]
+            self.assertEqual(u_row["available_bdt"], 0.0)
+            self.assertEqual(u_row["balance_minor"], 0)
+
+            st_fp, _, b_fp = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users/{uid}/full-profile",
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=repo2,
+            )
+            self.assertEqual(st_fp, 200)
+            self.assertEqual(json.loads(b_fp.decode("utf-8"))["profile"]["available_bdt"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

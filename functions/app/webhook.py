@@ -1478,6 +1478,13 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
             return
         if app is not None:
             try:
+                bd = getattr(app, "bot_data", None) or {}
+                l_svc = bd.get("ledger_service")
+                if l_svc is not None and hasattr(l_svc, "reconcile_all_user_balances"):
+                    l_svc.reconcile_all_user_balances()
+            except Exception as rec_exc:
+                logger.warning("Startup balance reconciliation note: %s", rec_exc)
+            try:
                 register_webhook_sync(app, secret_token=expected_secret)
             except Exception as reg_exc:
                 logger.warning("Initial register_webhook_sync note: %s", reg_exc)

@@ -693,6 +693,7 @@ class SQLiteRepository(BaseRepository):
         base_collections = [
             "users",
             "balances",
+            "ledger_balances",
             "orders",
             "ledger_transactions",
             "withdrawals",
@@ -1539,6 +1540,9 @@ class SQLiteRepository(BaseRepository):
             return
         clean_bal = dict(balance_dict)
         self._mock_data["balances"][uid_str] = clean_bal
+        lb_col = self._mock_data.get("ledger_balances")
+        if isinstance(lb_col, dict):
+            lb_col[uid_str] = dict(clean_bal)
 
         # Keep users doc summary fields consistent (without overwriting unrelated fields)
         u_doc = self._mock_data.get("users", {}).get(uid_str)
@@ -1547,17 +1551,20 @@ class SQLiteRepository(BaseRepository):
             u_copy = dict(u_doc)
             u_copy["available_paisa"] = int(clean_bal.get("available_paisa", 0) or 0)
             u_copy["balance_paisa"] = int(clean_bal.get("available_paisa", 0) or 0)
+            u_copy["balance_minor"] = int(clean_bal.get("available_paisa", 0) or 0)
             u_copy["reserved_paisa"] = int(clean_bal.get("reserved_paisa", 0) or 0)
             u_copy["lifetime_paid_paisa"] = int(clean_bal.get("lifetime_paid_paisa", 0) or 0)
             self._mock_data["users"][uid_str] = u_copy
             uname_clean = str(u_copy.get("username") or "").strip().lstrip("@")
 
-        # Sync any existing alias balance docs (e.g. @username or username) so stale handles never show ghost funds
+        # Sync any existing alias balance docs (e.g. @username or username) in BOTH balances & ledger_balances
         if uname_clean:
-            bal_col = self._mock_data.get("balances", {})
-            for alias_k in (f"@{uname_clean}", uname_clean, f"@{uname_clean.lower()}", uname_clean.lower()):
-                if alias_k != uid_str and alias_k in bal_col:
-                    self._mock_data["balances"][alias_k] = dict(clean_bal)
+            for col_name in ("balances", "ledger_balances"):
+                bal_col = self._mock_data.get(col_name, {})
+                if isinstance(bal_col, dict):
+                    for alias_k in (f"@{uname_clean}", uname_clean, f"@{uname_clean.lower()}", uname_clean.lower()):
+                        if alias_k != uid_str and alias_k in bal_col:
+                            bal_col[alias_k] = dict(clean_bal)
 
     def atomic_credit_order(
         self,
