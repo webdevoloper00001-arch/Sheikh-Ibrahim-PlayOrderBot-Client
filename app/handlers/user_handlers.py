@@ -1971,11 +1971,12 @@ async def withdraw_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE)
 # ==============================================================================
 
 async def ref_handle_submit_order(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """1. Submit Order ID entrypoint: prompts user for Google Play Order ID."""
+    """1. Submit Order ID entrypoint: prompts user for Google Play Order ID immediately."""
     lang = get_user_lang(update, context)
     ss: Optional[SettingsService] = context.bot_data.get("settings_service") if context and context.bot_data else None
     if ss:
-        if ss.is_maintenance_mode():
+        is_maint = await asyncio.to_thread(ss.is_maintenance_mode)
+        if is_maint:
             if update.effective_message:
                 await update.effective_message.reply_text(
                     get_message("maintenance_notice", lang),
@@ -1984,7 +1985,8 @@ async def ref_handle_submit_order(update: Update, context: ContextTypes.DEFAULT_
                 )
             context.user_data["awaiting_order_id"] = False
             return
-        if not ss.is_order_submission_enabled():
+        is_enabled = await asyncio.to_thread(ss.is_order_submission_enabled)
+        if not is_enabled:
             if update.effective_message:
                 await update.effective_message.reply_text(
                     get_message("order_submissions_paused", lang),
@@ -2279,7 +2281,22 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
         if status_tag == "VERIFIED" and order_data:
             oid = order_data.get("order_id_normalized") or raw_text
             repo = getattr(os, "firestore_repo", None) or context.bot_data.get("firestore_repo")
-            bal = repo.get_user_balance(uid) if repo else (us.get_user_balance(uid) if hasattr(us, "get_user_balance") else {})
+            ls = context.bot_data.get("ledger_service")
+            bal = await asyncio.to_thread(repo.get_user_balance, uid) if repo else (
+                await asyncio.to_thread(us.get_user_balance, uid) if hasattr(us, "get_user_balance") else {}
+            )
+            bal = dict(bal) if isinstance(bal, dict) else {}
+            if ls and hasattr(ls, "get_authoritative_user_balance"):
+                try:
+                    auth_bal = await asyncio.to_thread(
+                        ls.get_authoritative_user_balance,
+                        uid,
+                        username=getattr(user, "username", None) if user else None,
+                    )
+                    if isinstance(auth_bal, dict) and int(auth_bal.get("available_paisa", 0) or 0) > int(bal.get("available_paisa", 0) or 0):
+                        bal["available_paisa"] = int(auth_bal["available_paisa"])
+                except Exception:
+                    pass
             success_msg = generate_order_summary(
                 order_data,
                 order_id=oid,

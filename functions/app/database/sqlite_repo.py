@@ -327,6 +327,13 @@ class _MockDocRef:
         self.id = str(doc_id)
 
     def get(self, **kwargs: Any) -> _MockDocSnapshot:
+        if (
+            self._col in ("balances", "orders", "ledger_transactions", "withdrawals", "users")
+            and hasattr(self._repo, "_read_fresh_doc")
+        ):
+            fresh = self._repo._read_fresh_doc(self._col, self.id)
+            if fresh is not None:
+                return _MockDocSnapshot(self.id, fresh)
         col_data = self._repo._mock_data.get(self._col, {})
         data = col_data.get(self.id)
         return _MockDocSnapshot(self.id, data)
@@ -765,6 +772,31 @@ class SQLiteRepository(BaseRepository):
             "Initialized SQLiteRepository for PlayOrderBot (path=%s, WAL mode active)",
             self.db_path,
         )
+
+    def _read_fresh_doc(self, collection: str, doc_id: str) -> Optional[Dict[str, Any]]:
+        """Reads the latest committed document directly from SQLite kv_store to prevent cross-worker/instance RAM staleness."""
+        if not self._persist_enabled or getattr(self, "db", None) is None:
+            return None
+        try:
+            with self.db.get_connection() as conn:
+                row = conn.execute(
+                    "SELECT data_json FROM kv_store WHERE collection = ? AND doc_id = ? LIMIT 1;",
+                    (collection, str(doc_id)),
+                ).fetchone()
+            if not row:
+                return None
+            raw_json = row["data_json"] if hasattr(row, "keys") else row[0]
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, dict):
+                col_map = self._mock_data.get(collection)
+                if isinstance(col_map, AutoPersistCollection):
+                    dict.__setitem__(col_map, str(doc_id), AutoPersistDoc(self, collection, str(doc_id), parsed))
+                elif isinstance(col_map, dict):
+                    col_map[str(doc_id)] = dict(parsed)
+                return dict(parsed)
+        except Exception:
+            return None
+        return None
 
     def _persist_doc(self, collection: str, doc_id: str, data: Dict[str, Any]) -> None:
         """Persists a document to the SQLite kv_store table safely."""

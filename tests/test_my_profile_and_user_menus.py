@@ -1771,6 +1771,92 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertGreaterEqual(len(fp["historical_payout_methods"]), 2)
         self.assertGreaterEqual(len(fp["notes"]), 1)
 
+    def test_24_consecutive_verified_orders_preserve_gpc_and_total_across_instances(self):
+        from app.services.order_summary_service import generate_order_summary
+
+        uid = 55112233
+        # Seed initial balance: 1.00 GPC + 24.50 Coupon = 2978.60 BDT (297860 paisa)
+        self.repo.client.collection("balances").document(str(uid)).set({
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 297860,
+            "lifetime_credited_paisa": 297860,
+            "available_gpc": 1,
+            "available_coupon": 24.5,
+        })
+
+        # Simulate a second worker / repository instance opened BEFORE Order 1 is credited
+        repo_worker_2 = SQLiteRepository(db_path=self.db_file, use_mock=False)
+
+        # Worker 1 verifies & credits Order 1: GPA.3383-8498-0688-76593 (1.01 GPC, +101.00 BDT)
+        ok1 = self.repo.atomic_credit_order(
+            user_id=uid,
+            order_code="ORD-SEQ-1",
+            amount_minor=10100,
+            item_type="GPC",
+            order_updates={
+                "order_id_normalized": "GPA.3383-8498-0688-76593",
+                "list_price": 1.01,
+                "rounded_amount": 1.01,
+                "currency": "USD",
+            },
+        )
+        self.assertTrue(ok1)
+        bal1 = self.repo.get_user_balance(uid)
+        msg1 = generate_order_summary(
+            {
+                "order_id_normalized": "GPA.3383-8498-0688-76593",
+                "item_type": "GPC",
+                "list_price": 1.01,
+                "currency": "USD",
+                "reward_amount_minor": 10100,
+            },
+            order_id="GPA.3383-8498-0688-76593",
+            status="APPROVED",
+            lang="en",
+            is_credit_successful=True,
+            user_balance=bal1,
+            repo=self.repo,
+        )
+        self.assertIn("• GPC: 2.01", msg1)
+        self.assertIn("• Coupon: 24.5", msg1)
+        self.assertIn("• Total: 3079.60 BDT", msg1)
+
+        # Worker 2 (which had the pre-Order-1 RAM snapshot!) verifies & credits Order 2:
+        # GPA.3346-4875-1662-01526 (2.01 Coupon, +180.90 BDT)
+        ok2 = repo_worker_2.atomic_credit_order(
+            user_id=uid,
+            order_code="ORD-SEQ-2",
+            amount_minor=18090,
+            item_type="COUPON",
+            order_updates={
+                "order_id_normalized": "GPA.3346-4875-1662-01526",
+                "list_price": 2.01,
+                "rounded_amount": 2.01,
+                "currency": "USD",
+            },
+        )
+        self.assertTrue(ok2)
+        bal2 = repo_worker_2.get_user_balance(uid)
+        msg2 = generate_order_summary(
+            {
+                "order_id_normalized": "GPA.3346-4875-1662-01526",
+                "item_type": "Coupon",
+                "list_price": 2.01,
+                "currency": "USD",
+                "reward_amount_minor": 18090,
+            },
+            order_id="GPA.3346-4875-1662-01526",
+            status="APPROVED",
+            lang="en",
+            is_credit_successful=True,
+            user_balance=bal2,
+            repo=repo_worker_2,
+        )
+        self.assertIn("• GPC: 2.01", msg2)
+        self.assertIn("• Coupon: 26.51", msg2)
+        self.assertIn("• Total: 3260.50 BDT", msg2)
+
 
 if __name__ == "__main__":
     unittest.main()
