@@ -1528,6 +1528,37 @@ class SQLiteRepository(BaseRepository):
     # ATOMIC FINANCIAL TRANSACTIONS
     # -------------------------------------------------------------------------
 
+    def _sync_user_balance_aliases(self, uid: Union[int, str], balance_dict: Dict[str, Any]) -> None:
+        """
+        Atomically persists the canonical balance dict to SQLite kv_store under str(uid),
+        syncs user record summary fields, and keeps any username-handle alias balance docs
+        consistent so ghost balances can never resurrect after credits, withdrawals, or Mark Paid.
+        """
+        uid_str = str(uid).strip()
+        if not uid_str:
+            return
+        clean_bal = dict(balance_dict)
+        self._mock_data["balances"][uid_str] = clean_bal
+
+        # Keep users doc summary fields consistent (without overwriting unrelated fields)
+        u_doc = self._mock_data.get("users", {}).get(uid_str)
+        uname_clean = ""
+        if isinstance(u_doc, dict):
+            u_copy = dict(u_doc)
+            u_copy["available_paisa"] = int(clean_bal.get("available_paisa", 0) or 0)
+            u_copy["balance_paisa"] = int(clean_bal.get("available_paisa", 0) or 0)
+            u_copy["reserved_paisa"] = int(clean_bal.get("reserved_paisa", 0) or 0)
+            u_copy["lifetime_paid_paisa"] = int(clean_bal.get("lifetime_paid_paisa", 0) or 0)
+            self._mock_data["users"][uid_str] = u_copy
+            uname_clean = str(u_copy.get("username") or "").strip().lstrip("@")
+
+        # Sync any existing alias balance docs (e.g. @username or username) so stale handles never show ghost funds
+        if uname_clean:
+            bal_col = self._mock_data.get("balances", {})
+            for alias_k in (f"@{uname_clean}", uname_clean, f"@{uname_clean.lower()}", uname_clean.lower()):
+                if alias_k != uid_str and alias_k in bal_col:
+                    self._mock_data["balances"][alias_k] = dict(clean_bal)
+
     def atomic_credit_order(
         self,
         user_id: int,
@@ -1730,19 +1761,23 @@ class SQLiteRepository(BaseRepository):
                 )
                 return False
 
-            b = self._mock_data["balances"].setdefault(doc_id, {
-                "user_id": uid,
-                "telegram_id": uid,
-                "available_paisa": 0,
-                "reserved_paisa": 0,
-                "lifetime_credited_paisa": 0,
-                "lifetime_paid_paisa": 0,
-                "available_gpc": 0,
-                "available_coupon": 0,
-                "refunded_gpc": 0,
-                "refunded_coupon": 0,
-                "updated_at": now_str,
-            })
+            fresh_b = self._read_fresh_doc("balances", doc_id)
+            if isinstance(fresh_b, dict):
+                b = dict(fresh_b)
+            else:
+                b = dict(self._mock_data["balances"].setdefault(doc_id, {
+                    "user_id": uid,
+                    "telegram_id": uid,
+                    "available_paisa": 0,
+                    "reserved_paisa": 0,
+                    "lifetime_credited_paisa": 0,
+                    "lifetime_paid_paisa": 0,
+                    "available_gpc": 0,
+                    "available_coupon": 0,
+                    "refunded_gpc": 0,
+                    "refunded_coupon": 0,
+                    "updated_at": now_str,
+                }))
             order_list_price = None
             if order_updates:
                 order_list_price = order_updates.get("list_price")
@@ -1772,11 +1807,12 @@ class SQLiteRepository(BaseRepository):
             else:
                 b["available_coupon"] = _add_price(b.get("available_coupon", 0), order_list_price)
             b["updated_at"] = now_str
+            self._sync_user_balance_aliases(uid, b)
 
-            # Update/Create order in mock (matches Firestore merge=True behavior)
-            o = self._mock_data["orders"].setdefault(
+            # Update/Create order in mock & persist to SQLite kv_store (matches Firestore merge=True behavior)
+            o = dict(self._mock_data["orders"].setdefault(
                 order_code, {"order_code": order_code, "user_id": uid, "telegram_id": uid, "created_at": now_str}
-            )
+            ))
             if order_updates:
                 o.update(order_updates)
             o["order_code"] = order_code
@@ -1789,6 +1825,7 @@ class SQLiteRepository(BaseRepository):
             o["item_type"] = item_type_upper
             o["verified_at"] = now_str
             o["updated_at"] = now_str
+            self._mock_data["orders"][order_code] = dict(o)
 
             # Insert Ledger Entry
             self._mock_data["ledger_transactions"][entry_code] = {
@@ -2411,19 +2448,23 @@ class SQLiteRepository(BaseRepository):
                 existing_code = existing_ledger.get("related_payout_id") or payout_code
                 return True, f"IDEMPOTENT_EXISTING:{existing_code}"
 
-            b = self._mock_data["balances"].setdefault(doc_id, {
-                "user_id": uid,
-                "telegram_id": uid,
-                "available_paisa": 0,
-                "reserved_paisa": 0,
-                "lifetime_credited_paisa": 0,
-                "lifetime_paid_paisa": 0,
-                "available_gpc": 0,
-                "available_coupon": 0,
-                "refunded_gpc": 0,
-                "refunded_coupon": 0,
-                "updated_at": now_str,
-            })
+            fresh_b = self._read_fresh_doc("balances", doc_id)
+            if isinstance(fresh_b, dict):
+                b = dict(fresh_b)
+            else:
+                b = dict(self._mock_data["balances"].setdefault(doc_id, {
+                    "user_id": uid,
+                    "telegram_id": uid,
+                    "available_paisa": 0,
+                    "reserved_paisa": 0,
+                    "lifetime_credited_paisa": 0,
+                    "lifetime_paid_paisa": 0,
+                    "available_gpc": 0,
+                    "available_coupon": 0,
+                    "refunded_gpc": 0,
+                    "refunded_coupon": 0,
+                    "updated_at": now_str,
+                }))
             # Enforce one active withdrawal request per user
             active_code = b.get("active_payout_code")
             if active_code and active_code != payout_code:
@@ -2472,6 +2513,7 @@ class SQLiteRepository(BaseRepository):
             b["reserved_coupon"] = _add_price(cur_res_coupon, res_coupon)
             b["active_payout_code"] = payout_code
             b["updated_at"] = now_str
+            self._sync_user_balance_aliases(uid, b)
 
             self._mock_data["withdrawals"][payout_code] = {
                 "payout_code": payout_code,
@@ -2643,23 +2685,38 @@ class SQLiteRepository(BaseRepository):
                 logger.exception("Unexpected error in atomic_approve_payout (%s): %s", payout_code, exc)
                 return False, f"TRANSACTION_FAILED: {exc}"
 
-        # Mock Mode
-        p = self._mock_data["withdrawals"].get(payout_code)
+        # Mock / SQLite Mode
+        fresh_p = self._read_fresh_doc("withdrawals", payout_code)
+        p = dict(fresh_p) if isinstance(fresh_p, dict) else self._mock_data["withdrawals"].get(payout_code)
         if not p:
             return False, "PAYOUT_NOT_FOUND"
+        p = dict(p)
         if p.get("status") not in ("REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING"):
             return False, "INVALID_STATUS"
 
         uid = int(p["user_id"])
         amount_minor = int(p["amount_minor"])
-        b = self._mock_data["balances"].setdefault(str(uid), {})
-        cur_reserved = int(b.get("reserved_paisa", 0))
-        cur_paid = int(b.get("lifetime_paid_paisa", 0))
+        fresh_b = self._read_fresh_doc("balances", str(uid))
+        b = dict(fresh_b) if isinstance(fresh_b, dict) else dict(self._mock_data["balances"].setdefault(str(uid), {}))
+        cur_avail = int(b.get("available_paisa", 0) or 0)
+        cur_reserved = int(b.get("reserved_paisa", 0) or 0)
+        cur_paid = int(b.get("lifetime_paid_paisa", 0) or 0)
         cur_res_gpc = b.get("reserved_gpc", 0)
         cur_res_coupon = b.get("reserved_coupon", 0)
 
         r_gpc = p.get("reserved_gpc", 0)
         r_coupon = p.get("reserved_coupon", 0)
+
+        # Deduct any unreserved shortfall from available_paisa so Mark Paid never leaves ghost balances
+        unreserved_shortfall = max(0, amount_minor - cur_reserved)
+        if unreserved_shortfall > 0 and cur_avail > 0:
+            new_avail_after_paid = max(0, cur_avail - unreserved_shortfall)
+            b["available_paisa"] = new_avail_after_paid
+            if new_avail_after_paid == 0:
+                b["available_gpc"] = 0
+                b["available_coupon"] = 0
+                b["gpc_balance"] = 0
+                b["coupon_balance"] = 0
 
         b["reserved_paisa"] = max(0, cur_reserved - amount_minor)
         b["lifetime_paid_paisa"] = cur_paid + amount_minor
@@ -2667,6 +2724,7 @@ class SQLiteRepository(BaseRepository):
         b["reserved_coupon"] = _sub_price(cur_res_coupon, r_coupon)
         b["active_payout_code"] = None
         b["updated_at"] = now_str
+        self._sync_user_balance_aliases(uid, b)
 
         p["status"] = "PAID"
         p["reviewed_by"] = int(admin_telegram_id)
@@ -2674,6 +2732,7 @@ class SQLiteRepository(BaseRepository):
         p["payment_reference"] = payment_reference
         p["review_note"] = review_note
         p["updated_at"] = now_str
+        self._mock_data["withdrawals"][payout_code] = dict(p)
 
         self._mock_data["ledger_transactions"][entry_code] = {
             "entry_code": entry_code,
@@ -2704,11 +2763,16 @@ class SQLiteRepository(BaseRepository):
             if rem_payout <= 0:
                 break
             rew_minor = int(ord_item.get("reward_amount_minor") or ord_item.get("reward_amount_paisa") or 0)
-            ord_item["financial_status"] = "PAID"
-            ord_item["is_paid"] = True
-            ord_item["paid_at"] = now_str
-            ord_item["payout_code"] = payout_code
-            ord_item["status"] = "Paid"
+            ord_copy = dict(ord_item)
+            ord_copy["financial_status"] = "PAID"
+            ord_copy["is_paid"] = True
+            ord_copy["paid_at"] = now_str
+            ord_copy["payout_code"] = payout_code
+            ord_copy["status"] = "Paid"
+            ord_copy["updated_at"] = now_str
+            ord_k = str(ord_copy.get("order_code") or ord_copy.get("id") or "")
+            if ord_k:
+                self._mock_data["orders"][ord_k] = ord_copy
             rem_payout -= rew_minor
 
         # If SQLite database connection available, update persistent orders table too

@@ -2937,6 +2937,142 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         all_user_wds = self.repo.list_payouts_for_user(uid, limit=20)
         self.assertEqual(len(all_user_wds), 1)
 
+    def test_38_verified_order_credit_persists_to_sqlite_and_matches_my_profile(self):
+        import os
+        import tempfile
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.services.ledger_service import LedgerService
+        from app.services.user_service import UserService
+
+        uid = 80154399
+        uname = "coupon_sync_u"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "order_sync.db")
+            repo1 = SQLiteRepository(db_path=db_path)
+            repo1.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": uname,
+                "first_name": "CouponSync",
+                "language": "en",
+            })
+            repo1.client.collection("balances").document(str(uid)).set({
+                "user_id": uid,
+                "telegram_id": uid,
+                "available_paisa": 363850,
+                "lifetime_credited_paisa": 363850,
+                "available_gpc": 0,
+                "available_coupon": 30.71,
+            })
+
+            ok = repo1.atomic_credit_order(
+                user_id=uid,
+                order_code="ORD-COUPON-SYNC-1",
+                amount_minor=18090,
+                item_type="COUPON",
+                order_updates={
+                    "order_id_normalized": "GPA.3346-4875-1662-01599",
+                    "list_price": 2.01,
+                    "item_type": "COUPON",
+                },
+            )
+            self.assertTrue(ok)
+
+            # Verify from a brand-new SQLiteRepository instance (proving SQLite kv_store persisted!)
+            repo2 = SQLiteRepository(db_path=db_path)
+            ls2 = LedgerService(firestore_repo=repo2)
+            bal2 = ls2.get_authoritative_user_balance(uid, username=uname)
+            self.assertEqual(int(bal2["available_paisa"]), 381940)
+            fresh_b = repo2._read_fresh_doc("balances", str(uid))
+            self.assertIsNotNone(fresh_b)
+            self.assertEqual(int(fresh_b["available_paisa"]), 381940)
+            self.assertAlmostEqual(float(fresh_b["available_coupon"]), 32.72, places=2)
+
+    def test_39_full_withdrawal_and_mark_paid_zeroes_available_vault_across_aliases(self):
+        import json
+        import os
+        import tempfile
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+        from app.services.ledger_service import LedgerService
+
+        uid = 8560553334
+        uname = "popshotadmin"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = os.path.join(tmpdir, "ghost_zero.db")
+            repo1 = SQLiteRepository(db_path=db_path)
+            repo1.client.collection("users").document(str(uid)).set({
+                "id": uid,
+                "telegram_id": uid,
+                "username": uname,
+                "first_name": "Popshot",
+                "language": "en",
+                "available_paisa": 500000,
+                "balance_paisa": 500000,
+            })
+            # Seed both numeric & handle alias balance docs (matching real-world mixed-alias state)
+            bal_seed = {
+                "user_id": uid,
+                "telegram_id": uid,
+                "available_paisa": 500000,
+                "reserved_paisa": 0,
+                "lifetime_paid_paisa": 0,
+                "available_gpc": 0,
+                "available_coupon": 0,
+            }
+            repo1.client.collection("balances").document(str(uid)).set(dict(bal_seed))
+            repo1.client.collection("balances").document(f"@{uname}").set(dict(bal_seed))
+
+            # 1. Reserve full 5000.00 BDT withdrawal
+            ok_res, tag_res = repo1.atomic_reserve_payout(
+                user_id=uid,
+                payout_code="PAY-GHOST-5000",
+                amount_minor=500000,
+                payment_method="Nagad",
+                recipient_wallet="01711223344",
+            )
+            self.assertTrue(ok_res, tag_res)
+
+            # 2. Mark Paid
+            ok_paid, tag_paid = repo1.atomic_complete_payout(
+                payout_code="PAY-GHOST-5000",
+                admin_telegram_id=999,
+                payment_reference="TRX-5000-OK",
+            )
+            self.assertTrue(ok_paid, tag_paid)
+
+            # 3. Read from a brand-new SQLiteRepository instance (fresh disk state!)
+            repo2 = SQLiteRepository(db_path=db_path)
+            ls2 = LedgerService(firestore_repo=repo2)
+            bal2 = ls2.get_authoritative_user_balance(uid, username=uname)
+            self.assertEqual(int(bal2["available_paisa"]), 0)
+            self.assertEqual(int(bal2["reserved_paisa"]), 0)
+            self.assertEqual(int(bal2["lifetime_paid_paisa"]), 500000)
+
+            # 4. Verify Admin Panel User Inspector shows 0.00 BDT Available Vault & 5000.00 BDT Lifetime Disbursed
+            session_mgr = AdminSessionManager(firestore_repo=repo2)
+            admin_id = 889901
+            token, _ = session_mgr.create_session(
+                user_id=admin_id,
+                user_data={"user_id": admin_id, "username": "audit_admin", "role": "super_admin"},
+                password_verified=True,
+            )
+            st, _, body = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users/{uid}/full-profile",
+                headers={"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"},
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=repo2,
+            )
+            self.assertEqual(st, 200)
+            prof = json.loads(body.decode("utf-8"))["profile"]
+            self.assertEqual(prof["available_bdt"], 0.0)
+            self.assertEqual(prof["pending_bdt"], 0.0)
+            self.assertEqual(prof["lifetime_paid_bdt"], 5000.0)
+
 
 if __name__ == "__main__":
     unittest.main()
