@@ -271,6 +271,15 @@ class PayoutService:
         Creates a payout request and reserves the amount transactionally in the ledger.
         Supports idempotent retries via `idempotency_key` without reserving funds twice.
         """
+        try:
+            amount_paisa = int(round(float(amount_paisa)))
+        except (TypeError, ValueError):
+            return False, "INVALID_AMOUNT: Invalid withdrawal amount.", None
+        try:
+            min_payout_paisa = int(round(float(min_payout_paisa)))
+        except (TypeError, ValueError):
+            min_payout_paisa = 5000
+
         if is_user_suspended(user_id, db=self.db, firestore_repo=self.firestore_repo):
             logger.warning("Blocked payout request for suspended user_id=%s", user_id)
             return (

@@ -3257,11 +3257,24 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
 
         context.user_data["withdraw_method"] = method_name
         context.user_data["withdraw_wallet"] = wallet
-        context.user_data["withdraw_amount_paisa"] = avail_paisa
-        context.user_data["withdraw_fee_paisa"] = fee_paisa
-        context.user_data["withdraw_net_paisa"] = net_paisa
-        context.user_data["withdraw_min_paisa"] = rail_min_paisa
+        context.user_data["withdraw_amount_paisa"] = int(avail_paisa)
+        context.user_data["withdraw_fee_paisa"] = int(fee_paisa)
+        context.user_data["withdraw_net_paisa"] = int(net_paisa)
+        context.user_data["withdraw_min_paisa"] = int(rail_min_paisa)
         context.user_data["awaiting_withdraw_amount"] = False
+        _wd_repo = context.bot_data.get("firestore_repo") if context and context.bot_data else None
+        if _wd_repo is not None and getattr(_wd_repo, "client", None) is not None:
+            try:
+                _wd_repo.client.collection("withdraw_drafts").document(str(uid)).set({
+                    "user_id": int(uid),
+                    "withdraw_method": str(method_name),
+                    "withdraw_wallet": str(wallet),
+                    "withdraw_amount_paisa": int(avail_paisa),
+                    "withdraw_min_paisa": int(rail_min_paisa),
+                    "active": True,
+                })
+            except Exception:
+                pass
 
         # Display user's own destination details unmasked so user can verify before confirming
         display_wallet = (wallet or "").strip()
@@ -3300,24 +3313,96 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
         return
 
     if data == "withdraw_confirm":
+        async def _safe_edit_withdraw_msg(text_val: str, use_md: bool = False) -> None:
+            try:
+                if use_md:
+                    await query.edit_message_text(text_val, parse_mode="Markdown")
+                else:
+                    await query.edit_message_text(text_val)
+            except Exception as edit_exc:
+                err_l = str(edit_exc).lower()
+                if "message is not modified" in err_l:
+                    return
+                if use_md:
+                    try:
+                        await query.edit_message_text(text_val)
+                        return
+                    except Exception:
+                        pass
+                try:
+                    if update.effective_message:
+                        await update.effective_message.reply_text(text_val)
+                except Exception:
+                    pass
+
         if context.user_data.get("withdraw_in_flight"):
             try:
                 await query.answer("Withdrawal is currently being processed. Please wait...", show_alert=False)
             except Exception:
                 pass
             return
+
+        # Answer callback immediately so Telegram never shows a stuck spinner or retries the webhook
+        try:
+            await query.answer("Processing withdrawal...", show_alert=False)
+        except Exception:
+            pass
+
         context.user_data["withdraw_in_flight"] = True
+        _wd_repo = context.bot_data.get("firestore_repo") if context and context.bot_data else None
         try:
             amt_paisa = context.user_data.get("withdraw_amount_paisa")
             method = context.user_data.get("withdraw_method")
             wallet = context.user_data.get("withdraw_wallet")
+            eff_min_paisa = context.user_data.get("withdraw_min_paisa", min_payout_paisa)
+
+            # Recover draft from SQLite if container restarted between confirmation display & tap
+            if (not amt_paisa or not method or not wallet) and _wd_repo is not None:
+                try:
+                    draft_doc = None
+                    if hasattr(_wd_repo, "_read_fresh_doc"):
+                        draft_doc = await asyncio.to_thread(_wd_repo._read_fresh_doc, "withdraw_drafts", str(uid))
+                    if not isinstance(draft_doc, dict) and getattr(_wd_repo, "client", None) is not None:
+                        snap = _wd_repo.client.collection("withdraw_drafts").document(str(uid)).get()
+                        if getattr(snap, "exists", False):
+                            draft_doc = snap.to_dict()
+                    if isinstance(draft_doc, dict) and draft_doc.get("active", True):
+                        amt_paisa = amt_paisa or draft_doc.get("withdraw_amount_paisa")
+                        method = method or draft_doc.get("withdraw_method")
+                        wallet = wallet or draft_doc.get("withdraw_wallet")
+                        if draft_doc.get("withdraw_min_paisa"):
+                            eff_min_paisa = draft_doc.get("withdraw_min_paisa")
+                except Exception as draft_exc:
+                    logger.warning("withdraw_confirm draft recovery note for uid=%s: %s", uid, draft_exc)
 
             if not amt_paisa or not method or not wallet:
-                try:
-                    await query.answer("Session expired or invalid.", show_alert=True)
-                except Exception:
-                    pass
+                # Check if an active payout was already created (e.g. duplicate tap after confirmation)
+                active_dup = await asyncio.to_thread(ps.get_user_active_payout, uid)
+                if active_dup:
+                    active_id = active_dup.get("payout_code") or active_dup.get("id")
+                    pos = await asyncio.to_thread(ps.get_queue_position, active_id)
+                    await _safe_edit_withdraw_msg(get_message("ref_withdraw_in_queue", lang, position=pos))
+                    return
+                await _safe_edit_withdraw_msg(
+                    "⚠️ Your withdrawal confirmation session has expired. Please tap Withdraw Balance to start again."
+                )
                 return
+
+            try:
+                amt_paisa = int(round(float(amt_paisa)))
+            except (TypeError, ValueError):
+                await _safe_edit_withdraw_msg("⚠️ Invalid withdrawal amount. Please tap Withdraw Balance to try again.")
+                return
+            try:
+                eff_min_paisa = int(round(float(eff_min_paisa)))
+            except (TypeError, ValueError):
+                eff_min_paisa = int(min_payout_paisa)
+
+            # Immediately remove inline keyboard to prevent double-taps
+            try:
+                await query.edit_message_reply_markup(reply_markup=None)
+            except Exception:
+                pass
 
             # Check if already has active payout
             active = await asyncio.to_thread(ps.get_user_active_payout, uid)
@@ -3328,25 +3413,32 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                 context.user_data.pop("withdraw_method", None)
                 context.user_data.pop("withdraw_wallet", None)
                 context.user_data.pop("withdraw_amount_paisa", None)
-                await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
+                await _safe_edit_withdraw_msg(get_message("ref_withdraw_in_queue", lang, position=pos))
                 return
 
-            bal = await asyncio.to_thread(ls.get_user_balance, uid)
-            avail_paisa = bal.get("available_paisa", 0)
+            if hasattr(ls, "get_authoritative_user_balance"):
+                bal = await asyncio.to_thread(
+                    ls.get_authoritative_user_balance,
+                    uid,
+                    getattr(user, "username", None),
+                    profile,
+                )
+            else:
+                bal = await asyncio.to_thread(ls.get_user_balance, uid)
+            avail_paisa = int(bal.get("available_paisa", 0) or 0)
             if amt_paisa > avail_paisa:
-                await query.edit_message_text(
+                await _safe_edit_withdraw_msg(
                     get_message("ref_withdraw_amount_above_balance", lang, available_bdt=f"{avail_paisa / 100.0:.2f}")
                 )
                 return
 
-            idem_key = f"cbq_{query.id}"
-            eff_min_paisa = context.user_data.get("withdraw_min_paisa", min_payout_paisa)
+            idem_key = f"cbq_{query.id}" if getattr(query, "id", None) else f"wd_{uid}_{amt_paisa}"
             ok, resp_tag, payout = await asyncio.to_thread(
                 ps.request_payout,
                 user_id=uid,
                 amount_paisa=amt_paisa,
-                payment_method=method,
-                recipient_wallet=wallet,
+                payment_method=str(method),
+                recipient_wallet=str(wallet),
                 min_payout_paisa=eff_min_paisa,
                 idempotency_key=idem_key,
                 skip_live_refund_check=True,
@@ -3356,6 +3448,11 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
             context.user_data.pop("withdraw_method", None)
             context.user_data.pop("withdraw_wallet", None)
             context.user_data.pop("withdraw_amount_paisa", None)
+            if _wd_repo is not None and getattr(_wd_repo, "client", None) is not None:
+                try:
+                    _wd_repo.client.collection("withdraw_drafts").document(str(uid)).set({"active": False}, merge=True)
+                except Exception:
+                    pass
 
             if not ok:
                 if "ACTIVE_PAYOUT_EXISTS" in str(resp_tag):
@@ -3363,19 +3460,19 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                     if active:
                         active_id = active.get("payout_code") or active.get("id")
                         pos = await asyncio.to_thread(ps.get_queue_position, active_id)
-                        await query.edit_message_text(get_message("ref_withdraw_in_queue", lang, position=pos))
+                        await _safe_edit_withdraw_msg(get_message("ref_withdraw_in_queue", lang, position=pos))
                         return
                 if "CONCURRENCY" in str(resp_tag).upper():
-                    await query.edit_message_text(get_message("ref_withdraw_server_busy", lang))
+                    await _safe_edit_withdraw_msg(get_message("ref_withdraw_server_busy", lang))
                     return
                 if "DAILY_LIMIT_REACHED" in str(resp_tag):
                     clean_msg = str(resp_tag).split("DAILY_LIMIT_REACHED:", 1)[-1].strip()
-                    await query.edit_message_text(f"⚠️ {clean_msg}")
+                    await _safe_edit_withdraw_msg(f"⚠️ {clean_msg}")
                     return
-                await query.edit_message_text(f"❌ {resp_tag}")
+                await _safe_edit_withdraw_msg(f"❌ {resp_tag}")
                 return
 
-            payout_id = payout.get("payout_code") or payout.get("id") if isinstance(payout, dict) else payout
+            payout_id = payout.get("payout_code") or payout.get("id") if isinstance(payout, dict) else (payout or "N/A")
             pos = await asyncio.to_thread(ps.get_queue_position, payout_id)
             amt_bdt = f"{amt_paisa / 100:.2f}"
             is_binance = str(method).strip().lower() in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in str(method).strip().lower()
@@ -3413,7 +3510,12 @@ async def ref_withdraw_callback(update: Update, context: ContextTypes.DEFAULT_TY
                     method=method,
                     wallet=wallet,
                 )
-            await query.edit_message_text(success_msg, parse_mode="Markdown")
+            await _safe_edit_withdraw_msg(success_msg, use_md=True)
+        except Exception as wd_exc:
+            logger.exception("Unhandled error in withdraw_confirm for uid=%s: %s", uid, wd_exc)
+            await _safe_edit_withdraw_msg(
+                "⚠️ Unable to complete your withdrawal right now. Please tap Withdraw Balance and try again."
+            )
         finally:
             context.user_data["withdraw_in_flight"] = False
         return
@@ -3578,7 +3680,21 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
     effective_min_bdt = effective_min_paisa / 100.0
 
     context.user_data["awaiting_withdraw_amount"] = False
-    context.user_data["withdraw_amount_paisa"] = amount_paisa
+    context.user_data["withdraw_amount_paisa"] = int(amount_paisa)
+    context.user_data["withdraw_min_paisa"] = int(effective_min_paisa)
+    _wd_repo_inp = context.bot_data.get("firestore_repo") if context and context.bot_data else None
+    if _wd_repo_inp is not None and getattr(_wd_repo_inp, "client", None) is not None:
+        try:
+            _wd_repo_inp.client.collection("withdraw_drafts").document(str(uid)).set({
+                "user_id": int(uid),
+                "withdraw_method": str(method),
+                "withdraw_wallet": str(wallet),
+                "withdraw_amount_paisa": int(amount_paisa),
+                "withdraw_min_paisa": int(effective_min_paisa),
+                "active": True,
+            })
+        except Exception:
+            pass
 
     # Display user's own destination details unmasked so user can verify before confirming
     display_wallet = (wallet or "").strip()

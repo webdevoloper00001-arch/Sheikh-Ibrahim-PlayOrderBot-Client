@@ -2849,6 +2849,94 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         ui_json = json.loads(b_u.decode("utf-8"))
         self.assertEqual(ui_json["profile"]["available_bdt"], 2500.0)
 
+    def test_37_confirm_withdrawal_nagad_5000_bdt_succeeds_and_ignores_duplicate_taps(self):
+        from unittest.mock import AsyncMock, MagicMock
+        from app.handlers.user_handlers import ref_withdraw_callback
+
+        uid = 77441122
+        uname = "nagad_5000_user"
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": uname,
+            "first_name": "NagadUser",
+            "language": "en",
+        })
+        self.user_svc.set_user_payment_method(uid, "nagad", "01799887766")
+        self.repo.client.collection("balances").document(str(uid)).set({
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 500000,
+            "reserved_paisa": 0,
+            "available_gpc": 50,
+            "available_coupon": 0,
+        })
+        # Persist withdrawal draft in SQLite (simulating state survival across restart!)
+        self.repo.client.collection("withdraw_drafts").document(str(uid)).set({
+            "user_id": uid,
+            "withdraw_method": "Nagad",
+            "withdraw_wallet": "01799887766",
+            "withdraw_amount_paisa": 500000,
+            "withdraw_min_paisa": 5000,
+            "active": True,
+        })
+
+        ctx = self._make_context()
+        ctx.user_data = {}  # Empty user_data simulates container restart!
+
+        def _make_cb_update(cbq_id: str):
+            upd = MagicMock()
+            upd.effective_user = MagicMock(id=uid, username=uname, first_name="NagadUser")
+            upd.effective_message = MagicMock()
+            upd.effective_message.reply_text = AsyncMock()
+            q = MagicMock()
+            q.id = cbq_id
+            q.data = "withdraw_confirm"
+            q.answer = AsyncMock()
+            q.edit_message_text = AsyncMock()
+            q.edit_message_reply_markup = AsyncMock()
+            upd.callback_query = q
+            return upd
+
+        # 1. First tap on Confirm Withdrawal (5000.00 BDT via Nagad)
+        u1 = _make_cb_update("cbq_nagad_5000_1")
+        lp1 = asyncio.new_event_loop()
+        try:
+            lp1.run_until_complete(ref_withdraw_callback(u1, ctx))
+        finally:
+            lp1.close()
+
+        u1.callback_query.answer.assert_awaited()
+        u1.callback_query.edit_message_reply_markup.assert_awaited_with(reply_markup=None)
+        u1.callback_query.edit_message_text.assert_awaited()
+        msg1 = u1.callback_query.edit_message_text.call_args.args[0]
+        self.assertIn("5000.00", msg1)
+        self.assertIn("Nagad", msg1)
+        self.assertIn("01799887766", msg1)
+        self.assertNotIn("unexpected error", msg1.lower())
+
+        bal_after = self.ledger_svc.get_user_balance(uid)
+        self.assertEqual(int(bal_after.get("available_paisa", -1)), 0)
+        self.assertEqual(int(bal_after.get("reserved_paisa", -1)), 500000)
+
+        active_p = self.payout_svc.get_user_active_payout(uid)
+        self.assertIsNotNone(active_p)
+        self.assertEqual(int(active_p.get("amount_minor", 0)), 500000)
+
+        # 2. Duplicate tap on Confirm Withdrawal must NOT error or create a second payout
+        u2 = _make_cb_update("cbq_nagad_5000_2")
+        lp2 = asyncio.new_event_loop()
+        try:
+            lp2.run_until_complete(ref_withdraw_callback(u2, ctx))
+        finally:
+            lp2.close()
+
+        u2.callback_query.answer.assert_awaited()
+        msg2 = u2.callback_query.edit_message_text.call_args.args[0]
+        self.assertNotIn("unexpected error", msg2.lower())
+        all_user_wds = self.repo.list_payouts_for_user(uid, limit=20)
+        self.assertEqual(len(all_user_wds), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
