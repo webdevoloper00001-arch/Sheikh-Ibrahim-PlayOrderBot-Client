@@ -2759,6 +2759,96 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
                 self.assertEqual(fake_gp.list_voided_purchases.call_count, 1)
                 self.assertEqual(mock_send.call_count, 1)
 
+    def test_36_perf_under_500ms_for_balance_withdrawals_200_and_user_inspector(self):
+        import json
+        import time
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        uid = 55443322
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": "perf_test_u",
+            "first_name": "PerfUser",
+            "language": "en",
+        })
+        self.repo.client.collection("balances").document(str(uid)).set({
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 250000,
+            "available_gpc": 25,
+            "available_coupon": 0,
+        })
+        # Seed 220 withdrawals across users
+        for i in range(220):
+            pcode = f"WD-PERF-{i:04d}"
+            w_uid = uid if i < 20 else (60000 + i)
+            self.repo.client.collection("withdrawals").document(pcode).set({
+                "id": pcode,
+                "payout_code": pcode,
+                "user_id": w_uid,
+                "telegram_id": w_uid,
+                "amount_minor": 10000,
+                "payment_method": "bKash",
+                "account_number": "01711223344",
+                "status": "PAID" if i % 2 == 0 else "REQUESTED",
+                "created_at": f"2026-12-05 10:{(i // 60) % 60:02d}:{i % 60:02d}",
+            })
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        nonce_reg = NonceRegistry()
+        admin_id = 889999
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "perf_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # 1. LedgerService.get_authoritative_user_balance < 0.5s
+        t0 = time.perf_counter()
+        bal = self.ledger_svc.get_authoritative_user_balance(uid, username="perf_test_u")
+        t_bal = time.perf_counter() - t0
+        self.assertLess(t_bal, 0.5, f"get_authoritative_user_balance took {t_bal:.3f}s")
+        self.assertEqual(int(bal.get("available_paisa", 0)), 250000)
+
+        # 2. GET /api/admin/withdrawals with 220+ rows < 0.5s
+        t1 = time.perf_counter()
+        st_w, _, b_w = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/withdrawals?limit=50&offset=0",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=nonce_reg,
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        t_wd = time.perf_counter() - t1
+        self.assertEqual(st_w, 200)
+        self.assertLess(t_wd, 0.5, f"GET /api/admin/withdrawals took {t_wd:.3f}s")
+        wd_json = json.loads(b_w.decode("utf-8"))
+        self.assertGreaterEqual(wd_json["total"], 220)
+        self.assertEqual(len(wd_json["withdrawals"]), 50)
+
+        # 3. GET /api/admin/users/{uid}/full-profile (User Inspector) < 0.5s
+        t2 = time.perf_counter()
+        st_u, _, b_u = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}/full-profile",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=nonce_reg,
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        t_ui = time.perf_counter() - t2
+        self.assertEqual(st_u, 200)
+        self.assertLess(t_ui, 0.5, f"User Inspector full-profile took {t_ui:.3f}s")
+        ui_json = json.loads(b_u.decode("utf-8"))
+        self.assertEqual(ui_json["profile"]["available_bdt"], 2500.0)
+
 
 if __name__ == "__main__":
     unittest.main()

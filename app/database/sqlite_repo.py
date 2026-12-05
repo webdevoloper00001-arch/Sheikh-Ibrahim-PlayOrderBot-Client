@@ -827,6 +827,14 @@ class SQLiteRepository(BaseRepository):
         except Exception as exc:
             logger.error("Failed to persist doc [%s/%s] to SQLite kv_store: %s", collection, doc_id, exc)
             return
+        # Invalidate 5s TTL collection cache immediately on any write
+        try:
+            ttl_cache = getattr(self, "_ttl_collection_cache", None)
+            if isinstance(ttl_cache, dict):
+                ttl_cache.pop(collection, None)
+                ttl_cache.pop(f"user_q:{collection}", None)
+        except Exception:
+            pass
         if not getattr(self, "_suppress_auto_backup", False):
             try:
                 from app.services.backup_service import BackupService, CRITICAL_BACKUP_COLLECTIONS
@@ -5507,6 +5515,84 @@ class SQLiteRepository(BaseRepository):
         entries.sort(key=lambda x: x.get("created_at", ""), reverse=True)
         return entries[:limit]
 
+    def query_collection_for_user_aliases(
+        self,
+        collection: str,
+        aliases: List[Any],
+        limit: int = 200,
+    ) -> List[Dict[str, Any]]:
+        """
+        Targeted SQLite json_extract lookup matching any of a user's identity aliases
+        (user_id, telegram_id, username) without scanning or deserializing unrelated rows.
+        Falls back to filtered in-memory lookup in pure mock mode.
+        """
+        norm_aliases = []
+        seen_a = set()
+        for a in (aliases or []):
+            s = str(a or "").strip()
+            if not s or s.lower() in ("none", "null"):
+                continue
+            sl = s.lower()
+            if sl not in seen_a:
+                seen_a.add(sl)
+                norm_aliases.append(sl)
+            if sl.startswith("@"):
+                bare = sl.lstrip("@")
+                if bare and bare not in seen_a:
+                    seen_a.add(bare)
+                    norm_aliases.append(bare)
+        if not norm_aliases:
+            return []
+
+        lim = max(1, int(limit or 200))
+        if self._persist_enabled and getattr(self, "db", None) is not None:
+            try:
+                placeholders = ",".join("?" for _ in norm_aliases)
+                sql = f"""
+                    SELECT data_json FROM kv_store
+                    WHERE collection = ?
+                      AND (
+                        LOWER(CAST(json_extract(data_json, '$.user_id') AS TEXT)) IN ({placeholders})
+                        OR LOWER(CAST(json_extract(data_json, '$.telegram_id') AS TEXT)) IN ({placeholders})
+                        OR LOWER(LTRIM(COALESCE(CAST(json_extract(data_json, '$.username') AS TEXT), ''), '@')) IN ({placeholders})
+                      )
+                    ORDER BY updated_at DESC
+                    LIMIT ?;
+                """
+                params = [collection] + norm_aliases + norm_aliases + norm_aliases + [lim]
+                with self.db.get_connection() as conn:
+                    rows = conn.execute(sql, params).fetchall()
+                out = []
+                for r in rows:
+                    raw_j = r["data_json"] if hasattr(r, "keys") else r[0]
+                    try:
+                        parsed = json.loads(raw_j)
+                        if isinstance(parsed, dict):
+                            out.append(parsed)
+                    except Exception:
+                        continue
+                if out:
+                    return out
+            except Exception:
+                pass
+
+        # Fast in-memory fallback (mock mode or unpersisted test seed)
+        col_map = self._mock_data.get(collection, {})
+        out_mem = []
+        for doc in col_map.values():
+            if not isinstance(doc, dict):
+                continue
+            u_vals = (
+                str(doc.get("user_id") or "").strip().lower(),
+                str(doc.get("telegram_id") or "").strip().lower(),
+                str(doc.get("username") or "").strip().lstrip("@").lower(),
+            )
+            if any(v and v in seen_a for v in u_vals):
+                out_mem.append(dict(doc))
+                if len(out_mem) >= lim:
+                    break
+        return out_mem
+
     def get_all_orders(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Lists all orders across platform. Queries live Firestore or fallback mock."""
         now = time.time()
@@ -5536,9 +5622,18 @@ class SQLiteRepository(BaseRepository):
                             docs = [dict(d) for d in self._orders_cache["docs"]]
                             return docs[:limit] if limit is not None and limit > 0 else docs
                 raise
-        orders = list(self._mock_data.get("orders", {}).values())
-        orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
-        return orders[:limit] if limit is not None else orders
+        ttl_cache = getattr(self, "_ttl_collection_cache", None)
+        if not isinstance(ttl_cache, dict):
+            ttl_cache = {}
+            self._ttl_collection_cache = ttl_cache
+        entry = ttl_cache.get("orders")
+        if entry is not None and (now - entry[0]) < 5.0 and len(entry[1]) == len(self._mock_data.get("orders", {})):
+            orders = entry[1]
+        else:
+            orders = list(self._mock_data.get("orders", {}).values())
+            orders.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+            ttl_cache["orders"] = (now, orders)
+        return orders[:limit] if limit is not None else list(orders)
 
     def list_all_orders(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Alias for get_all_orders."""
@@ -5573,9 +5668,18 @@ class SQLiteRepository(BaseRepository):
                             docs = [dict(d) for d in self._withdrawals_cache["docs"]]
                             return docs[:limit] if limit is not None and limit > 0 else docs
                 raise
-        withdrawals = list(self._mock_data.get("withdrawals", {}).values())
-        withdrawals.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
-        return withdrawals[:limit] if limit is not None else withdrawals
+        ttl_cache = getattr(self, "_ttl_collection_cache", None)
+        if not isinstance(ttl_cache, dict):
+            ttl_cache = {}
+            self._ttl_collection_cache = ttl_cache
+        entry = ttl_cache.get("withdrawals")
+        if entry is not None and (now - entry[0]) < 5.0 and len(entry[1]) == len(self._mock_data.get("withdrawals", {})):
+            withdrawals = entry[1]
+        else:
+            withdrawals = list(self._mock_data.get("withdrawals", {}).values())
+            withdrawals.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
+            ttl_cache["withdrawals"] = (now, withdrawals)
+        return withdrawals[:limit] if limit is not None else list(withdrawals)
 
     def list_all_withdrawals(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
         """Alias for get_all_withdrawals."""

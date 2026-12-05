@@ -102,9 +102,14 @@ export function OrdersPage() {
 
       let res = null;
       const retryDelays = [600, 1200, 2000];
+      const withTimeout = (promise, ms = 12000) =>
+        Promise.race([
+          promise,
+          new Promise((_, reject) => setTimeout(() => reject(new Error('Request timeout after 12000ms')), ms)),
+        ]);
       for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
         try {
-          res = await ordersApi.list(params);
+          res = await withTimeout(ordersApi.list(params), 12000);
         } catch (fetchErr) {
           res = { ok: false, status: fetchErr?.status, message: fetchErr?.message || 'Network request failed.' };
         }

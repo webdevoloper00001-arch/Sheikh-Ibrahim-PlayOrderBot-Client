@@ -341,32 +341,51 @@ class LedgerService:
 
         # Idempotent backfill: ensure every verified, non-refunded order for this user's aliases
         # has a corresponding ORDER_CREDIT ledger row and is reflected in balances.
+        # Throttled to at most once every 5s per user to prevent repeated scans on hot paths.
+        import time as _time
+        _bf_cache = getattr(self, "_backfill_checked_at", None)
+        if not isinstance(_bf_cache, dict):
+            _bf_cache = {}
+            self._backfill_checked_at = _bf_cache
+        _bf_key = str(candidates[0]) if candidates else ""
+        _now_bf = _time.time()
+        _should_check_bf = bool(_bf_key) and ((_now_bf - float(_bf_cache.get(_bf_key, 0.0))) >= 5.0)
         if (
-            self.firestore_repo is not None
+            _should_check_bf
+            and self.firestore_repo is not None
             and getattr(self.firestore_repo, "client", None) is not None
             and hasattr(self.firestore_repo, "list_orders_for_user")
         ):
+            _bf_cache[_bf_key] = _now_bf
             try:
                 _seen_oids = set()
                 _verified_orders = []
-                for _ck in candidates:
-                    for _o in (self.firestore_repo.list_orders_for_user(_ck, limit=200) or []):
-                        if not isinstance(_o, dict):
-                            continue
-                        _ocode = _o.get("order_code") or _o.get("id")
-                        if _ocode and _ocode in _seen_oids:
-                            continue
-                        if _ocode:
-                            _seen_oids.add(_ocode)
-                        _st = str(_o.get("submission_status") or _o.get("status") or "").upper()
-                        _fst = str(_o.get("financial_status") or "").upper()
-                        _is_ref = bool(_o.get("is_refunded") or _st in ("REFUNDED", "REVERSED", "VOIDED") or _fst in ("REVERSED", "REFUNDED", "VOIDED"))
-                        if not _is_ref and _fst == "CREDITED":
-                            _verified_orders.append(_o)
-                if _verified_orders and hasattr(self.firestore_repo, "list_ledger_transactions_for_user"):
-                    _existing_txs = []
+                if hasattr(self.firestore_repo, "query_collection_for_user_aliases"):
+                    _raw_u_orders = self.firestore_repo.query_collection_for_user_aliases("orders", candidates, limit=200)
+                else:
+                    _raw_u_orders = []
                     for _ck in candidates:
-                        _existing_txs.extend(self.firestore_repo.list_ledger_transactions_for_user(_ck, limit=200) or [])
+                        _raw_u_orders.extend(self.firestore_repo.list_orders_for_user(_ck, limit=200) or [])
+                for _o in _raw_u_orders:
+                    if not isinstance(_o, dict):
+                        continue
+                    _ocode = _o.get("order_code") or _o.get("id")
+                    if _ocode and _ocode in _seen_oids:
+                        continue
+                    if _ocode:
+                        _seen_oids.add(_ocode)
+                    _st = str(_o.get("submission_status") or _o.get("status") or "").upper()
+                    _fst = str(_o.get("financial_status") or "").upper()
+                    _is_ref = bool(_o.get("is_refunded") or _st in ("REFUNDED", "REVERSED", "VOIDED") or _fst in ("REVERSED", "REFUNDED", "VOIDED"))
+                    if not _is_ref and _fst == "CREDITED":
+                        _verified_orders.append(_o)
+                if _verified_orders and hasattr(self.firestore_repo, "list_ledger_transactions_for_user"):
+                    if hasattr(self.firestore_repo, "query_collection_for_user_aliases"):
+                        _existing_txs = self.firestore_repo.query_collection_for_user_aliases("ledger_transactions", candidates, limit=200)
+                    else:
+                        _existing_txs = []
+                        for _ck in candidates:
+                            _existing_txs.extend(self.firestore_repo.list_ledger_transactions_for_user(_ck, limit=200) or [])
                     _credited_refs = set()
                     for _tx in _existing_txs:
                         if not isinstance(_tx, dict):

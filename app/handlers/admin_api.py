@@ -4159,10 +4159,10 @@ def _handle_admin_api_request_inner(
             item_type = query_params.get("item_type", ["ALL"])[0]
             search = query_params.get("search", [""])[0]
             try:
-                limit = int(query_params.get("limit", [20])[0])
+                limit = int(query_params.get("limit", [50])[0])
                 offset = int(query_params.get("offset", [0])[0])
             except (ValueError, TypeError):
-                limit, offset = 20, 0
+                limit, offset = 50, 0
 
             # Optional filter & sort parameters
             extra_kwargs = {}
@@ -5170,10 +5170,10 @@ def _handle_admin_api_request_inner(
             if sort_dir not in ("asc", "desc"):
                 sort_dir = "desc"
             try:
-                limit = int(query_params.get("limit", [20])[0])
+                limit = int(query_params.get("limit", [50])[0])
                 offset = int(query_params.get("offset", [0])[0])
             except (ValueError, TypeError):
-                limit, offset = 20, 0
+                limit, offset = 50, 0
             limit = max(1, min(limit, 100))
             offset = max(0, offset)
 
@@ -7278,10 +7278,10 @@ def _handle_admin_api_request_inner(
             status = query_params.get("status", ["ALL"])[0]
             search = query_params.get("search", [""])[0]
             try:
-                limit = int(query_params.get("limit", [20])[0])
+                limit = int(query_params.get("limit", [50])[0])
                 offset = int(query_params.get("offset", [0])[0])
             except (ValueError, TypeError):
-                limit, offset = 20, 0
+                limit, offset = 50, 0
 
             withdrawals_list, total = repo.list_withdrawals_paginated(
                 status=status,
@@ -8683,10 +8683,10 @@ def _handle_admin_api_request_inner(
 
             status_filter = query_params.get("status", ["ALL"])[0]
             try:
-                limit = int(query_params.get("limit", [20])[0])
+                limit = int(query_params.get("limit", [50])[0])
                 offset = int(query_params.get("offset", [0])[0])
             except (ValueError, TypeError):
-                limit, offset = 20, 0
+                limit, offset = 50, 0
 
             disputes_list, total = repo.list_disputes_paginated(status=status_filter, limit=limit, offset=offset)
             _enrich_records_with_user_info(disputes_list, repo)
