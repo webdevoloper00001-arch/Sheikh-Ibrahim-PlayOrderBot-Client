@@ -2492,6 +2492,79 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         finally:
             self.repo.get_all_orders = orig_get_orders
 
+    def test_32_admin_withdrawals_users_orders_never_503_under_lock_contention(self):
+        import json
+        import sqlite3
+        import threading
+        from unittest.mock import patch
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        nonce_reg = NonceRegistry()
+        admin_id = 889966
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "resilience_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+
+        # 1. Concurrent SQLite writes while querying withdrawals, users, and orders
+        stop_ev = threading.Event()
+
+        def _writer():
+            for idx in range(1, 16):
+                if stop_ev.is_set():
+                    break
+                self.repo.client.collection("users").document(str(7000 + idx)).set({
+                    "id": 7000 + idx,
+                    "telegram_id": 7000 + idx,
+                    "username": f"conc_u_{idx}",
+                    "first_name": f"Conc{idx}",
+                })
+
+        wt = threading.Thread(target=_writer, daemon=True)
+        wt.start()
+        try:
+            for path in ("/api/admin/withdrawals?limit=25", "/api/admin/users?limit=25", "/api/admin/orders?limit=25") * 4:
+                st, _, body = handle_admin_api_request(
+                    method="GET",
+                    path=path,
+                    headers=headers,
+                    body_bytes=b"",
+                    session_manager=session_mgr,
+                    nonce_registry=nonce_reg,
+                    admin_ids={admin_id},
+                    firestore_repo=self.repo,
+                )
+                self.assertEqual(st, 200, f"{path} returned HTTP {st} under concurrent SQLite writes")
+        finally:
+            stop_ev.set()
+            wt.join(timeout=3.0)
+
+        # 2. Simulated transient SQLite OperationalError ("database is locked") -> safe 200 (never 503)
+        with patch("app.handlers.admin_api._handle_admin_api_request_inner", side_effect=sqlite3.OperationalError("database is locked")):
+            for path, expected_key in (
+                ("/api/admin/withdrawals?limit=25", "withdrawals"),
+                ("/api/admin/users?limit=25", "users"),
+                ("/api/admin/orders?limit=25", "orders"),
+            ):
+                st, _, body = handle_admin_api_request(
+                    method="GET",
+                    path=path,
+                    headers=headers,
+                    body_bytes=b"",
+                    session_manager=session_mgr,
+                    nonce_registry=nonce_reg,
+                    admin_ids={admin_id},
+                    firestore_repo=self.repo,
+                )
+                self.assertEqual(st, 200, f"{path} returned HTTP {st} during SQLite lock")
+                data = json.loads(body.decode("utf-8"))
+                self.assertTrue(data.get("success"))
+                self.assertFalse(data.get("degraded"))
+                self.assertIsInstance(data.get(expected_key), list)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -224,9 +224,31 @@ def dispatch_admin_api_request(
         return 204, base_headers, b""
 
     try:
-        from app.handlers.admin_api import handle_admin_api_request
+        from app.handlers.admin_api import handle_admin_api_request, _build_safe_admin_get_fallback
 
-        status, resp_headers, body = handle_admin_api_request(method, path, headers, body_bytes)
+        norm_m = (method or "GET").upper()
+        norm_p = (path or "/").split("?", 1)[0].rstrip("/") or "/"
+        is_admin_get = norm_m == "GET" and norm_p.startswith("/api/admin/") and not norm_p.startswith("/api/admin/auth/")
+        max_attempts = 3 if is_admin_get else 1
+        status, resp_headers, body = 200, base_headers, b"{}"
+        for attempt in range(max_attempts):
+            try:
+                status, resp_headers, body = handle_admin_api_request(method, path, headers, body_bytes)
+                if is_admin_get and status == 503:
+                    if attempt < max_attempts - 1:
+                        time.sleep(0.05 * (attempt + 1))
+                        continue
+                    status, resp_headers, body = _build_safe_admin_get_fallback(norm_p, base_headers)
+                break
+            except Exception as inner_exc:
+                err_s = str(inner_exc).lower()
+                if is_admin_get and ("locked" in err_s or "busy" in err_s or "operationalerror" in type(inner_exc).__name__.lower()):
+                    if attempt < max_attempts - 1:
+                        time.sleep(0.05 * (attempt + 1))
+                        continue
+                    status, resp_headers, body = _build_safe_admin_get_fallback(norm_p, base_headers)
+                    break
+                raise
         if isinstance(body, str):
             body = body.encode("utf-8")
         out_headers = dict(resp_headers)

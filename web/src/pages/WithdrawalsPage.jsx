@@ -314,22 +314,32 @@ export function WithdrawalsPage() {
     setError(null);
     try {
       let res = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        res = await withdrawalsApi.list({
-          status: statusFilter,
-          search: searchTerm,
-          limit,
-          offset,
-        });
+      const retryDelays = [600, 1200, 2000];
+      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+        try {
+          res = await withdrawalsApi.list({
+            status: statusFilter,
+            search: searchTerm,
+            limit,
+            offset,
+          });
+        } catch (fetchErr) {
+          res = { ok: false, status: fetchErr?.status, message: fetchErr?.message || 'Network request failed.' };
+        }
         if (controller.signal.aborted || reqId !== requestIdRef.current) {
           return;
         }
-        const is429 = !res?.ok && (res?.status === 429 || String(res?.message || '').includes('429'));
-        if (!is429 || attempt === 2) {
+        const msgStr = String(res?.message || '');
+        const isTransient = !res?.ok && (
+          [429, 502, 503, 504].includes(Number(res?.status)) ||
+          /\b(429|502|503|504)\b/.test(msgStr) ||
+          /network|timeout|temporarily unavailable/i.test(msgStr)
+        );
+        if (!isTransient || attempt === retryDelays.length) {
           break;
         }
         const retrySec = Number(res?.retry_after || 0);
-        const delayMs = retrySec > 0 ? Math.min(retrySec * 1000, 3000) : 800;
+        const delayMs = retrySec > 0 ? Math.min(retrySec * 1000, 3000) : retryDelays[attempt];
         await new Promise((r) => setTimeout(r, delayMs));
         if (controller.signal.aborted || reqId !== requestIdRef.current) {
           return;

@@ -101,17 +101,27 @@ export function OrdersPage() {
       if (endDate) params.end_date = endDate;
 
       let res = null;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        res = await ordersApi.list(params);
+      const retryDelays = [600, 1200, 2000];
+      for (let attempt = 0; attempt <= retryDelays.length; attempt++) {
+        try {
+          res = await ordersApi.list(params);
+        } catch (fetchErr) {
+          res = { ok: false, status: fetchErr?.status, message: fetchErr?.message || 'Network request failed.' };
+        }
         if (controller.signal.aborted || reqId !== requestIdRef.current) {
           return;
         }
-        const is429 = !res?.ok && (res?.status === 429 || String(res?.message || '').includes('429'));
-        if (!is429 || attempt === 2) {
+        const msgStr = String(res?.message || '');
+        const isTransient = !res?.ok && (
+          [429, 502, 503, 504].includes(Number(res?.status)) ||
+          /\b(429|502|503|504)\b/.test(msgStr) ||
+          /network|timeout|temporarily unavailable/i.test(msgStr)
+        );
+        if (!isTransient || attempt === retryDelays.length) {
           break;
         }
         const retrySec = Number(res?.retry_after || 0);
-        const delayMs = retrySec > 0 ? Math.min(retrySec * 1000, 3000) : 800;
+        const delayMs = retrySec > 0 ? Math.min(retrySec * 1000, 3000) : retryDelays[attempt];
         await new Promise((r) => setTimeout(r, delayMs));
         if (controller.signal.aborted || reqId !== requestIdRef.current) {
           return;
