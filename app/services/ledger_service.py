@@ -410,6 +410,37 @@ class LedgerService:
                                 "reason": f"Backfilled verified order credit ({_noid or _ocode})",
                             })
                             _credited_refs.add(_hash_code)
+                    if _missing_paisa > 0:
+                        _primary_k = candidates[0]
+                        _cur_b = self.get_user_balance(_primary_k)
+                        _cur_av = int(_cur_b.get("available_paisa", 0) or 0)
+                        _cur_lt = int(_cur_b.get("lifetime_credited_paisa", 0) or 0)
+                        _raw_b = {}
+                        try:
+                            _raw_doc = self.firestore_repo.client.collection("balances").document(str(_primary_k)).get()
+                            if getattr(_raw_doc, "exists", False):
+                                _raw_b = _raw_doc.to_dict() or {}
+                        except Exception:
+                            _raw_b = {}
+                        _has_existing_order_balance = (
+                            float(_raw_b.get("available_gpc", 0) or 0) > 0
+                            or float(_raw_b.get("available_coupon", 0) or 0) > 0
+                        )
+                        if _has_existing_order_balance:
+                            if hasattr(self.firestore_repo, "update_balances"):
+                                self.firestore_repo.update_balances(
+                                    _primary_k,
+                                    available_paisa=_cur_av + _missing_paisa,
+                                    lifetime_credited_paisa=_cur_lt + _missing_paisa,
+                                )
+                            else:
+                                self.firestore_repo.client.collection("balances").document(str(_primary_k)).set(
+                                    {
+                                        "available_paisa": _cur_av + _missing_paisa,
+                                        "lifetime_credited_paisa": _cur_lt + _missing_paisa,
+                                    },
+                                    merge=True,
+                                )
             except Exception:
                 pass
 

@@ -2223,6 +2223,90 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             )
             self.assertEqual(st, 200, f"Burst request #{i + 1} to {path} returned HTTP {st}")
 
+    def test_29_historical_verified_order_missing_ledger_row_auto_reconciles(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+        from app.handlers.user_handlers import show_profile, ref_handle_withdraw
+
+        uid = 66778899
+        uname = "hist_reconcile_u"
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": uname,
+            "first_name": "Historical",
+            "language": "en",
+        })
+        self.user_svc.set_user_payment_method(uid, "bkash", "01788990011")
+
+        # Existing balance of 2978.60 BDT (297860 paisa)
+        self.repo.client.collection("balances").document(str(uid)).set({
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 297860,
+            "lifetime_credited_paisa": 297860,
+            "available_gpc": 1,
+            "available_coupon": 24.5,
+        })
+        # Historical verified credited order (+180.90 BDT = 18090 paisa) missing its ORDER_CREDIT ledger row
+        self.repo.client.collection("orders").document("ORD-HIST-MISSING-1").set({
+            "id": "ORD-HIST-MISSING-1",
+            "order_code": "ORD-HIST-MISSING-1",
+            "order_id_normalized": "GPA.3346-4875-1662-01526",
+            "user_id": uid,
+            "telegram_id": uid,
+            "item_type": "COUPON",
+            "submission_status": "APPROVED",
+            "financial_status": "CREDITED",
+            "reward_amount_minor": 18090,
+            "created_at": "2026-12-04 12:00:00",
+        })
+        self.repo.invalidate_users_cache()
+
+        ctx = self._make_context()
+
+        # 1. My Profile auto-reconciles to 3159.50 BDT (2978.60 + 180.90)
+        u_prof = self._make_update(uid, uname, "Historical")
+        lp1 = asyncio.new_event_loop()
+        try:
+            lp1.run_until_complete(show_profile(u_prof, ctx))
+        finally:
+            lp1.close()
+        prof_txt = u_prof.effective_message.reply_text.call_args.args[0]
+        self.assertIn("Total: 3159.50 BDT", prof_txt)
+
+        # 2. Withdraw Balance sees exact 3159.50 BDT (idempotent — does NOT double-add!)
+        u_wd = self._make_update(uid, uname, "Historical")
+        lp2 = asyncio.new_event_loop()
+        try:
+            lp2.run_until_complete(ref_handle_withdraw(u_wd, ctx))
+        finally:
+            lp2.close()
+        wd_txt = u_wd.effective_message.reply_text.call_args.args[0]
+        self.assertIn("`3159.50` BDT", wd_txt)
+
+        # 3. Admin Panel User Inspector sees exact 3159.50 BDT
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "rec_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+        st_fp, _, b_fp = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}/full-profile",
+            headers=headers,
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_fp, 200)
+        self.assertEqual(json.loads(b_fp.decode("utf-8"))["profile"]["available_bdt"], 3159.50)
+
 
 if __name__ == "__main__":
     unittest.main()
