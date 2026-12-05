@@ -2293,8 +2293,12 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                         uid,
                         username=getattr(user, "username", None) if user else None,
                     )
-                    if isinstance(auth_bal, dict) and int(auth_bal.get("available_paisa", 0) or 0) > int(bal.get("available_paisa", 0) or 0):
-                        bal["available_paisa"] = int(auth_bal["available_paisa"])
+                    if isinstance(auth_bal, dict):
+                        bal["available_paisa"] = int(auth_bal.get("available_paisa", 0) or 0)
+                        if auth_bal.get("available_gpc") is not None and not bal.get("available_gpc"):
+                            bal["available_gpc"] = auth_bal["available_gpc"]
+                        if auth_bal.get("available_coupon") is not None and not bal.get("available_coupon"):
+                            bal["available_coupon"] = auth_bal["available_coupon"]
                 except Exception:
                     pass
             success_msg = generate_order_summary(

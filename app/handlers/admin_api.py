@@ -6833,14 +6833,14 @@ def handle_admin_api_request(
                                 "💰 Balance Credited by Admin\n\n"
                                 f"Amount: +{amt_bdt_str} BDT\n"
                                 f"Note: {reason}\n"
-                                f"Available Balance: {new_bal_bdt_str} BDT"
+                                f"Total Available Balance: {new_bal_bdt_str} BDT"
                             )
                         else:
                             notify_msg = (
                                 "💸 Balance Deducted by Admin\n\n"
                                 f"Amount: -{amt_bdt_str} BDT\n"
                                 f"Note: {reason}\n"
-                                f"Available Balance: {new_bal_bdt_str} BDT"
+                                f"Total Available Balance: {new_bal_bdt_str} BDT"
                             )
                         try:
                             telegram_notified = bool(_safe_send_telegram_notification(notify_chat_id, notify_msg))

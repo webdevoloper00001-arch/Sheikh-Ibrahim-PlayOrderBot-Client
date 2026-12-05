@@ -326,14 +326,92 @@ class LedgerService:
                 )
             )
 
-        def _normalize(b: Dict[str, Any]) -> Dict[str, int]:
+        def _normalize(b: Dict[str, Any]) -> Dict[str, Any]:
             return {
                 "available_paisa": int(b.get("available_paisa", 0) or 0),
                 "reserved_paisa": int(b.get("reserved_paisa", 0) or 0),
                 "pending_paisa": int(b.get("pending_paisa", 0) or 0),
                 "lifetime_credited_paisa": int(b.get("lifetime_credited_paisa", 0) or 0),
                 "lifetime_paid_paisa": int(b.get("lifetime_paid_paisa", 0) or 0),
+                "available_gpc": b.get("available_gpc", b.get("gpc_balance", 0)) or 0,
+                "available_coupon": b.get("available_coupon", b.get("coupon_balance", 0)) or 0,
+                "refunded_gpc": b.get("refunded_gpc", 0) or 0,
+                "refunded_coupon": b.get("refunded_coupon", 0) or 0,
             }
+
+        # Idempotent backfill: ensure every verified, non-refunded order for this user's aliases
+        # has a corresponding ORDER_CREDIT ledger row and is reflected in balances.
+        if (
+            self.firestore_repo is not None
+            and getattr(self.firestore_repo, "client", None) is not None
+            and hasattr(self.firestore_repo, "list_orders_for_user")
+        ):
+            try:
+                _seen_oids = set()
+                _verified_orders = []
+                for _ck in candidates:
+                    for _o in (self.firestore_repo.list_orders_for_user(_ck, limit=200) or []):
+                        if not isinstance(_o, dict):
+                            continue
+                        _ocode = _o.get("order_code") or _o.get("id")
+                        if _ocode and _ocode in _seen_oids:
+                            continue
+                        if _ocode:
+                            _seen_oids.add(_ocode)
+                        _st = str(_o.get("submission_status") or _o.get("status") or "").upper()
+                        _fst = str(_o.get("financial_status") or "").upper()
+                        _is_ref = bool(_o.get("is_refunded") or _st in ("REFUNDED", "REVERSED", "VOIDED") or _fst in ("REVERSED", "REFUNDED", "VOIDED"))
+                        if not _is_ref and _fst == "CREDITED":
+                            _verified_orders.append(_o)
+                if _verified_orders and hasattr(self.firestore_repo, "list_ledger_transactions_for_user"):
+                    _existing_txs = []
+                    for _ck in candidates:
+                        _existing_txs.extend(self.firestore_repo.list_ledger_transactions_for_user(_ck, limit=200) or [])
+                    _credited_refs = set()
+                    for _tx in _existing_txs:
+                        if not isinstance(_tx, dict):
+                            continue
+                        for _rf in ("related_order_id", "reference_id", "entry_code", "idempotency_key"):
+                            _rv = _tx.get(_rf)
+                            if _rv:
+                                _credited_refs.add(str(_rv).strip().upper())
+                    _missing_paisa = 0
+                    for _vo in _verified_orders:
+                        _ocode = str(_vo.get("order_code") or _vo.get("id") or "").strip().upper()
+                        _noid = str(_vo.get("order_id_normalized") or _vo.get("order_id") or "").strip().upper()
+                        _r_minor = int(_vo.get("reward_amount_minor") or _vo.get("reward_minor") or _vo.get("reward_paisa") or 0)
+                        if _r_minor <= 0 or not _ocode:
+                            continue
+                        _idem_code = f"ORDER_CREDIT:{_noid or _ocode}"
+                        if (
+                            _ocode in _credited_refs
+                            or (_noid and _noid in _credited_refs)
+                            or _idem_code in _credited_refs
+                            or f"CREDIT_{_noid or _ocode}" in _credited_refs
+                        ):
+                            continue
+                        # Check TX-CRD-<hash> format used by atomic_credit_order
+                        import hashlib as _hl
+                        _hash_code = f"TX-CRD-{_hl.sha256(_noid.encode('utf-8')).hexdigest()[:12].upper()}" if _noid else f"TX-CRD-{_ocode}"
+                        if _hash_code in _credited_refs:
+                            continue
+                        _missing_paisa += _r_minor
+                        _target_k = candidates[0]
+                        if hasattr(self.firestore_repo, "append_ledger_entry"):
+                            self.firestore_repo.append_ledger_entry({
+                                "entry_code": _hash_code,
+                                "user_id": _target_k,
+                                "account_id": f"Liability:UserBalance:{_target_k}",
+                                "entry_type": "ORDER_CREDIT",
+                                "amount_minor": _r_minor,
+                                "related_order_id": _ocode,
+                                "reference_id": _noid or _ocode,
+                                "idempotency_key": f"credit_{_noid or _ocode}",
+                                "reason": f"Backfilled verified order credit ({_noid or _ocode})",
+                            })
+                            _credited_refs.add(_hash_code)
+            except Exception:
+                pass
 
         for k in candidates:
             bal = self.get_user_balance(k)

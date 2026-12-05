@@ -1931,7 +1931,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertEqual(cid1, uid)
             self.assertIn("+500.00 BDT", txt1)
             self.assertIn("Note: Loyalty bonus for verified orders", txt1)
-            self.assertIn("Available Balance: 500.00 BDT", txt1)
+            self.assertIn("Total Available Balance: 500.00 BDT", txt1)
 
             # (c) Debit -200.00 BDT with note -> Telegram deduction notification sent with -200.00 BDT, note, and 300.00 BDT balance
             st_db, _, b_db = handle_admin_api_request(
@@ -1957,7 +1957,154 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertEqual(cid2, uid)
             self.assertIn("-200.00 BDT", txt2)
             self.assertIn("Note: Manual correction for duplicate credit", txt2)
-            self.assertIn("Available Balance: 300.00 BDT", txt2)
+            self.assertIn("Total Available Balance: 300.00 BDT", txt2)
+
+    def test_26_four_way_balance_parity_after_orders_and_admin_adjustments(self):
+        import json
+        from unittest.mock import patch
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+        from app.handlers.user_handlers import show_profile, ref_handle_withdraw
+        from app.services.order_summary_service import generate_order_summary
+
+        uid = 55667788
+        uname = "four_way_parity_u"
+        self.repo.client.collection("users").document(str(uid)).set({
+            "id": uid,
+            "telegram_id": uid,
+            "username": uname,
+            "first_name": "Parity",
+            "language": "en",
+        })
+        self.user_svc.set_user_payment_method(uid, "bkash", "01733445566")
+
+        # Initial balance 2978.60 BDT (297860 paisa)
+        self.repo.client.collection("balances").document(str(uid)).set({
+            "user_id": uid,
+            "telegram_id": uid,
+            "available_paisa": 297860,
+            "lifetime_credited_paisa": 297860,
+            "available_gpc": 1,
+            "available_coupon": 24.5,
+        })
+        # Verify order GPA.3346-4875-1662-01526 (+180.90 BDT = 18090 paisa)
+        ok = self.repo.atomic_credit_order(
+            user_id=uid,
+            order_code="ORD-PARITY-1",
+            amount_minor=18090,
+            item_type="COUPON",
+            order_updates={
+                "order_id_normalized": "GPA.3346-4875-1662-01526",
+                "list_price": 2.01,
+                "rounded_amount": 2.01,
+                "currency": "USD",
+            },
+        )
+        self.assertTrue(ok)
+        self.repo.invalidate_users_cache()
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "par_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+        ctx = self._make_context()
+
+        def _assert_all_four(expected_bdt_str: str, expected_bdt_float: float):
+            # 1. My Profile
+            u_prof = self._make_update(uid, uname, "Parity")
+            lp1 = asyncio.new_event_loop()
+            try:
+                lp1.run_until_complete(show_profile(u_prof, ctx))
+            finally:
+                lp1.close()
+            prof_txt = u_prof.effective_message.reply_text.call_args.args[0]
+            self.assertIn(f"Total: {expected_bdt_str} BDT", prof_txt)
+
+            # 2. Withdraw Balance
+            u_wd = self._make_update(uid, uname, "Parity")
+            lp2 = asyncio.new_event_loop()
+            try:
+                lp2.run_until_complete(ref_handle_withdraw(u_wd, ctx))
+            finally:
+                lp2.close()
+            wd_txt = u_wd.effective_message.reply_text.call_args.args[0]
+            self.assertIn(f"`{expected_bdt_float:.2f}` BDT", wd_txt)
+
+            # 3. Order Verified summary
+            auth_b = self.ledger_svc.get_authoritative_user_balance(uid, username=uname)
+            ord_msg = generate_order_summary(
+                {
+                    "order_id_normalized": "GPA.3346-4875-1662-01526",
+                    "item_type": "Coupon",
+                    "list_price": 2.01,
+                    "currency": "USD",
+                    "reward_amount_minor": 18090,
+                },
+                order_id="GPA.3346-4875-1662-01526",
+                status="APPROVED",
+                lang="en",
+                is_credit_successful=True,
+                user_balance=auth_b,
+                repo=self.repo,
+            )
+            self.assertIn(f"Total: {expected_bdt_float:.2f} BDT", ord_msg)
+
+            # 4. Admin Panel Available Vault
+            st_g, _, b_g = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users/{uid}",
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st_g, 200)
+            self.assertEqual(json.loads(b_g.decode("utf-8"))["user"]["available_bdt"], expected_bdt_float)
+
+        # After order verification: 2978.60 + 180.90 = 3159.50 BDT across all 4
+        _assert_all_four("3159.50", 3159.50)
+
+        with patch("app.handlers.admin_api._safe_send_telegram_notification", return_value=True):
+            # Admin +500.00 BDT credit -> 3659.50 BDT across all 4
+            st1, _, _ = handle_admin_api_request(
+                method="POST",
+                path=f"/api/admin/users/{uid}/balance-adjustment",
+                headers=headers,
+                body_bytes=json.dumps({
+                    "amount_paisa": 50000,
+                    "direction": "CREDIT",
+                    "reason": "Parity credit test",
+                }).encode("utf-8"),
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st1, 200)
+            _assert_all_four("3659.50", 3659.50)
+
+            # Admin -200.00 BDT debit -> 3459.50 BDT across all 4
+            st2, _, _ = handle_admin_api_request(
+                method="POST",
+                path=f"/api/admin/users/{uid}/balance-adjustment",
+                headers=headers,
+                body_bytes=json.dumps({
+                    "amount_paisa": 20000,
+                    "direction": "DEBIT",
+                    "reason": "Parity debit test",
+                }).encode("utf-8"),
+                session_manager=session_mgr,
+                nonce_registry=NonceRegistry(),
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st2, 200)
+            _assert_all_four("3459.50", 3459.50)
 
 
 if __name__ == "__main__":
