@@ -11,10 +11,12 @@ import base64
 import hashlib
 import json
 import logging
+import os
 from pathlib import Path
 import re
 import socket
 import threading
+import time
 from typing import Any, Dict, List, Optional, Set, Tuple, Union
 
 try:
@@ -77,6 +79,39 @@ def mask_token(token: str) -> str:
     return f"{cleaned[:6]}...{cleaned[-4:]}"
 
 
+def _parse_service_account_json(raw_value: Any) -> Optional[Dict[str, Any]]:
+    """
+    Parses Google Service Account JSON from a dict, raw JSON string, or base64-encoded JSON string.
+    Normalizes escaped newlines in private_key. Returns None if invalid or empty.
+    """
+    if raw_value is None:
+        return None
+    parsed: Any = None
+    if isinstance(raw_value, dict):
+        parsed = dict(raw_value)
+    elif isinstance(raw_value, (bytes, bytearray)):
+        raw_value = raw_value.decode("utf-8", errors="ignore")
+    if isinstance(raw_value, str):
+        s = raw_value.strip()
+        if not s:
+            return None
+        try:
+            parsed = json.loads(s)
+        except Exception:
+            try:
+                decoded = base64.b64decode(s).decode("utf-8", errors="strict").strip()
+                parsed = json.loads(decoded)
+            except Exception:
+                return None
+    if not isinstance(parsed, dict):
+        return None
+    if not (parsed.get("client_email") or parsed.get("private_key") or parsed.get("type")):
+        return None
+    if isinstance(parsed.get("private_key"), str):
+        parsed["private_key"] = parsed["private_key"].replace("\\n", "\n")
+    return parsed
+
+
 class GooglePlayService:
     """Service wrapper for Google Play Developer API (Android Publisher v3)."""
 
@@ -89,16 +124,75 @@ class GooglePlayService:
         service_client: Optional[Resource] = None,
         credential_source: Optional[str] = None,
         request_timeout: float = 5.0,
+        firestore_repo: Optional[Any] = None,
+        settings_service: Optional[Any] = None,
+        retry_delays: Tuple[float, ...] = (0.4, 1.0),
     ) -> None:
         self.service_account_path = Path(service_account_path) if service_account_path else None
-        self.service_account_info = service_account_info
+        self.service_account_info = _parse_service_account_json(service_account_info) if service_account_info is not None else None
         self.owned_packages = {p.strip() for p in owned_packages if p.strip()} if owned_packages else set()
         self.allowed_skus = {s.strip() for s in allowed_skus if s.strip()} if allowed_skus else set()
         self._client: Optional[Resource] = service_client
+        self._injected_client: bool = service_client is not None
         self._credential_source = credential_source
         self.request_timeout = max(1.0, float(request_timeout))
+        self.firestore_repo = firestore_repo
+        self.settings_service = settings_service
+        self.retry_delays = tuple(float(d) for d in retry_delays) if retry_delays is not None else (0.4, 1.0)
         self._client_lock = threading.Lock()
         self._api_semaphore = threading.BoundedSemaphore(16)
+
+    def _resolve_effective_credentials(self) -> Tuple[Optional[Dict[str, Any]], Optional[Path], str]:
+        """
+        Resolves Google Service Account credentials in priority order:
+        1. In-memory self.service_account_info or env GOOGLE_SERVICE_ACCOUNT_JSON (raw JSON or base64),
+        2. File path in self.service_account_path, env GOOGLE_APPLICATION_CREDENTIALS, or local service_account.json / credentials.json,
+        3. Stored JSON in SQLite settings / Bot Settings (google_service_account_json / google_play_service_account_json).
+        """
+        if self.service_account_info is not None:
+            return dict(self.service_account_info), None, "JSON environment variable"
+
+        env_json = os.environ.get("GOOGLE_SERVICE_ACCOUNT_JSON")
+        if env_json:
+            parsed_env = _parse_service_account_json(env_json)
+            if parsed_env is not None:
+                return parsed_env, None, "GOOGLE_SERVICE_ACCOUNT_JSON"
+
+        candidate_paths: List[Path] = []
+        if self.service_account_path is not None:
+            candidate_paths.append(self.service_account_path)
+        env_path = os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")
+        if env_path and env_path.strip():
+            candidate_paths.append(Path(env_path.strip()))
+        for local_name in ("service_account.json", "credentials.json"):
+            candidate_paths.append(Path(local_name))
+
+        for p in candidate_paths:
+            try:
+                if p.is_file():
+                    return None, p, "file"
+            except OSError:
+                continue
+
+        # 3. SQLite settings / Admin Panel Bot Settings fallback
+        for key_name in ("google_service_account_json", "google_play_service_account_json"):
+            raw_setting = None
+            if self.settings_service is not None and hasattr(self.settings_service, "get"):
+                try:
+                    raw_setting = self.settings_service.get(key_name)
+                except Exception:
+                    raw_setting = None
+            if not raw_setting and self.firestore_repo is not None and hasattr(self.firestore_repo, "get_setting"):
+                try:
+                    raw_setting = self.firestore_repo.get_setting(key_name)
+                except Exception:
+                    raw_setting = None
+            if raw_setting:
+                parsed_set = _parse_service_account_json(raw_setting)
+                if parsed_set is not None:
+                    return parsed_set, None, "settings"
+
+        return None, None, "missing"
 
     @property
     def credential_source(self) -> str:
@@ -107,20 +201,25 @@ class GooglePlayService:
             return self._credential_source
         if self._client is not None:
             return "injected_client"
-        if self.service_account_info is not None:
-            if bool(
-                self.service_account_info.get("client_email")
-                or self.service_account_info.get("private_key")
-                or self.service_account_info.get("type")
-            ):
-                return "JSON environment variable"
-        if self.service_account_path is not None:
-            try:
-                if self.service_account_path.is_file():
-                    return "file"
-            except OSError:
-                pass
-        return "missing"
+        _, _, src = self._resolve_effective_credentials()
+        return src
+
+    def get_health_status(self) -> Dict[str, Any]:
+        """Safe non-secret diagnostic report for Admin Panel Bot Settings."""
+        src = self.credential_source
+        return {
+            "configured": src != "missing",
+            "credential_source": src,
+            "owned_packages_count": len(self.owned_packages),
+            "client_ready": self._client is not None or src != "missing",
+        }
+
+    def _reset_client(self) -> None:
+        """Clears cached HTTP/API client so subsequent retry builds a fresh TLS transport and OAuth token."""
+        if self._injected_client:
+            return
+        with self._client_lock:
+            self._client = None
 
     def is_owned_package(self, package_name: str) -> bool:
         """Checks if a given package belongs to the verified owned-app allowlist."""
@@ -148,32 +247,30 @@ class GooglePlayService:
                 return self._client
 
             credentials = None
+            eff_info, eff_path, eff_src = self._resolve_effective_credentials()
 
-            # 1. Prefer parsed JSON dictionary from environment variable (GOOGLE_SERVICE_ACCOUNT_JSON)
-            if self.service_account_info is not None:
+            if eff_info is not None:
                 try:
-                    info_copy = dict(self.service_account_info)
+                    info_copy = dict(eff_info)
                     if "private_key" in info_copy and isinstance(info_copy["private_key"], str):
                         info_copy["private_key"] = info_copy["private_key"].replace("\\n", "\n")
                     credentials = service_account.Credentials.from_service_account_info(
                         info_copy, scopes=SCOPES
                     )
-                    logger.info("Initializing Google Play API client from JSON environment variable.")
+                    logger.info("Initializing Google Play API client from %s.", eff_src)
                 except Exception as exc:
-                    logger.error("Configuration Error: Failed to initialize credentials from service account JSON info: %s", type(exc).__name__)
+                    logger.error("Configuration Error: Failed to initialize credentials from %s: %s", eff_src, type(exc).__name__)
                     raise ValueError("Invalid Google service account JSON credential data.") from exc
-
-            # 2. Fall back to credential file (GOOGLE_SERVICE_ACCOUNT_FILE or local secrets/...)
-            elif self.service_account_path is not None:
-                if not self.service_account_path.exists():
+            elif eff_path is not None:
+                if not eff_path.exists():
                     raise FileNotFoundError(
-                        f"Google service account key file not found at: {self.service_account_path}"
+                        f"Google service account key file not found at: {eff_path}"
                     )
                 try:
                     credentials = service_account.Credentials.from_service_account_file(
-                        str(self.service_account_path), scopes=SCOPES
+                        str(eff_path), scopes=SCOPES
                     )
-                    logger.info("Initializing Google Play API client from file at: %s", self.service_account_path.name)
+                    logger.info("Initializing Google Play API client from file at: %s", eff_path.name)
                 except Exception as exc:
                     logger.error("Configuration Error: Failed to read Google service account file: %s", type(exc).__name__)
                     raise ValueError("Invalid Google service account credential file.") from exc
@@ -565,77 +662,122 @@ class GooglePlayService:
                 order_id=norm_id,
             )
 
-        # 3. Query orders.get across candidate packages
+        # 3. Query orders.get across candidate packages with automatic retry + transport re-init
         response = None
         matched_pkg = None
         last_error_code = None
+        max_attempts = len(self.retry_delays) + 1
 
         for candidate_pkg in candidates:
             logger.info("Calling Google Play orders.get for package=%s, orderId=%s", candidate_pkg, norm_id)
-            try:
-                with self._api_semaphore:
-                    res = client.orders().get(
-                        packageName=candidate_pkg,
-                        orderId=norm_id,
-                    ).execute()
-                response = res
-                matched_pkg = candidate_pkg
+            not_found_in_pkg = False
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    active_client = self._get_client()
+                    with self._api_semaphore:
+                        res = active_client.orders().get(
+                            packageName=candidate_pkg,
+                            orderId=norm_id,
+                        ).execute()
+                    response = res
+                    matched_pkg = candidate_pkg
+                    break
+                except HttpError as err:
+                    status_code = getattr(getattr(err, "resp", None), "status", None) or 500
+                    last_error_code = status_code
+                    err_reason = err._get_reason() if hasattr(err, "_get_reason") else str(err)
+                    logger.warning(
+                        "Google Play orders.get HttpError [%s] (attempt %d/%d) for package=%s, orderId=%s: %s",
+                        status_code, attempt, max_attempts, candidate_pkg, norm_id, err_reason,
+                    )
+                    if status_code in (400, 404):
+                        not_found_in_pkg = True
+                        break
+                    elif status_code == 401 and attempt < max_attempts:
+                        # OAuth token refresh retry
+                        self._reset_client()
+                        delay = self.retry_delays[attempt - 1]
+                        if delay > 0:
+                            time.sleep(delay)
+                        continue
+                    elif status_code in (401, 403):
+                        logger.error(
+                            "Google Play permission error [HTTP %s] for package=%s, orderId=%s: %s",
+                            status_code, candidate_pkg, norm_id, err_reason,
+                        )
+                        return VerificationResult(
+                            status=VerificationStatus.CONFIGURATION_ERROR,
+                            message="Service account lacks Google Play Console permissions to query orders. Financial permission ('View financial data') is required.",
+                            order_id=norm_id,
+                            package_name=candidate_pkg,
+                        )
+                    elif status_code == 429 or status_code >= 500:
+                        if attempt < max_attempts:
+                            self._reset_client()
+                            delay = self.retry_delays[attempt - 1]
+                            if delay > 0:
+                                time.sleep(delay)
+                            continue
+                        return VerificationResult(
+                            status=VerificationStatus.RETRYABLE_ERROR,
+                            message=f"Temporary Google API issue (HTTP {status_code}). Please retry or await manual review.",
+                            order_id=norm_id,
+                            package_name=candidate_pkg,
+                        )
+                    else:
+                        return VerificationResult(
+                            status=VerificationStatus.RETRYABLE_ERROR,
+                            message=f"Unexpected Google API response (HTTP {status_code}).",
+                            order_id=norm_id,
+                            package_name=candidate_pkg,
+                        )
+                except (socket.timeout, TimeoutError) as err:
+                    logger.warning(
+                        "Google Play orders.get timeout (attempt %d/%d) for package=%s, orderId=%s: %s",
+                        attempt, max_attempts, candidate_pkg, norm_id, err,
+                    )
+                    if attempt < max_attempts:
+                        self._reset_client()
+                        delay = self.retry_delays[attempt - 1]
+                        if delay > 0:
+                            time.sleep(delay)
+                        continue
+                    return VerificationResult(
+                        status=VerificationStatus.RETRYABLE_ERROR,
+                        message="Google Play API timed out while querying order.",
+                        order_id=norm_id,
+                        package_name=candidate_pkg,
+                    )
+                except Exception as err:
+                    logger.warning(
+                        "Transient error during Google Play orders.get (attempt %d/%d) for package=%s, orderId=%s: %s",
+                        attempt, max_attempts, candidate_pkg, norm_id, err,
+                    )
+                    if attempt < max_attempts:
+                        self._reset_client()
+                        delay = self.retry_delays[attempt - 1]
+                        if delay > 0:
+                            time.sleep(delay)
+                        continue
+                    logger.error("Google Play orders.get failed after %d attempts: %s", max_attempts, err, exc_info=True)
+                    return VerificationResult(
+                        status=VerificationStatus.RETRYABLE_ERROR,
+                        message=f"Network or connection error connecting to Google Play: {type(err).__name__}",
+                        order_id=norm_id,
+                        package_name=candidate_pkg,
+                    )
+            if response is not None:
                 break
-            except HttpError as err:
-                status_code = err.resp.status
-                last_error_code = status_code
-                logger.warning(
-                    "Google Play orders.get HttpError [%s] for package=%s, orderId=%s: %s",
-                    status_code, candidate_pkg, norm_id, err._get_reason(),
-                )
-                if status_code in (400, 404):
-                    # Order not found in this candidate package; try next package
-                    continue
-                elif status_code in (401, 403):
-                    # Service account permission denied (e.g. requires 'View financial data' permission in Play Console)
-                    return VerificationResult(
-                        status=VerificationStatus.CONFIGURATION_ERROR,
-                        message="Service account lacks Google Play Console permissions to query orders. Financial permission ('View financial data') is required.",
-                        order_id=norm_id,
-                        package_name=candidate_pkg,
-                    )
-                elif status_code == 429 or status_code >= 500:
-                    return VerificationResult(
-                        status=VerificationStatus.RETRYABLE_ERROR,
-                        message=f"Temporary Google API issue (HTTP {status_code}). Please retry or await manual review.",
-                        order_id=norm_id,
-                        package_name=candidate_pkg,
-                    )
-                else:
-                    return VerificationResult(
-                        status=VerificationStatus.RETRYABLE_ERROR,
-                        message=f"Unexpected Google API response (HTTP {status_code}).",
-                        order_id=norm_id,
-                        package_name=candidate_pkg,
-                    )
-            except (socket.timeout, TimeoutError) as err:
-                logger.warning("Google Play orders.get timeout for package=%s, orderId=%s: %s", candidate_pkg, norm_id, err)
-                return VerificationResult(
-                    status=VerificationStatus.RETRYABLE_ERROR,
-                    message="Google Play API timed out while querying order.",
-                    order_id=norm_id,
-                    package_name=candidate_pkg,
-                )
-            except Exception as err:
-                logger.error("Unexpected error during Google Play orders.get: %s", err, exc_info=True)
-                return VerificationResult(
-                    status=VerificationStatus.RETRYABLE_ERROR,
-                    message=f"Network or connection error connecting to Google Play: {type(err).__name__}",
-                    order_id=norm_id,
-                    package_name=candidate_pkg,
-                )
+            if not_found_in_pkg:
+                continue
 
         if response is None:
             logger.info("Order %s was not found in any owned package (last HTTP status: %s)", norm_id, last_error_code)
             return VerificationResult(
                 status=VerificationStatus.INVALID_PURCHASE,
-                message="Order ID was not found in any owned Google Play application.",
+                message="ORDER_NOT_FOUND: Order ID was not found in any owned Google Play application.",
                 order_id=norm_id,
+                sanitized_details={"error_code": "ORDER_NOT_FOUND", "http_status": last_error_code},
             )
 
         # 4. Authoritative Response Evaluation

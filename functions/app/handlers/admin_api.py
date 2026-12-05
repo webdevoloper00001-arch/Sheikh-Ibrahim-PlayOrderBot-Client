@@ -8916,6 +8916,21 @@ def handle_admin_api_request(
                 unwanted_keys = {"default_reward_bdt_paisa", "default_order_reward_paisa", "default_usd_bdt_rate"}
                 settings_list = [s for s in raw_settings if s.get("key") not in unwanted_keys]
                 user_is_super = is_super_admin(auth_user_id, user_data=getattr(session, "user_data", None), admin_ids=admin_ids)
+                gp_health = {"configured": False, "credential_source": "missing", "owned_packages_count": 0, "client_ready": False}
+                try:
+                    from app.services.google_play_service import GooglePlayService
+                    from config import get_config
+                    _cfg = get_config()
+                    _gp_svc = GooglePlayService(
+                        service_account_path=getattr(_cfg, "google_service_account_file", None),
+                        service_account_info=getattr(_cfg, "google_service_account_info", None),
+                        owned_packages=getattr(_cfg, "google_play_owned_packages", None),
+                        firestore_repo=repo,
+                        settings_service=set_svc,
+                    )
+                    gp_health = _gp_svc.get_health_status()
+                except Exception:
+                    pass
                 return (
                     200,
                     base_headers,
@@ -8924,6 +8939,7 @@ def handle_admin_api_request(
                         "settings": settings_list,
                         "categories": ["general", "operations", "features", "limits", "rates", "system"],
                         "can_edit": user_is_super,
+                        "google_play_health": gp_health,
                     }),
                 )
 

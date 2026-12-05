@@ -2106,6 +2106,96 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertEqual(st2, 200)
             _assert_all_four("3459.50", 3459.50)
 
+    def test_27_google_play_retry_credentials_and_404_classification(self):
+        import base64
+        import json
+        from unittest.mock import MagicMock, patch
+        from app.services.google_play_service import GooglePlayService, VerificationStatus, HttpError
+
+        # (a) Transient failures on attempts 1 & 2 succeed automatically on attempt 3
+        call_count = {"n": 0}
+
+        def _flaky_execute():
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                raise ConnectionResetError("Simulated TLS socket reset")
+            if call_count["n"] == 2:
+                raise TimeoutError("Simulated transient socket timeout")
+            return {
+                "orderId": "GPA.3377-3456-3211-27694",
+                "state": "PROCESSED",
+                "purchaseTimeMillis": "1796284800000",
+                "lineItems": [{"productId": "coupon_pack_1"}],
+            }
+
+        fake_client = MagicMock()
+        fake_client.orders.return_value.get.return_value.execute.side_effect = _flaky_execute
+
+        gp_retry = GooglePlayService(
+            owned_packages={"com.example.app"},
+            service_client=fake_client,
+            retry_delays=(0.0, 0.0),
+        )
+        res_ok = gp_retry.verify_order_by_id("GPA.3377-3456-3211-27694")
+        self.assertEqual(call_count["n"], 3)
+        self.assertEqual(res_ok.status, VerificationStatus.VERIFIED)
+        self.assertEqual(res_ok.order_id, "GPA.3377-3456-3211-27694")
+
+        # (b) Credential resolution from raw JSON env, base64 env, and Bot Settings
+        sa_sample = {
+            "type": "service_account",
+            "client_email": "play-bot@example.iam.gserviceaccount.com",
+            "private_key": "-----BEGIN PRIVATE KEY-----\\nTEST\\n-----END PRIVATE KEY-----\\n",
+        }
+        raw_sa_json = json.dumps(sa_sample)
+        b64_sa_json = base64.b64encode(raw_sa_json.encode("utf-8")).decode("ascii")
+
+        with patch.dict(os.environ, {"GOOGLE_SERVICE_ACCOUNT_JSON": raw_sa_json}, clear=False):
+            gp_raw = GooglePlayService(owned_packages={"com.example.app"})
+            self.assertTrue(gp_raw.has_credentials())
+            self.assertEqual(gp_raw.credential_source, "GOOGLE_SERVICE_ACCOUNT_JSON")
+            self.assertTrue(gp_raw.get_health_status()["configured"])
+
+        with patch.dict(os.environ, {"GOOGLE_SERVICE_ACCOUNT_JSON": b64_sa_json}, clear=False):
+            gp_b64 = GooglePlayService(owned_packages={"com.example.app"})
+            self.assertTrue(gp_b64.has_credentials())
+            self.assertEqual(gp_b64.credential_source, "GOOGLE_SERVICE_ACCOUNT_JSON")
+
+        # Bot Settings stored service account JSON
+        self.repo.set_setting("google_service_account_json", b64_sa_json)
+        with patch.dict(os.environ, {"GOOGLE_SERVICE_ACCOUNT_JSON": "", "GOOGLE_APPLICATION_CREDENTIALS": ""}, clear=False):
+            gp_set = GooglePlayService(
+                owned_packages={"com.example.app"},
+                firestore_repo=self.repo,
+                settings_service=self.settings_svc,
+            )
+            self.assertTrue(gp_set.has_credentials())
+            self.assertEqual(gp_set.credential_source, "settings")
+            self.assertTrue(gp_set.get_health_status()["configured"])
+
+        # (c) 404 invalid order ID maps to ORDER_NOT_FOUND (INVALID_PURCHASE), NOT RETRYABLE_ERROR / API_UNAVAILABLE
+        class _FakeResp:
+            status = 404
+            reason = "Not Found"
+
+        fake_404_client = MagicMock()
+        if HttpError is Exception:
+            err_404 = Exception("404 Not Found")
+            err_404.resp = _FakeResp()
+        else:
+            err_404 = HttpError(_FakeResp(), b'{"error": {"code": 404, "message": "Order not found"}}')
+        fake_404_client.orders.return_value.get.return_value.execute.side_effect = err_404
+
+        gp_404 = GooglePlayService(
+            owned_packages={"com.example.app"},
+            service_client=fake_404_client,
+            retry_delays=(0.0, 0.0),
+        )
+        res_404 = gp_404.verify_order_by_id("GPA.0000-0000-0000-00000")
+        self.assertEqual(res_404.status, VerificationStatus.INVALID_PURCHASE)
+        self.assertIn("ORDER_NOT_FOUND", res_404.message)
+        self.assertNotEqual(res_404.status, VerificationStatus.RETRYABLE_ERROR)
+
 
 if __name__ == "__main__":
     unittest.main()
