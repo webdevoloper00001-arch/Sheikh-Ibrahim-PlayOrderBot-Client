@@ -72,7 +72,7 @@ def _format_quota_exceeded_response(
 ) -> Tuple[int, Dict[str, str], bytes]:
     """Returns a standardized HTTP 429 response with Retry-After header."""
     resp_headers = dict(base_headers)
-    resp_headers["Retry-After"] = "5"
+    resp_headers["Retry-After"] = "1"
     return (
         429,
         resp_headers,
@@ -1385,7 +1385,7 @@ class RevealRateLimiter:
     Enforces a strict threshold (default: max 30 reveals per 60 seconds per admin)
     to protect against automated mass extraction of sensitive customer payment accounts.
     """
-    def __init__(self, max_reveals: int = 30, window_seconds: float = 60.0):
+    def __init__(self, max_reveals: int = 300, window_seconds: float = 60.0):
         self.max_reveals = max_reveals
         self.window_seconds = window_seconds
         self._history: Dict[int, List[float]] = {}

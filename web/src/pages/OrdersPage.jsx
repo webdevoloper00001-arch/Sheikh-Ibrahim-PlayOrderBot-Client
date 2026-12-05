@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   Filter,
@@ -74,7 +74,17 @@ export function OrdersPage() {
   const [reviewNote, setReviewNote] = useState('');
   const [actionError, setActionError] = useState(null);
 
+  const requestIdRef = useRef(0);
+  const abortControllerRef = useRef(null);
+
   const fetchOrders = useCallback(async () => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const reqId = ++requestIdRef.current;
+
     setLoading(true);
     setError(null);
     try {
@@ -90,7 +100,23 @@ export function OrdersPage() {
       if (startDate) params.start_date = startDate;
       if (endDate) params.end_date = endDate;
 
-      const res = await ordersApi.list(params);
+      let res = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        res = await ordersApi.list(params);
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
+          return;
+        }
+        const is429 = !res?.ok && (res?.status === 429 || String(res?.message || '').includes('429'));
+        if (!is429 || attempt === 2) {
+          break;
+        }
+        const retrySec = Number(res?.retry_after || 0);
+        const delayMs = retrySec > 0 ? Math.min(retrySec * 1000, 3000) : 800;
+        await new Promise((r) => setTimeout(r, delayMs));
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
+          return;
+        }
+      }
 
       if (res.ok) {
         const rawOrders = Array.isArray(res.orders) ? res.orders : [];
@@ -125,14 +151,24 @@ export function OrdersPage() {
         setError(res.message || 'Failed to retrieve orders from database.');
       }
     } catch (err) {
+      if (err?.name === 'AbortError' || controller.signal.aborted || reqId !== requestIdRef.current) {
+        return;
+      }
       setError(err?.message || 'Network error fetching orders.');
     } finally {
-      setLoading(false);
+      if (reqId === requestIdRef.current) {
+        setLoading(false);
+      }
     }
   }, [statusFilter, itemTypeFilter, searchTerm, startDate, endDate, sortBy, sortDir, offset]);
 
   useEffect(() => {
     fetchOrders();
+    return () => {
+      if (abortControllerRef.current) {
+        abortControllerRef.current.abort();
+      }
+    };
   }, [fetchOrders]);
 
   const handleSearchSubmit = (e) => {

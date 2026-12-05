@@ -2196,6 +2196,33 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertIn("ORDER_NOT_FOUND", res_404.message)
         self.assertNotEqual(res_404.status, VerificationStatus.RETRYABLE_ERROR)
 
+    def test_28_burst_40_admin_withdrawals_and_users_never_429(self):
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889912
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "burst_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        headers = {"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"}
+        nonce_reg = NonceRegistry()
+
+        for i in range(40):
+            path = "/api/admin/withdrawals?limit=20&offset=0" if i % 2 == 0 else "/api/admin/users?limit=20&offset=0"
+            st, _, _ = handle_admin_api_request(
+                method="GET",
+                path=path,
+                headers=headers,
+                body_bytes=b"",
+                session_manager=session_mgr,
+                nonce_registry=nonce_reg,
+                admin_ids={admin_id},
+                firestore_repo=self.repo,
+            )
+            self.assertEqual(st, 200, f"Burst request #{i + 1} to {path} returned HTTP {st}")
+
 
 if __name__ == "__main__":
     unittest.main()

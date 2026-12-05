@@ -79,16 +79,29 @@ export function UsersPage() {
     setLoading(true);
     setError(null);
     try {
-      const res = await usersApi.list({
-        status: statusFilter,
-        search: searchTerm,
-        sort_by: sortBy,
-        sort_dir: sortDir,
-        limit,
-        offset,
-      });
-      if (controller.signal.aborted || reqId !== requestIdRef.current) {
-        return;
+      let res = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        res = await usersApi.list({
+          status: statusFilter,
+          search: searchTerm,
+          sort_by: sortBy,
+          sort_dir: sortDir,
+          limit,
+          offset,
+        });
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
+          return;
+        }
+        const is429 = !res?.ok && (res?.status === 429 || String(res?.message || '').includes('429'));
+        if (!is429 || attempt === 2) {
+          break;
+        }
+        const retrySec = Number(res?.retry_after || 0);
+        const delayMs = retrySec > 0 ? Math.min(retrySec * 1000, 3000) : 800;
+        await new Promise((r) => setTimeout(r, delayMs));
+        if (controller.signal.aborted || reqId !== requestIdRef.current) {
+          return;
+        }
       }
 
       if (res.ok) {
