@@ -48,6 +48,37 @@ def get_bd_time_str(dt: Optional[Any] = None) -> str:
     return str(dt)
 
 
+def format_bd_time_bdt(dt: Optional[Any] = None) -> str:
+    """Returns formatted Bangladesh Time (Asia/Dhaka, UTC+6) labeled 'BDT' (e.g. '06 Dec 2026, 09:09 PM BDT')."""
+    if dt is None:
+        return datetime.now(BD_TZ).strftime("%d %b %Y, %I:%M %p BDT")
+    if isinstance(dt, str):
+        raw = dt.strip()
+        if not raw:
+            return datetime.now(BD_TZ).strftime("%d %b %Y, %I:%M %p BDT")
+        try:
+            iso_s = raw.replace("Z", "+00:00")
+            parsed_iso = datetime.fromisoformat(iso_s)
+            if parsed_iso.tzinfo is None:
+                parsed_iso = parsed_iso.replace(tzinfo=timezone.utc)
+            return parsed_iso.astimezone(BD_TZ).strftime("%d %b %Y, %I:%M %p BDT")
+        except Exception:
+            pass
+        for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d"):
+            try:
+                parsed = datetime.strptime(raw.split(".")[0], fmt)
+                parsed = parsed.replace(tzinfo=timezone.utc).astimezone(BD_TZ)
+                return parsed.strftime("%d %b %Y, %I:%M %p BDT")
+            except Exception:
+                pass
+        return f"{raw} BDT" if "BDT" not in raw.upper() else raw
+    if isinstance(dt, datetime):
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(BD_TZ).strftime("%d %b %Y, %I:%M %p BDT")
+    return str(dt)
+
+
 def format_bd_datetime(dt: Optional[Any] = None) -> str:
     """Returns formatted Bangladesh Time in reference format (e.g. '21 Nov 2026, 03:56 PM')."""
     if dt is None:
@@ -1025,28 +1056,59 @@ class PdfService:
         payouts: List[Dict[str, Any]],
     ) -> bytes:
         """
-        Generates All Payments Completed PDF Report:
-        - Payment date/time (BD), Amount, Currency, Payment method, Transaction reference, Status
+        Generates a clean, institutional A4 Portrait Official Payment Statement PDF
+        in strict Asia/Dhaka (UTC+6, labeled BDT) with two-column header, tinted
+        account summary card, 3-column KPI cards, color-coded Method/Status badges,
+        zebra striping, GRAND TOTAL row, and Page X of Y footer.
         """
-        title = "PAYMENT HISTORY REPORT"
-        now_bd = get_bd_time_str()
-        meta = [
-            f"User Name: {user_name}  |  Telegram ID: {telegram_id}",
-            f"Report Generated: {now_bd}",
-            f"Total Completed Payments: {len(payouts)}",
-        ]
-        headers = ["#", "Date (BD)", "Amount", "Currency", "Method", "Trx Reference", "Status"]
-        col_widths = [25.0, 115.0, 65.0, 50.0, 75.0, 125.0, 60.0]
+        try:
+            from config import get_bot_display_name
+            bot_name = get_bot_display_name()
+        except Exception:
+            bot_name = "PlayOrderBot"
 
-        rows = []
-        for idx, p in enumerate(payouts, 1):
-            pdate = get_bd_time_str(p.get("reviewed_at") or p.get("updated_at") or p.get("created_at"))
-            amt = f"{p.get('amount_minor', 0) / 100:.2f}"
-            meth = p.get("payment_method") or "bKash"
-            pm_l = str(meth).strip().lower()
+        builder = SimplePDFBuilder(
+            page_width=595.28,
+            page_height=841.89,
+            margin_left=36.0,
+            margin_right=36.0,
+            margin_top=34.0,
+            margin_bottom=38.0,
+        )
+        usable_w = builder.usable_width  # 523.28 pt
+        start_x = builder.margin_left
+        top_y = builder.page_height - builder.margin_top
+        min_y = builder.margin_bottom + 20.0
+
+        now_bd_dt = datetime.now(BD_TZ)
+        now_bdt_str = format_bd_time_bdt(now_bd_dt)
+        stmt_id = f"STMT-{telegram_id}-{now_bd_dt.strftime('%Y%m%d')}"
+
+        # Compute period, totals, primary method, and normalized rows
+        parsed_dates: List[str] = []
+        total_paid_paisa = 0
+        completed_count = 0
+        method_counts: Dict[str, int] = {}
+        prepared_rows: List[Dict[str, Any]] = []
+
+        for idx, p in enumerate(payouts or [], 1):
+            raw_ts = p.get("reviewed_at") or p.get("updated_at") or p.get("created_at")
+            pdate_bdt = format_bd_time_bdt(raw_ts)
+            parsed_dates.append(pdate_bdt)
+
+            amt_minor = int(p.get("amount_minor") or p.get("amount_paisa") or 0)
+            if amt_minor == 0 and p.get("amount_bdt") is not None:
+                try:
+                    amt_minor = int(round(float(p["amount_bdt"]) * 100))
+                except (TypeError, ValueError):
+                    amt_minor = 0
+
+            meth = str(p.get("payment_method") or "bKash").strip() or "bKash"
+            method_counts[meth] = method_counts.get(meth, 0) + 1
+            pm_l = meth.lower()
             is_binance = pm_l in ("binance", "binance_usdt", "binance_pay", "usdt") or "binance" in pm_l
             if is_binance:
-                curr = p.get("payout_currency") or "USDT"
+                curr = str(p.get("payout_currency") or "USDT").upper()
                 usdt_val = p.get("payout_amount_usdt")
                 if usdt_val is None:
                     raw_rate = p.get("conversion_rate")
@@ -1055,15 +1117,212 @@ class PdfService:
                     else:
                         from config import get_binance_usdt_bdt_rate
                         eff_rate = float(get_binance_usdt_bdt_rate())
-                    usdt_val = float(round((p.get("amount_minor", 0) / 100.0) / eff_rate, 2))
-                amt = f"{usdt_val:.2f}"
+                    usdt_val = float(round((amt_minor / 100.0) / eff_rate, 2))
+                amt_display = f"{usdt_val:,.2f} {curr}"
             else:
-                curr = p.get("currency") or "BDT"
-            trx = p.get("payment_reference") or "N/A"
-            status = p.get("status") or "PAID"
-            rows.append([str(idx), str(pdate), amt, curr, str(meth), str(trx), str(status)])
+                curr = str(p.get("currency") or "BDT").upper()
+                amt_display = f"{amt_minor / 100.0:,.2f} {curr}"
 
-        return cls._create_report(title, meta, headers, col_widths, rows)
+            status = str(p.get("status") or "PAID").strip().upper()
+            if status in ("PAID", "COMPLETED", "SUCCESS"):
+                total_paid_paisa += amt_minor
+                completed_count += 1
+
+            trx = str(p.get("payment_reference") or p.get("payout_code") or "N/A").strip() or "N/A"
+            prepared_rows.append({
+                "idx": str(idx),
+                "date": pdate_bdt,
+                "method": meth,
+                "trx": trx,
+                "status": status,
+                "amount": amt_display,
+            })
+
+        if parsed_dates:
+            period_bdt_str = f"{parsed_dates[-1].split(',')[0]} - {parsed_dates[0].split(',')[0]} (BDT)"
+        else:
+            period_bdt_str = f"{now_bd_dt.strftime('%d %b %Y')} (BDT)"
+
+        primary_method = max(method_counts.items(), key=lambda kv: kv[1])[0] if method_counts else "N/A"
+        grand_total_bdt_str = f"{total_paid_paisa / 100.0:,.2f} BDT"
+
+        def _fit(raw_val: Any, max_w: float, font_size: float = 8.0) -> str:
+            txt = str(raw_val if raw_val is not None else "").replace("৳", "BDT ").replace("—", "-").replace("–", "-")
+            if get_string_width(txt, font_size) <= max_w:
+                return txt
+            t = txt
+            while len(t) > 3 and get_string_width(t + "...", font_size) > max_w:
+                t = t[:-1]
+            return t + "..."
+
+        # Column specs: total = 523.28 pt
+        cols: List[Tuple[str, float, str]] = [
+            ("#", 26.0, "left"),
+            ("Date (BDT)", 142.0, "left"),
+            ("Method", 66.0, "center"),
+            ("Trx Reference", 126.0, "left"),
+            ("Status", 64.0, "center"),
+            ("Amount", 99.28, "right"),
+        ]
+
+        def _draw_table_header(cur_ops: List[str], cy: float) -> float:
+            rh = 22.0
+            cur_ops.append(f"0.11 0.19 0.34 rg {start_x:.2f} {cy - rh:.2f} {usable_w:.2f} {rh:.2f} re f")
+            cx = start_x
+            for col_t, cw, align in cols:
+                safe_t = escape_pdf_text(_fit(col_t, cw - 10.0, 8.2))
+                tw = get_string_width(safe_t, 8.2)
+                if align == "right":
+                    tx = cx + cw - 8.0 - tw
+                elif align == "center":
+                    tx = cx + (cw - tw) / 2.0
+                else:
+                    tx = cx + 6.0
+                cur_ops.append(f"BT /F2 8.2 Tf 1 1 1 rg {tx:.2f} {cy - 14.5:.2f} Td ({safe_t}) Tj ET")
+                cx += cw
+            return cy - rh
+
+        def _method_badge_colors(meth_s: str) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+            ml = meth_s.lower()
+            if "bkash" in ml:
+                return (0.99, 0.90, 0.94), (0.76, 0.08, 0.38)
+            if "nagad" in ml:
+                return (1.0, 0.93, 0.87), (0.80, 0.32, 0.04)
+            if "rocket" in ml:
+                return (0.94, 0.90, 0.99), (0.45, 0.16, 0.72)
+            if "binance" in ml or "usdt" in ml:
+                return (0.99, 0.96, 0.85), (0.68, 0.45, 0.02)
+            return (0.90, 0.94, 0.99), (0.14, 0.36, 0.68)
+
+        def _status_badge_colors(st_s: str) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+            su = st_s.upper()
+            if su in ("PAID", "COMPLETED", "SUCCESS"):
+                return (0.88, 0.97, 0.91), (0.07, 0.48, 0.24)
+            if su in ("REJECTED", "FAILED", "CANCELLED"):
+                return (0.99, 0.89, 0.89), (0.72, 0.12, 0.12)
+            return (0.99, 0.95, 0.85), (0.66, 0.42, 0.03)
+
+        ops: List[str] = []
+        builder.pages_ops.append(ops)
+        cur_y = top_y
+
+        # 1. Two-Column Header
+        hdr_h = 54.0
+        ops.append(f"0.09 0.16 0.29 rg {start_x:.2f} {cur_y - hdr_h:.2f} {usable_w:.2f} {hdr_h:.2f} re f")
+        ops.append(f"BT /F2 15 Tf 1 1 1 rg {start_x + 14:.2f} {cur_y - 24:.2f} Td ({escape_pdf_text(_fit(bot_name, 240.0, 15.0))}) Tj ET")
+        ops.append(f"BT /F1 8.5 Tf 0.76 0.84 0.96 rg {start_x + 14:.2f} {cur_y - 39:.2f} Td (OFFICIAL PAYMENT STATEMENT) Tj ET")
+
+        right_lines = [
+            f"Statement ID: {stmt_id}",
+            f"Generated: {now_bdt_str}",
+            f"Period: {period_bdt_str}",
+        ]
+        for r_idx, r_txt in enumerate(right_lines):
+            fitted_r = _fit(r_txt, 250.0, 8.0)
+            rw = get_string_width(fitted_r, 8.0)
+            rx = start_x + usable_w - 14.0 - rw
+            ry = cur_y - 17.0 - (r_idx * 12.5)
+            ops.append(f"BT /F1 8.0 Tf 0.90 0.94 0.99 rg {rx:.2f} {ry:.2f} Td ({escape_pdf_text(fitted_r)}) Tj ET")
+
+        cur_y -= (hdr_h + 12.0)
+
+        # 2. Tinted Account Info Card
+        card_h = 46.0
+        ops.append(f"0.96 0.975 0.995 rg {start_x:.2f} {cur_y - card_h:.2f} {usable_w:.2f} {card_h:.2f} re f")
+        ops.append(f"0.84 0.88 0.94 RG 0.75 w {start_x:.2f} {cur_y - card_h:.2f} {usable_w:.2f} {card_h:.2f} re S")
+        ops.append(f"BT /F2 8.0 Tf 0.40 0.47 0.57 rg {start_x + 12:.2f} {cur_y - 16:.2f} Td (ACCOUNT HOLDER) Tj ET")
+        ops.append(f"BT /F2 9.5 Tf 0.10 0.14 0.22 rg {start_x + 12:.2f} {cur_y - 31:.2f} Td ({escape_pdf_text(_fit(user_name or 'User', 165.0, 9.5))}) Tj ET")
+
+        ops.append(f"BT /F2 8.0 Tf 0.40 0.47 0.57 rg {start_x + 195:.2f} {cur_y - 16:.2f} Td (TELEGRAM ID) Tj ET")
+        ops.append(f"BT /F1 9.5 Tf 0.10 0.14 0.22 rg {start_x + 195:.2f} {cur_y - 31:.2f} Td ({escape_pdf_text(str(telegram_id))}) Tj ET")
+
+        ops.append(f"BT /F2 8.0 Tf 0.40 0.47 0.57 rg {start_x + 335:.2f} {cur_y - 16:.2f} Td (CURRENCY) Tj ET")
+        ops.append(f"BT /F2 9.5 Tf 0.10 0.14 0.22 rg {start_x + 335:.2f} {cur_y - 31:.2f} Td (BDT) Tj ET")
+
+        ops.append(f"BT /F2 8.0 Tf 0.40 0.47 0.57 rg {start_x + 425:.2f} {cur_y - 16:.2f} Td (TOTAL PAYOUTS) Tj ET")
+        ops.append(f"BT /F2 9.5 Tf 0.10 0.14 0.22 rg {start_x + 425:.2f} {cur_y - 31:.2f} Td ({len(prepared_rows)}) Tj ET")
+
+        cur_y -= (card_h + 12.0)
+
+        # 3. 3-Column KPI Summary Row
+        kpi_gap = 10.0
+        kpi_w = (usable_w - 2.0 * kpi_gap) / 3.0
+        kpi_h = 48.0
+        kpis = [
+            ("TOTAL PAID AMOUNT", grand_total_bdt_str, (0.06, 0.48, 0.24)),
+            ("COMPLETED TRANSACTIONS", str(completed_count), (0.11, 0.25, 0.48)),
+            ("PRIMARY METHOD", primary_method, (0.35, 0.18, 0.62)),
+        ]
+        for k_idx, (k_lbl, k_val, k_col) in enumerate(kpis):
+            kx = start_x + k_idx * (kpi_w + kpi_gap)
+            ops.append(f"0.99 0.995 1.0 rg {kx:.2f} {cur_y - kpi_h:.2f} {kpi_w:.2f} {kpi_h:.2f} re f")
+            ops.append(f"0.84 0.88 0.94 RG 0.75 w {kx:.2f} {cur_y - kpi_h:.2f} {kpi_w:.2f} {kpi_h:.2f} re S")
+            ops.append(f"BT /F2 7.5 Tf 0.42 0.48 0.58 rg {kx + 12:.2f} {cur_y - 16:.2f} Td ({escape_pdf_text(k_lbl)}) Tj ET")
+            ops.append(f"BT /F2 12.0 Tf {k_col[0]:.2f} {k_col[1]:.2f} {k_col[2]:.2f} rg {kx + 12:.2f} {cur_y - 35:.2f} Td ({escape_pdf_text(_fit(k_val, kpi_w - 24.0, 12.0))}) Tj ET")
+
+        cur_y -= (kpi_h + 14.0)
+
+        # 4. Payment Transactions Table
+        cur_y = _draw_table_header(ops, cur_y)
+        row_h = 22.0
+        for r_idx, row in enumerate(prepared_rows):
+            if cur_y - row_h < min_y + 26.0:
+                ops = []
+                builder.pages_ops.append(ops)
+                cur_y = top_y
+                ops.append(f"0.09 0.16 0.29 rg {start_x:.2f} {cur_y - 24:.2f} {usable_w:.2f} 24 re f")
+                ops.append(f"BT /F2 9.5 Tf 1 1 1 rg {start_x + 12:.2f} {cur_y - 15.5:.2f} Td ({escape_pdf_text(f'{bot_name} - OFFICIAL PAYMENT STATEMENT ({stmt_id})')}) Tj ET")
+                cur_y -= 32.0
+                cur_y = _draw_table_header(ops, cur_y)
+
+            if r_idx % 2 == 1:
+                ops.append(f"0.968 0.978 0.992 rg {start_x:.2f} {cur_y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re f")
+            ops.append(f"0.88 0.91 0.95 RG 0.5 w {start_x:.2f} {cur_y - row_h:.2f} {usable_w:.2f} {row_h:.2f} re S")
+
+            vals = [row["idx"], row["date"], row["method"], row["trx"], row["status"], row["amount"]]
+            cx = start_x
+            for c_idx, ((_, cw, align), val) in enumerate(zip(cols, vals)):
+                if c_idx in (2, 4):
+                    bg_c, fg_c = _method_badge_colors(val) if c_idx == 2 else _status_badge_colors(val)
+                    badge_txt = _fit(val, cw - 14.0, 7.5)
+                    bw = min(cw - 10.0, max(36.0, get_string_width(badge_txt, 7.5) + 12.0))
+                    bh = 13.5
+                    bx = cx + (cw - bw) / 2.0
+                    by = cur_y - row_h + (row_h - bh) / 2.0
+                    ops.append(f"{bg_c[0]:.2f} {bg_c[1]:.2f} {bg_c[2]:.2f} rg {bx:.2f} {by:.2f} {bw:.2f} {bh:.2f} re f")
+                    tw = get_string_width(badge_txt, 7.5)
+                    tx = cx + (cw - tw) / 2.0
+                    ops.append(f"BT /F2 7.5 Tf {fg_c[0]:.2f} {fg_c[1]:.2f} {fg_c[2]:.2f} rg {tx:.2f} {by + 4.0:.2f} Td ({escape_pdf_text(badge_txt)}) Tj ET")
+                else:
+                    font_ref = "/F2" if c_idx == 5 else "/F1"
+                    fitted_v = _fit(val, cw - 12.0, 8.0)
+                    tw = get_string_width(fitted_v, 8.0)
+                    tx = (cx + cw - 8.0 - tw) if align == "right" else (cx + 6.0)
+                    tx = max(cx + 4.0, tx)
+                    ops.append(f"BT {font_ref} 8.0 Tf 0.12 0.16 0.24 rg {tx:.2f} {cur_y - 14.0:.2f} Td ({escape_pdf_text(fitted_v)}) Tj ET")
+                cx += cw
+            cur_y -= row_h
+
+        # GRAND TOTAL Footer Row
+        gt_h = 24.0
+        ops.append(f"0.93 0.95 0.98 rg {start_x:.2f} {cur_y - gt_h:.2f} {usable_w:.2f} {gt_h:.2f} re f")
+        ops.append(f"0.75 0.80 0.88 RG 0.8 w {start_x:.2f} {cur_y - gt_h:.2f} {usable_w:.2f} {gt_h:.2f} re S")
+        ops.append(f"BT /F2 8.8 Tf 0.09 0.16 0.29 rg {start_x + 10:.2f} {cur_y - 15.5:.2f} Td (GRAND TOTAL (PAID IN BDT)) Tj ET")
+        gt_w = get_string_width(grand_total_bdt_str, 9.0)
+        ops.append(f"BT /F2 9.0 Tf 0.06 0.45 0.22 rg {start_x + usable_w - 8.0 - gt_w:.2f} {cur_y - 15.5:.2f} Td ({escape_pdf_text(grand_total_bdt_str)}) Tj ET")
+
+        # 5. Official Footer on Every Page (Page X of Y)
+        total_pages = len(builder.pages_ops)
+        footer_left = escape_pdf_text(f"System-generated electronic statement - Verified by {bot_name}")
+        for p_idx, p_ops in enumerate(builder.pages_ops, 1):
+            fy = builder.margin_bottom - 14.0
+            p_ops.append(f"0.85 0.88 0.92 RG 0.5 w {start_x:.2f} {fy + 11:.2f} m {start_x + usable_w:.2f} {fy + 11:.2f} l S")
+            p_ops.append(f"BT /F1 7.5 Tf 0.45 0.50 0.58 rg {start_x:.2f} {fy:.2f} Td ({footer_left}) Tj ET")
+            pg_txt = f"Page {p_idx} of {total_pages}"
+            pg_w = get_string_width(pg_txt, 7.5)
+            p_ops.append(f"BT /F2 7.5 Tf 0.35 0.42 0.52 rg {start_x + usable_w - pg_w:.2f} {fy:.2f} Td ({escape_pdf_text(pg_txt)}) Tj ET")
+
+        return builder.build()
 
     @classmethod
     def generate_admin_portfolio_pdf(

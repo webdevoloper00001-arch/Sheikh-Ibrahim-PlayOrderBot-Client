@@ -3905,6 +3905,95 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(float(orders[0]["reward_amount_bdt"]), 80.0)
         self.assertEqual(float(withdrawals[0]["amount_bdt"]), 80.0)
 
+    def test_52_users_table_vs_inspector_parity_and_payment_history_pdf_bdt(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request, reset_session_runtime
+        from app.services.ledger_service import LedgerService
+        from app.services.pdf_service import PdfService
+        from app.services.user_service import UserService
+
+        reset_session_runtime()
+        uid = 8560553334
+        admin_id = 889904
+        us = UserService(firestore_repo=self.repo)
+        ls = LedgerService(firestore_repo=self.repo)
+        us.get_or_create_user(uid, "user_8560", "User 8560")
+
+        # Simulate stale ledger_balances/users = 1088070 while authoritative balances = 88070
+        self.repo.update_balances(uid, available_paisa=88070, balance_paisa=88070, balance_minor=88070)
+        self.repo._mock_data.setdefault("ledger_balances", {})[str(uid)] = {"available_paisa": 1088070}
+        self.repo.update_user(uid, available_paisa=1088070, balance_paisa=1088070, balance_minor=1088070)
+        self.repo.invalidate_users_cache(uid)
+
+        sess = AdminSessionManager(firestore_repo=self.repo)
+        tok, _ = sess.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "super_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+
+        st_l, _, body_l = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users?search={uid}",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_l, 200)
+        d_l = json.loads(body_l.decode("utf-8"))
+        self.assertEqual(d_l["users"][0]["balance_minor"], 88070)
+        self.assertEqual(d_l["users"][0]["available_bdt"], 880.7)
+
+        st_i, _, body_i = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_i, 200)
+        d_i = json.loads(body_i.decode("utf-8"))
+        self.assertEqual(d_i["user"]["balance_minor"], 88070)
+        self.assertEqual(d_i["user"]["available_bdt"], 880.7)
+
+        # Payment History PDF in Asia/Dhaka BDT
+        payouts = [
+            {
+                "payout_code": "WD-PDF-1",
+                "amount_minor": 125000,
+                "payment_method": "bKash",
+                "payment_reference": "TRX998877",
+                "status": "PAID",
+                "created_at": "2026-12-06 15:09:25",
+            },
+            {
+                "payout_code": "WD-PDF-2",
+                "amount_minor": 50000,
+                "payment_method": "Nagad",
+                "payment_reference": "NGD112233",
+                "status": "PAID",
+                "created_at": "2026-12-05 10:00:00",
+            },
+        ]
+        pdf_bytes = PdfService.generate_all_payments_pdf("Sheikh Ibrahim", uid, payouts)
+        self.assertTrue(pdf_bytes.startswith(b"%PDF"))
+        pdf_txt = pdf_bytes.decode("latin1", errors="ignore")
+        self.assertIn("OFFICIAL PAYMENT STATEMENT", pdf_txt)
+        self.assertIn("TOTAL PAID AMOUNT", pdf_txt)
+        self.assertIn("COMPLETED TRANSACTIONS", pdf_txt)
+        self.assertIn("PRIMARY METHOD", pdf_txt)
+        self.assertIn("GRAND TOTAL", pdf_txt)
+        self.assertIn("1,750.00 BDT", pdf_txt)
+        self.assertIn("1,250.00 BDT", pdf_txt)
+        self.assertIn("06 Dec 2026, 09:09 PM BDT", pdf_txt)
+        self.assertIn("Page 1 of 1", pdf_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5298,7 +5298,7 @@ def _handle_admin_api_request_inner(
             # Bulk-load ledger_balances & SQLite balances ONCE (preferring settled zero over stale non-zero)
             bulk_bal_map: Dict[str, Dict[str, Any]] = {}
 
-            def _merge_bulk_bal(k_raw: Any, bv: Dict[str, Any]) -> None:
+            def _merge_bulk_bal(k_raw: Any, bv: Dict[str, Any], from_balances_col: bool = True) -> None:
                 dk_l = str(k_raw).strip().lower()
                 existing_bv = bulk_bal_map.get(dk_l)
                 if existing_bv is not None:
@@ -5307,25 +5307,28 @@ def _handle_admin_api_request_inner(
                     ex_rs = int(existing_bv.get("reserved_paisa", 0) or 0)
                     if ex_av == 0 and (ex_lp > 0 or ex_rs > 0):
                         return
+                    if not from_balances_col and (ex_av != 0 or ex_lp != 0 or ex_rs != 0):
+                        return
                 bulk_bal_map[dk_l] = dict(bv)
                 if bv.get("user_id") is not None:
                     uk_l = str(bv["user_id"]).strip().lower()
                     if uk_l != dk_l:
                         _ex_u = bulk_bal_map.get(uk_l)
                         if not (_ex_u and int(_ex_u.get("available_paisa", 0) or 0) == 0 and (int(_ex_u.get("lifetime_paid_paisa", 0) or 0) > 0 or int(_ex_u.get("reserved_paisa", 0) or 0) > 0)):
-                            bulk_bal_map[uk_l] = dict(bv)
+                            if from_balances_col or not _ex_u:
+                                bulk_bal_map[uk_l] = dict(bv)
 
             for _mcol in ("balances", "ledger_balances"):
                 _mock_bal = (getattr(repo, "_mock_data", None) or {}).get(_mcol, {})
                 if isinstance(_mock_bal, dict):
                     for bk, bv in _mock_bal.items():
                         if isinstance(bv, dict):
-                            _merge_bulk_bal(bk, bv)
+                            _merge_bulk_bal(bk, bv, from_balances_col=(_mcol == "balances"))
             _b_dao = getattr(repo, "balance_dao", None)
             if _b_dao is not None and getattr(_b_dao, "_mock_storage", None):
                 for bk, bv in _b_dao._mock_storage.items():
                     if isinstance(bv, dict):
-                        _merge_bulk_bal(bk, bv)
+                        _merge_bulk_bal(bk, bv, from_balances_col=False)
             if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
                 _bal_colls = ["balances", "ledger_balances"]
                 if _b_dao is not None and hasattr(_b_dao, "get_collection_name"):
