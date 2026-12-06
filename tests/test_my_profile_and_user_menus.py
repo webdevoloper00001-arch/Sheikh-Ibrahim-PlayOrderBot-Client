@@ -3501,6 +3501,53 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             lp.close()
         self.assertEqual(upd.effective_message.reply_text.call_count, 1)
 
+    def test_46_refund_window_skips_old_orders_and_gp_metadata_cache(self):
+        from unittest.mock import MagicMock
+        from app.services.google_play_service import GooglePlayService
+        from app.services.order_service import OrderService
+
+        # 1. Orders older than 30-day active refund window are skipped by reconcile_voided_purchases
+        self.repo.client.collection("orders").document("ORD-OLD-WINDOW-1").set({
+            "id": "ORD-OLD-WINDOW-1",
+            "order_code": "ORD-OLD-WINDOW-1",
+            "order_id_normalized": "GPA.3300-0000-0000-00099",
+            "user_id": 991100,
+            "telegram_id": 991100,
+            "submission_status": "APPROVED",
+            "financial_status": "CREDITED",
+            "is_refunded": False,
+            "created_at": "2020-01-01 00:00:00",
+        })
+        fake_gp = MagicMock()
+        fake_gp.has_credentials.return_value = True
+        fake_gp.list_voided_purchases.return_value = {"voidedPurchases": []}
+        ord_svc = OrderService(firestore_repo=self.repo, google_play_service=fake_gp)
+        res = ord_svc.reconcile_voided_purchases(force=True, also_verify_recent_orders=True)
+        self.assertEqual(res["status"], "COMPLETED")
+        self.assertEqual(fake_gp.verify_order_by_id.call_count, 0)
+
+        # 2. GooglePlayService.verify_order_by_id caches repeated lookups for 300s
+        mock_exec = MagicMock()
+        mock_exec.execute.return_value = {
+            "orderId": "GPA.3355-4444-3333-22222",
+            "state": "PROCESSED",
+            "lineItems": [{"productId": "sku_1"}],
+        }
+        mock_client = MagicMock()
+        mock_client.orders.return_value.get.return_value = mock_exec
+        gp_svc = GooglePlayService(
+            owned_packages={"com.example.app"},
+            service_account_info={"type": "service_account", "project_id": "p", "client_email": "a@b.iam.gserviceaccount.com", "private_key": "k"},
+            service_client=mock_client,
+        )
+        gp_svc._order_lookup_cache.clear()
+
+        r1 = gp_svc.verify_order_by_id("GPA.3355-4444-3333-22222", package_name="com.example.app")
+        r2 = gp_svc.verify_order_by_id("GPA.3355-4444-3333-22222", package_name="com.example.app")
+        self.assertEqual(r1.order_id, "GPA.3355-4444-3333-22222")
+        self.assertEqual(r2.order_id, "GPA.3355-4444-3333-22222")
+        self.assertEqual(mock_client.orders.return_value.get.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

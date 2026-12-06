@@ -594,10 +594,14 @@ class GooglePlayService:
 
         return False, ""
 
+    _order_lookup_cache: Dict[str, Tuple[float, VerificationResult]] = {}
+
     def verify_order_by_id(
         self,
         order_id: str,
         package_name: Optional[str] = None,
+        bypass_cache: bool = False,
+        cache_ttl_seconds: float = 300.0,
     ) -> VerificationResult:
         """
         Authoritatively looks up and verifies an order using Google Play Developer API orders.get.
@@ -614,6 +618,15 @@ class GooglePlayService:
         norm_id = order_id.strip().upper()
         if not norm_id.startswith("GPA.") and re.match(r"^\d{4}-\d{4}-\d{4}-\d{5}(?:\.\.\d+)?$", norm_id):
             norm_id = f"GPA.{norm_id}"
+
+        import time as _time
+        cache_key = f"{norm_id}:{(package_name or '').strip()}"
+        if not bypass_cache and cache_ttl_seconds > 0:
+            cached_entry = self._order_lookup_cache.get(cache_key)
+            if cached_entry is not None:
+                c_ts, c_res = cached_entry
+                if (_time.time() - c_ts) < float(cache_ttl_seconds):
+                    return c_res
 
         # 1. Determine candidate packages to query
         if package_name:
@@ -895,7 +908,7 @@ class GooglePlayService:
                         sanitized_details=sanitized_details,
                         currency=order_currency,
                     )
-                return VerificationResult(
+                res_obj = VerificationResult(
                     status=VerificationStatus.VERIFIED,
                     message="Order successfully verified by Google Play Developer API.",
                     order_id=api_order_id or norm_id,
@@ -912,10 +925,14 @@ class GooglePlayService:
                     total_price=total_price,
                     currency=order_currency,
                 )
+                if len(self._order_lookup_cache) >= 500:
+                    self._order_lookup_cache.clear()
+                self._order_lookup_cache[cache_key] = (_time.time(), res_obj)
+                return res_obj
 
             # If no purchase_token returned, orders.get state PROCESSED confirms the order authoritatively
             logger.info("Order %s verified as PROCESSED via Google Play orders.get.", norm_id)
-            return VerificationResult(
+            res_obj = VerificationResult(
                 status=VerificationStatus.VERIFIED,
                 message="Order successfully verified by Google Play Developer API.",
                 order_id=api_order_id or norm_id,
@@ -929,6 +946,10 @@ class GooglePlayService:
                 total_price=total_price,
                 currency=order_currency,
             )
+            if len(self._order_lookup_cache) >= 500:
+                self._order_lookup_cache.clear()
+            self._order_lookup_cache[cache_key] = (_time.time(), res_obj)
+            return res_obj
 
         elif order_state == "CANCELED":
             logger.warning("Order %s reported as CANCELED by Google Play.", norm_id)

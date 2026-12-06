@@ -3855,7 +3855,7 @@ class OrderService:
             return False, "SKIPPED_NON_GPA", target_order
 
         try:
-            verify_res = self.google_play_service.verify_order_by_id(gpa_id)
+            verify_res = self.google_play_service.verify_order_by_id(gpa_id, bypass_cache=True)
         except Exception as exc:
             logger.debug("Live refund check error for order %s (%s): %s", order_code, gpa_id, exc)
             return False, f"CHECK_ERROR: {exc}", target_order
@@ -4139,8 +4139,29 @@ class OrderService:
                 except Exception as list_exc:
                     logger.debug("reconcile_voided_purchases recent orders fetch note: %s", list_exc)
 
+                import os as _os
                 import time as _time
+                from datetime import datetime as _dt, timedelta as _td, timezone as _tz
                 now_ts = _time.time()
+                try:
+                    window_days = max(1, int(_os.getenv("REFUND_SCAN_WINDOW_DAYS", "30")))
+                except (TypeError, ValueError):
+                    window_days = 30
+                cutoff_dt = _dt.now(_tz.utc) - _td(days=window_days)
+
+                def _within_refund_window(o_dict: Dict[str, Any]) -> bool:
+                    raw_ts = o_dict.get("created_at") or o_dict.get("purchase_date") or o_dict.get("updated_at")
+                    if not raw_ts:
+                        return True
+                    s_ts = str(raw_ts).strip()
+                    try:
+                        parsed = _dt.fromisoformat(s_ts.replace("Z", "+00:00"))
+                        if parsed.tzinfo is None:
+                            parsed = parsed.replace(tzinfo=_tz.utc)
+                        return parsed >= cutoff_dt
+                    except Exception:
+                        return True
+
                 active_approved = [
                     o for o in recent_orders
                     if isinstance(o, dict)
@@ -4148,6 +4169,7 @@ class OrderService:
                     and str(o.get("submission_status") or "").upper() == "APPROVED"
                     and str(o.get("financial_status") or "").upper() == "CREDITED"
                     and str(o.get("order_id_normalized") or "").strip().upper().startswith("GPA.")
+                    and _within_refund_window(o)
                     and (
                         order_cooldown_seconds <= 0
                         or (now_ts - self._order_refund_verified_ts.get(str(o.get("order_code") or ""), 0.0)) >= order_cooldown_seconds
