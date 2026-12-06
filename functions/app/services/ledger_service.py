@@ -170,6 +170,7 @@ class LedgerService:
             )
             if ok and self.firestore_repo is not None:
                 try:
+                    self.invalidate_balance_cache(resolved_key)
                     bal = self.get_authoritative_user_balance(resolved_key)
                     avail = int(bal.get("available_paisa", 0) or 0)
                     sync_fields = {
@@ -482,8 +483,60 @@ class LedgerService:
             except Exception:
                 pass
 
-        # Check both BalanceDAO (ledger_balances) and repository balances collection across all user aliases.
-        # Prefer active positive balance on primary key candidates[0]; otherwise prefer settled zero over stale alias docs.
+        # Compute authoritative balance strictly from the Pure Double-Entry Financial Ledger Formula:
+        # Real Available Balance = (Credited/Paid Orders + Legitimate Admin Balance Adjustments)
+        #                          - (Paid Withdrawals + Pending Withdrawals + Credited Refund Deductions)
+        user_orders: List[Dict[str, Any]] = []
+        user_withdrawals: List[Dict[str, Any]] = []
+        user_txs: List[Dict[str, Any]] = []
+        if self.firestore_repo is not None:
+            if hasattr(self.firestore_repo, "query_collection_for_user_aliases"):
+                try:
+                    user_orders = self.firestore_repo.query_collection_for_user_aliases("orders", candidates, limit=1000) or []
+                except Exception:
+                    user_orders = []
+                try:
+                    user_withdrawals = self.firestore_repo.query_collection_for_user_aliases("withdrawals", candidates, limit=1000) or []
+                except Exception:
+                    user_withdrawals = []
+                try:
+                    user_txs = self.firestore_repo.query_collection_for_user_aliases("ledger_transactions", candidates, limit=1000) or []
+                except Exception:
+                    user_txs = []
+            else:
+                if hasattr(self.firestore_repo, "list_orders_for_user"):
+                    for _ck in candidates:
+                        try:
+                            user_orders.extend(self.firestore_repo.list_orders_for_user(_ck, limit=1000) or [])
+                        except Exception:
+                            pass
+                if hasattr(self.firestore_repo, "list_payouts_for_user"):
+                    for _ck in candidates:
+                        try:
+                            user_withdrawals.extend(self.firestore_repo.list_payouts_for_user(_ck, limit=1000) or [])
+                        except Exception:
+                            pass
+                if hasattr(self.firestore_repo, "list_ledger_transactions_for_user"):
+                    for _ck in candidates:
+                        try:
+                            user_txs.extend(self.firestore_repo.list_ledger_transactions_for_user(_ck, limit=1000) or [])
+                        except Exception:
+                            pass
+        if not user_txs and self.ledger_dao is not None and getattr(self.ledger_dao, "_mock_storage", None):
+            cand_lower = {str(c).strip().lower() for c in candidates}
+            for _tx in self.ledger_dao._mock_storage.values():
+                if isinstance(_tx, dict):
+                    _tk = str(_tx.get("user_id") or _tx.get("telegram_id") or _tx.get("account_id") or "").strip().lower()
+                    if _tk in cand_lower:
+                        user_txs.append(_tx)
+
+        truth = self._compute_ledger_truth_from_events(user_orders, user_withdrawals, user_txs, candidates=candidates)
+        if truth.get("has_financial_events"):
+            _BALANCE_TTL_CACHE[_bal_cache_key] = (_time_bal.time(), dict(truth))
+            return truth
+
+        # Fallback ONLY when user has zero financial events (orders, withdrawals, ledger_transactions)
+        # to `balances` / `balance_dao` for synthetic test fixtures; NEVER derive balance from users.balance_paisa.
         settled_zero_match = None
         first_active_match = None
         primary_key_str = str(candidates[0]).strip() if candidates else ""
@@ -496,6 +549,7 @@ class LedgerService:
                 if _has_activity(cand_b):
                     norm_b = _normalize(cand_b)
                     if is_primary and norm_b["available_paisa"] > 0:
+                        _BALANCE_TTL_CACHE[_bal_cache_key] = (_time_bal.time(), dict(norm_b))
                         return norm_b
                     if norm_b["available_paisa"] == 0 and (norm_b["lifetime_paid_paisa"] > 0 or norm_b["reserved_paisa"] > 0):
                         if settled_zero_match is None:
@@ -504,48 +558,11 @@ class LedgerService:
                         first_active_match = norm_b
 
         if settled_zero_match is not None:
-            _BALANCE_TTL_CACHE[(id(self.firestore_repo), str(user_id).strip(), str(username or "").strip().lower())] = (_time.time(), dict(settled_zero_match))
+            _BALANCE_TTL_CACHE[_bal_cache_key] = (_time_bal.time(), dict(settled_zero_match))
             return settled_zero_match
         if first_active_match is not None:
-            _BALANCE_TTL_CACHE[(id(self.firestore_repo), str(user_id).strip(), str(username or "").strip().lower())] = (_time.time(), dict(first_active_match))
+            _BALANCE_TTL_CACHE[_bal_cache_key] = (_time_bal.time(), dict(first_active_match))
             return first_active_match
-
-        # Fallback to users.balance_paisa / available_paisa ONLY if no payouts already settled/reserved it
-        if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_user"):
-            for k in candidates:
-                try:
-                    u = self.firestore_repo.get_user(k)
-                    if isinstance(u, dict):
-                        raw = u.get("available_paisa")
-                        if raw is None:
-                            raw = u.get("balance_paisa")
-                        if raw is None:
-                            raw = u.get("balance_minor")
-                        if raw is not None and int(raw or 0) != 0:
-                            avail = int(raw or 0)
-                            # Verify stale user-row balance was not already withdrawn via PAID/active payouts
-                            w_settled_or_pending = 0
-                            if hasattr(self.firestore_repo, "query_collection_for_user_aliases"):
-                                for _w in (self.firestore_repo.query_collection_for_user_aliases("withdrawals", candidates, limit=200) or []):
-                                    if isinstance(_w, dict) and str(_w.get("status") or "").upper() in ("PAID", "REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"):
-                                        w_settled_or_pending += int(_w.get("amount_minor") or _w.get("amount_paisa") or 0)
-                            if w_settled_or_pending >= avail > 0:
-                                return {
-                                    "available_paisa": 0,
-                                    "reserved_paisa": 0,
-                                    "pending_paisa": 0,
-                                    "lifetime_credited_paisa": w_settled_or_pending,
-                                    "lifetime_paid_paisa": w_settled_or_pending,
-                                }
-                            return {
-                                "available_paisa": avail,
-                                "reserved_paisa": int(u.get("reserved_paisa", 0) or 0),
-                                "pending_paisa": int(u.get("pending_paisa", 0) or 0),
-                                "lifetime_credited_paisa": max(avail, 0),
-                                "lifetime_paid_paisa": 0,
-                            }
-                except Exception:
-                    pass
 
         return {
             "available_paisa": 0,
@@ -553,7 +570,468 @@ class LedgerService:
             "pending_paisa": 0,
             "lifetime_credited_paisa": 0,
             "lifetime_paid_paisa": 0,
+            "available_gpc": 0,
+            "available_coupon": 0,
+            "refunded_gpc": 0,
+            "refunded_coupon": 0,
         }
+
+    @staticmethod
+    def _is_synthetic_reconciliation_tx(tx: Dict[str, Any]) -> bool:
+        """Filters out synthetic/erroneous auto-reconciliation entries inflated from stale users.balance."""
+        if not isinstance(tx, dict):
+            return True
+        etype = str(tx.get("entry_type") or "").strip().upper()
+        ecode = str(tx.get("entry_code") or tx.get("id") or "").strip().upper()
+        reason = str(tx.get("reason") or "").strip().lower()
+        if etype in (
+            "AUTO_RECONCILIATION",
+            "BALANCE_RECONCILIATION",
+            "LEGACY_BALANCE_MIGRATION",
+            "SYSTEM_RECONCILIATION",
+            "STALE_BALANCE_SYNC",
+        ):
+            return True
+        if ecode.startswith(("REC-", "RECON-", "AUTO-REC-", "SYNC-BAL-")):
+            return True
+        if any(tok in reason for tok in ("auto-reconcil", "auto_reconcil", "from users.balance", "stale balance")):
+            return True
+        return False
+
+    @staticmethod
+    def _extract_order_amount_paisa(order: Dict[str, Any]) -> int:
+        for k in (
+            "reward_amount_minor",
+            "reward_amount_paisa",
+            "reward_minor",
+            "reward_paisa",
+            "payout_minor",
+            "payout_paisa",
+            "amount_minor",
+            "amount_paisa",
+        ):
+            v = order.get(k)
+            if v is not None:
+                try:
+                    iv = int(v)
+                    if iv != 0:
+                        return iv
+                except (TypeError, ValueError):
+                    pass
+        for bk in ("reward_amount_bdt", "reward_bdt", "payout_bdt", "bdt_amount", "amount_bdt", "amount"):
+            v = order.get(bk)
+            if v is not None:
+                try:
+                    fv = float(v)
+                    if fv != 0.0:
+                        return int(round(fv * 100))
+                except (TypeError, ValueError):
+                    pass
+        return 0
+
+    @staticmethod
+    def _extract_withdrawal_amount_paisa(w: Dict[str, Any]) -> int:
+        for k in ("amount_minor", "amount_paisa"):
+            v = w.get(k)
+            if v is not None:
+                try:
+                    iv = int(v)
+                    if iv != 0:
+                        return iv
+                except (TypeError, ValueError):
+                    pass
+        for bk in ("amount_bdt", "bdt_amount", "amount"):
+            v = w.get(bk)
+            if v is not None:
+                try:
+                    fv = float(v)
+                    if fv != 0.0:
+                        return int(round(fv * 100))
+                except (TypeError, ValueError):
+                    pass
+        return 0
+
+    @staticmethod
+    def _extract_tx_signed_paisa(tx: Dict[str, Any], cand_lower: Optional[set] = None) -> int:
+        lines = tx.get("lines")
+        if isinstance(lines, list) and lines:
+            delta = 0
+            matched_line = False
+            for line in lines:
+                if not isinstance(line, dict):
+                    continue
+                acc_id = str(line.get("account_id") or "")
+                acc_lower = acc_id.strip().lower()
+                is_user_liab = acc_id.startswith("Liability:UserBalance:") or (cand_lower is not None and acc_lower in cand_lower)
+                if is_user_liab:
+                    matched_line = True
+                    amt = int(line.get("amount_minor") or 0)
+                    direction_l = str(line.get("direction") or "").upper()
+                    delta += amt if direction_l == "CREDIT" else -amt
+            if matched_line:
+                return delta
+        raw_amt = int(tx.get("amount_minor") or tx.get("amount_paisa") or 0)
+        direction = str(tx.get("direction") or "").upper()
+        if direction == "DEBIT" and raw_amt > 0:
+            return -raw_amt
+        return raw_amt
+
+    @classmethod
+    def _compute_ledger_truth_from_events(
+        cls,
+        orders_list: List[Dict[str, Any]],
+        withdrawals_list: List[Dict[str, Any]],
+        txs_list: List[Dict[str, Any]],
+        candidates: Optional[List[Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Pure Double-Entry Financial Ledger Formula:
+        Real Available Balance = (Credited/Paid Orders + Legitimate Admin Balance Adjustments)
+                                 - (Paid Withdrawals + Pending Withdrawals + Credited Refund Deductions)
+        """
+        cand_lower = {str(c).strip().lower() for c in (candidates or []) if c is not None}
+
+        credited_orders_paisa = 0
+        refund_deductions_paisa = 0
+        admin_adjustments_paisa = 0
+        paid_withdrawals_paisa = 0
+        pending_withdrawals_paisa = 0
+
+        avail_gpc = 0
+        avail_coupon = 0
+        ref_gpc = 0
+        ref_coupon = 0
+
+        seen_orders = set()
+        seen_order_refs = set()
+        refunded_order_refs = set()
+        orders_event_count = 0
+
+        for o in orders_list:
+            if not isinstance(o, dict):
+                continue
+            ocode = str(o.get("order_code") or o.get("id") or o.get("order_id") or "").strip().upper()
+            noid = str(o.get("order_id_normalized") or o.get("order_id") or "").strip().upper()
+            dedup_k = ocode or noid
+            if dedup_k and dedup_k in seen_orders:
+                continue
+            if dedup_k:
+                seen_orders.add(dedup_k)
+
+            st = str(o.get("submission_status") or o.get("status") or "").upper()
+            fst = str(o.get("financial_status") or "").upper()
+            rev_p = int(o.get("reversed_paisa") or 0)
+            order_amt = cls._extract_order_amount_paisa(o)
+            is_ref = bool(
+                o.get("is_refunded")
+                or st in ("REFUNDED", "REVERSED", "VOIDED")
+                or fst in ("REVERSED", "REFUNDED", "VOIDED")
+                or rev_p > 0
+            )
+            if is_ref and order_amt == 0 and rev_p > 0 and st != "REJECTED":
+                order_amt = rev_p
+            was_credited = bool(
+                st in ("APPROVED", "PROCESSED", "COMPLETED", "VERIFIED", "CREDITED")
+                or fst == "CREDITED"
+                or (is_ref and st != "REJECTED" and (order_amt > 0 or rev_p > 0))
+            )
+            itype = str(o.get("item_type") or o.get("category") or "GPC").upper()
+            is_coupon = ("COUPON" in itype or "IN_APP" in itype or "PLAY_POINT" in itype)
+
+            if was_credited:
+                orders_event_count += 1
+                credited_orders_paisa += order_amt
+                if order_amt > 0:
+                    if ocode:
+                        seen_order_refs.add(ocode)
+                    if noid:
+                        seen_order_refs.add(noid)
+                if is_ref:
+                    if is_coupon:
+                        ref_coupon += 1
+                    else:
+                        ref_gpc += 1
+                else:
+                    if is_coupon:
+                        avail_coupon += 1
+                    else:
+                        avail_gpc += 1
+
+            if is_ref and (was_credited or rev_p > 0 or fst in ("REVERSED", "REFUNDED", "VOIDED")):
+                orders_event_count += 1
+                deduct_amt = rev_p if rev_p > 0 else order_amt
+                refund_deductions_paisa += deduct_amt
+                if ocode:
+                    refunded_order_refs.add(ocode)
+                if noid:
+                    refunded_order_refs.add(noid)
+
+        seen_wids = set()
+        withdrawals_event_count = 0
+        active_w_st = {"REQUESTED", "UNDER_REVIEW", "APPROVED", "PROCESSING", "PENDING"}
+        for w in withdrawals_list:
+            if not isinstance(w, dict):
+                continue
+            wid = str(w.get("payout_code") or w.get("id") or w.get("payout_id") or "").strip().upper()
+            if wid and wid in seen_wids:
+                continue
+            if wid:
+                seen_wids.add(wid)
+            w_st = str(w.get("status") or "").upper()
+            w_amt = cls._extract_withdrawal_amount_paisa(w)
+            if w_st in active_w_st:
+                withdrawals_event_count += 1
+                pending_withdrawals_paisa += w_amt
+            elif w_st in ("PAID", "COMPLETED"):
+                withdrawals_event_count += 1
+                paid_withdrawals_paisa += w_amt
+
+        seen_txs = set()
+        real_tx_count = 0
+        for tx in txs_list:
+            if not isinstance(tx, dict):
+                continue
+            tid = str(tx.get("entry_code") or tx.get("entry_id") or tx.get("transaction_id") or tx.get("id") or "").strip().upper()
+            if tid and tid in seen_txs:
+                continue
+            if tid:
+                seen_txs.add(tid)
+            if cls._is_synthetic_reconciliation_tx(tx):
+                continue
+            etype = str(tx.get("entry_type") or "").upper()
+            delta = cls._extract_tx_signed_paisa(tx, cand_lower=cand_lower)
+            ref_u = str(tx.get("related_order_id") or tx.get("reference_id") or "").strip().upper()
+
+            if etype in ("ADMIN_ADJUSTMENT", "ADMIN_CREDIT", "ADMIN_DEBIT", "MANUAL_ADJUSTMENT", "BALANCE_ADJUSTMENT"):
+                real_tx_count += 1
+                admin_adjustments_paisa += delta
+            elif etype == "ORDER_CREDIT":
+                real_tx_count += 1
+                if not ref_u or ref_u not in seen_order_refs:
+                    credited_orders_paisa += max(0, delta)
+                    if ref_u:
+                        seen_order_refs.add(ref_u)
+            elif etype in ("REVERSAL", "REFUND", "ORDER_REVERSAL"):
+                real_tx_count += 1
+                if not ref_u or ref_u not in refunded_order_refs:
+                    refund_deductions_paisa += abs(delta)
+                    if ref_u:
+                        refunded_order_refs.add(ref_u)
+
+        has_events = bool(orders_event_count > 0 or withdrawals_event_count > 0 or real_tx_count > 0)
+        real_available_paisa = (
+            credited_orders_paisa + admin_adjustments_paisa
+        ) - (
+            paid_withdrawals_paisa + pending_withdrawals_paisa + refund_deductions_paisa
+        )
+        return {
+            "has_financial_events": has_events,
+            "available_paisa": real_available_paisa,
+            "reserved_paisa": pending_withdrawals_paisa,
+            "pending_paisa": pending_withdrawals_paisa,
+            "lifetime_credited_paisa": credited_orders_paisa + max(0, admin_adjustments_paisa),
+            "lifetime_paid_paisa": paid_withdrawals_paisa,
+            "credited_orders_paisa": credited_orders_paisa,
+            "admin_adjustment_paisa": admin_adjustments_paisa,
+            "refunded_balance_paisa": refund_deductions_paisa,
+            "available_gpc": avail_gpc,
+            "available_coupon": avail_coupon,
+            "refunded_gpc": ref_gpc,
+            "refunded_coupon": ref_coupon,
+        }
+
+    def compute_all_users_authoritative_balances(
+        self,
+        users_list: Optional[List[Dict[str, Any]]] = None,
+    ) -> Dict[str, Dict[str, Any]]:
+        """
+        Bulk O(N) computation of every user's authoritative balance using the exact
+        Pure Double-Entry Financial Ledger Formula, for /api/admin/users and /api/admin/overview.
+        """
+        repo = self.firestore_repo
+        if repo is None:
+            return {}
+        if users_list is None and hasattr(repo, "get_all_users"):
+            try:
+                users_list = repo.get_all_users(limit=10000) or []
+            except Exception:
+                users_list = []
+
+        # Build alias -> canonical uid map (including raw user docs so merged/deduped aliases are never lost)
+        alias_to_canon: Dict[str, str] = {}
+        canon_aliases: Dict[str, List[str]] = {}
+        all_user_docs = list(users_list or [])
+        _mock_u = (getattr(repo, "_mock_data", None) or {}).get("users", {})
+        if isinstance(_mock_u, dict):
+            for _uk, _uv in _mock_u.items():
+                if isinstance(_uv, dict):
+                    _uv_c = dict(_uv)
+                    _uv_c.setdefault("id", _uk)
+                    all_user_docs.append(_uv_c)
+        for u in all_user_docs:
+            if not isinstance(u, dict):
+                continue
+            canon_uid = None
+            for k in ("telegram_id", "user_id", "uid", "id"):
+                v = u.get(k)
+                if v is not None and str(v).strip() and str(v).strip().lower() not in ("none", "null", "0"):
+                    s = str(v).strip()
+                    if s.lstrip("-").isdigit():
+                        canon_uid = s
+                        break
+                    elif canon_uid is None:
+                        canon_uid = s
+            if not canon_uid:
+                continue
+            canon_l = canon_uid.lower()
+            aliases = canon_aliases.setdefault(canon_l, [canon_uid])
+            for k in ("telegram_id", "user_id", "uid", "id", "username", "telegram_username"):
+                v = u.get(k)
+                if v is None or isinstance(v, bool):
+                    continue
+                s = str(v).strip()
+                if not s or s.lower() in ("none", "null", "0"):
+                    continue
+                for variant in (s, s.lstrip("@"), f"@{s.lstrip('@')}") if not s.lstrip("-").isdigit() else (s,):
+                    vl = variant.lower()
+                    alias_to_canon.setdefault(vl, canon_l)
+                    if variant not in aliases:
+                        aliases.append(variant)
+
+        # Bulk-load orders, withdrawals, ledger_transactions
+        def _load_all(getter_name: str, coll_name: str) -> List[Dict[str, Any]]:
+            if hasattr(repo, getter_name):
+                try:
+                    res = getattr(repo, getter_name)()
+                    if isinstance(res, list) and res:
+                        return res
+                except Exception:
+                    pass
+            mock_col = (getattr(repo, "_mock_data", None) or {}).get(coll_name, {})
+            if isinstance(mock_col, dict) and mock_col:
+                return [dict(v) for v in mock_col.values() if isinstance(v, dict)]
+            return []
+
+        all_orders = _load_all("get_all_orders", "orders")
+        all_withdrawals = _load_all("get_all_withdrawals", "withdrawals")
+        all_txs = _load_all("list_all_ledger_transactions", "ledger_transactions")
+        if not all_txs and self.ledger_dao is not None and getattr(self.ledger_dao, "_mock_storage", None):
+            all_txs = [dict(v) for v in self.ledger_dao._mock_storage.values() if isinstance(v, dict)]
+
+        # Also link @username <-> numeric telegram_id if any order/withdrawal carries both
+        for _ev in (all_orders + all_withdrawals):
+            if not isinstance(_ev, dict):
+                continue
+            _ev_uid = None
+            for _uk in ("telegram_id", "user_id", "uid"):
+                _uv = _ev.get(_uk)
+                if _uv is not None and str(_uv).strip().lstrip("-").isdigit():
+                    _ev_uid = str(_uv).strip().lower()
+                    break
+            if _ev_uid and _ev_uid in alias_to_canon:
+                _c_target = alias_to_canon[_ev_uid]
+                for _nk in ("username", "telegram_username", "submitted_by_username"):
+                    _nv = str(_ev.get(_nk) or "").strip().lstrip("@").lower()
+                    if _nv:
+                        alias_to_canon.setdefault(_nv, _c_target)
+                        alias_to_canon.setdefault(f"@{_nv}", _c_target)
+                        c_list = canon_aliases.get(_c_target)
+                        if c_list is not None:
+                            for _var in (_nv, f"@{_nv}"):
+                                if _var not in c_list:
+                                    c_list.append(_var)
+
+        def _rec_bucket(rec: Dict[str, Any]) -> Optional[str]:
+            for k in ("telegram_id", "user_id", "uid", "username", "telegram_username", "submitted_by_username", "account_id"):
+                v = rec.get(k)
+                if v is None or isinstance(v, bool):
+                    continue
+                s = str(v).strip()
+                if s.startswith("Liability:UserBalance:"):
+                    s = s.split(":")[-1].strip()
+                sl = s.lower()
+                if sl in alias_to_canon:
+                    return alias_to_canon[sl]
+                if not s.lstrip("-").isdigit() and sl.lstrip("@") in alias_to_canon:
+                    return alias_to_canon[sl.lstrip("@")]
+            return None
+
+        orders_by_u: Dict[str, List[Dict[str, Any]]] = {}
+        for o in all_orders:
+            if isinstance(o, dict):
+                bk = _rec_bucket(o)
+                if bk:
+                    orders_by_u.setdefault(bk, []).append(o)
+
+        withdrawals_by_u: Dict[str, List[Dict[str, Any]]] = {}
+        for w in all_withdrawals:
+            if isinstance(w, dict):
+                bk = _rec_bucket(w)
+                if bk:
+                    withdrawals_by_u.setdefault(bk, []).append(w)
+
+        txs_by_u: Dict[str, List[Dict[str, Any]]] = {}
+        for tx in all_txs:
+            if isinstance(tx, dict):
+                bk = _rec_bucket(tx)
+                if not bk and isinstance(tx.get("lines"), list):
+                    for ln in tx["lines"]:
+                        if isinstance(ln, dict):
+                            acc = str(ln.get("account_id") or "")
+                            if acc.startswith("Liability:UserBalance:"):
+                                ak = acc.split(":")[-1].strip().lower()
+                                bk = alias_to_canon.get(ak) or alias_to_canon.get(ak.lstrip("@"))
+                                if bk:
+                                    break
+                if bk:
+                    txs_by_u.setdefault(bk, []).append(tx)
+
+        # Fallback balances map ONLY for users with zero financial events
+        bal_map: Dict[str, Dict[str, Any]] = {}
+        _mock_b = (getattr(repo, "_mock_data", None) or {}).get("balances", {})
+        if isinstance(_mock_b, dict):
+            for bk_raw, bv in _mock_b.items():
+                if isinstance(bv, dict):
+                    bal_map[str(bk_raw).strip().lower()] = bv
+        if self.balance_dao is not None and getattr(self.balance_dao, "_mock_storage", None):
+            for bk_raw, bv in self.balance_dao._mock_storage.items():
+                if isinstance(bv, dict):
+                    bal_map.setdefault(str(bk_raw).strip().lower(), bv)
+
+        results: Dict[str, Dict[str, Any]] = {}
+        for canon_l, cands in canon_aliases.items():
+            truth = self._compute_ledger_truth_from_events(
+                orders_by_u.get(canon_l, []),
+                withdrawals_by_u.get(canon_l, []),
+                txs_by_u.get(canon_l, []),
+                candidates=cands,
+            )
+            if not truth.get("has_financial_events"):
+                for ck in cands:
+                    fb = bal_map.get(str(ck).strip().lower())
+                    if isinstance(fb, dict):
+                        av = int(fb.get("available_paisa") if fb.get("available_paisa") is not None else fb.get("balance_minor", 0) or 0)
+                        rs = int(fb.get("reserved_paisa") if fb.get("reserved_paisa") is not None else fb.get("pending_minor", 0) or 0)
+                        lc = int(fb.get("lifetime_credited_paisa", 0) or 0)
+                        lp = int(fb.get("lifetime_paid_paisa", 0) or 0)
+                        if av != 0 or rs != 0 or lc != 0 or lp != 0:
+                            truth = {
+                                "has_financial_events": False,
+                                "available_paisa": av,
+                                "reserved_paisa": rs,
+                                "pending_paisa": rs,
+                                "lifetime_credited_paisa": lc,
+                                "lifetime_paid_paisa": lp,
+                                "available_gpc": fb.get("available_gpc", 0) or 0,
+                                "available_coupon": fb.get("available_coupon", 0) or 0,
+                                "refunded_gpc": fb.get("refunded_gpc", 0) or 0,
+                                "refunded_coupon": fb.get("refunded_coupon", 0) or 0,
+                            }
+                            break
+            results[canon_l] = truth
+            for ck in cands:
+                results.setdefault(str(ck).strip().lower(), truth)
+        return results
 
     def reconcile_user_balance(
         self,

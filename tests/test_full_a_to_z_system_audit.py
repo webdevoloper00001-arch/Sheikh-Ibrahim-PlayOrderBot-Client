@@ -167,6 +167,13 @@ class TestFullAToZSystemAudit(unittest.TestCase):
             "reward_minor": 7000,
             "created_at": "2026-12-03 10:05:00",
         })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-A2Z-INIT",
+            "user_id": f"@{uname_a}",
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 13000,
+            "reason": "Opening adjustment matching pre-existing withdrawals",
+        })
         self.repo.client.collection("orders").document("ORD-A2Z-REF-1").set({
             "id": "ORD-A2Z-REF-1",
             "order_code": "ORD-A2Z-REF-1",

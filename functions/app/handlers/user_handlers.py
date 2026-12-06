@@ -2203,7 +2203,8 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
                     batch_results.append(f"{idx}. `{norm_id}`:\n   ℹ️ {status_tag}")
 
             repo = getattr(os, "firestore_repo", None) or context.bot_data.get("firestore_repo")
-            bal = repo.get_user_balance(uid) if repo else (us.get_user_balance(uid) if hasattr(us, "get_user_balance") else {})
+            ls = context.bot_data.get("ledger_service")
+            bal = _resolve_bot_canonical_balance(ls, repo, uid, username=getattr(user, "username", None) if user else None)
             avail_bdt = float(bal.get("available_paisa", 0)) / 100.0
 
             batch_msg = (
@@ -2371,25 +2372,14 @@ async def ref_handle_order_id_input(update: Update, context: ContextTypes.DEFAUL
             oid = order_data.get("order_id_normalized") or raw_text
             repo = getattr(os, "firestore_repo", None) or context.bot_data.get("firestore_repo")
             ls = context.bot_data.get("ledger_service")
-            bal = await asyncio.to_thread(repo.get_user_balance, uid) if repo else (
-                await asyncio.to_thread(us.get_user_balance, uid) if hasattr(us, "get_user_balance") else {}
+            bal = await asyncio.to_thread(
+                _resolve_bot_canonical_balance,
+                ls,
+                repo,
+                uid,
+                getattr(user, "username", None) if user else None,
             )
             bal = dict(bal) if isinstance(bal, dict) else {}
-            if ls and hasattr(ls, "get_authoritative_user_balance"):
-                try:
-                    auth_bal = await asyncio.to_thread(
-                        ls.get_authoritative_user_balance,
-                        uid,
-                        username=getattr(user, "username", None) if user else None,
-                    )
-                    if isinstance(auth_bal, dict):
-                        bal["available_paisa"] = int(auth_bal.get("available_paisa", 0) or 0)
-                        if auth_bal.get("available_gpc") is not None and not bal.get("available_gpc"):
-                            bal["available_gpc"] = auth_bal["available_gpc"]
-                        if auth_bal.get("available_coupon") is not None and not bal.get("available_coupon"):
-                            bal["available_coupon"] = auth_bal["available_coupon"]
-                except Exception:
-                    pass
             success_msg = generate_order_summary(
                 order_data,
                 order_id=oid,
@@ -3878,10 +3868,13 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
             avail_paisa = None
             reserved_paisa = 0
             bal = None
-            if repo and hasattr(repo, "get_user_balance"):
-                bal = await asyncio.to_thread(repo.get_user_balance, uid)
-            elif ls and hasattr(ls, "get_user_balance"):
-                bal = await asyncio.to_thread(ls.get_user_balance, uid)
+            bal = await asyncio.to_thread(
+                _resolve_bot_canonical_balance,
+                ls,
+                repo,
+                uid,
+                getattr(user, "username", None) if user else None,
+            )
             if isinstance(bal, dict):
                 paid_paisa = int(bal.get("lifetime_paid_paisa", 0) or 0)
                 if bal.get("available_paisa") is not None:

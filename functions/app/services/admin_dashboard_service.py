@@ -443,9 +443,30 @@ class AdminDashboardService:
                     period_paid_bdt += amt_bdt
                     period_paid_count += 1
 
-        # 4. Financial balance aggregations (from balances)
-        total_available_paisa = sum(int(b.get("available_paisa") or b.get("balance_minor") or 0) for b in balances)
-        total_reserved_paisa = sum(int(b.get("reserved_paisa") or b.get("pending_minor") or 0) for b in balances)
+        # 4. Financial balance aggregations (single authoritative Double-Entry Financial Ledger)
+        try:
+            from app.services.ledger_service import LedgerService
+            _ls_dash = LedgerService(firestore_repo=repo)
+            _bulk_bals = _ls_dash.compute_all_users_authoritative_balances(users_list=users)
+            _seen_bal_objs = set()
+            total_available_paisa = 0
+            total_reserved_paisa = 0
+            for u in users:
+                if not isinstance(u, dict):
+                    continue
+                for k in ("telegram_id", "user_id", "uid", "id", "username"):
+                    v = u.get(k)
+                    if v is not None and str(v).strip():
+                        b_obj = _bulk_bals.get(str(v).strip().lower())
+                        if isinstance(b_obj, dict):
+                            if id(b_obj) not in _seen_bal_objs:
+                                _seen_bal_objs.add(id(b_obj))
+                                total_available_paisa += int(b_obj.get("available_paisa", 0) or 0)
+                                total_reserved_paisa += int(b_obj.get("reserved_paisa", 0) or 0)
+                            break
+        except Exception:
+            total_available_paisa = sum(int(b.get("available_paisa") or b.get("balance_minor") or 0) for b in balances)
+            total_reserved_paisa = sum(int(b.get("reserved_paisa") or b.get("pending_minor") or 0) for b in balances)
         total_available_bdt = float(Decimal(str(total_available_paisa)) / Decimal("100"))
         total_reserved_bdt = float(Decimal(str(total_reserved_paisa)) / Decimal("100"))
 

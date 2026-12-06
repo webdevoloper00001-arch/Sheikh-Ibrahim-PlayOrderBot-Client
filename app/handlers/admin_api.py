@@ -5188,16 +5188,10 @@ def _handle_admin_api_request_inner(
             avail_val = int(best_bal.get("available_paisa") if best_bal.get("available_paisa") is not None else best_bal.get("balance_minor", 0) or 0)
             res_val = int(best_bal.get("reserved_paisa") if best_bal.get("reserved_paisa") is not None else best_bal.get("pending_minor", 0) or 0)
 
-            # Only fall back if canonical balances doc has ZERO activity (never resurrect spent/withdrawn 0 balances)
-            if not has_bal_activity and avail_val == 0 and res_val == 0 and isinstance(user_obj, dict):
-                for uk in ("available_paisa", "balance_paisa", "balance_minor"):
-                    if user_obj.get(uk) is not None and int(user_obj.get(uk) or 0) != 0:
-                        avail_val = int(user_obj.get(uk) or 0)
-                        break
-
+            # Only fall back if canonical balances doc has ZERO activity (never derive from users.balance_paisa)
             if not has_bal_activity and avail_val == 0 and res_val == 0:
                 ledger_net = _sum_ledger_balance_for_keys(cand_keys)
-                if ledger_net is not None and ledger_net > 0:
+                if ledger_net is not None and ledger_net != 0:
                     avail_val = ledger_net
 
             best_bal["available_paisa"] = avail_val
@@ -5295,123 +5289,10 @@ def _handle_admin_api_request_inner(
                         if clean_un and clean_un not in uname_uid_map:
                             uname_uid_map[clean_un] = u_uid
 
-            # Bulk-load ledger_balances & SQLite balances ONCE (preferring settled zero over stale non-zero)
-            bulk_bal_map: Dict[str, Dict[str, Any]] = {}
-
-            def _merge_bulk_bal(k_raw: Any, bv: Dict[str, Any], from_balances_col: bool = True) -> None:
-                dk_l = str(k_raw).strip().lower()
-                existing_bv = bulk_bal_map.get(dk_l)
-                if existing_bv is not None:
-                    ex_av = int(existing_bv.get("available_paisa", 0) or 0)
-                    ex_lp = int(existing_bv.get("lifetime_paid_paisa", 0) or 0)
-                    ex_rs = int(existing_bv.get("reserved_paisa", 0) or 0)
-                    if ex_av == 0 and (ex_lp > 0 or ex_rs > 0):
-                        return
-                    if not from_balances_col and (ex_av != 0 or ex_lp != 0 or ex_rs != 0):
-                        return
-                bulk_bal_map[dk_l] = dict(bv)
-                if bv.get("user_id") is not None:
-                    uk_l = str(bv["user_id"]).strip().lower()
-                    if uk_l != dk_l:
-                        _ex_u = bulk_bal_map.get(uk_l)
-                        if not (_ex_u and int(_ex_u.get("available_paisa", 0) or 0) == 0 and (int(_ex_u.get("lifetime_paid_paisa", 0) or 0) > 0 or int(_ex_u.get("reserved_paisa", 0) or 0) > 0)):
-                            if from_balances_col or not _ex_u:
-                                bulk_bal_map[uk_l] = dict(bv)
-
-            for _mcol in ("balances", "ledger_balances"):
-                _mock_bal = (getattr(repo, "_mock_data", None) or {}).get(_mcol, {})
-                if isinstance(_mock_bal, dict):
-                    for bk, bv in _mock_bal.items():
-                        if isinstance(bv, dict):
-                            _merge_bulk_bal(bk, bv, from_balances_col=(_mcol == "balances"))
-            _b_dao = getattr(repo, "balance_dao", None)
-            if _b_dao is not None and getattr(_b_dao, "_mock_storage", None):
-                for bk, bv in _b_dao._mock_storage.items():
-                    if isinstance(bv, dict):
-                        _merge_bulk_bal(bk, bv, from_balances_col=False)
-            if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
-                _bal_colls = ["balances", "ledger_balances"]
-                if _b_dao is not None and hasattr(_b_dao, "get_collection_name"):
-                    try:
-                        _bc = _b_dao.get_collection_name()
-                        if _bc and _bc not in _bal_colls:
-                            _bal_colls.append(_bc)
-                    except Exception:
-                        pass
-                for _bcn in _bal_colls:
-                    try:
-                        for doc in repo.client.collection(_bcn).stream():
-                            bv = doc.to_dict() if hasattr(doc, "to_dict") else None
-                            if isinstance(bv, dict):
-                                dk_l = str(doc.id).strip().lower()
-                                existing_bv = bulk_bal_map.get(dk_l)
-                                # Prefer settled zero balance (available==0 & lifetime_paid>0/reserved>0) over stale non-zero
-                                if existing_bv is not None:
-                                    ex_av = int(existing_bv.get("available_paisa", 0) or 0)
-                                    ex_lp = int(existing_bv.get("lifetime_paid_paisa", 0) or 0)
-                                    ex_rs = int(existing_bv.get("reserved_paisa", 0) or 0)
-                                    if ex_av == 0 and (ex_lp > 0 or ex_rs > 0):
-                                        continue
-                                    if _bcn != "balances" and (ex_av != 0 or ex_lp != 0 or ex_rs != 0):
-                                        continue
-                                bulk_bal_map[dk_l] = bv
-                                if bv.get("user_id") is not None:
-                                    uk_l = str(bv["user_id"]).strip().lower()
-                                    bulk_bal_map[uk_l] = bulk_bal_map.get(dk_l, bv)
-                    except Exception:
-                        pass
-
-            # Bulk-load and aggregate ledger_transactions ONCE
-            bulk_tx_net: Dict[str, int] = {}
-            _all_txs_bulk: List[Dict[str, Any]] = []
-            _l_dao = getattr(repo, "ledger_dao", None)
-            if not getattr(repo, "use_mock", True) and getattr(repo, "client", None) is not None:
-                _led_colls = ["ledger_transactions"]
-                if _l_dao is not None and hasattr(_l_dao, "get_collection_name"):
-                    try:
-                        _lc = _l_dao.get_collection_name()
-                        if _lc and _lc not in _led_colls:
-                            _led_colls.insert(0, _lc)
-                    except Exception:
-                        pass
-                for _lcn in _led_colls:
-                    try:
-                        _batch_txs = [d.to_dict() or {} for d in repo.client.collection(_lcn).stream()]
-                        if _batch_txs:
-                            _all_txs_bulk.extend(_batch_txs)
-                    except Exception:
-                        pass
-            if not _all_txs_bulk and _l_dao is not None and getattr(_l_dao, "_mock_storage", None):
-                _all_txs_bulk = [dict(v) for v in _l_dao._mock_storage.values() if isinstance(v, dict)]
-            if not _all_txs_bulk:
-                _mock_led = (getattr(repo, "_mock_data", None) or {}).get("ledger_transactions", {})
-                if isinstance(_mock_led, dict):
-                    _all_txs_bulk = [dict(v) for v in _mock_led.values() if isinstance(v, dict)]
-            for tx in _all_txs_bulk:
-                if not isinstance(tx, dict):
-                    continue
-                lines = tx.get("lines") or []
-                if isinstance(lines, list) and lines:
-                    for line in lines:
-                        if not isinstance(line, dict):
-                            continue
-                        acc_id = str(line.get("account_id") or "")
-                        if acc_id.startswith("Liability:UserBalance:"):
-                            acc_user = acc_id.split(":")[-1].strip().lower()
-                            amt = int(line.get("amount_minor") or 0)
-                            direction_l = str(line.get("direction") or "").upper()
-                            delta = amt if direction_l == "CREDIT" else -amt
-                            bulk_tx_net[acc_user] = bulk_tx_net.get(acc_user, 0) + delta
-                            tx_uid = tx.get("user_id") or tx.get("telegram_id")
-                            if tx_uid is not None:
-                                tx_uid_l = str(tx_uid).strip().lower()
-                                if tx_uid_l != acc_user:
-                                    bulk_tx_net[tx_uid_l] = bulk_tx_net.get(tx_uid_l, 0) + delta
-                elif tx.get("amount_minor") is not None:
-                    tk = tx.get("user_id") or tx.get("telegram_id") or tx.get("account_id")
-                    if tk is not None:
-                        tks = str(tk).strip().lower()
-                        bulk_tx_net[tks] = bulk_tx_net.get(tks, 0) + int(tx.get("amount_minor") or 0)
+            # Compute every user's balance via the single shared Double-Entry Financial Ledger helper
+            from app.services.ledger_service import LedgerService
+            _l_svc_bulk = ledger_service or LedgerService(firestore_repo=repo)
+            bulk_ledger_map = _l_svc_bulk.compute_all_users_authoritative_balances(users_list=users_list)
 
             now_iso_fallback = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -5443,48 +5324,15 @@ def _handle_admin_api_request_inner(
                 u_item["account_status"] = u_status
                 if uid:
                     cand_keys = _collect_user_balance_keys(u_item, uid)
-                    settled_zero = None
-                    first_active = None
-                    primary_uid_s = str(uid).strip()
+                    best_bal = None
                     for ck in cand_keys:
-                        b_cand = bulk_bal_map.get(str(ck).strip().lower())
+                        b_cand = bulk_ledger_map.get(str(ck).strip().lower())
                         if isinstance(b_cand, dict):
-                            _av = int(b_cand.get("available_paisa") if b_cand.get("available_paisa") is not None else b_cand.get("balance_minor", 0) or 0)
-                            _rs = int(b_cand.get("reserved_paisa") if b_cand.get("reserved_paisa") is not None else b_cand.get("pending_minor", 0) or 0)
-                            _lc = int(b_cand.get("lifetime_credited_paisa", 0) or 0)
-                            _lp = int(b_cand.get("lifetime_paid_paisa", 0) or 0)
-                            if _av != 0 or _rs != 0 or _lc != 0 or _lp != 0:
-                                if str(ck).strip() == primary_uid_s and _av > 0:
-                                    first_active = b_cand
-                                    settled_zero = None
-                                    break
-                                if _av == 0 and (_lp > 0 or _rs > 0):
-                                    if settled_zero is None:
-                                        settled_zero = b_cand
-                                elif first_active is None:
-                                    first_active = b_cand
-                    best_bal = settled_zero or first_active
-                    has_bal_activity = best_bal is not None
-                    avail_minor = int((best_bal or {}).get("available_paisa") if (best_bal or {}).get("available_paisa") is not None else (best_bal or {}).get("balance_minor", 0) or 0)
-                    res_minor = int((best_bal or {}).get("reserved_paisa") if (best_bal or {}).get("reserved_paisa") is not None else (best_bal or {}).get("pending_minor", 0) or 0)
-                    if not has_bal_activity and avail_minor == 0:
-                        tx_net = None
-                        for ck in cand_keys:
-                            ck_l = str(ck).strip().lower()
-                            if ck_l in bulk_tx_net:
-                                tx_net = bulk_tx_net[ck_l]
-                                if tx_net != 0:
-                                    break
-                        if tx_net is not None and tx_net != 0:
-                            avail_minor = tx_net
-                    if not has_bal_activity and avail_minor == 0:
-                        u_rec_bal = u_item.get("available_paisa")
-                        if u_rec_bal is None:
-                            u_rec_bal = u_item.get("balance_paisa")
-                        if u_rec_bal is None:
-                            u_rec_bal = u_item.get("balance_minor")
-                        if u_rec_bal is not None and int(u_rec_bal or 0) != 0:
-                            avail_minor = int(u_rec_bal or 0)
+                            best_bal = b_cand
+                            if b_cand.get("has_financial_events") or int(b_cand.get("available_paisa", 0) or 0) != 0:
+                                break
+                    avail_minor = int((best_bal or {}).get("available_paisa", 0) or 0)
+                    res_minor = int((best_bal or {}).get("reserved_paisa", 0) or 0)
                     u_item["balance_minor"] = avail_minor
                     u_item["balance_paisa"] = avail_minor
                     u_item["available_paisa"] = avail_minor

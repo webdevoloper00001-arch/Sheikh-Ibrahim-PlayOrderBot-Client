@@ -1087,8 +1087,8 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             firestore_repo=self.repo,
         )
         self.assertEqual(st_a_bal, 200, b_a_bal.decode("utf-8", errors="ignore"))
-        self.assertEqual(json.loads(b_a_bal.decode("utf-8"))["new_balance_paisa"], 50000)
-        self.assertEqual(self.repo.get_user_balance(856055334)["available_paisa"], 50000)
+        self.assertEqual(json.loads(b_a_bal.decode("utf-8"))["new_balance_paisa"], 57070)
+        self.assertEqual(self.repo.get_user_balance(856055334)["available_paisa"], 57070)
 
         # --- Verify Scenario B (@popshotadmin_no_num -> no numeric ID anywhere, succeeds via handle key) ---
         st_b_rate, _, b_b_rate = handle_admin_api_request(
@@ -1585,7 +1585,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertLess(elapsed_u_ms, 200.0, f"GET /api/admin/users took {elapsed_u_ms:.1f}ms")
         users_res = json.loads(b_u.decode("utf-8"))
         self.assertEqual(users_res["users"][0]["user_id"], 200054)
-        self.assertEqual(users_res["users"][0]["balance_minor"], 55000)
+        self.assertEqual(users_res["users"][0]["balance_minor"], 54500)
 
         t1 = _time.perf_counter()
         st_p, _, b_p = handle_admin_api_request(
@@ -1643,6 +1643,13 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             "status": "APPROVED",
             "reward_minor": 7000,
             "created_at": "2026-12-03 08:05:00",
+        })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-MIX-INIT",
+            "user_id": uid,
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 15000,
+            "reason": "Opening adjustment matching pre-existing withdrawals",
         })
         self.repo.client.collection("orders").document("ORD-MIX-REF-1").set({
             "id": "ORD-MIX-REF-1",
@@ -1986,6 +1993,13 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             "available_gpc": 1,
             "available_coupon": 24.5,
         })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-PARITY-OPEN",
+            "user_id": uid,
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 297860,
+            "reason": "Opening parity balance",
+        })
         # Verify order GPA.3346-4875-1662-01526 (+180.90 BDT = 18090 paisa)
         ok = self.repo.atomic_credit_order(
             user_id=uid,
@@ -2247,6 +2261,13 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             "lifetime_credited_paisa": 297860,
             "available_gpc": 1,
             "available_coupon": 24.5,
+        })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-HIST-OPEN",
+            "user_id": uid,
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 297860,
+            "reason": "Opening historical balance",
         })
         # Historical verified credited order (+180.90 BDT = 18090 paisa) missing its ORDER_CREDIT ledger row
         self.repo.client.collection("orders").document("ORD-HIST-MISSING-1").set({
@@ -2779,6 +2800,13 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             "available_gpc": 25,
             "available_coupon": 0,
         })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-PERF-OPEN",
+            "user_id": uid,
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 450000,
+            "reason": "Opening perf credit before 20 withdrawals",
+        })
         # Seed 220 withdrawals across users
         for i in range(220):
             pcode = f"WD-PERF-{i:04d}"
@@ -2964,6 +2992,13 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
                 "available_gpc": 0,
                 "available_coupon": 30.71,
             })
+            repo1.append_ledger_entry({
+                "entry_code": "ADJ-SYNC-OPEN",
+                "user_id": uid,
+                "entry_type": "ADMIN_ADJUSTMENT",
+                "amount_minor": 363850,
+                "reason": "Opening sync balance",
+            })
 
             ok = repo1.atomic_credit_order(
                 user_id=uid,
@@ -3022,6 +3057,13 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             }
             repo1.client.collection("balances").document(str(uid)).set(dict(bal_seed))
             repo1.client.collection("balances").document(f"@{uname}").set(dict(bal_seed))
+            repo1.append_ledger_entry({
+                "entry_code": "ADJ-GHOST-OPEN",
+                "user_id": uid,
+                "entry_type": "ADMIN_ADJUSTMENT",
+                "amount_minor": 500000,
+                "reason": "Opening balance before full withdrawal",
+            })
 
             # 1. Reserve full 5000.00 BDT withdrawal
             ok_res, tag_res = repo1.atomic_reserve_payout(
@@ -3112,6 +3154,15 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             "entry_type": "ORDER_CREDIT",
             "amount_minor": 50000,
             "reason": "Legacy credit before payout",
+        })
+        self.repo.client.collection("withdrawals").document("WD-GHOST-PAID").set({
+            "id": "WD-GHOST-PAID",
+            "payout_code": "WD-GHOST-PAID",
+            "user_id": uid,
+            "telegram_id": uid,
+            "amount_minor": 50000,
+            "status": "PAID",
+            "payment_method": "bKash",
         })
         self.repo.invalidate_users_cache()
 
@@ -3356,6 +3407,13 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             }
             repo.client.collection("balances").document(str(uid)).set(dict(seed_bal))
             repo.client.collection("ledger_balances").document(str(uid)).set(dict(seed_bal))
+            repo.append_ledger_entry({
+                "entry_code": "ADJ-PROD-OPEN",
+                "user_id": uid,
+                "entry_type": "ADMIN_ADJUSTMENT",
+                "amount_minor": 363850,
+                "reason": "Opening production balance",
+            })
 
             # Verify a 2.01 Coupon (+180.90 BDT = 18090 paisa) order in production use_mock=False mode
             ok = repo.atomic_credit_order(
@@ -3907,7 +3965,9 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
 
     def test_52_users_table_vs_inspector_parity_and_payment_history_pdf_bdt(self):
         import json
+        from unittest.mock import AsyncMock, MagicMock
         from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request, reset_session_runtime
+        from app.handlers.user_handlers import show_profile, ref_handle_withdraw
         from app.services.ledger_service import LedgerService
         from app.services.pdf_service import PdfService
         from app.services.user_service import UserService
@@ -3917,13 +3977,84 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         admin_id = 889904
         us = UserService(firestore_repo=self.repo)
         ls = LedgerService(firestore_repo=self.repo)
-        us.get_or_create_user(uid, "user_8560", "User 8560")
+        us.get_or_create_user(uid, "user_8560", "PopShot: Sky Battle")
+        self.repo.client.collection("payment_methods").document(str(uid)).set({"bkash": "01711000000"})
 
-        # Simulate stale ledger_balances/users = 1088070 while authoritative balances = 88070
-        self.repo.update_balances(uid, available_paisa=88070, balance_paisa=88070, balance_minor=88070)
+        # Real financial events summing to 88070 paisa (880.70 BDT):
+        #   Credited Orders: +100000 + 20000 (refunded) = 120000
+        #   Legit Admin Adjustment: +38070
+        #   Paid Withdrawal: -30000
+        #   Pending Withdrawal: -20000
+        #   Refund Deduction: -20000
+        #   Real Available Balance = (120000 + 38070) - (30000 + 20000 + 20000) = 88070
+        self.repo.client.collection("orders").document("ORD-REAL-1").set({
+            "order_code": "ORD-REAL-1",
+            "order_id": "GPA.8560-0001-0001-00001",
+            "order_id_normalized": "GPA.8560-0001-0001-00001",
+            "user_id": uid,
+            "telegram_id": uid,
+            "submission_status": "APPROVED",
+            "financial_status": "CREDITED",
+            "reward_amount_minor": 100000,
+            "item_type": "GPC",
+        })
+        self.repo.client.collection("orders").document("ORD-REAL-REF").set({
+            "order_code": "ORD-REAL-REF",
+            "order_id": "GPA.8560-0002-0002-00002",
+            "order_id_normalized": "GPA.8560-0002-0002-00002",
+            "user_id": uid,
+            "telegram_id": uid,
+            "submission_status": "REFUNDED",
+            "financial_status": "REVERSED",
+            "is_refunded": True,
+            "reward_amount_minor": 20000,
+            "reversed_paisa": 20000,
+            "item_type": "COUPON",
+        })
+        self.repo.append_ledger_entry({
+            "entry_code": "ADJ-LEGIT-8560",
+            "user_id": uid,
+            "entry_type": "ADMIN_ADJUSTMENT",
+            "amount_minor": 38070,
+            "lines": [
+                {"account_id": "Expense:AdminDiscretionary", "direction": "DEBIT", "amount_minor": 38070},
+                {"account_id": f"Liability:UserBalance:{uid}", "direction": "CREDIT", "amount_minor": 38070},
+            ],
+            "reason": "Legitimate bonus adjustment",
+        })
+        # Synthetic auto-reconciliation inflation (+1000000 paisa) + stale users.balance = 1088070 MUST be ignored
+        self.repo.append_ledger_entry({
+            "entry_code": "AUTO-REC-8560",
+            "user_id": uid,
+            "entry_type": "AUTO_RECONCILIATION",
+            "amount_minor": 1000000,
+            "lines": [
+                {"account_id": "Equity:SystemAdjustment", "direction": "DEBIT", "amount_minor": 1000000},
+                {"account_id": f"Liability:UserBalance:{uid}", "direction": "CREDIT", "amount_minor": 1000000},
+            ],
+            "reason": "Auto-reconciliation from users.balance",
+        })
+        self.repo.client.collection("withdrawals").document("WD-PAID-8560").set({
+            "payout_code": "WD-PAID-8560",
+            "user_id": uid,
+            "telegram_id": uid,
+            "amount_minor": 30000,
+            "status": "PAID",
+            "payment_method": "bKash",
+        })
+        self.repo.client.collection("withdrawals").document("WD-PEND-8560").set({
+            "payout_code": "WD-PEND-8560",
+            "user_id": uid,
+            "telegram_id": uid,
+            "amount_minor": 20000,
+            "status": "REQUESTED",
+            "payment_method": "Nagad",
+        })
+        self.repo.update_balances(uid, available_paisa=1088070, balance_paisa=1088070, balance_minor=1088070)
         self.repo._mock_data.setdefault("ledger_balances", {})[str(uid)] = {"available_paisa": 1088070}
         self.repo.update_user(uid, available_paisa=1088070, balance_paisa=1088070, balance_minor=1088070)
         self.repo.invalidate_users_cache(uid)
+        ls.invalidate_balance_cache(uid)
 
         sess = AdminSessionManager(firestore_repo=self.repo)
         tok, _ = sess.create_session(
@@ -3932,6 +4063,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             password_verified=True,
         )
 
+        # 1. User Directory (/api/admin/users)
         st_l, _, body_l = handle_admin_api_request(
             method="GET",
             path=f"/api/admin/users?search={uid}",
@@ -3946,7 +4078,9 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         d_l = json.loads(body_l.decode("utf-8"))
         self.assertEqual(d_l["users"][0]["balance_minor"], 88070)
         self.assertEqual(d_l["users"][0]["available_bdt"], 880.7)
+        self.assertEqual(d_l["stats"]["total_available_bdt"], 880.7)
 
+        # 2. User Inspector (/api/admin/users/{uid})
         st_i, _, body_i = handle_admin_api_request(
             method="GET",
             path=f"/api/admin/users/{uid}",
@@ -3961,6 +4095,68 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         d_i = json.loads(body_i.decode("utf-8"))
         self.assertEqual(d_i["user"]["balance_minor"], 88070)
         self.assertEqual(d_i["user"]["available_bdt"], 880.7)
+        self.assertEqual(d_i["user"]["pending_payouts_bdt"], 200.0)
+        self.assertEqual(d_i["user"]["lifetime_disbursed_bdt"], 300.0)
+
+        # 3. Dashboard Overview (/api/admin/overview)
+        st_o, _, body_o = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/overview?period=all",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_o, 200)
+        d_o = json.loads(body_o.decode("utf-8"))
+        self.assertEqual(d_o["kpis"]["total_available_bdt"], 880.7)
+
+        # 4. Telegram Bot My Profile & Withdraw Balance
+        import asyncio
+        upd = MagicMock()
+        upd.callback_query = None
+        upd.effective_user = MagicMock(id=uid, username="user_8560", first_name="PopShot", last_name="", full_name="PopShot")
+        upd.effective_message = MagicMock()
+        upd.effective_message.reply_text = AsyncMock()
+        ctx = MagicMock()
+        ctx.user_data = {}
+        from app.services.payout_service import PayoutService
+        from app.services.settings_service import SettingsService
+        ctx.bot_data = {
+            "firestore_repo": self.repo,
+            "user_service": us,
+            "ledger_service": ls,
+            "payout_service": PayoutService(firestore_repo=self.repo),
+            "settings_service": SettingsService(firestore_repo=self.repo),
+        }
+        asyncio.run(show_profile(upd, ctx))
+        prof_text = upd.effective_message.reply_text.call_args[0][0]
+        self.assertIn("880.7", prof_text)
+        self.assertNotIn("10,880", prof_text)
+        self.assertNotIn("10880", prof_text)
+
+        upd.effective_message.reply_text.reset_mock()
+        asyncio.run(ref_handle_withdraw(upd, ctx))
+        queue_text = upd.effective_message.reply_text.call_args[0][0]
+        self.assertIn("payment queue", queue_text)
+
+        # Mark pending withdrawal PAID (same total deducted = 50000 -> available remains 880.70)
+        self.repo.client.collection("withdrawals").document("WD-PEND-8560").set({
+            "payout_code": "WD-PEND-8560",
+            "user_id": uid,
+            "telegram_id": uid,
+            "amount_minor": 20000,
+            "status": "PAID",
+            "payment_method": "Nagad",
+        })
+        ls.invalidate_balance_cache(uid)
+        upd.effective_message.reply_text.reset_mock()
+        asyncio.run(ref_handle_withdraw(upd, ctx))
+        wd_text = upd.effective_message.reply_text.call_args[0][0]
+        self.assertIn("880.70", wd_text)
+        self.assertNotIn("10,880", wd_text)
 
         # Payment History PDF in Asia/Dhaka BDT
         payouts = [

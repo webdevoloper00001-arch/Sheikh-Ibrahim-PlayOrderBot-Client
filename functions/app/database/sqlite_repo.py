@@ -532,6 +532,7 @@ class SQLiteRepository(BaseRepository):
 
     _orders_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
     _withdrawals_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
+    _ttl_cache_epoch: int = 0
     _users_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
     _disputes_cache: Dict[str, Any] = {"docs": None, "timestamp": 0.0}
     _user_profile_cache: Dict[int, Dict[str, Any]] = {}
@@ -553,9 +554,10 @@ class SQLiteRepository(BaseRepository):
             cls._disputes_cache["docs"] = None
             cls._disputes_cache["timestamp"] = 0.0
         cls._clear_all_read_caches()
+        cls._ttl_cache_epoch += 1
         try:
             from app.services.ledger_service import LedgerService
-            LedgerService.invalidate_balance_cache(telegram_id)
+            LedgerService.invalidate_balance_cache()
         except Exception:
             pass
 
@@ -569,9 +571,10 @@ class SQLiteRepository(BaseRepository):
             cls._withdrawals_cache["docs"] = None
             cls._withdrawals_cache["timestamp"] = 0.0
         cls._clear_all_read_caches()
+        cls._ttl_cache_epoch += 1
         try:
             from app.services.ledger_service import LedgerService
-            LedgerService.invalidate_balance_cache(telegram_id)
+            LedgerService.invalidate_balance_cache()
         except Exception:
             pass
 
@@ -593,9 +596,10 @@ class SQLiteRepository(BaseRepository):
             else:
                 cls._user_profile_cache.clear()
         cls._clear_all_read_caches()
+        cls._ttl_cache_epoch += 1
         try:
             from app.services.ledger_service import LedgerService
-            LedgerService.invalidate_balance_cache(telegram_id)
+            LedgerService.invalidate_balance_cache()
         except Exception:
             pass
 
@@ -1818,6 +1822,7 @@ class SQLiteRepository(BaseRepository):
                     except Exception:
                         pass
                     self.invalidate_orders_cache()
+                    self.invalidate_withdrawals_cache()
                     self.invalidate_users_cache(uid)
                 return res
             except Exception as exc:
@@ -2019,6 +2024,7 @@ class SQLiteRepository(BaseRepository):
                     except Exception:
                         pass
                     self.invalidate_orders_cache()
+                    self.invalidate_withdrawals_cache()
                     self.invalidate_users_cache(uid)
                 return res
             except Exception as exc:
@@ -2175,6 +2181,7 @@ class SQLiteRepository(BaseRepository):
                     except Exception:
                         pass
                     self.invalidate_orders_cache()
+                    self.invalidate_withdrawals_cache()
                     self.invalidate_users_cache(uid)
                 return res
             except Exception as exc:
@@ -2303,6 +2310,7 @@ class SQLiteRepository(BaseRepository):
                     except Exception:
                         pass
                     self.invalidate_orders_cache()
+                    self.invalidate_withdrawals_cache()
                     self.invalidate_users_cache(uid)
                 return res
             except Exception as exc:
@@ -2783,6 +2791,7 @@ class SQLiteRepository(BaseRepository):
                     except Exception as fs_exc:
                         logger.warning("Error attributing paid status to Firestore orders: %s", fs_exc)
                     self.invalidate_orders_cache()
+                    self.invalidate_withdrawals_cache()
                     self.invalidate_users_cache(resolved_uid)
                 return res
             except Exception as exc:
@@ -3025,6 +3034,7 @@ class SQLiteRepository(BaseRepository):
                         except Exception:
                             pass
                     self.invalidate_orders_cache()
+                    self.invalidate_withdrawals_cache()
                     if resolved_uid is not None:
                         self.invalidate_users_cache(resolved_uid)
                 return res
@@ -3357,6 +3367,7 @@ class SQLiteRepository(BaseRepository):
                     except Exception:
                         pass
                     self.invalidate_orders_cache()
+                    self.invalidate_withdrawals_cache()
                     self.invalidate_disputes_cache()
                     self.invalidate_users_cache()
                     self._sync_refund_to_dispute(
@@ -5898,12 +5909,13 @@ class SQLiteRepository(BaseRepository):
             ttl_cache = {}
             self._ttl_collection_cache = ttl_cache
         entry = ttl_cache.get("withdrawals")
-        if entry is not None and (now - entry[0]) < 5.0 and len(entry[1]) == len(self._mock_data.get("withdrawals", {})):
+        cur_epoch = self.__class__._ttl_cache_epoch
+        if entry is not None and len(entry) == 3 and entry[2] == cur_epoch and (now - entry[0]) < 5.0 and len(entry[1]) == len(self._mock_data.get("withdrawals", {})):
             withdrawals = entry[1]
         else:
             withdrawals = list(self._mock_data.get("withdrawals", {}).values())
             withdrawals.sort(key=lambda x: str(x.get("created_at", "")), reverse=True)
-            ttl_cache["withdrawals"] = (now, withdrawals)
+            ttl_cache["withdrawals"] = (now, withdrawals, cur_epoch)
         return withdrawals[:limit] if limit is not None else list(withdrawals)
 
     def list_all_withdrawals(self, limit: Optional[int] = None) -> List[Dict[str, Any]]:
