@@ -1,5 +1,6 @@
 """Unit tests for Hugging Face Spaces SQLite backup & startup restore (app.services.db_backup_sync)."""
 
+import gzip
 import os
 from pathlib import Path
 import shutil
@@ -10,8 +11,11 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from app.services.db_backup_sync import (
+    DEFAULT_BACKUP_FILENAME,
+    DEFAULT_PERIODIC_SECONDS,
     create_online_sqlite_backup,
     flush_backup_now,
+    is_db_dirty,
     is_hf_backup_enabled,
     mark_db_dirty,
     reset_backup_sync_runtime,
@@ -86,7 +90,11 @@ class TestDbBackupSync(unittest.TestCase):
 
         def _fake_download(repo_id, filename, repo_type, local_dir):
             dst = Path(local_dir) / filename
-            shutil.copy2(remote_src, dst)
+            if filename.endswith(".gz"):
+                with open(remote_src, "rb") as f_in, gzip.open(dst, "wb") as f_out:
+                    shutil.copyfileobj(f_in, f_out)
+            else:
+                shutil.copy2(remote_src, dst)
             return str(dst)
 
         mock_api.hf_hub_download.side_effect = _fake_download
@@ -160,13 +168,84 @@ class TestDbBackupSync(unittest.TestCase):
         call_kwargs = mock_api.upload_file.call_args.kwargs
         self.assertEqual(call_kwargs["repo_id"], "user/playorderbot-db-backup")
         self.assertEqual(call_kwargs["repo_type"], "dataset")
-        self.assertEqual(call_kwargs["path_in_repo"], "playorderbot_backup.sqlite")
+        self.assertEqual(call_kwargs["path_in_repo"], DEFAULT_BACKUP_FILENAME)
+        self.assertEqual(DEFAULT_BACKUP_FILENAME, "playorderbot_backup.sqlite.gz")
+        self.assertFalse(is_db_dirty())
 
         # Subsequent flush when clean should not re-upload
         with patch("app.services.db_backup_sync._get_hf_api", return_value=mock_api):
             res_clean = flush_backup_now(db_path=local_db, reason="shutdown")
         self.assertEqual(res_clean["status"], "SKIPPED_CLEAN")
         self.assertEqual(mock_api.upload_file.call_count, 1)
+
+    def test_05_gzip_upload_and_restore_with_legacy_fallback_and_3600s_policy(self):
+        self.assertGreaterEqual(DEFAULT_PERIODIC_SECONDS, 3600.0)
+        os.environ["HF_TOKEN"] = "hf_test_token"
+        os.environ["HF_BACKUP_REPO"] = "user/playorderbot-db-backup"
+        os.environ.pop("DISABLE_HF_BACKUP_SYNC", None)
+
+        local_db = self.tmp_dir / "data" / "playorderbot.sqlite"
+        _create_sample_sqlite_db(local_db, with_user_row=True)
+
+        # Clean DB must skip periodic/shutdown uploads
+        self.assertFalse(is_db_dirty())
+        mock_api = MagicMock()
+        res_skip = upload_backup_to_hf(db_path=local_db, reason="periodic_3600s", hf_api=mock_api, force=False)
+        self.assertEqual(res_skip["status"], "SKIPPED_CLEAN")
+        mock_api.upload_file.assert_not_called()
+
+        # Dirty DB uploads gzip-compressed backup and clears dirty flag
+        captured_gz = self.tmp_dir / "captured.sqlite.gz"
+
+        def _capture_upload(path_or_fileobj, path_in_repo, repo_id, repo_type, commit_message):
+            shutil.copy2(path_or_fileobj, captured_gz)
+
+        mock_api.upload_file.side_effect = _capture_upload
+        mark_db_dirty(db_path=local_db, reason="write:orders", debounce_seconds=60.0)
+        self.assertTrue(is_db_dirty())
+        res_up = flush_backup_now(db_path=local_db, reason="shutdown") if False else upload_backup_to_hf(
+            db_path=local_db, reason="shutdown", hf_api=mock_api, force=False
+        )
+        self.assertTrue(res_up["uploaded"])
+        self.assertEqual(res_up["filename"], "playorderbot_backup.sqlite.gz")
+        self.assertFalse(is_db_dirty())
+        with gzip.open(captured_gz, "rb") as gf:
+            header = gf.read(16)
+        self.assertTrue(header.startswith(b"SQLite format 3"))
+
+        # Startup restore prefers .gz
+        restore_target = self.tmp_dir / "restored_gz" / "playorderbot.sqlite"
+        mock_dl_api = MagicMock()
+
+        def _dl_gz(repo_id, filename, repo_type, local_dir):
+            if filename == "playorderbot_backup.sqlite.gz":
+                dst = Path(local_dir) / filename
+                shutil.copy2(captured_gz, dst)
+                return str(dst)
+            raise FileNotFoundError(filename)
+
+        mock_dl_api.hf_hub_download.side_effect = _dl_gz
+        res_gz = restore_db_from_hf_if_needed(restore_target, hf_api=mock_dl_api)
+        self.assertTrue(res_gz["restored"])
+        self.assertEqual(res_gz["filename"], "playorderbot_backup.sqlite.gz")
+        self.assertTrue(verify_sqlite_integrity(restore_target))
+
+        # Startup restore falls back to legacy uncompressed playorderbot_backup.sqlite if .gz missing
+        restore_legacy = self.tmp_dir / "restored_legacy" / "playorderbot.sqlite"
+        mock_legacy_api = MagicMock()
+
+        def _dl_legacy(repo_id, filename, repo_type, local_dir):
+            if filename == "playorderbot_backup.sqlite.gz":
+                raise FileNotFoundError("not found")
+            dst = Path(local_dir) / filename
+            shutil.copy2(local_db, dst)
+            return str(dst)
+
+        mock_legacy_api.hf_hub_download.side_effect = _dl_legacy
+        res_leg = restore_db_from_hf_if_needed(restore_legacy, hf_api=mock_legacy_api)
+        self.assertTrue(res_leg["restored"])
+        self.assertEqual(res_leg["filename"], "playorderbot_backup.sqlite")
+        self.assertTrue(verify_sqlite_integrity(restore_legacy))
 
 
 if __name__ == "__main__":

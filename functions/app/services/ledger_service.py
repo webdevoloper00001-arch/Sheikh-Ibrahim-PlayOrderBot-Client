@@ -1054,7 +1054,26 @@ class LedgerService:
                 uid_key = user_id
                 if isinstance(user_record, dict):
                     uid_key = user_record.get("telegram_id") or user_record.get("id") or user_id
-                self.firestore_repo._sync_user_balance_aliases(uid_key, canonical)
+                cur_b = self.firestore_repo.get_user_balance(uid_key) if hasattr(self.firestore_repo, "get_user_balance") else {}
+                cur_u = self.firestore_repo.get_user(uid_key) if hasattr(self.firestore_repo, "get_user") else {}
+                c_av = int(canonical.get("available_paisa", 0) or 0)
+                c_rs = int(canonical.get("reserved_paisa", 0) or 0)
+                c_lp = int(canonical.get("lifetime_paid_paisa", 0) or 0)
+                b_matches = (
+                    isinstance(cur_b, dict)
+                    and int(cur_b.get("available_paisa", 0) or 0) == c_av
+                    and int(cur_b.get("reserved_paisa", 0) or 0) == c_rs
+                    and int(cur_b.get("lifetime_paid_paisa", 0) or 0) == c_lp
+                )
+                u_matches = (
+                    not isinstance(cur_u, dict)
+                    or (
+                        int(cur_u.get("available_paisa", cur_u.get("balance_paisa", 0)) or 0) == c_av
+                        and int(cur_u.get("balance_paisa", 0) or 0) == c_av
+                    )
+                )
+                if not (b_matches and u_matches):
+                    self.firestore_repo._sync_user_balance_aliases(uid_key, canonical)
             except Exception:
                 pass
         return canonical

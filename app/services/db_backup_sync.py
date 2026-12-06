@@ -18,6 +18,7 @@ tests run without network calls or errors.
 from __future__ import annotations
 
 import gc
+import gzip
 import logging
 import os
 from pathlib import Path
@@ -30,9 +31,10 @@ from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger("PlayOrderBot.Services.DbBackupSync")
 
-DEFAULT_BACKUP_FILENAME = "playorderbot_backup.sqlite"
+DEFAULT_BACKUP_FILENAME = "playorderbot_backup.sqlite.gz"
+LEGACY_BACKUP_FILENAME = "playorderbot_backup.sqlite"
 DEFAULT_DEBOUNCE_SECONDS = 15.0
-DEFAULT_PERIODIC_SECONDS = 900.0
+DEFAULT_PERIODIC_SECONDS = 3600.0
 
 _state_lock = threading.Lock()
 _upload_lock = threading.Lock()
@@ -82,6 +84,24 @@ def _get_hf_api(token: str) -> Any:
     _ensure_writable_hf_cache()
     from huggingface_hub import HfApi
     return HfApi(token=token)
+
+
+def is_db_dirty() -> bool:
+    """Returns True when business data mutations are pending backup upload."""
+    with _state_lock:
+        return bool(_dirty)
+
+
+def _gzip_compress_file(src_path: Path, dst_gz_path: Path, chunk_size: int = 1024 * 1024) -> None:
+    """Streams `src_path` into `dst_gz_path` using chunked gzip compression (low RAM)."""
+    with open(src_path, "rb") as f_in, gzip.open(dst_gz_path, "wb", compresslevel=6) as f_out:
+        shutil.copyfileobj(f_in, f_out, length=chunk_size)
+
+
+def _gzip_decompress_file(src_gz_path: Path, dst_path: Path, chunk_size: int = 1024 * 1024) -> None:
+    """Streams `src_gz_path` into `dst_path` using chunked gzip decompression (low RAM)."""
+    with gzip.open(src_gz_path, "rb") as f_in, open(dst_path, "wb") as f_out:
+        shutil.copyfileobj(f_in, f_out, length=chunk_size)
 
 
 def verify_sqlite_integrity(db_file: Path) -> bool:
@@ -167,22 +187,59 @@ def restore_db_from_hf_if_needed(
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="hf_db_restore_"))
     staged: Optional[Path] = None
+    candidates = [filename]
+    if filename.endswith(".gz"):
+        candidates.append(filename[:-3])
+    elif filename == LEGACY_BACKUP_FILENAME:
+        candidates = [DEFAULT_BACKUP_FILENAME, LEGACY_BACKUP_FILENAME]
+
     try:
         api = hf_api or _get_hf_api(token)
-        downloaded_path_str = api.hf_hub_download(
-            repo_id=repo_id,
-            filename=filename,
-            repo_type="dataset",
-            local_dir=str(tmp_dir),
-        )
-        downloaded_file = Path(downloaded_path_str)
-        if not verify_sqlite_integrity(downloaded_file):
-            logger.error(
-                "Downloaded HF SQLite backup (%s/%s) failed integrity check; skipping restore.",
-                repo_id,
-                filename,
-            )
-            return {"status": "INTEGRITY_CHECK_FAILED", "restored": False}
+        restored_from: Optional[str] = None
+        verified_sqlite: Optional[Path] = None
+        last_exc: Optional[Exception] = None
+
+        for cand_name in candidates:
+            try:
+                downloaded_path_str = api.hf_hub_download(
+                    repo_id=repo_id,
+                    filename=cand_name,
+                    repo_type="dataset",
+                    local_dir=str(tmp_dir),
+                )
+            except Exception as dl_exc:
+                last_exc = dl_exc
+                continue
+
+            downloaded_file = Path(downloaded_path_str)
+            sqlite_candidate = downloaded_file
+            if cand_name.endswith(".gz"):
+                sqlite_candidate = tmp_dir / "decompressed.sqlite"
+                try:
+                    _gzip_decompress_file(downloaded_file, sqlite_candidate)
+                except Exception as gz_exc:
+                    logger.error(
+                        "Downloaded HF gzip backup (%s/%s) failed decompression: %s",
+                        repo_id,
+                        cand_name,
+                        gz_exc,
+                    )
+                    return {"status": "INTEGRITY_CHECK_FAILED", "restored": False}
+
+            if not verify_sqlite_integrity(sqlite_candidate):
+                logger.error(
+                    "Downloaded HF SQLite backup (%s/%s) failed integrity check; skipping restore.",
+                    repo_id,
+                    cand_name,
+                )
+                return {"status": "INTEGRITY_CHECK_FAILED", "restored": False}
+
+            restored_from = cand_name
+            verified_sqlite = sqlite_candidate
+            break
+
+        if verified_sqlite is None or restored_from is None:
+            raise last_exc or FileNotFoundError(f"No backup found in {repo_id}: {candidates}")
 
         target.parent.mkdir(parents=True, exist_ok=True)
         # Clean stale WAL/SHM sidecars before placing restored DB
@@ -195,12 +252,12 @@ def restore_db_from_hf_if_needed(
                     pass
 
         staged = target.with_suffix(".restore_tmp")
-        shutil.copy2(downloaded_file, staged)
+        shutil.copy2(verified_sqlite, staged)
         os.replace(staged, target)
         logger.info(
             "Startup SQLite restore succeeded from HF Dataset %s/%s -> %s (%d bytes).",
             repo_id,
-            filename,
+            restored_from,
             target,
             target.stat().st_size,
         )
@@ -209,7 +266,7 @@ def restore_db_from_hf_if_needed(
             "restored": True,
             "bytes": target.stat().st_size,
             "repo_id": repo_id,
-            "filename": filename,
+            "filename": restored_from,
         }
     except Exception as exc:
         logger.warning("Startup HF SQLite restore skipped/unavailable (%s/%s): %s", repo_id, filename, exc)
@@ -274,13 +331,27 @@ def upload_backup_to_hf(
     with _upload_lock:
         tmp_dir = Path(tempfile.mkdtemp(prefix="hf_db_bak_"))
         try:
-            bak_file = tmp_dir / filename
-            if not create_online_sqlite_backup(target, bak_file):
+            raw_bak = tmp_dir / LEGACY_BACKUP_FILENAME
+            if not create_online_sqlite_backup(target, raw_bak):
                 return {"status": "BACKUP_OR_INTEGRITY_FAILED", "uploaded": False}
+
+            if filename.endswith(".gz"):
+                upload_file = tmp_dir / filename
+                _gzip_compress_file(raw_bak, upload_file)
+                try:
+                    raw_bak.unlink()
+                except OSError:
+                    pass
+            else:
+                upload_file = raw_bak
+                if upload_file.name != filename:
+                    renamed = tmp_dir / filename
+                    os.replace(upload_file, renamed)
+                    upload_file = renamed
 
             api = hf_api or _get_hf_api(token)
             api.upload_file(
-                path_or_fileobj=str(bak_file),
+                path_or_fileobj=str(upload_file),
                 path_in_repo=filename,
                 repo_id=repo_id,
                 repo_type="dataset",
@@ -289,18 +360,20 @@ def upload_backup_to_hf(
             with _state_lock:
                 _dirty = False
                 _last_upload_at = time.time()
+            uploaded_bytes = upload_file.stat().st_size
             logger.info(
                 "Uploaded SQLite backup to HF Dataset %s/%s (reason=%s, bytes=%d).",
                 repo_id,
                 filename,
                 reason,
-                bak_file.stat().st_size,
+                uploaded_bytes,
             )
             return {
                 "status": "UPLOADED",
                 "uploaded": True,
                 "reason": reason,
-                "bytes": bak_file.stat().st_size,
+                "bytes": uploaded_bytes,
+                "filename": filename,
             }
         except Exception as exc:
             logger.warning("HF SQLite backup upload failed (%s): %s", reason, exc)
@@ -362,13 +435,20 @@ def start_periodic_backup_worker(
             if _periodic_thread is not None and _periodic_thread.is_alive():
                 return
             _periodic_stop.clear()
-            interval = max(10.0, float(interval_seconds))
+            env_interval = (os.getenv("HF_BACKUP_INTERVAL_SECONDS") or "").strip()
+            if env_interval:
+                try:
+                    interval_seconds = float(env_interval)
+                except ValueError:
+                    pass
+            interval = max(3600.0, float(interval_seconds))
 
             def _worker() -> None:
                 logger.info("Started HF SQLite periodic backup worker (interval=%ss).", interval)
                 while not _periodic_stop.wait(interval):
                     try:
-                        upload_backup_to_hf(db_path=_last_db_path, reason="periodic_300s", force=False)
+                        if is_db_dirty():
+                            upload_backup_to_hf(db_path=_last_db_path, reason="periodic_3600s", force=False)
                     except Exception as exc:
                         logger.debug("Periodic HF SQLite backup note: %s", exc)
 
