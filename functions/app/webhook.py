@@ -1177,9 +1177,9 @@ def handle_webhook_request(
         "Cache-Control": "no-cache, no-store, must-revalidate",
     }
 
-    # 1. Health check & status probes
+    # 1. Health check & status probes (< 5ms, zero DB reads)
     if norm_method in ("GET", "HEAD"):
-        if norm_path in ("/", "/health", "/webhook", "/api/webhook"):
+        if norm_path in ("/", "/health", "/healthz", "/webhook", "/api/webhook"):
             return 200, base_headers, b"" if norm_method == "HEAD" else _get_health_json()
 
     # 1b. Diagnostic Webhook Status & Self-Healing Endpoint
@@ -1405,7 +1405,10 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
                 "message": "Uploaded file exceeds the 50 MB Telegram Bot API video upload limit.",
             }).encode("utf-8")
         else:
-            body = self.rfile.read(content_len) if content_len > 0 else b""
+            try:
+                body = self.rfile.read(content_len) if content_len > 0 else b""
+            except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+                return
             headers_dict = {k: v for k, v in self.headers.items()} if self.headers else {}
             try:
                 status, resp_headers, resp_body = handle_webhook_request(
@@ -1420,13 +1423,17 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
                 resp_headers = {"Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff"}
                 resp_body = json.dumps({"error": "internal_error", "message": f"{type(exc).__name__}: {str(exc)}"}).encode("utf-8")
 
-        self.send_response(status)
-        for hk, hv in resp_headers.items():
-            self.send_header(hk, hv)
-        self.send_header("Content-Length", str(len(resp_body)))
-        self.end_headers()
-        if resp_body and method != "HEAD":
-            self.wfile.write(resp_body)
+        try:
+            self.send_response(status)
+            for hk, hv in resp_headers.items():
+                self.send_header(hk, hv)
+            self.send_header("Content-Length", str(len(resp_body)))
+            self.end_headers()
+            if resp_body and method != "HEAD":
+                self.wfile.write(resp_body)
+        except (BrokenPipeError, ConnectionResetError, TimeoutError, OSError):
+            # Client disconnected mid-response; absorb silently to keep worker threads clean
+            return
 
     def do_GET(self) -> None:
         self._dispatch("GET")
@@ -1462,9 +1469,12 @@ def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
             "TELEGRAM_WEBHOOK_SECRET must be configured before starting the webhook server."
         )
 
-    # Bind 0.0.0.0:$PORT immediately so Render health checks (/health, /) respond 200 OK right away
+    # Bind 0.0.0.0:$PORT immediately so Render health checks (/health, /healthz, /) respond 200 OK right away
     # without waiting on Telegram API / backup restore / order reconciliation.
+    WebhookHTTPRequestHandler.timeout = 30.0
+    ThreadingHTTPServer.allow_reuse_address = True
     server = ThreadingHTTPServer((host, port), WebhookHTTPRequestHandler)
+    server.daemon_threads = True
 
     if threading.current_thread() is threading.main_thread():
         def _handle_stop_signal(signum: int, _frame: Any) -> None:

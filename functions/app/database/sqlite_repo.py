@@ -537,6 +537,14 @@ class SQLiteRepository(BaseRepository):
     _user_profile_cache: Dict[int, Dict[str, Any]] = {}
     _repo_cache_lock = threading.Lock()
 
+    @staticmethod
+    def _clear_all_read_caches() -> None:
+        try:
+            from app.services.admin_dashboard_service import clear_dashboard_cache
+            clear_dashboard_cache()
+        except Exception:
+            pass
+
     @classmethod
     def invalidate_orders_cache(cls) -> None:
         with cls._repo_cache_lock:
@@ -544,6 +552,7 @@ class SQLiteRepository(BaseRepository):
             cls._orders_cache["timestamp"] = 0.0
             cls._disputes_cache["docs"] = None
             cls._disputes_cache["timestamp"] = 0.0
+        cls._clear_all_read_caches()
 
     @classmethod
     def invalidate_order_cache(cls) -> None:
@@ -554,6 +563,7 @@ class SQLiteRepository(BaseRepository):
         with cls._repo_cache_lock:
             cls._withdrawals_cache["docs"] = None
             cls._withdrawals_cache["timestamp"] = 0.0
+        cls._clear_all_read_caches()
 
     @classmethod
     def invalidate_withdrawal_cache(cls) -> None:
@@ -572,6 +582,7 @@ class SQLiteRepository(BaseRepository):
                     pass
             else:
                 cls._user_profile_cache.clear()
+        cls._clear_all_read_caches()
 
     @classmethod
     def invalidate_user_cache(cls, telegram_id: Optional[int] = None) -> None:

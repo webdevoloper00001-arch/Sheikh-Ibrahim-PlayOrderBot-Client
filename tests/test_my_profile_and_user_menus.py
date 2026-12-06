@@ -3389,6 +3389,73 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
             self.assertNotIn("30.71", prof_txt)
             self.assertNotIn("3638.50", prof_txt)
 
+    def test_44_live_cache_invalidation_and_healthz_broken_pipe_safety(self):
+        import io
+        import json
+        import time
+        from unittest.mock import MagicMock
+        from app.handlers.admin_api import AdminSessionManager, NonceRegistry, handle_admin_api_request
+        from app.services.admin_dashboard_service import AdminDashboardService, clear_dashboard_cache
+        from app.webhook import WebhookHTTPRequestHandler, handle_webhook_request
+
+        # 1. /healthz returns 200 in < 50ms with no-store Cache-Control and zero DB reads
+        t0 = time.perf_counter()
+        st_h, hdr_h, body_h = handle_webhook_request("GET", "/healthz", {}, b"")
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertEqual(st_h, 200)
+        self.assertLess(elapsed_ms, 50.0)
+        self.assertIn("no-store", hdr_h.get("Cache-Control", ""))
+        self.assertIn(b"ok", body_h.lower())
+
+        # 2. BrokenPipeError on client disconnect is absorbed silently in WebhookHTTPRequestHandler._dispatch
+        handler = WebhookHTTPRequestHandler.__new__(WebhookHTTPRequestHandler)
+        handler.path = "/healthz"
+        handler.headers = {}
+        handler.rfile = io.BytesIO(b"")
+        handler.wfile = MagicMock()
+        handler.wfile.write.side_effect = BrokenPipeError("Client disconnected")
+        handler.send_response = MagicMock()
+        handler.send_header = MagicMock()
+        handler.end_headers = MagicMock()
+        handler._dispatch("GET")  # Must not raise!
+
+        # 3. Cache invalidation clears AdminDashboardService cache immediately on order/user writes
+        clear_dashboard_cache()
+        dash_svc = AdminDashboardService(firestore_repo=self.repo)
+        ov1 = dash_svc.get_overview(period="today")
+        base_orders = int(ov1["kpis"].get("total_orders", 0))
+
+        self.repo.atomic_credit_order(
+            user_id=990011,
+            order_code="ORD-LIVE-SYNC-1",
+            amount_minor=10000,
+            item_type="GPC",
+            order_updates={"order_id_normalized": "GPA.3300-1111-2222-33333", "list_price": 1},
+        )
+        ov2 = dash_svc.get_overview(period="today")
+        self.assertGreater(int(ov2["kpis"].get("total_orders", 0)), base_orders)
+
+        session_mgr = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889904
+        token, _ = session_mgr.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "live_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        st_u, hdr_u, b_u = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/users?limit=20",
+            headers={"host": "playorderbot-83v8.onrender.com", "authorization": f"Bearer {token}"},
+            body_bytes=b"",
+            session_manager=session_mgr,
+            nonce_registry=NonceRegistry(),
+            admin_ids={admin_id},
+            firestore_repo=self.repo,
+        )
+        self.assertEqual(st_u, 200)
+        self.assertIn("no-store", hdr_u.get("Cache-Control", ""))
+        self.assertTrue(json.loads(b_u.decode("utf-8"))["success"])
+
 
 if __name__ == "__main__":
     unittest.main()
