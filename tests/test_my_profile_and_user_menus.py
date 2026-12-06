@@ -3784,6 +3784,57 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertIn('REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90"', wh_src)
         self.assertIn('REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90"', bot_src)
 
+    def test_50_once_only_refund_notification_persists_across_restore(self):
+        import shutil
+        import sqlite3
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.services.db_backup_sync import create_online_sqlite_backup
+        from app.services.order_service import OrderService
+
+        with tempfile.TemporaryDirectory() as td:
+            db1_path = Path(td) / "live.sqlite"
+            bak_path = Path(td) / "backup.sqlite"
+            db2_path = Path(td) / "restored.sqlite"
+
+            repo1 = SQLiteRepository(db_path=db1_path, use_mock=False)
+            ord1 = {
+                "id": "ORD-ONCE-50",
+                "order_code": "ORD-ONCE-50",
+                "order_id_normalized": "GPA.5050-1111-2222-33333",
+                "user_id": 775533,
+                "telegram_id": 775533,
+                "reversed_paisa": 8000,
+                "reward_amount_minor": 8000,
+            }
+            repo1.client.collection("orders").document("ORD-ONCE-50").set(ord1)
+            svc1 = OrderService(firestore_repo=repo1)
+
+            with patch("app.handlers.admin_api._safe_send_telegram_notification") as mock_send:
+                # First call sends once
+                svc1._notify_refund_to_user(dict(ord1), {"available_paisa": 0, "refunded_gpc": 1, "refunded_coupon": 0})
+                # Second call (retry / hourly checker) must NOT send
+                svc1._notify_refund_to_user(dict(ord1), {"available_paisa": 0, "refunded_gpc": 1, "refunded_coupon": 0})
+                self.assertEqual(mock_send.call_count, 1)
+
+                # Verify dedicated SQLite refund_notifications table has 1 row
+                with repo1.db.get_connection() as conn:
+                    cnt = conn.execute(
+                        "SELECT COUNT(*) FROM refund_notifications WHERE order_id = ?",
+                        ("GPA.5050-1111-2222-33333",),
+                    ).fetchone()[0]
+                    self.assertEqual(cnt, 1)
+
+                # Simulate online backup + restore to a new container/repo
+                self.assertTrue(create_online_sqlite_backup(db1_path, bak_path))
+                shutil.copy2(bak_path, db2_path)
+                repo2 = SQLiteRepository(db_path=db2_path, use_mock=False)
+                svc2 = OrderService(firestore_repo=repo2)
+                svc2._notify_refund_to_user(dict(ord1), {"available_paisa": 0, "refunded_gpc": 1, "refunded_coupon": 0})
+                self.assertEqual(mock_send.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

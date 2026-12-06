@@ -176,6 +176,19 @@ class Database:
                     conn.execute(idx_sql)
                 except sqlite3.OperationalError:
                     pass
+            try:
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS refund_notifications (
+                        order_id TEXT PRIMARY KEY,
+                        order_code TEXT,
+                        user_id TEXT,
+                        sent_at TEXT NOT NULL
+                    );
+                    """
+                )
+            except sqlite3.OperationalError:
+                pass
             conn.commit()
             post_counts = self._snapshot_table_counts(conn)
             for tbl, before_cnt in pre_counts.items():

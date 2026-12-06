@@ -3106,12 +3106,13 @@ class SQLiteRepository(BaseRepository):
         self,
         order_code: str = "",
         order_id_normalized: str = "",
+        user_id: Any = None,
     ) -> bool:
         """
         Atomically claims the right to send `⚠️ Order Refund Notification` for an order
-        using fresh SQLite state + `INSERT OR IGNORE` into `kv_store` (`refund_notifications`).
-        Returns True strictly ONCE across retries, restarts, and concurrent workers;
-        returns False on every subsequent attempt.
+        using fresh SQLite state + `INSERT OR IGNORE` into `refund_notifications` (UNIQUE order_id)
+        and `kv_store`. Returns True strictly ONCE across retries, restarts, DB restores, and
+        concurrent workers; returns False on every subsequent attempt.
         """
         code_clean = str(order_code or "").strip()
         norm_clean = str(order_id_normalized or "").strip().upper()
@@ -3122,6 +3123,7 @@ class SQLiteRepository(BaseRepository):
         now_iso = datetime.now(timezone.utc).isoformat()
         claim_doc_id = f"refund_notif:{primary_key}"
         alt_claim_doc_id = f"refund_notif:{code_clean}" if (code_clean and code_clean != primary_key) else ""
+        uid_str = str(user_id).strip() if user_id is not None else ""
 
         with self._mock_lock:
             # 1. Check fresh SQLite order doc first
@@ -3149,15 +3151,32 @@ class SQLiteRepository(BaseRepository):
                 "key": claim_doc_id,
                 "order_code": code_clean,
                 "order_id_normalized": norm_clean,
+                "user_id": uid_str,
                 "refund_notified": True,
                 "refund_notified_at": now_iso,
             }
 
-            # 3. Atomic SQLite INSERT OR IGNORE (cross-worker / cross-process safe)
+            # 3. Atomic SQLite INSERT OR IGNORE into dedicated refund_notifications table + kv_store
             if self._persist_enabled and getattr(self, "db", None) is not None:
                 try:
                     serialized = json.dumps(claim_payload, default=str)
                     with self.db.transaction() as conn:
+                        conn.execute(
+                            """
+                            CREATE TABLE IF NOT EXISTS refund_notifications (
+                                order_id TEXT PRIMARY KEY,
+                                order_code TEXT,
+                                user_id TEXT,
+                                sent_at TEXT NOT NULL
+                            );
+                            """
+                        )
+                        cur_tbl = conn.execute(
+                            "INSERT OR IGNORE INTO refund_notifications (order_id, order_code, user_id, sent_at) VALUES (?, ?, ?, ?);",
+                            (primary_key, code_clean, uid_str, now_iso),
+                        )
+                        if cur_tbl.rowcount == 0:
+                            return False
                         cur = conn.execute(
                             "INSERT OR IGNORE INTO kv_store (collection, doc_id, data_json, updated_at) VALUES (?, ?, ?, ?);",
                             ("refund_notifications", claim_doc_id, serialized, now_iso),
@@ -3187,6 +3206,8 @@ class SQLiteRepository(BaseRepository):
                 fresh_order["refund_notified_at"] = now_iso
                 fresh_order["updated_at"] = now_iso
                 self._mock_data["orders"][code_clean] = dict(fresh_order)
+                if self._persist_enabled:
+                    self._persist_doc("orders", code_clean, fresh_order)
 
             return True
 

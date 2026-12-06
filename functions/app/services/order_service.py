@@ -3500,6 +3500,7 @@ class OrderService:
                 claimed = self.firestore_repo.claim_refund_notification(
                     order_code=order_code,
                     order_id_normalized=norm_key if norm_key != "N/A" else "",
+                    user_id=uid,
                 )
                 if not claimed:
                     logger.info(
