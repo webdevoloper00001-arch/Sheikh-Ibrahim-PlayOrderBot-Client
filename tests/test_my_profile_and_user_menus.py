@@ -3835,6 +3835,76 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
                 svc2._notify_refund_to_user(dict(ord1), {"available_paisa": 0, "refunded_gpc": 1, "refunded_coupon": 0})
                 self.assertEqual(mock_send.call_count, 1)
 
+    def test_51_user_inspector_orders_and_activity_amounts_nonzero(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request, reset_session_runtime
+        from app.services.ledger_service import LedgerService
+        from app.services.order_service import OrderService
+        from app.services.payout_service import PayoutService
+        from app.services.user_service import UserService
+
+        reset_session_runtime()
+        uid = 99332211
+        admin_id = 889904
+        us = UserService(firestore_repo=self.repo)
+        ls = LedgerService(firestore_repo=self.repo)
+        osvc = OrderService(firestore_repo=self.repo, ledger_service=ls)
+        psvc = PayoutService(firestore_repo=self.repo, ledger_service=ls)
+        us.get_or_create_user(uid, "amt_user", "Amount User")
+
+        # Order stored only with reward_amount_minor (like SQLite orders)
+        self.repo.client.collection("orders").document("ORD-AMT-1").set({
+            "id": "ORD-AMT-1",
+            "order_code": "ORD-AMT-1",
+            "order_id_normalized": "GPA.9933-2211-0000-00001",
+            "user_id": uid,
+            "telegram_id": uid,
+            "status": "APPROVED",
+            "submission_status": "APPROVED",
+            "financial_status": "CREDITED",
+            "item_type": "GPC",
+            "reward_amount_minor": 8000,
+        })
+        # Withdrawal stored only with payout_paisa
+        self.repo.client.collection("withdrawals").document("WD-AMT-1").set({
+            "id": "WD-AMT-1",
+            "payout_code": "WD-AMT-1",
+            "user_id": uid,
+            "telegram_id": uid,
+            "status": "PAID",
+            "payout_paisa": 8000,
+            "payment_method": "bKash",
+        })
+
+        sess = AdminSessionManager(firestore_repo=self.repo)
+        tok, _ = sess.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "super_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        st, _, body = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            order_service=osvc,
+            payout_service=psvc,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st, 200)
+        data = json.loads(body.decode("utf-8"))
+        user_obj = data.get("user", {})
+        orders = user_obj.get("orders", []) or data.get("orders", [])
+        withdrawals = user_obj.get("withdrawals", []) or data.get("withdrawals", [])
+        self.assertTrue(orders)
+        self.assertTrue(withdrawals)
+        self.assertEqual(float(orders[0]["reward_bdt"]), 80.0)
+        self.assertEqual(float(orders[0]["reward_amount_bdt"]), 80.0)
+        self.assertEqual(float(withdrawals[0]["amount_bdt"]), 80.0)
+
 
 if __name__ == "__main__":
     unittest.main()

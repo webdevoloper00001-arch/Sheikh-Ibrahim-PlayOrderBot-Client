@@ -965,7 +965,17 @@ export function UserInspectionDrawer({
       const ordId = ord.order_code || ord.order_id || ord.id || `row-${idx}`;
       const itype = ord.item_type || (ord.item_name && ord.item_name.includes('Coupon') ? 'COUPON' : 'GPC');
       const st = String(ord.status || 'PENDING').toUpperCase();
-      const rAmount = ord.reward_bdt ?? (ord.reward_amount_bdt ?? (ord.reward_minor ? ord.reward_minor / 100 : (ord.reward_paisa ? ord.reward_paisa / 100 : 0)));
+      const rAmount = (() => {
+        const bdtCandidates = [ord.reward_bdt, ord.reward_amount_bdt, ord.payout_bdt, ord.bdt_amount, ord.amount_bdt];
+        for (const v of bdtCandidates) {
+          if (v !== null && v !== undefined && Number(v) !== 0 && !Number.isNaN(Number(v))) return Number(v);
+        }
+        const minorCandidates = [ord.reward_amount_minor, ord.reward_amount_paisa, ord.reward_minor, ord.reward_paisa, ord.payout_minor, ord.payout_paisa, ord.amount_minor, ord.amount_paisa];
+        for (const m of minorCandidates) {
+          if (m !== null && m !== undefined && Number(m) !== 0 && !Number.isNaN(Number(m))) return Number(m) / 100;
+        }
+        return 0;
+      })();
       events.push({
         id: `order-${ordId}-${idx}`,
         type: 'order',
@@ -985,7 +995,17 @@ export function UserInspectionDrawer({
       const wId = w.payout_code || w.id || w.payout_id || `row-${idx}`;
       const method = w.payment_method || w.method || w.payout_method || 'Payout';
       const st = String(w.status || 'PENDING').toUpperCase();
-      const wAmount = w.amount_bdt ?? (w.amount_minor ? w.amount_minor / 100 : (w.amount_paisa ? w.amount_paisa / 100 : 0));
+      const wAmount = (() => {
+        const bdtCandidates = [w.amount_bdt, w.payout_bdt, w.bdt_amount, w.amount];
+        for (const v of bdtCandidates) {
+          if (v !== null && v !== undefined && Number(v) !== 0 && !Number.isNaN(Number(v))) return Number(v);
+        }
+        const minorCandidates = [w.amount_minor, w.amount_paisa, w.payout_minor, w.payout_paisa];
+        for (const m of minorCandidates) {
+          if (m !== null && m !== undefined && Number(m) !== 0 && !Number.isNaN(Number(m))) return Number(m) / 100;
+        }
+        return 0;
+      })();
       events.push({
         id: `withdrawal-${wId}-${idx}`,
         type: 'withdrawal',
@@ -2414,7 +2434,17 @@ export function UserInspectionDrawer({
                               <div>
                                 <span className="text-[10px] text-slate-400 block">Reward</span>
                                 <span className="font-bold text-slate-900">
-                                  ৳{(ord.reward_amount_bdt || (ord.reward_minor || 0) / 100).toFixed(2)} BDT
+                                  ৳{(() => {
+                                    const bdtCands = [ord.reward_amount_bdt, ord.reward_bdt, ord.payout_bdt, ord.bdt_amount, ord.amount_bdt];
+                                    for (const v of bdtCands) {
+                                      if (v !== null && v !== undefined && Number(v) !== 0 && !Number.isNaN(Number(v))) return Number(v);
+                                    }
+                                    const minCands = [ord.reward_amount_minor, ord.reward_amount_paisa, ord.reward_minor, ord.reward_paisa, ord.amount_minor, ord.amount_paisa];
+                                    for (const m of minCands) {
+                                      if (m !== null && m !== undefined && Number(m) !== 0 && !Number.isNaN(Number(m))) return Number(m) / 100;
+                                    }
+                                    return 0;
+                                  })().toFixed(2)} BDT
                                 </span>
                               </div>
                               {ord.order_value_usd && (

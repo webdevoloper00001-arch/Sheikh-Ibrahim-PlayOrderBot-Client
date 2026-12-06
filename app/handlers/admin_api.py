@@ -182,24 +182,34 @@ def _normalize_order_record(o: Any, ord_svc: Any = None) -> Any:
         else:
             doc["order_value_usd"] = _safe_float_val(doc.get("order_value_usd"))
 
-        # Reward amount BDT normalization
-        if doc.get("reward_amount_bdt") is None:
-            amt_minor = doc.get("reward_amount_minor")
-            if amt_minor is None:
-                amt_minor = doc.get("reward_amount_paisa")
-            if amt_minor is None:
-                amt_minor = doc.get("amount_minor")
-            if amt_minor is not None:
-                try:
-                    doc["reward_amount_bdt"] = float(Decimal(str(amt_minor)) / Decimal("100"))
-                except Exception:
-                    doc["reward_amount_bdt"] = 0.0
-            elif doc.get("amount_bdt") is not None:
-                doc["reward_amount_bdt"] = _safe_float_val(doc.get("amount_bdt"))
-            else:
-                doc["reward_amount_bdt"] = 0.0
-        else:
-            doc["reward_amount_bdt"] = _safe_float_val(doc.get("reward_amount_bdt"))
+        # Reward amount BDT normalization (supports all BDT & minor/paisa keys)
+        _ord_minor = None
+        for _mk in ("reward_amount_minor", "reward_amount_paisa", "reward_minor", "reward_paisa", "payout_minor", "payout_paisa", "amount_minor", "amount_paisa"):
+            if doc.get(_mk) is not None and _safe_int_val(doc.get(_mk), 0) != 0:
+                _ord_minor = _safe_int_val(doc.get(_mk), 0)
+                break
+        if _ord_minor is None:
+            for _mk in ("reward_amount_minor", "reward_amount_paisa", "reward_minor", "reward_paisa", "amount_minor"):
+                if doc.get(_mk) is not None:
+                    _ord_minor = _safe_int_val(doc.get(_mk), 0)
+                    break
+
+        _ord_bdt = None
+        for _bk in ("reward_amount_bdt", "reward_bdt", "payout_bdt", "bdt_amount", "amount_bdt"):
+            if doc.get(_bk) is not None:
+                _cand_bdt = _safe_float_val(doc.get(_bk))
+                if _cand_bdt != 0.0 or _ord_bdt is None:
+                    _ord_bdt = _cand_bdt
+                if _cand_bdt != 0.0:
+                    break
+        if (_ord_bdt is None or _ord_bdt == 0.0) and _ord_minor is not None and _ord_minor != 0:
+            _ord_bdt = float(Decimal(str(_ord_minor)) / Decimal("100"))
+        elif _ord_bdt is None:
+            _ord_bdt = 0.0
+        doc["reward_amount_bdt"] = _ord_bdt
+        doc["reward_bdt"] = _ord_bdt
+        if doc.get("reward_amount_minor") is None and _ord_minor is not None:
+            doc["reward_amount_minor"] = _ord_minor
 
         # 30-day purchase eligibility & expiration check
         p_date_raw = doc.get("purchase_date")
@@ -5860,6 +5870,77 @@ def _handle_admin_api_request_inner(
                 }
                 u_dict["payment_methods_masked"] = masked_methods
                 u_dict["historical_payout_methods"] = hist_methods
+                for _ord_u in orders_u:
+                    if isinstance(_ord_u, dict):
+                        _om = None
+                        for _mk in ("reward_amount_minor", "reward_amount_paisa", "reward_minor", "reward_paisa", "payout_minor", "payout_paisa", "amount_minor", "amount_paisa"):
+                            if _ord_u.get(_mk) is not None and _safe_int_val(_ord_u.get(_mk), 0) != 0:
+                                _om = _safe_int_val(_ord_u.get(_mk), 0)
+                                break
+                        _ob = None
+                        for _bk in ("reward_amount_bdt", "reward_bdt", "payout_bdt", "bdt_amount", "amount_bdt", "amount"):
+                            if _ord_u.get(_bk) is not None:
+                                _cb = _safe_float_val(_ord_u.get(_bk))
+                                if _cb != 0.0:
+                                    _ob = _cb
+                                    break
+                                if _ob is None:
+                                    _ob = _cb
+                        if (_ob is None or _ob == 0.0) and _om is not None and _om != 0:
+                            _ob = _safe_minor_to_bdt(_om)
+                        if _om is None and _ob is not None and _ob != 0.0:
+                            _om = int(round(_ob * 100))
+                        if _ob is not None:
+                            _ord_u["reward_bdt"] = _ob
+                            _ord_u["reward_amount_bdt"] = _ob
+                            _ord_u.setdefault("amount_bdt", _ob)
+                        if _om is not None:
+                            _ord_u.setdefault("reward_minor", _om)
+                            _ord_u.setdefault("reward_amount_minor", _om)
+
+                for _w_u in withdrawals_u:
+                    if isinstance(_w_u, dict):
+                        _wm = None
+                        for _mk in ("amount_minor", "amount_paisa", "payout_minor", "payout_paisa"):
+                            if _w_u.get(_mk) is not None and _safe_int_val(_w_u.get(_mk), 0) != 0:
+                                _wm = _safe_int_val(_w_u.get(_mk), 0)
+                                break
+                        _wb = None
+                        for _bk in ("amount_bdt", "payout_bdt", "bdt_amount", "amount"):
+                            if _w_u.get(_bk) is not None:
+                                _cb = _safe_float_val(_w_u.get(_bk))
+                                if _cb != 0.0:
+                                    _wb = _cb
+                                    break
+                                if _wb is None:
+                                    _wb = _cb
+                        if (_wb is None or _wb == 0.0) and _wm is not None and _wm != 0:
+                            _wb = _safe_minor_to_bdt(_wm)
+                        if _wb is not None:
+                            _w_u["amount_bdt"] = _wb
+                        if _wm is not None:
+                            _w_u.setdefault("amount_minor", _wm)
+
+                for _t_u in txs_u:
+                    if isinstance(_t_u, dict):
+                        _tm = None
+                        for _mk in ("amount_minor", "amount_paisa", "reward_amount_minor", "reward_paisa", "payout_minor", "payout_paisa"):
+                            if _t_u.get(_mk) is not None and _safe_int_val(_t_u.get(_mk), 0) != 0:
+                                _tm = _safe_int_val(_t_u.get(_mk), 0)
+                                break
+                        _tb = None
+                        for _bk in ("amount_bdt", "bdt_amount", "reward_bdt", "payout_bdt"):
+                            if _t_u.get(_bk) is not None:
+                                _cb = _safe_float_val(_t_u.get(_bk))
+                                if _cb != 0.0:
+                                    _tb = _cb
+                                    break
+                                if _tb is None:
+                                    _tb = _cb
+                        if (_tb is None or _tb == 0.0) and _tm is not None and _tm != 0:
+                            _tb = _safe_minor_to_bdt(_tm)
+                        _t_u["amount_bdt"] = _tb if _tb is not None else 0.0
+
                 u_dict["orders"] = orders_u
                 u_dict["withdrawals"] = withdrawals_u
                 u_dict["transactions"] = txs_u
@@ -6140,27 +6221,43 @@ def _handle_admin_api_request_inner(
                                 k: v for k, v in o.items()
                                 if k not in ("raw_api_response", "raw_receipt", "screenshot_base64", "proof_image_base64", "raw_payload")
                             }
+                            # Normalize order reward/amount fields across all stored BDT & paisa/minor schemas
+                            _o_minor = None
+                            for _mk in ("reward_amount_minor", "reward_amount_paisa", "reward_minor", "reward_paisa", "payout_minor", "payout_paisa", "amount_minor", "amount_paisa"):
+                                if o_item.get(_mk) is not None and _safe_int_val(o_item.get(_mk), 0) != 0:
+                                    _o_minor = _safe_int_val(o_item.get(_mk), 0)
+                                    break
+                            _o_bdt = None
+                            for _bk in ("reward_amount_bdt", "reward_bdt", "payout_bdt", "bdt_amount", "amount_bdt", "amount"):
+                                if o_item.get(_bk) is not None:
+                                    _cb = _safe_float_val(o_item.get(_bk))
+                                    if _cb != 0.0:
+                                        _o_bdt = _cb
+                                        break
+                                    if _o_bdt is None:
+                                        _o_bdt = _cb
+                            if (_o_bdt is None or _o_bdt == 0.0) and _o_minor is not None and _o_minor != 0:
+                                _o_bdt = _safe_minor_to_bdt(_o_minor)
+                            if _o_minor is None and _o_bdt is not None and _o_bdt != 0.0:
+                                _o_minor = int(round(_o_bdt * 100))
+                            if _o_bdt is not None:
+                                o_item["reward_bdt"] = _o_bdt
+                                o_item["reward_amount_bdt"] = _o_bdt
+                                o_item.setdefault("amount_bdt", _o_bdt)
+                            if _o_minor is not None:
+                                o_item.setdefault("reward_minor", _o_minor)
+                                o_item.setdefault("reward_amount_minor", _o_minor)
+
                             st = str(o_item.get("status") or "").upper()
                             if st in ("APPROVED", "PROCESSED", "COMPLETED"):
                                 approved_count += 1
-                                r_minor = o_item.get("reward_paisa") if o_item.get("reward_paisa") is not None else o_item.get("reward_minor")
-                                if r_minor is None and o_item.get("reward_bdt") is not None:
-                                    try:
-                                        r_minor = int(float(o_item["reward_bdt"]) * 100)
-                                    except (ValueError, TypeError):
-                                        r_minor = 0
-                                total_rewards_earned_minor += _safe_int_val(r_minor, 0)
+                                total_rewards_earned_minor += _safe_int_val(_o_minor, 0)
                             elif st in ("REJECTED", "EXPIRED"):
                                 rejected_count += 1
                             elif st in ("REFUNDED", "REVERSED", "VOIDED"):
                                 pass
                             elif st in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "PROCESSING", "SUBMITTED"):
                                 pending_count += 1
-
-                            if "amount_bdt" not in o_item and o_item.get("amount_minor") is not None:
-                                o_item["amount_bdt"] = _safe_minor_to_bdt(o_item["amount_minor"])
-                            if "reward_bdt" not in o_item and o_item.get("reward_minor") is not None:
-                                o_item["reward_bdt"] = _safe_minor_to_bdt(o_item["reward_minor"])
 
                             if not is_super:
                                 for sensitive_field in ("wallet", "account_number", "recipient_wallet", "bank_account"):
@@ -6254,8 +6351,26 @@ def _handle_admin_api_request_inner(
                             w_item["payment_method"] = method_val
                             w_item["method"] = method_val
 
-                            if w_item.get("amount_minor") is not None and "amount_bdt" not in w_item:
-                                w_item["amount_bdt"] = _safe_minor_to_bdt(w_item["amount_minor"])
+                            _w_minor = None
+                            for _mk in ("amount_minor", "amount_paisa", "payout_minor", "payout_paisa"):
+                                if w_item.get(_mk) is not None and _safe_int_val(w_item.get(_mk), 0) != 0:
+                                    _w_minor = _safe_int_val(w_item.get(_mk), 0)
+                                    break
+                            _w_bdt = None
+                            for _bk in ("amount_bdt", "payout_bdt", "bdt_amount", "amount"):
+                                if w_item.get(_bk) is not None:
+                                    _wb = _safe_float_val(w_item.get(_bk))
+                                    if _wb != 0.0:
+                                        _w_bdt = _wb
+                                        break
+                                    if _w_bdt is None:
+                                        _w_bdt = _wb
+                            if (_w_bdt is None or _w_bdt == 0.0) and _w_minor is not None and _w_minor != 0:
+                                _w_bdt = _safe_minor_to_bdt(_w_minor)
+                            if _w_bdt is not None:
+                                w_item["amount_bdt"] = _w_bdt
+                            if _w_minor is not None:
+                                w_item.setdefault("amount_minor", _w_minor)
 
                             raw_target = str(
                                 w_item.get("recipient_wallet")
@@ -6292,7 +6407,23 @@ def _handle_admin_api_request_inner(
                     user_transactions = user_transactions[:100]
                     for t in user_transactions:
                         if isinstance(t, dict):
-                            t["amount_bdt"] = _safe_minor_to_bdt(t.get("amount_minor") or t.get("amount_paisa") or 0)
+                            _tx_minor = None
+                            for _mk in ("amount_minor", "amount_paisa", "reward_amount_minor", "reward_paisa", "payout_minor", "payout_paisa"):
+                                if t.get(_mk) is not None and _safe_int_val(t.get(_mk), 0) != 0:
+                                    _tx_minor = _safe_int_val(t.get(_mk), 0)
+                                    break
+                            _tx_bdt = None
+                            for _bk in ("amount_bdt", "bdt_amount", "reward_bdt", "payout_bdt"):
+                                if t.get(_bk) is not None:
+                                    _tb = _safe_float_val(t.get(_bk))
+                                    if _tb != 0.0:
+                                        _tx_bdt = _tb
+                                        break
+                                    if _tx_bdt is None:
+                                        _tx_bdt = _tb
+                            if (_tx_bdt is None or _tx_bdt == 0.0) and _tx_minor is not None and _tx_minor != 0:
+                                _tx_bdt = _safe_minor_to_bdt(_tx_minor)
+                            t["amount_bdt"] = _tx_bdt if _tx_bdt is not None else 0.0
                             _eid = t.get("entry_id") or t.get("entry_code") or t.get("transaction_id") or t.get("id")
                             if _eid:
                                 t.setdefault("entry_id", _eid)
