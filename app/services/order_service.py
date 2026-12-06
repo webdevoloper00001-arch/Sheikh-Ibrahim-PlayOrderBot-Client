@@ -3991,7 +3991,7 @@ class OrderService:
         """
         Polls Google Play Voided Purchases API AND optionally live-verifies recent APPROVED/CREDITED
         orders via orders.get in parallel (ThreadPoolExecutor max_workers=8).
-        Automatic runs enforce a 24-hour (86400s — once per day) persistent cooldown in SQLite settings
+        Automatic runs enforce a 1-hour (3600s — once per hour) persistent cooldown in SQLite settings
         (`last_refund_scan_at` / `last_refund_reconcile_at`) unless `force=True` (manual Admin Panel sync).
         """
         if not self.google_play_service or not self.google_play_service.has_credentials():
@@ -4008,7 +4008,7 @@ class OrderService:
 
         import time as _time
         now_ts = _time.time()
-        eff_interval = 0.0 if force else (86400.0 if min_interval_seconds is None else float(min_interval_seconds))
+        eff_interval = 0.0 if force else (3600.0 if min_interval_seconds is None else float(min_interval_seconds))
         if eff_interval > 0:
             last_ts = float(getattr(self, "_last_global_reconcile_at", 0.0) or 0.0)
             if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_setting"):

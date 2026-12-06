@@ -795,7 +795,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         )
         r2 = fresh_order_svc.reconcile_voided_purchases(also_verify_recent_orders=False)
         self.assertEqual(r2.get("status"), "COOLDOWN_SKIPPED")
-        self.assertGreater(r2.get("next_run_in_seconds", 0), 43000)
+        self.assertGreater(r2.get("next_run_in_seconds", 0), 3500)
 
         # 3. Manual Admin Panel sync (force=True) bypasses the 12-hour cooldown
         r3 = fresh_order_svc.reconcile_voided_purchases(also_verify_recent_orders=False, force=True)
@@ -2754,7 +2754,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
 
                 r2 = svc2.reconcile_voided_purchases(also_verify_recent_orders=False)
                 self.assertEqual(r2["status"], "COOLDOWN_SKIPPED")
-                self.assertGreater(r2.get("next_run_in_seconds", 0), 86000)
+                self.assertGreater(r2.get("next_run_in_seconds", 0), 3500)
                 # Google Play API was NOT called again and notification was NOT sent again
                 self.assertEqual(fake_gp.list_voided_purchases.call_count, 1)
                 self.assertEqual(mock_send.call_count, 1)
