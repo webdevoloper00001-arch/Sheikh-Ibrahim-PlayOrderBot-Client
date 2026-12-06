@@ -91,15 +91,28 @@ logging.getLogger("httpcore").setLevel(logging.WARNING)
 logger = logging.getLogger("PlayOrderBot")
 
 
+_ERROR_REPLY_DEDUP_TS: Dict[int, float] = {}
+
+
 async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Safely log errors caused by updates without exposing sensitive credentials."""
+    """Safely log errors caused by updates without exposing sensitive credentials or spamming duplicate replies."""
     logger.error(
         "Exception encountered while handling update: %s",
         context.error,
         exc_info=context.error,
     )
-    if isinstance(update, Update) and update.effective_message:
+    if getattr(update, "effective_message", None) is not None and (not isinstance(Update, type) or isinstance(update, Update)):
         try:
+            uid = getattr(update.effective_user, "id", None) or getattr(update.effective_chat, "id", None)
+            if uid is not None:
+                import time as _time
+                now_ts = _time.time()
+                last_ts = _ERROR_REPLY_DEDUP_TS.get(int(uid), 0.0)
+                if last_ts > 0 and (now_ts - last_ts) < 60.0:
+                    return
+                if len(_ERROR_REPLY_DEDUP_TS) >= 500:
+                    _ERROR_REPLY_DEDUP_TS.clear()
+                _ERROR_REPLY_DEDUP_TS[int(uid)] = now_ts
             lang = "en"
             if context.user_data and "lang" in context.user_data:
                 lang = str(context.user_data["lang"])

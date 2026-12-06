@@ -1988,6 +1988,11 @@ def _prepare_telegram_photo_payload(raw_photo: str) -> Tuple[Optional[str], Any,
     return "file_id", s, "", ""
 
 
+_NOTIF_DEDUP_LOCK = threading.Lock()
+_NOTIF_DEDUP_TS: Dict[str, float] = {}
+_NOTIF_DEDUP_WINDOW_SECONDS = 60.0
+
+
 def _safe_send_telegram_notification(
     chat_id: Any,
     message_text: str,
@@ -1999,6 +2004,23 @@ def _safe_send_telegram_notification(
     if resolved_chat_id is None:
         logger.warning("Cannot send Telegram notification: invalid or missing chat_id=%r", chat_id)
         return False
+
+    # Deduplicate identical outbound notifications to the same user within 60s
+    _msg_sig = hashlib.sha256((message_text or "").strip().encode("utf-8")).hexdigest()[:16]
+    _dedup_key = f"{resolved_chat_id}:{_msg_sig}:{1 if photo_base64 else 0}"
+    _now_ts = time.time()
+    with _NOTIF_DEDUP_LOCK:
+        _last_sent = _NOTIF_DEDUP_TS.get(_dedup_key, 0.0)
+        if _last_sent > 0 and (_now_ts - _last_sent) < _NOTIF_DEDUP_WINDOW_SECONDS:
+            logger.debug("Suppressed duplicate outbound Telegram notification to chat_id=%s within 60s.", resolved_chat_id)
+            return True
+        if len(_NOTIF_DEDUP_TS) >= 1000:
+            _cutoff = _now_ts - _NOTIF_DEDUP_WINDOW_SECONDS
+            for _dk in [k for k, v in _NOTIF_DEDUP_TS.items() if v < _cutoff]:
+                _NOTIF_DEDUP_TS.pop(_dk, None)
+            if len(_NOTIF_DEDUP_TS) >= 1000:
+                _NOTIF_DEDUP_TS.clear()
+        _NOTIF_DEDUP_TS[_dedup_key] = _now_ts
 
     try:
         _bot_app = None

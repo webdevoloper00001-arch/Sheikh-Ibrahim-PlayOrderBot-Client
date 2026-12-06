@@ -3456,6 +3456,46 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertIn("no-store", hdr_u.get("Cache-Control", ""))
         self.assertTrue(json.loads(b_u.decode("utf-8"))["success"])
 
+    def test_45_outbound_telegram_notification_and_error_dedup_60s(self):
+        from unittest.mock import AsyncMock, MagicMock, patch
+        import bot as bot_mod
+        from app.handlers.admin_api import _NOTIF_DEDUP_TS, _safe_send_telegram_notification
+
+        _NOTIF_DEDUP_TS.clear()
+        bot_mod._ERROR_REPLY_DEDUP_TS.clear()
+
+        fake_bot_app = MagicMock()
+        fake_bot_app.bot.send_message = AsyncMock(return_value=True)
+        fake_run_coro = MagicMock(side_effect=lambda c: c.close() if hasattr(c, "close") else None)
+
+        with patch("app.webhook._bot_app", fake_bot_app, create=True), patch("app.webhook._run_coro", fake_run_coro, create=True):
+            # Same notification twice within 60s -> only 1 outbound send
+            ok1 = _safe_send_telegram_notification(88776655, "Your payout PAY-1 is paid.")
+            ok2 = _safe_send_telegram_notification(88776655, "Your payout PAY-1 is paid.")
+            # Different notification -> sends
+            ok3 = _safe_send_telegram_notification(88776655, "Your payout PAY-2 is paid.")
+            self.assertTrue(ok1 and ok2 and ok3)
+            self.assertEqual(fake_run_coro.call_count, 2)
+
+        # Error handler deduplicates identical error replies within 60s for same user
+        from telegram import Update
+        upd = MagicMock(spec=Update) if isinstance(Update, type) else MagicMock()
+        upd.effective_user = MagicMock(id=44556677)
+        upd.effective_chat = MagicMock(id=44556677)
+        upd.effective_message = MagicMock()
+        upd.effective_message.reply_text = AsyncMock()
+        ctx = MagicMock()
+        ctx.error = RuntimeError("transient error")
+        ctx.user_data = {"lang": "en"}
+
+        lp = asyncio.new_event_loop()
+        try:
+            lp.run_until_complete(bot_mod.error_handler(upd, ctx))
+            lp.run_until_complete(bot_mod.error_handler(upd, ctx))
+        finally:
+            lp.close()
+        self.assertEqual(upd.effective_message.reply_text.call_count, 1)
+
 
 if __name__ == "__main__":
     unittest.main()

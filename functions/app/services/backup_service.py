@@ -548,13 +548,14 @@ class BackupService:
 
         def _run() -> None:
             try:
+                min_interval = 3600.0 if float(delay_seconds) >= 5.0 else max(0.0, float(delay_seconds) - 1.0)
                 cls.send_telegram_admin_backup(
                     firestore_repo=firestore_repo,
                     db=db,
                     admin_ids=admin_ids,
                     bot_token=token,
                     force=False,
-                    min_interval_seconds=max(0.0, delay_seconds - 1.0),
+                    min_interval_seconds=min_interval,
                 )
             except Exception as exc:
                 logger.debug("Debounced auto-backup note: %s", exc)
