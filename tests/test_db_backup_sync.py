@@ -247,6 +247,24 @@ class TestDbBackupSync(unittest.TestCase):
         self.assertEqual(res_leg["filename"], "playorderbot_backup.sqlite")
         self.assertTrue(verify_sqlite_integrity(restore_legacy))
 
+    def test_06_hf_spaces_space_host_and_port_7860(self):
+        from app.webhook import resolve_webhook_url
+        saved = {k: os.environ.get(k) for k in ("WEBHOOK_URL", "WEBHOOK_BASE_URL", "SPACE_HOST", "RENDER_EXTERNAL_URL", "RENDER", "RENDER_SERVICE_ID")}
+        try:
+            for k in saved:
+                os.environ.pop(k, None)
+            os.environ["SPACE_HOST"] = "hujkgfujg-playorderbot.hf.space"
+            self.assertEqual(resolve_webhook_url(), "https://hujkgfujg-playorderbot.hf.space/webhook")
+
+            os.environ["WEBHOOK_BASE_URL"] = "https://custom.hf.space"
+            self.assertEqual(resolve_webhook_url(), "https://custom.hf.space/webhook")
+        finally:
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+
 
 if __name__ == "__main__":
     unittest.main()

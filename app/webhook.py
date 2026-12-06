@@ -662,8 +662,8 @@ async def _configure_startup_menu_buttons(app: Any) -> None:
 def resolve_webhook_url(raw_url: Optional[str] = None) -> Optional[str]:
     """
     Resolves and normalizes the public Telegram webhook endpoint URL:
-    1. Checks explicit parameter or os.getenv("WEBHOOK_URL").
-    2. Falls back to os.getenv("RENDER_EXTERNAL_URL").
+    1. Checks explicit parameter, os.getenv("WEBHOOK_URL"), or os.getenv("WEBHOOK_BASE_URL").
+    2. Falls back to os.getenv("SPACE_HOST") (Hugging Face Spaces) or os.getenv("RENDER_EXTERNAL_URL").
     3. Normalizes base URL and ensures the endpoint path is a supported route ('/webhook' or '/api/webhook').
     4. Validates that scheme is HTTPS (or HTTP for localhost testing).
     5. Rejects credentials/userinfo (@) and invalid formats.
@@ -671,6 +671,10 @@ def resolve_webhook_url(raw_url: Optional[str] = None) -> Optional[str]:
     candidate = raw_url
     if not candidate:
         candidate = os.getenv("WEBHOOK_URL")
+    if not candidate:
+        candidate = os.getenv("WEBHOOK_BASE_URL")
+    if not candidate:
+        candidate = os.getenv("SPACE_HOST")
     if not candidate:
         candidate = os.getenv("RENDER_EXTERNAL_URL")
     if not candidate and (os.getenv("RENDER") == "true" or os.getenv("RENDER_SERVICE_ID")):

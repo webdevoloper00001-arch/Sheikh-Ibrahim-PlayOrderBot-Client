@@ -440,7 +440,13 @@ def main() -> None:
     """Main function to launch PlayOrderBot in polling or webhook mode."""
     load_dotenv(override=False)
     _install_global_exception_hooks()
-    webhook_mode = os.getenv("WEBHOOK_MODE", "").lower() in ("true", "1", "yes")
+    webhook_env = os.getenv("WEBHOOK_MODE", "").strip().lower()
+    if webhook_env in ("true", "1", "yes"):
+        webhook_mode = True
+    elif webhook_env in ("false", "0", "no"):
+        webhook_mode = False
+    else:
+        webhook_mode = bool((os.getenv("SPACE_HOST") or "").strip())
     if webhook_mode:
         from app.webhook import run_webhook_server
 
