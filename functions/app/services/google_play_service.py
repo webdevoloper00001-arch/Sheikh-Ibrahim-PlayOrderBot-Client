@@ -33,6 +33,11 @@ logger = logging.getLogger("PlayOrderBot.Services.GooglePlay")
 
 SCOPES = ["https://www.googleapis.com/auth/androidpublisher"]
 
+# Global lock & pacing timestamp to serialize all googleapiclient / httplib2 / OpenSSL calls
+# across threads and prevent C-level heap corruption (_ssl.c / free(): corrupted unsorted chunks).
+_GLOBAL_GP_API_LOCK = threading.RLock()
+_LAST_GP_API_CALL_TS: float = 0.0
+
 
 class VerificationStatus(str, Enum):
     VERIFIED = "VERIFIED"
@@ -140,7 +145,23 @@ class GooglePlayService:
         self.settings_service = settings_service
         self.retry_delays = tuple(float(d) for d in retry_delays) if retry_delays is not None else (0.4, 1.0)
         self._client_lock = threading.Lock()
-        self._api_semaphore = threading.BoundedSemaphore(16)
+        self._api_semaphore = threading.BoundedSemaphore(1)
+
+    def _execute_serialized(self, request_builder: Any) -> Any:
+        """Executes a Google Play API request strictly serialized across all threads."""
+        global _LAST_GP_API_CALL_TS
+        with _GLOBAL_GP_API_LOCK:
+            with self._api_semaphore:
+                if not getattr(self, "_injected_client", False):
+                    now = time.monotonic()
+                    gap = 0.3 - (now - _LAST_GP_API_CALL_TS)
+                    if gap > 0:
+                        time.sleep(gap)
+                try:
+                    return request_builder().execute()
+                finally:
+                    if not getattr(self, "_injected_client", False):
+                        _LAST_GP_API_CALL_TS = time.monotonic()
 
     def _resolve_effective_credentials(self) -> Tuple[Optional[Dict[str, Any]], Optional[Path], str]:
         """
@@ -364,11 +385,13 @@ class GooglePlayService:
         )
 
         try:
-            response = client.purchases().products().get(
-                packageName=pkg,
-                productId=sku,
-                token=tok,
-            ).execute()
+            response = self._execute_serialized(
+                lambda: client.purchases().products().get(
+                    packageName=pkg,
+                    productId=sku,
+                    token=tok,
+                )
+            )
         except HttpError as err:
             status_code = err.resp.status
             logger.warning(
@@ -505,12 +528,14 @@ class GooglePlayService:
             body: Dict[str, Any] = {}
             if developer_payload:
                 body["developerPayload"] = developer_payload
-            client.purchases().products().acknowledge(
-                packageName=package_name.strip(),
-                productId=product_id.strip(),
-                token=purchase_token.strip(),
-                body=body,
-            ).execute()
+            self._execute_serialized(
+                lambda: client.purchases().products().acknowledge(
+                    packageName=package_name.strip(),
+                    productId=product_id.strip(),
+                    token=purchase_token.strip(),
+                    body=body,
+                )
+            )
             logger.info("Successfully acknowledged purchase for package=%s, sku=%s", package_name, product_id)
             return True
         except Exception as exc:
@@ -532,11 +557,13 @@ class GooglePlayService:
 
         try:
             client = self._get_client()
-            client.purchases().products().consume(
-                packageName=package_name.strip(),
-                productId=product_id.strip(),
-                token=purchase_token.strip(),
-            ).execute()
+            self._execute_serialized(
+                lambda: client.purchases().products().consume(
+                    packageName=package_name.strip(),
+                    productId=product_id.strip(),
+                    token=purchase_token.strip(),
+                )
+            )
             logger.info("Successfully consumed purchase for package=%s, sku=%s", package_name, product_id)
             return True
         except Exception as exc:
@@ -687,11 +714,12 @@ class GooglePlayService:
             for attempt in range(1, max_attempts + 1):
                 try:
                     active_client = self._get_client()
-                    with self._api_semaphore:
-                        res = active_client.orders().get(
+                    res = self._execute_serialized(
+                        lambda: active_client.orders().get(
                             packageName=candidate_pkg,
                             orderId=norm_id,
-                        ).execute()
+                        )
+                    )
                     response = res
                     matched_pkg = candidate_pkg
                     break
@@ -1050,7 +1078,9 @@ class GooglePlayService:
                         request_params["type"] = type_
 
                     voided_resource = client.purchases().voidedpurchases()
-                    response = voided_resource.list(**request_params).execute()
+                    response = self._execute_serialized(
+                        lambda: voided_resource.list(**request_params)
+                    )
 
                     items = response.get("voidedPurchases") or []
                     for item in items:

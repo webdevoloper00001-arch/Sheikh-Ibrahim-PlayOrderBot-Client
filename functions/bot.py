@@ -475,8 +475,12 @@ def main() -> None:
             interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "3600")))
         except ValueError:
             interval = 3600.0
-        _time.sleep(8.0)
-        logger.info("Polling mode immediate refund watcher started (interval=%ss).", interval)
+        try:
+            startup_delay = max(0.0, float(os.getenv("REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90")))
+        except ValueError:
+            startup_delay = 90.0
+        _time.sleep(startup_delay)
+        logger.info("Polling mode immediate refund watcher started (interval=%ss, startup_delay=%ss).", interval, startup_delay)
         while True:
             try:
                 ord_svc = application.bot_data.get("order_service")

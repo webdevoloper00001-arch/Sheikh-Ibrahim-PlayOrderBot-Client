@@ -3733,6 +3733,57 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         b2 = ls.get_authoritative_user_balance(uid)
         self.assertEqual(b2["available_paisa"], 25000)
 
+    def test_49_serialized_google_play_gateway_and_90s_watcher_delay(self):
+        import threading
+        import time
+        from pathlib import Path
+        from unittest.mock import MagicMock
+        from app.services.google_play_service import GooglePlayService
+
+        # 1. GooglePlayService._execute_serialized never overlaps across concurrent threads
+        active = 0
+        max_active = 0
+        count_lock = threading.Lock()
+
+        def _slow_exec():
+            nonlocal active, max_active
+            with count_lock:
+                active += 1
+                max_active = max(max_active, active)
+            time.sleep(0.03)
+            with count_lock:
+                active -= 1
+            return {"orderId": "GPA.1111-2222-3333-44444", "state": "PROCESSED", "lineItems": [{"productId": "sku"}]}
+
+        mock_client = MagicMock()
+        mock_client.orders.return_value.get.return_value.execute.side_effect = _slow_exec
+        gp_svc = GooglePlayService(
+            owned_packages={"com.example.app"},
+            service_account_info={"type": "service_account", "project_id": "p", "client_email": "a@b.iam.gserviceaccount.com", "private_key": "k"},
+            service_client=mock_client,
+        )
+        gp_svc._order_lookup_cache.clear()
+
+        threads = [
+            threading.Thread(
+                target=gp_svc.verify_order_by_id,
+                args=(f"GPA.1111-2222-3333-4444{i}",),
+                kwargs={"package_name": "com.example.app", "bypass_cache": True},
+            )
+            for i in range(4)
+        ]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=5.0)
+        self.assertEqual(max_active, 1)
+
+        # 2. Startup delay of 90s configured in both webhook.py and bot.py
+        wh_src = Path("app/webhook.py").read_text(encoding="utf-8")
+        bot_src = Path("bot.py").read_text(encoding="utf-8")
+        self.assertIn('REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90"', wh_src)
+        self.assertIn('REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90"', bot_src)
+
 
 if __name__ == "__main__":
     unittest.main()

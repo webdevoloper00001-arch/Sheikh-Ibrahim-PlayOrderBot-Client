@@ -4179,23 +4179,23 @@ class OrderService:
                 to_verify = [o for o in active_approved[:max(1, max_live_verify)] if o.get("order_code")]
 
                 if to_verify:
-                    from concurrent.futures import ThreadPoolExecutor, as_completed
-                    with ThreadPoolExecutor(max_workers=min(8, len(to_verify))) as pool:
-                        fut_map = {
-                            pool.submit(self.sync_order_refund_status, o["order_code"], order_obj=o): o["order_code"]
-                            for o in to_verify
-                        }
-                        for fut in as_completed(fut_map):
-                            code = str(fut_map[fut])
-                            live_checked += 1
-                            self._order_refund_verified_ts[code] = _time.time()
-                            try:
-                                triggered, _, _ = fut.result()
-                                if triggered:
-                                    live_refunded += 1
-                                    refunded += 1
-                            except Exception as sync_exc:
-                                logger.debug("Parallel reconcile sync error for %s: %s", code, sync_exc)
+                    try:
+                        pace_sec = max(0.0, float(_os.getenv("REFUND_VERIFY_PACE_SECONDS", "0.3")))
+                    except (TypeError, ValueError):
+                        pace_sec = 0.3
+                    for idx, o_item in enumerate(to_verify):
+                        if idx > 0 and pace_sec > 0:
+                            _time.sleep(pace_sec)
+                        code = str(o_item["order_code"])
+                        live_checked += 1
+                        self._order_refund_verified_ts[code] = _time.time()
+                        try:
+                            triggered, _, _ = self.sync_order_refund_status(code, order_obj=o_item)
+                            if triggered:
+                                live_refunded += 1
+                                refunded += 1
+                        except Exception as sync_exc:
+                            logger.debug("Sequential reconcile sync error for %s: %s", code, sync_exc)
 
             done_ts = _time.time()
             self._last_global_reconcile_at = done_ts

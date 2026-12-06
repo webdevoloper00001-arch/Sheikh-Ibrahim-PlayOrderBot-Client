@@ -1581,32 +1581,39 @@ def run_webhook_server(host: str = "0.0.0.0", port: Optional[int] = None) -> Non
 
         threading.Thread(target=_bg_registration_verifier, name="bg-webhook-verifier", daemon=True).start()
 
-        # Background live refund watcher: polls Google Play Voided Purchases API + live orders.get continuously
+        # Background live refund watcher: polls Google Play Voided Purchases API + live orders.get sequentially
         def _bg_refund_watcher() -> None:
-            if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
-                return
             try:
-                interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "3600")))
-            except ValueError:
-                interval = 3600.0
-            if stop_event.wait(timeout=8.0):
-                return
-            logger.info("Background immediate refund watcher started (interval=%ss).", interval)
-            while not stop_event.is_set():
+                if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
+                    return
                 try:
-                    active_app = app or get_webhook_application()
-                    bd = getattr(active_app, "bot_data", None) or {}
-                    ord_svc = bd.get("order_service")
-                    if ord_svc is not None and hasattr(ord_svc, "reconcile_voided_purchases"):
-                        gp_svc = getattr(ord_svc, "google_play_service", None)
-                        if gp_svc is not None and gp_svc.has_credentials():
-                            stats = ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=40)
-                            if stats.get("refunded", 0) > 0:
-                                logger.info("Background refund watcher detected & processed %s refund(s).", stats.get("refunded"))
-                except Exception as r_exc:
-                    logger.warning("Background refund watcher iteration error: %s", r_exc)
-                if stop_event.wait(timeout=interval):
-                    break
+                    interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "3600")))
+                except ValueError:
+                    interval = 3600.0
+                try:
+                    startup_delay = max(0.0, float(os.getenv("REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90")))
+                except ValueError:
+                    startup_delay = 90.0
+                if stop_event.wait(timeout=startup_delay):
+                    return
+                logger.info("Background immediate refund watcher started (interval=%ss, startup_delay=%ss).", interval, startup_delay)
+                while not stop_event.is_set():
+                    try:
+                        active_app = app or get_webhook_application()
+                        bd = getattr(active_app, "bot_data", None) or {}
+                        ord_svc = bd.get("order_service")
+                        if ord_svc is not None and hasattr(ord_svc, "reconcile_voided_purchases"):
+                            gp_svc = getattr(ord_svc, "google_play_service", None)
+                            if gp_svc is not None and gp_svc.has_credentials():
+                                stats = ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=40)
+                                if stats.get("refunded", 0) > 0:
+                                    logger.info("Background refund watcher detected & processed %s refund(s).", stats.get("refunded"))
+                    except Exception as r_exc:
+                        logger.warning("Background refund watcher iteration error: %s", r_exc)
+                    if stop_event.wait(timeout=interval):
+                        break
+            except Exception as outer_exc:
+                logger.warning("Background refund watcher exited safely: %s", outer_exc)
 
         threading.Thread(target=_bg_refund_watcher, name="bg-refund-watcher", daemon=True).start()
 
