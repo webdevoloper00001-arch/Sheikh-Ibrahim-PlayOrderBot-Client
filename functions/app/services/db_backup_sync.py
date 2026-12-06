@@ -59,8 +59,26 @@ def is_hf_backup_enabled() -> bool:
     return bool(token and repo_id)
 
 
+def _ensure_writable_hf_cache() -> None:
+    """Ensures HF_HOME points to a writable directory (default /tmp/hf_cache)."""
+    hf_home = (os.getenv("HF_HOME") or "").strip()
+    if not hf_home:
+        hf_home = str(Path(tempfile.gettempdir()) / "hf_cache")
+        os.environ["HF_HOME"] = hf_home
+    try:
+        Path(hf_home).mkdir(parents=True, exist_ok=True)
+    except OSError:
+        fallback = Path(tempfile.gettempdir()) / "hf_cache"
+        try:
+            fallback.mkdir(parents=True, exist_ok=True)
+            os.environ["HF_HOME"] = str(fallback)
+        except OSError:
+            pass
+
+
 def _get_hf_api(token: str) -> Any:
     """Lazily imports and instantiates huggingface_hub.HfApi."""
+    _ensure_writable_hf_cache()
     from huggingface_hub import HfApi
     return HfApi(token=token)
 
@@ -122,25 +140,29 @@ def restore_db_from_hf_if_needed(
     """
     On startup (before initializing repositories), downloads the latest verified
     SQLite backup from `HF_BACKUP_REPO` if the local DB is missing or empty.
-    Never overwrites a non-empty local database.
+    Never overwrites a non-empty local database and never raises on startup.
     """
     if db_path is None:
         return {"status": "SKIPPED_NO_PATH", "restored": False}
 
-    target = Path(db_path)
-    with _state_lock:
-        global _last_db_path
-        _last_db_path = target
+    try:
+        target = Path(db_path)
+        with _state_lock:
+            global _last_db_path
+            _last_db_path = target
 
-    if not is_hf_backup_enabled() and hf_api is None:
-        return {"status": "DISABLED", "restored": False}
+        if not is_hf_backup_enabled() and hf_api is None:
+            return {"status": "DISABLED", "restored": False}
 
-    token, repo_id, filename = _get_hf_config()
-    if hf_api is None and (not token or not repo_id):
-        return {"status": "DISABLED", "restored": False}
+        token, repo_id, filename = _get_hf_config()
+        if hf_api is None and (not token or not repo_id):
+            return {"status": "DISABLED", "restored": False}
 
-    if not _is_local_db_empty_or_missing(target):
-        return {"status": "LOCAL_DB_POPULATED", "restored": False}
+        if not _is_local_db_empty_or_missing(target):
+            return {"status": "LOCAL_DB_POPULATED", "restored": False}
+    except Exception as exc:
+        logger.warning("Startup HF SQLite restore pre-check skipped: %s", exc)
+        return {"status": "PRECHECK_ERROR", "restored": False, "error": str(exc)}
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="hf_db_restore_"))
     try:
@@ -322,27 +344,30 @@ def start_periodic_backup_worker(
 ) -> None:
     """Starts a background daemon thread that flushes dirty SQLite backups every `interval_seconds`."""
     global _periodic_thread, _last_db_path
-    with _state_lock:
-        if db_path is not None:
-            _last_db_path = Path(db_path)
-        if not is_hf_backup_enabled():
-            return
-        if _periodic_thread is not None and _periodic_thread.is_alive():
-            return
-        _periodic_stop.clear()
-        interval = max(10.0, float(interval_seconds))
+    try:
+        with _state_lock:
+            if db_path is not None:
+                _last_db_path = Path(db_path)
+            if not is_hf_backup_enabled():
+                return
+            if _periodic_thread is not None and _periodic_thread.is_alive():
+                return
+            _periodic_stop.clear()
+            interval = max(10.0, float(interval_seconds))
 
-        def _worker() -> None:
-            logger.info("Started HF SQLite periodic backup worker (interval=%ss).", interval)
-            while not _periodic_stop.wait(interval):
-                try:
-                    upload_backup_to_hf(db_path=_last_db_path, reason="periodic_300s", force=False)
-                except Exception as exc:
-                    logger.debug("Periodic HF SQLite backup note: %s", exc)
+            def _worker() -> None:
+                logger.info("Started HF SQLite periodic backup worker (interval=%ss).", interval)
+                while not _periodic_stop.wait(interval):
+                    try:
+                        upload_backup_to_hf(db_path=_last_db_path, reason="periodic_300s", force=False)
+                    except Exception as exc:
+                        logger.debug("Periodic HF SQLite backup note: %s", exc)
 
-        t = threading.Thread(target=_worker, daemon=True, name="hf-db-periodic-backup")
-        _periodic_thread = t
-        t.start()
+            t = threading.Thread(target=_worker, daemon=True, name="hf-db-periodic-backup")
+            _periodic_thread = t
+            t.start()
+    except Exception as exc:
+        logger.warning("Failed to start HF SQLite periodic backup worker: %s", exc)
 
 
 def flush_backup_now(

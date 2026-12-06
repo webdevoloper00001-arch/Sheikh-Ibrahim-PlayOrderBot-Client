@@ -27,6 +27,22 @@ except ImportError:
 logger = logging.getLogger("PlayOrderBot.Config")
 
 
+def _ensure_writable_db_path(candidate: Path) -> Path:
+    """Returns `candidate` if its parent dir is writable; otherwise falls back to temp dir."""
+    try:
+        candidate.parent.mkdir(parents=True, exist_ok=True)
+        if os.access(candidate.parent, os.W_OK):
+            return candidate
+    except OSError as exc:
+        logger.warning("Database directory %s is not writable (%s); falling back to temp dir.", candidate.parent, exc)
+    import tempfile
+    fallback_dir = Path(tempfile.gettempdir()) / "playorderbot_data"
+    fallback_dir.mkdir(parents=True, exist_ok=True)
+    fallback_path = fallback_dir / candidate.name
+    logger.warning("Using writable fallback database path: %s", fallback_path)
+    return fallback_path
+
+
 def resolve_database_path(base_dir: Optional[Path] = None) -> Path:
     """
     Resolves the authoritative SQLite database path without ever abandoning existing data.
@@ -40,18 +56,19 @@ def resolve_database_path(base_dir: Optional[Path] = None) -> Path:
         raw = os.getenv(env_key, "").strip()
         if raw:
             p = Path(raw)
-            return p if p.is_absolute() else (root / p)
+            resolved = p if p.is_absolute() else (root / p)
+            return _ensure_writable_db_path(resolved)
 
     db_candidate = root / "data" / "playorderbot.db"
     sqlite_candidate = root / "data" / "playorderbot.sqlite"
     try:
         if db_candidate.exists() and db_candidate.stat().st_size > 0:
-            return db_candidate
+            return _ensure_writable_db_path(db_candidate)
         if sqlite_candidate.exists() and sqlite_candidate.stat().st_size > 0:
-            return sqlite_candidate
+            return _ensure_writable_db_path(sqlite_candidate)
     except OSError:
         pass
-    return db_candidate
+    return _ensure_writable_db_path(db_candidate)
 
 
 @dataclass(frozen=True)
@@ -195,9 +212,11 @@ class AppConfig:
 
     def ensure_directories(self) -> None:
         """Create runtime data directories safely if they do not exist."""
-        self.data_dir.mkdir(parents=True, exist_ok=True)
-        self.database_path.parent.mkdir(parents=True, exist_ok=True)
-        self.evidence_dir.mkdir(parents=True, exist_ok=True)
+        for d in (self.data_dir, self.database_path.parent, self.evidence_dir):
+            try:
+                d.mkdir(parents=True, exist_ok=True)
+            except OSError as exc:
+                logger.warning("Could not create directory %s: %s", d, exc)
 
 
 def _parse_bool_env(env_name: str, default: bool = True) -> bool:

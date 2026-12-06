@@ -7,6 +7,7 @@ ENV PYTHONUNBUFFERED=1
 ENV PYTHONMALLOC=malloc
 ENV WEBHOOK_MAX_CONCURRENT_REQUESTS=32
 ENV PORT=7860
+ENV HF_HOME=/tmp/hf_cache
 
 # Create non-root user (UID 1000 required by Hugging Face Spaces)
 RUN useradd -m -u 1000 user
@@ -20,8 +21,8 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application source code (sensitive/test files excluded via .dockerignore)
 COPY --chown=user:user . .
 
-# Ensure writable data directory for SQLite DB & WAL files under UID 1000
-RUN mkdir -p /app/data && chown -R user:user /app
+# Ensure writable data, evidence, and HF cache directories under UID 1000 (and Render)
+RUN mkdir -p /app/data /app/evidence /tmp/hf_cache && chown -R user:user /app /tmp/hf_cache && chmod -R 777 /tmp/hf_cache
 
 USER user
 ENV HOME=/home/user \

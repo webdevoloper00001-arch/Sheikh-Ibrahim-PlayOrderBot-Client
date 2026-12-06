@@ -647,7 +647,6 @@ class SQLiteRepository(BaseRepository):
         self.use_mock = use_mock
         if db_path is not None:
             self.db_path = Path(db_path)
-            self.db = Database(self.db_path)
             self._persist_enabled = True
         elif not use_mock:
             explicit_path = (
@@ -663,12 +662,29 @@ class SQLiteRepository(BaseRepository):
                 else:
                     explicit_path = str(sq_cand)
             self.db_path = Path(explicit_path)
-            self.db = Database(self.db_path)
             self._persist_enabled = True
         else:
             self.db_path = Path("data/playorderbot.sqlite")
-            self.db = Database(self.db_path)
             self._persist_enabled = False
+
+        try:
+            self.db_path.parent.mkdir(parents=True, exist_ok=True)
+            if not os.access(self.db_path.parent, os.W_OK):
+                raise PermissionError(f"Directory not writable: {self.db_path.parent}")
+            self.db = Database(self.db_path)
+        except OSError as db_perm_exc:
+            import tempfile
+            fallback_dir = Path(tempfile.gettempdir()) / "playorderbot_data"
+            fallback_dir.mkdir(parents=True, exist_ok=True)
+            fallback_path = fallback_dir / self.db_path.name
+            logger.warning(
+                "SQLite path %s not writable (%s); falling back to %s",
+                self.db_path,
+                db_perm_exc,
+                fallback_path,
+            )
+            self.db_path = fallback_path
+            self.db = Database(self.db_path)
 
         explicit_project = project_id or os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT") or "sqlite-local"
         self.project_id = explicit_project
