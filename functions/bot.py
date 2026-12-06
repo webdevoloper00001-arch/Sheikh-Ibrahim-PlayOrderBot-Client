@@ -13,7 +13,7 @@ Features:
 import logging
 import os
 import sys
-from typing import Any, Optional
+from typing import Any, Dict, Optional
 from dotenv import load_dotenv
 from telegram import Update
 from telegram.request import HTTPXRequest
