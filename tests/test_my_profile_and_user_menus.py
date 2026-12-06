@@ -3548,6 +3548,151 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(r2.order_id, "GPA.3355-4444-3333-22222")
         self.assertEqual(mock_client.orders.return_value.get.call_count, 1)
 
+    def test_47_bot_and_admin_balance_parity_across_all_mutations(self):
+        import asyncio
+        import json
+        from types import SimpleNamespace
+        from unittest.mock import AsyncMock, MagicMock
+        from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request, reset_session_runtime
+        from app.handlers.user_handlers import show_profile, start_withdrawal
+        from app.services.ledger_service import LedgerService
+        from app.services.order_service import OrderService
+        from app.services.payout_service import PayoutService
+        from app.services.settings_service import SettingsService
+        from app.services.user_service import UserService
+
+        reset_session_runtime()
+        uid = 99441122
+        uname = "parity_user_9944"
+        us = UserService(firestore_repo=self.repo)
+        ls = LedgerService(firestore_repo=self.repo)
+        ss = SettingsService(firestore_repo=self.repo)
+        osvc = OrderService(firestore_repo=self.repo, ledger_service=ls, settings_service=ss)
+        psvc = PayoutService(firestore_repo=self.repo, ledger_service=ls, settings_service=ss)
+        us.get_or_create_user(uid, uname, "Parity User")
+
+        sess = AdminSessionManager(firestore_repo=self.repo)
+        admin_id = 889904
+        tok, _ = sess.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "super_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+
+        def _assert_all_surfaces_match(expected_bdt_int_or_str, expected_paisa):
+            # 1. LedgerService.compute_user_balance_summary
+            summary = ls.compute_user_balance_summary(uid, username=uname)
+            self.assertEqual(summary["available_paisa"], expected_paisa)
+
+            # 2. Bot My Profile
+            msg_prof = MagicMock()
+            msg_prof.reply_text = AsyncMock()
+            upd_prof = SimpleNamespace(
+                effective_user=SimpleNamespace(id=uid, username=uname, first_name="Parity User"),
+                effective_message=msg_prof,
+                callback_query=None,
+            )
+            ctx = SimpleNamespace(
+                bot_data={
+                    "user_service": us,
+                    "ledger_service": ls,
+                    "settings_service": ss,
+                    "order_service": osvc,
+                    "payout_service": psvc,
+                    "firestore_repo": self.repo,
+                },
+                user_data={},
+            )
+            asyncio.run(show_profile(upd_prof, ctx))
+            prof_text = msg_prof.reply_text.call_args.args[0]
+            self.assertIn(f"Total: {expected_bdt_int_or_str} BDT", prof_text)
+
+            # 3. Admin Users list
+            st_l, _, body_l = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users?search={uid}",
+                headers={"Authorization": f"Bearer {tok}"},
+                body_bytes=b"",
+                firestore_repo=self.repo,
+                ledger_service=ls,
+                user_service=us,
+                admin_ids={admin_id},
+            )
+            self.assertEqual(st_l, 200)
+            users_list = json.loads(body_l.decode("utf-8")).get("users", [])
+            self.assertTrue(users_list)
+            self.assertEqual(users_list[0]["balance_minor"], expected_paisa)
+
+            # 4. Admin User Inspector
+            st_i, _, body_i = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users/{uid}",
+                headers={"Authorization": f"Bearer {tok}"},
+                body_bytes=b"",
+                firestore_repo=self.repo,
+                ledger_service=ls,
+                user_service=us,
+                order_service=osvc,
+                payout_service=psvc,
+                admin_ids={admin_id},
+            )
+            self.assertEqual(st_i, 200)
+            insp = json.loads(body_i.decode("utf-8"))
+            self.assertEqual(insp["user"]["balance_minor"], expected_paisa)
+
+            # 5. Stored users doc matches
+            u_doc = self.repo.get_user(uid)
+            self.assertEqual(int(u_doc.get("balance_paisa", 0)), expected_paisa)
+
+        # Step A: Order Verified (+10000 paisa = 100 BDT)
+        self.repo.client.collection("orders").document("ORD-PARITY-1").set({
+            "id": "ORD-PARITY-1",
+            "order_code": "ORD-PARITY-1",
+            "order_id_normalized": "GPA.9944-1111-2222-00001",
+            "user_id": uid,
+            "telegram_id": uid,
+            "submission_status": "PENDING_REVIEW",
+            "financial_status": "UNCREDITED",
+            "item_type": "GPC",
+            "list_price": 1.0,
+            "reward_amount_minor": 10000,
+        })
+        self.assertTrue(self.repo.atomic_credit_order(uid, "ORD-PARITY-1", 10000, item_type="GPC", order_updates={"order_id_normalized": "GPA.9944-1111-2222-00001"}))
+        _assert_all_surfaces_match("100", 10000)
+
+        # Step B: Withdrawal Requested (-10000 paisa -> 0 paisa = 0 BDT)
+        ok_wd, res_wd = self.repo.atomic_reserve_payout(uid, "WD-PARITY-1", 10000, "bKash", "01700000000")
+        self.assertTrue(ok_wd, f"atomic_reserve_payout failed: {res_wd}")
+        _assert_all_surfaces_match("0", 0)
+
+        # Step C: Withdrawal Rejected (+10000 paisa back -> 10000 paisa = 100 BDT)
+        self.assertTrue(self.repo.atomic_reject_payout("WD-PARITY-1", admin_id, "Test reject")[0])
+        _assert_all_surfaces_match("100", 10000)
+
+        # Step D: Admin Manual Adjustment (+5000 paisa -> 15000 paisa = 150 BDT)
+        st_adj, _, _ = handle_admin_api_request(
+            method="POST",
+            path=f"/api/admin/users/{uid}/adjust-balance",
+            headers={"Authorization": f"Bearer {tok}", "Content-Type": "application/json"},
+            body_bytes=json.dumps({"direction": "CREDIT", "amount_paisa": 5000, "reason": "Parity test"}).encode("utf-8"),
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_adj, 200)
+        _assert_all_surfaces_match("150", 15000)
+
+        # Step E: Order Refund (-10000 paisa -> 5000 paisa = 50 BDT)
+        ok_ref, _ = self.repo.atomic_refund_order("ORD-PARITY-1", admin_id, "Refund test")
+        self.assertTrue(ok_ref)
+        _assert_all_surfaces_match("50", 5000)
+
+        # Step F: Startup reconciliation keeps drifted users.balance_paisa aligned
+        self.repo.update_user(uid, balance_paisa=999999, available_paisa=999999, balance_minor=999999)
+        ls.reconcile_user_balances_if_needed()
+        _assert_all_surfaces_match("50", 5000)
+
 
 if __name__ == "__main__":
     unittest.main()

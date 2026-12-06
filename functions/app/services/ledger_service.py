@@ -464,17 +464,20 @@ class LedgerService:
                 pass
 
         # Check both BalanceDAO (ledger_balances) and repository balances collection across all user aliases.
-        # If any candidate has a settled/paid/reserved zero balance (lifetime_paid_paisa > 0 and available_paisa == 0),
-        # prefer that canonical settled state over any stale alias/other-collection 500 BDT doc.
+        # Prefer active positive balance on primary key candidates[0]; otherwise prefer settled zero over stale alias docs.
         settled_zero_match = None
         first_active_match = None
+        primary_key_str = str(candidates[0]).strip() if candidates else ""
         repo_balances_map = (getattr(self.firestore_repo, "_mock_data", None) or {}).get("balances", {}) if self.firestore_repo is not None else {}
         for k in candidates:
+            is_primary = (str(k).strip() == primary_key_str)
             bal_dao_res = self.get_user_balance(k)
             bal_raw_res = repo_balances_map.get(str(k).strip()) if isinstance(repo_balances_map, dict) else None
             for cand_b in (bal_raw_res, bal_dao_res):
                 if _has_activity(cand_b):
                     norm_b = _normalize(cand_b)
+                    if is_primary and norm_b["available_paisa"] > 0:
+                        return norm_b
                     if norm_b["available_paisa"] == 0 and (norm_b["lifetime_paid_paisa"] > 0 or norm_b["reserved_paisa"] > 0):
                         if settled_zero_match is None:
                             settled_zero_match = norm_b
@@ -555,6 +558,62 @@ class LedgerService:
             except Exception:
                 pass
         return canonical
+
+    def compute_user_balance_summary(
+        self,
+        user_id: Any,
+        username: Optional[str] = None,
+        user_record: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """
+        Single shared canonical balance summary helper used across Bot and Admin Panel.
+        Returns exact integer paisa fields (`available_paisa`, `reserved_paisa`,
+        `withdrawn_pending_paisa`, `withdrawn_paid_paisa`, `earned_paisa`,
+        `manual_adjustment_paisa`, `refunded_paisa`, `lifetime_credited_paisa`,
+        `lifetime_paid_paisa`) and `available_bdt`.
+        """
+        canon = self.get_authoritative_user_balance(
+            user_id=user_id,
+            username=username,
+            user_record=user_record,
+        )
+        avail = int(canon.get("available_paisa", 0) or 0)
+        res = int(canon.get("reserved_paisa", 0) or 0)
+        lt_cred = int(canon.get("lifetime_credited_paisa", 0) or 0)
+        lt_paid = int(canon.get("lifetime_paid_paisa", 0) or 0)
+        refunded_paisa = int(canon.get("refunded_balance_paisa", 0) or 0)
+        manual_adj = 0
+        if self.firestore_repo is not None and hasattr(self.firestore_repo, "list_ledger_transactions_for_user"):
+            try:
+                txs = self.firestore_repo.list_ledger_transactions_for_user(user_id, limit=500) or []
+                for tx in txs:
+                    if not isinstance(tx, dict):
+                        continue
+                    etype = str(tx.get("entry_type") or "").upper()
+                    amt = int(tx.get("amount_minor") or tx.get("amount_paisa") or 0)
+                    if etype in ("ADMIN_ADJUSTMENT", "ADMIN_CREDIT", "ADMIN_DEBIT", "MANUAL_ADJUSTMENT"):
+                        manual_adj += amt
+                    elif etype in ("REVERSAL", "REFUND"):
+                        refunded_paisa = max(refunded_paisa, abs(amt))
+            except Exception:
+                pass
+        return {
+            **canon,
+            "available_paisa": avail,
+            "reserved_paisa": res,
+            "withdrawn_pending_paisa": res,
+            "withdrawn_paid_paisa": lt_paid,
+            "earned_paisa": max(0, lt_cred - max(0, manual_adj)),
+            "manual_adjustment_paisa": manual_adj,
+            "refunded_paisa": refunded_paisa,
+            "lifetime_credited_paisa": lt_cred,
+            "lifetime_paid_paisa": lt_paid,
+            "available_bdt": avail / 100.0,
+        }
+
+    def reconcile_user_balances_if_needed(self, limit: int = 2000) -> int:
+        """Idempotent startup reconciliation alias."""
+        return self.reconcile_all_user_balances(limit=limit)
 
     def reconcile_all_user_balances(self, limit: int = 2000) -> int:
         """

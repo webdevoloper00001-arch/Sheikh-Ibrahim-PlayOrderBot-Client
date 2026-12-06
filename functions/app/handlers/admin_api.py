@@ -5339,6 +5339,8 @@ def _handle_admin_api_request_inner(
                                     ex_rs = int(existing_bv.get("reserved_paisa", 0) or 0)
                                     if ex_av == 0 and (ex_lp > 0 or ex_rs > 0):
                                         continue
+                                    if _bcn != "balances" and (ex_av != 0 or ex_lp != 0 or ex_rs != 0):
+                                        continue
                                 bulk_bal_map[dk_l] = bv
                                 if bv.get("user_id") is not None:
                                     uk_l = str(bv["user_id"]).strip().lower()
@@ -5430,6 +5432,7 @@ def _handle_admin_api_request_inner(
                     cand_keys = _collect_user_balance_keys(u_item, uid)
                     settled_zero = None
                     first_active = None
+                    primary_uid_s = str(uid).strip()
                     for ck in cand_keys:
                         b_cand = bulk_bal_map.get(str(ck).strip().lower())
                         if isinstance(b_cand, dict):
@@ -5438,6 +5441,10 @@ def _handle_admin_api_request_inner(
                             _lc = int(b_cand.get("lifetime_credited_paisa", 0) or 0)
                             _lp = int(b_cand.get("lifetime_paid_paisa", 0) or 0)
                             if _av != 0 or _rs != 0 or _lc != 0 or _lp != 0:
+                                if str(ck).strip() == primary_uid_s and _av > 0:
+                                    first_active = b_cand
+                                    settled_zero = None
+                                    break
                                 if _av == 0 and (_lp > 0 or _rs > 0):
                                     if settled_zero is None:
                                         settled_zero = b_cand
@@ -7176,6 +7183,11 @@ def _handle_admin_api_request_inner(
                             )
                         except Exception:
                             pass
+                if hasattr(repo, "_sync_user_balance_aliases"):
+                    try:
+                        repo._sync_user_balance_aliases(resolved_uid, updated_bal)
+                    except Exception:
+                        pass
 
                 # Resolve numeric Telegram chat_id (including linked orders/withdrawals for handle-keyed users)
                 # and deliver direct Telegram notification safely without affecting the committed transaction.

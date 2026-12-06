@@ -196,6 +196,11 @@ def create_application(
 
     user_service = UserService(db, firestore_repo=firestore_repo)
     ledger_service = LedgerService(db, firestore_repo=firestore_repo)
+    if firestore_repo is not None and os.getenv("DISABLE_STARTUP_RECONCILE", "").strip().lower() not in ("1", "true", "yes"):
+        try:
+            ledger_service.reconcile_user_balances_if_needed()
+        except Exception as rec_exc:
+            logger.warning("Startup balance reconciliation note: %s", rec_exc)
     google_play_service = GooglePlayService(
         service_account_path=app_config.google_service_account_path,
         service_account_info=app_config.google_service_account_info,

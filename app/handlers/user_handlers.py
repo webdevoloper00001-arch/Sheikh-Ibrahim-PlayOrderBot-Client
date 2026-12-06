@@ -74,6 +74,38 @@ WITHDRAW_METHOD, WITHDRAW_WALLET, WITHDRAW_AMOUNT, WITHDRAW_CONFIRM = range(10, 
 WALLET_METHOD, WALLET_INPUT = range(20, 22)
 
 
+def _resolve_bot_canonical_balance(
+    ls: Any,
+    repo: Any,
+    uid: Any,
+    username: Optional[str] = None,
+    user_record: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Resolves the canonical balance dict matching My Profile & Admin Panel."""
+    if ls is not None and hasattr(ls, "get_authoritative_user_balance"):
+        try:
+            res = ls.get_authoritative_user_balance(uid, username=username, user_record=user_record)
+            if isinstance(res, dict):
+                return res
+        except Exception:
+            pass
+    if ls is not None and hasattr(ls, "get_user_balance"):
+        try:
+            res = ls.get_user_balance(uid)
+            if isinstance(res, dict):
+                return res
+        except Exception:
+            pass
+    if repo is not None and hasattr(repo, "get_user_balance"):
+        try:
+            res = repo.get_user_balance(uid)
+            if isinstance(res, dict):
+                return res
+        except Exception:
+            pass
+    return {"available_paisa": 0, "reserved_paisa": 0, "lifetime_credited_paisa": 0, "lifetime_paid_paisa": 0}
+
+
 def get_user_lang(update: Update, context: ContextTypes.DEFAULT_TYPE) -> str:
     cfg = context.bot_data.get("config") if context and context.bot_data else None
     if cfg and getattr(cfg, "enforce_english", False) is True and type(cfg).__name__ == "AppConfig":
@@ -720,7 +752,13 @@ async def show_balance(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     ss: SettingsService = context.bot_data["settings_service"]
 
     profile = us.get_or_create_user(user.id, user.username, user.first_name)
-    bal = ls.get_user_balance(profile["id"])
+    bal = _resolve_bot_canonical_balance(
+        ls,
+        context.bot_data.get("firestore_repo"),
+        profile["id"],
+        username=getattr(user, "username", None),
+        user_record=profile,
+    )
     min_payout_bdt = ss.get_int("min_payout_bdt_paisa", 5000) / 100.0
 
     text = get_message(
@@ -1493,7 +1531,8 @@ async def order_confirmed(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             final_paisa = order_row.get("reward_amount_minor", reward_paisa) if (order_row and isinstance(order_row, dict)) else reward_paisa
             reward_bdt = f"{final_paisa / 100.0:.2f}"
             repo = getattr(os_, "firestore_repo", None) or context.bot_data.get("firestore_repo")
-            bal = repo.get_user_balance(uid) if repo else {}
+            ls_ord = context.bot_data.get("ledger_service")
+            bal = _resolve_bot_canonical_balance(ls_ord, repo, uid, username=getattr(update.effective_user, "username", None))
             ack_text = generate_order_summary(
                 order_row if (order_row and isinstance(order_row, dict)) else None,
                 order_id=order_code,
@@ -1652,10 +1691,18 @@ async def start_withdrawal(update: Update, context: ContextTypes.DEFAULT_TYPE) -
     if u_min is not None and int(u_min) > 0:
         min_payout_paisa = int(u_min)
         min_payout_bdt = min_payout_paisa / 100.0
-    bal = ls.get_user_balance(uid)
-    min_payout_bdt = ss.get_int("min_payout_bdt_paisa", 5000) / 100.0
+    bal = _resolve_bot_canonical_balance(
+        ls,
+        context.bot_data.get("firestore_repo"),
+        uid,
+        username=getattr(user, "username", None),
+        user_record=profile,
+    )
+    if u_min is None or int(u_min or 0) <= 0:
+        min_payout_paisa = ss.get_int("min_payout_bdt_paisa", 5000)
+        min_payout_bdt = min_payout_paisa / 100.0
 
-    if bal["available_paisa"] < ss.get_int("min_payout_bdt_paisa", 5000):
+    if bal["available_paisa"] < min_payout_paisa:
         err_msg = (
             f"❌ **{get_message('withdraw_error_amount', lang)}**\n\n"
             f"• বর্তমান ব্যালান্স: {bal['available_paisa'] / 100.0:.2f} BDT\n"
@@ -1772,7 +1819,12 @@ async def withdraw_wallet_received(update: Update, context: ContextTypes.DEFAULT
         )
         return ConversationHandler.END
 
-    bal = ls.get_user_balance(uid)
+    bal = _resolve_bot_canonical_balance(
+        ls,
+        context.bot_data.get("firestore_repo"),
+        uid,
+        username=getattr(update.effective_user, "username", None) if update else None,
+    )
     available_paisa = bal.get("available_paisa", 0)
     min_paisa = ss.get_int("min_payout_bdt_paisa", 5000) if ss else 5000
 
@@ -1849,7 +1901,12 @@ async def withdraw_amount_received(update: Update, context: ContextTypes.DEFAULT
         )
         return ConversationHandler.END
 
-    bal = ls.get_user_balance(uid)
+    bal = _resolve_bot_canonical_balance(
+        ls,
+        context.bot_data.get("firestore_repo"),
+        uid,
+        username=getattr(update.effective_user, "username", None) if update else None,
+    )
     min_paisa = ss.get_int("min_payout_bdt_paisa", 5000)
 
     if amount_paisa < min_paisa or amount_paisa > bal["available_paisa"]:
@@ -3608,7 +3665,13 @@ async def ref_handle_withdraw_amount_input(update: Update, context: ContextTypes
     if u_min is not None and int(u_min) > 0:
         min_payout_paisa = int(u_min)
         min_payout_bdt = min_payout_paisa / 100.0
-    bal = ls.get_user_balance(uid)
+    bal = _resolve_bot_canonical_balance(
+        ls,
+        context.bot_data.get("firestore_repo"),
+        uid,
+        username=getattr(update.effective_user, "username", None) if update else None,
+        user_record=profile,
+    )
     avail_paisa = bal.get("available_paisa", 0)
     avail_bdt = avail_paisa / 100.0
 

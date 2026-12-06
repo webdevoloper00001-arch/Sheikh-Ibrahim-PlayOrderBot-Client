@@ -1582,22 +1582,35 @@ class SQLiteRepository(BaseRepository):
         if not uid_str:
             return
         clean_bal = dict(balance_dict)
+        avail_val = int(clean_bal.get("available_paisa", 0) or 0)
+        res_val = int(clean_bal.get("reserved_paisa", 0) or 0)
+        lp_val = int(clean_bal.get("lifetime_paid_paisa", 0) or 0)
+
         self._mock_data["balances"][uid_str] = clean_bal
+        if self._persist_enabled:
+            self._persist_doc("balances", uid_str, clean_bal)
+
         lb_col = self._mock_data.get("ledger_balances")
         if isinstance(lb_col, dict):
             lb_col[uid_str] = dict(clean_bal)
+            if self._persist_enabled:
+                self._persist_doc("ledger_balances", uid_str, dict(clean_bal))
 
         # Keep users doc summary fields consistent (without overwriting unrelated fields)
         u_doc = self._mock_data.get("users", {}).get(uid_str)
+        if not isinstance(u_doc, dict) and self._persist_enabled:
+            u_doc = self._read_fresh_doc("users", uid_str)
         uname_clean = ""
         if isinstance(u_doc, dict):
             u_copy = dict(u_doc)
-            u_copy["available_paisa"] = int(clean_bal.get("available_paisa", 0) or 0)
-            u_copy["balance_paisa"] = int(clean_bal.get("available_paisa", 0) or 0)
-            u_copy["balance_minor"] = int(clean_bal.get("available_paisa", 0) or 0)
-            u_copy["reserved_paisa"] = int(clean_bal.get("reserved_paisa", 0) or 0)
-            u_copy["lifetime_paid_paisa"] = int(clean_bal.get("lifetime_paid_paisa", 0) or 0)
+            u_copy["available_paisa"] = avail_val
+            u_copy["balance_paisa"] = avail_val
+            u_copy["balance_minor"] = avail_val
+            u_copy["reserved_paisa"] = res_val
+            u_copy["lifetime_paid_paisa"] = lp_val
             self._mock_data["users"][uid_str] = u_copy
+            if self._persist_enabled:
+                self._persist_doc("users", uid_str, u_copy)
             uname_clean = str(u_copy.get("username") or "").strip().lstrip("@")
 
         # Sync any existing alias balance docs (e.g. @username or username) in BOTH balances & ledger_balances
@@ -1607,7 +1620,14 @@ class SQLiteRepository(BaseRepository):
                 if isinstance(bal_col, dict):
                     for alias_k in (f"@{uname_clean}", uname_clean, f"@{uname_clean.lower()}", uname_clean.lower()):
                         if alias_k != uid_str and alias_k in bal_col:
-                            bal_col[alias_k] = dict(clean_bal)
+                            alias_copy = dict(clean_bal)
+                            bal_col[alias_k] = alias_copy
+                            if self._persist_enabled:
+                                self._persist_doc(col_name, alias_k, alias_copy)
+        try:
+            self.invalidate_users_cache(uid_str)
+        except Exception:
+            pass
 
     def atomic_credit_order(
         self,
@@ -3291,6 +3311,15 @@ class SQLiteRepository(BaseRepository):
             try:
                 res = _txn(transaction)
                 if isinstance(res, tuple) and res[0] is True:
+                    try:
+                        o_snap = self.client.collection("orders").document(order_code).get()
+                        o_uid = (o_snap.to_dict() or {}).get("user_id") if getattr(o_snap, "exists", False) else None
+                        if o_uid is not None:
+                            b_snap_after = self.client.collection("balances").document(str(o_uid)).get()
+                            if getattr(b_snap_after, "exists", False):
+                                self._sync_user_balance_aliases(o_uid, b_snap_after.to_dict() or {})
+                    except Exception:
+                        pass
                     self.invalidate_orders_cache()
                     self.invalidate_disputes_cache()
                     self.invalidate_users_cache()
@@ -3437,6 +3466,9 @@ class SQLiteRepository(BaseRepository):
                 "user_id": uid,
                 "telegram_id": uid,
                 "available_paisa": new_avail,
+                "reserved_paisa": int(b.get("reserved_paisa", 0) or 0),
+                "lifetime_credited_paisa": int(b.get("lifetime_credited_paisa", 0) or 0),
+                "lifetime_paid_paisa": int(b.get("lifetime_paid_paisa", 0) or 0),
                 "outstanding_recovery_paisa": new_debt,
                 "refunded_balance_paisa": new_refunded_bdt,
                 "available_gpc": new_avail_gpc,
@@ -3445,6 +3477,7 @@ class SQLiteRepository(BaseRepository):
                 "refunded_coupon": new_ref_coupon,
                 "updated_at": now_str,
             }
+            self._sync_user_balance_aliases(uid, b_dict[str(uid)])
 
             o["status"] = "refunded"
             o["refund_status"] = "refunded"
