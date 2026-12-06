@@ -10,7 +10,7 @@ import io
 import logging
 import re
 import time
-from typing import Any, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 import uuid
 import telegram.error
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update

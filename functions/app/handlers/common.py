@@ -5,6 +5,7 @@ and centralized callback routing for user operations.
 """
 
 import logging
+from typing import Optional
 from telegram import Update
 from telegram.ext import ContextTypes
 from config import AppConfig
