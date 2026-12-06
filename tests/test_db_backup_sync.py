@@ -1,0 +1,173 @@
+"""Unit tests for Hugging Face Spaces SQLite backup & startup restore (app.services.db_backup_sync)."""
+
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+import time
+import unittest
+from unittest.mock import MagicMock, patch
+
+from app.services.db_backup_sync import (
+    create_online_sqlite_backup,
+    flush_backup_now,
+    is_hf_backup_enabled,
+    mark_db_dirty,
+    reset_backup_sync_runtime,
+    restore_db_from_hf_if_needed,
+    upload_backup_to_hf,
+    verify_sqlite_integrity,
+)
+
+
+def _create_sample_sqlite_db(path: Path, with_user_row: bool = True) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    try:
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS kv_store (collection TEXT, doc_id TEXT, data_json TEXT, updated_at TEXT, PRIMARY KEY (collection, doc_id))"
+        )
+        if with_user_row:
+            conn.execute(
+                "INSERT OR REPLACE INTO kv_store VALUES (?, ?, ?, ?)",
+                ("users", "12345", '{"telegram_id": 12345, "balance_paisa": 50000}', "2026-12-06 00:00:00"),
+            )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+class TestDbBackupSync(unittest.TestCase):
+    def setUp(self):
+        reset_backup_sync_runtime()
+        self.tmp_dir = Path(tempfile.mkdtemp(prefix="test_hf_db_sync_"))
+        self._orig_env = {
+            k: os.environ.get(k)
+            for k in ("HF_TOKEN", "HF_BACKUP_REPO", "HF_BACKUP_FILENAME", "DISABLE_HF_BACKUP_SYNC")
+        }
+
+    def tearDown(self):
+        reset_backup_sync_runtime()
+        for k, v in self._orig_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.tmp_dir, ignore_errors=True)
+
+    def test_01_graceful_noop_when_hf_env_unset(self):
+        os.environ.pop("HF_TOKEN", None)
+        os.environ.pop("HF_BACKUP_REPO", None)
+        os.environ.pop("DISABLE_HF_BACKUP_SYNC", None)
+        self.assertFalse(is_hf_backup_enabled())
+
+        db_path = self.tmp_dir / "missing.sqlite"
+        res_restore = restore_db_from_hf_if_needed(db_path)
+        self.assertEqual(res_restore["status"], "DISABLED")
+        self.assertFalse(res_restore["restored"])
+
+        mark_db_dirty(db_path=db_path, reason="test_offline", debounce_seconds=0.05)
+        res_upload = upload_backup_to_hf(db_path=db_path, reason="test_offline")
+        self.assertEqual(res_upload["status"], "DISABLED")
+        self.assertFalse(res_upload["uploaded"])
+
+    def test_02_startup_restore_with_integrity_check(self):
+        os.environ["HF_TOKEN"] = "hf_test_token"
+        os.environ["HF_BACKUP_REPO"] = "user/playorderbot-db-backup"
+        os.environ.pop("DISABLE_HF_BACKUP_SYNC", None)
+
+        # Create a valid remote backup file
+        remote_src = self.tmp_dir / "remote_valid.sqlite"
+        _create_sample_sqlite_db(remote_src, with_user_row=True)
+
+        # Mock HfApi.hf_hub_download to copy remote_src into local_dir
+        mock_api = MagicMock()
+
+        def _fake_download(repo_id, filename, repo_type, local_dir):
+            dst = Path(local_dir) / filename
+            shutil.copy2(remote_src, dst)
+            return str(dst)
+
+        mock_api.hf_hub_download.side_effect = _fake_download
+
+        target_db = self.tmp_dir / "data" / "playorderbot.sqlite"
+        res = restore_db_from_hf_if_needed(target_db, hf_api=mock_api)
+        self.assertTrue(res["restored"])
+        self.assertEqual(res["status"], "RESTORED")
+        self.assertTrue(verify_sqlite_integrity(target_db))
+
+        # Verify restored data is intact
+        conn = sqlite3.connect(str(target_db))
+        try:
+            cnt = conn.execute("SELECT COUNT(*) FROM kv_store WHERE collection='users'").fetchone()[0]
+            self.assertEqual(cnt, 1)
+        finally:
+            conn.close()
+
+        # Calling again when local DB is already populated must NOT overwrite
+        mock_api.hf_hub_download.reset_mock()
+        res2 = restore_db_from_hf_if_needed(target_db, hf_api=mock_api)
+        self.assertFalse(res2["restored"])
+        self.assertEqual(res2["status"], "LOCAL_DB_POPULATED")
+        mock_api.hf_hub_download.assert_not_called()
+
+    def test_03_startup_restore_rejects_corrupted_backup(self):
+        os.environ["HF_TOKEN"] = "hf_test_token"
+        os.environ["HF_BACKUP_REPO"] = "user/playorderbot-db-backup"
+        os.environ.pop("DISABLE_HF_BACKUP_SYNC", None)
+
+        corrupt_src = self.tmp_dir / "corrupt.sqlite"
+        corrupt_src.write_bytes(b"NOT_A_VALID_SQLITE_FILE_1234567890")
+
+        mock_api = MagicMock()
+
+        def _fake_download(repo_id, filename, repo_type, local_dir):
+            dst = Path(local_dir) / filename
+            shutil.copy2(corrupt_src, dst)
+            return str(dst)
+
+        mock_api.hf_hub_download.side_effect = _fake_download
+
+        target_db = self.tmp_dir / "data" / "playorderbot.sqlite"
+        res = restore_db_from_hf_if_needed(target_db, hf_api=mock_api)
+        self.assertFalse(res["restored"])
+        self.assertEqual(res["status"], "INTEGRITY_CHECK_FAILED")
+        self.assertFalse(target_db.exists())
+
+    def test_04_debounced_backup_and_online_sqlite_backup_upload(self):
+        os.environ["HF_TOKEN"] = "hf_test_token"
+        os.environ["HF_BACKUP_REPO"] = "user/playorderbot-db-backup"
+        os.environ.pop("DISABLE_HF_BACKUP_SYNC", None)
+
+        local_db = self.tmp_dir / "data" / "playorderbot.sqlite"
+        _create_sample_sqlite_db(local_db, with_user_row=True)
+
+        # Direct online backup check
+        bak_out = self.tmp_dir / "bak_test.sqlite"
+        self.assertTrue(create_online_sqlite_backup(local_db, bak_out))
+        self.assertTrue(verify_sqlite_integrity(bak_out))
+
+        mock_api = MagicMock()
+        with patch("app.services.db_backup_sync._get_hf_api", return_value=mock_api):
+            # Trigger multiple rapid dirty marks; debounced timer should coalesce into 1 upload
+            mark_db_dirty(db_path=local_db, reason="order_verified", debounce_seconds=0.15)
+            mark_db_dirty(db_path=local_db, reason="withdrawal_requested", debounce_seconds=0.15)
+            mark_db_dirty(db_path=local_db, reason="payout_paid", debounce_seconds=0.15)
+            time.sleep(0.45)
+
+        self.assertEqual(mock_api.upload_file.call_count, 1)
+        call_kwargs = mock_api.upload_file.call_args.kwargs
+        self.assertEqual(call_kwargs["repo_id"], "user/playorderbot-db-backup")
+        self.assertEqual(call_kwargs["repo_type"], "dataset")
+        self.assertEqual(call_kwargs["path_in_repo"], "playorderbot_backup.sqlite")
+
+        # Subsequent flush when clean should not re-upload
+        with patch("app.services.db_backup_sync._get_hf_api", return_value=mock_api):
+            res_clean = flush_backup_now(db_path=local_db, reason="shutdown")
+        self.assertEqual(res_clean["status"], "SKIPPED_CLEAN")
+        self.assertEqual(mock_api.upload_file.call_count, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

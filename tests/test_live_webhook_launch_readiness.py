@@ -284,7 +284,9 @@ class TestLiveWebhookLaunchReadiness(unittest.TestCase):
 
         dockerfile_text = Path("Dockerfile").read_text(encoding="utf-8")
         self.assertIn("FROM python:3.12-slim", dockerfile_text)
-        self.assertIn("EXPOSE 8080", dockerfile_text)
+        self.assertIn("EXPOSE 7860", dockerfile_text)
+        self.assertIn("useradd -m -u 1000 user", dockerfile_text)
+        self.assertIn("USER user", dockerfile_text)
         self.assertIn('CMD ["python", "bot.py"]', dockerfile_text)
 
         dockerignore_lines = {

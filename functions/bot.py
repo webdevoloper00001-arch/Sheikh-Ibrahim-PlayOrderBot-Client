@@ -159,6 +159,12 @@ def create_application(
     if firestore_repo is None:
         from app.database.sqlite_repo import SQLiteRepository
 
+        try:
+            from app.services.db_backup_sync import restore_db_from_hf_if_needed
+            restore_db_from_hf_if_needed(getattr(app_config, "database_path", None))
+        except Exception as hf_restore_exc:
+            logger.warning("Startup HF SQLite restore check note: %s", hf_restore_exc)
+
         firestore_repo = SQLiteRepository(db_path=getattr(app_config, "database_path", None), use_mock=False)
         try:
             from app.services.backup_service import BackupService
@@ -170,6 +176,11 @@ def create_application(
             )
         except Exception as restore_exc:
             logger.warning("Startup auto-restore check note: %s", restore_exc)
+        try:
+            from app.services.db_backup_sync import start_periodic_backup_worker
+            start_periodic_backup_worker(getattr(firestore_repo, "db_path", None))
+        except Exception as hf_worker_exc:
+            logger.warning("HF periodic backup worker note: %s", hf_worker_exc)
         ok, verify_msg = firestore_repo.verify_connection()
         if not ok:
             logger.warning("SQLite repository startup verification note: %s", verify_msg)
@@ -401,13 +412,13 @@ def main() -> None:
     if webhook_mode:
         from app.webhook import run_webhook_server
 
-        raw_port = (os.getenv("PORT") or "8080").strip()
+        raw_port = (os.getenv("PORT") or "7860").strip()
         try:
             port = int(raw_port)
             if not (1 <= port <= 65535):
-                port = 8080
+                port = 7860
         except ValueError:
-            port = 8080
+            port = 7860
         logger.info("Initializing PlayOrderBot HTTP webhook runner on port %s...", port)
         run_webhook_server(host="0.0.0.0", port=port)
         return

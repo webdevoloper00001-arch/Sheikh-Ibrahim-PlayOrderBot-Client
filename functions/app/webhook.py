@@ -477,6 +477,11 @@ def _shutdown_webhook_runtime() -> None:
                 BackupService.flush_pending_auto_backup(_firestore_repo)
             except Exception as exc:
                 logger.warning("Auto-backup flush on shutdown error: %s", exc)
+            try:
+                from app.services.db_backup_sync import flush_backup_now
+                flush_backup_now(getattr(_firestore_repo, "db_path", None), reason="shutdown")
+            except Exception as exc:
+                logger.warning("HF backup flush on shutdown error: %s", exc)
             if hasattr(_firestore_repo, "checkpoint_wal"):
                 try:
                     _firestore_repo.checkpoint_wal("TRUNCATE")
@@ -508,12 +513,23 @@ def get_webhook_repository() -> Optional[Any]:
         except Exception:
             resolved_db_path = None
 
+        try:
+            from app.services.db_backup_sync import restore_db_from_hf_if_needed
+            restore_db_from_hf_if_needed(resolved_db_path)
+        except Exception as hf_restore_exc:
+            logger.warning("Startup HF SQLite restore check note: %s", hf_restore_exc)
+
         repo = SQLiteRepository(db_path=resolved_db_path, use_mock=False)
         try:
             from app.services.backup_service import BackupService
             BackupService.auto_restore_from_telegram_if_empty(repo, db=getattr(repo, "db", None))
         except Exception as restore_exc:
             logger.warning("Startup auto-restore check note: %s", restore_exc)
+        try:
+            from app.services.db_backup_sync import start_periodic_backup_worker
+            start_periodic_backup_worker(getattr(repo, "db_path", resolved_db_path))
+        except Exception as hf_worker_exc:
+            logger.warning("HF periodic backup worker note: %s", hf_worker_exc)
         try:
             from app.services.settings_service import SettingsService
             from app.services.gpc_coupon_service import GpcCouponService
@@ -1460,8 +1476,16 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
         logger.debug("%s - %s", self.address_string(), format % args)
 
 
-def run_webhook_server(host: str = "0.0.0.0", port: int = 8080) -> None:
-    """Starts a standalone threaded HTTP webhook server (for Render Docker containers or VPS)."""
+def run_webhook_server(host: str = "0.0.0.0", port: Optional[int] = None) -> None:
+    """Starts a standalone threaded HTTP webhook server (for HF Spaces / Docker containers or VPS)."""
+    if port is None:
+        raw_port = (os.getenv("PORT") or "7860").strip()
+        try:
+            port = int(raw_port)
+            if not (1 <= port <= 65535):
+                port = 7860
+        except ValueError:
+            port = 7860
     expected_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip().strip("'\"").strip()
     allow_insecure = os.getenv("ALLOW_INSECURE_WEBHOOK_IN_TESTS", "").strip().lower() in ("true", "1", "yes")
     if not expected_secret and not allow_insecure:
