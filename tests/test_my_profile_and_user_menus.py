@@ -3693,6 +3693,46 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         ls.reconcile_user_balances_if_needed()
         _assert_all_surfaces_match("50", 5000)
 
+    def test_48_health_under_5ms_wal_pragmas_and_balance_ttl_cache(self):
+        import time
+        from pathlib import Path
+        import tempfile
+        from app.database.connection import Database
+        from app.services.ledger_service import LedgerService
+        from app.webhook import handle_webhook_request
+
+        # 1. GET /health responds in <5ms without DB or HF calls (warm call)
+        handle_webhook_request("GET", "/health", {}, b"")
+        t0 = time.perf_counter()
+        st, hdrs, body = handle_webhook_request("GET", "/health", {}, b"")
+        elapsed_ms = (time.perf_counter() - t0) * 1000.0
+        self.assertEqual(st, 200)
+        self.assertIn(b'"status": "ok"', body)
+        self.assertLess(elapsed_ms, 5.0)
+
+        # 2. Database WAL PRAGMAs verified
+        with tempfile.TemporaryDirectory() as td:
+            db = Database(Path(td) / "pragma_test.db")
+            with db.get_connection() as conn:
+                jm = str(conn.execute("PRAGMA journal_mode;").fetchone()[0]).lower()
+                cs = int(conn.execute("PRAGMA cache_size;").fetchone()[0])
+                ts = int(conn.execute("PRAGMA temp_store;").fetchone()[0])
+                self.assertEqual(jm, "wal")
+                self.assertEqual(cs, -16000)
+                self.assertEqual(ts, 2)  # MEMORY
+
+        # 3. LedgerService balance TTL cache invalidates immediately on write
+        ls = LedgerService(firestore_repo=self.repo)
+        ls.invalidate_balance_cache()
+        uid = 99887711
+        self.repo.update_user(uid, username="ttl_user", balance_paisa=0)
+        b1 = ls.get_authoritative_user_balance(uid)
+        self.assertEqual(b1["available_paisa"], 0)
+        self.repo.update_balances(uid, available_paisa=25000, balance_paisa=25000, balance_minor=25000)
+        self.repo.invalidate_users_cache(uid)
+        b2 = ls.get_authoritative_user_balance(uid)
+        self.assertEqual(b2["available_paisa"], 25000)
+
 
 if __name__ == "__main__":
     unittest.main()

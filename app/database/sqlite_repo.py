@@ -553,6 +553,11 @@ class SQLiteRepository(BaseRepository):
             cls._disputes_cache["docs"] = None
             cls._disputes_cache["timestamp"] = 0.0
         cls._clear_all_read_caches()
+        try:
+            from app.services.ledger_service import LedgerService
+            LedgerService.invalidate_balance_cache(telegram_id)
+        except Exception:
+            pass
 
     @classmethod
     def invalidate_order_cache(cls) -> None:
@@ -564,6 +569,11 @@ class SQLiteRepository(BaseRepository):
             cls._withdrawals_cache["docs"] = None
             cls._withdrawals_cache["timestamp"] = 0.0
         cls._clear_all_read_caches()
+        try:
+            from app.services.ledger_service import LedgerService
+            LedgerService.invalidate_balance_cache(telegram_id)
+        except Exception:
+            pass
 
     @classmethod
     def invalidate_withdrawal_cache(cls) -> None:
@@ -583,6 +593,11 @@ class SQLiteRepository(BaseRepository):
             else:
                 cls._user_profile_cache.clear()
         cls._clear_all_read_caches()
+        try:
+            from app.services.ledger_service import LedgerService
+            LedgerService.invalidate_balance_cache(telegram_id)
+        except Exception:
+            pass
 
     @classmethod
     def invalidate_user_cache(cls, telegram_id: Optional[int] = None) -> None:

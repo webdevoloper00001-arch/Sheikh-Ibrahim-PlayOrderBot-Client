@@ -13,8 +13,21 @@ from app.database.connection import Database
 logger = logging.getLogger("PlayOrderBot.Services.Ledger")
 
 
+_BALANCE_TTL_CACHE: Dict[Tuple[int, str, str], Tuple[float, Dict[str, Any]]] = {}
+_BALANCE_TTL_SECONDS = 5.0
+
+
 class LedgerService:
     _runtime_entries: List[Dict[str, Any]] = []
+
+    @classmethod
+    def invalidate_balance_cache(cls, user_id: Optional[Any] = None) -> None:
+        if user_id is None:
+            _BALANCE_TTL_CACHE.clear()
+            return
+        uid_s = str(user_id).strip()
+        for k in [k for k in list(_BALANCE_TTL_CACHE.keys()) if k[1] == uid_s or k[2] == uid_s]:
+            _BALANCE_TTL_CACHE.pop(k, None)
 
     def __init__(
         self,
@@ -269,6 +282,12 @@ class LedgerService:
         Resolves the authoritative user balance across numeric telegram_id,
         handle keys (@username / username), and user record fallbacks.
         """
+        import time as _time_bal
+        _bal_cache_key = (id(self.firestore_repo), str(user_id).strip(), str(username or "").strip().lower())
+        _cached_bal = _BALANCE_TTL_CACHE.get(_bal_cache_key)
+        if _cached_bal is not None and (_time_bal.time() - _cached_bal[0]) < _BALANCE_TTL_SECONDS and user_record is None:
+            return dict(_cached_bal[1])
+
         candidates: list = []
 
         def _add_candidate(val: Any) -> None:
@@ -485,8 +504,10 @@ class LedgerService:
                         first_active_match = norm_b
 
         if settled_zero_match is not None:
+            _BALANCE_TTL_CACHE[(id(self.firestore_repo), str(user_id).strip(), str(username or "").strip().lower())] = (_time.time(), dict(settled_zero_match))
             return settled_zero_match
         if first_active_match is not None:
+            _BALANCE_TTL_CACHE[(id(self.firestore_repo), str(user_id).strip(), str(username or "").strip().lower())] = (_time.time(), dict(first_active_match))
             return first_active_match
 
         # Fallback to users.balance_paisa / available_paisa ONLY if no payouts already settled/reserved it
@@ -544,6 +565,7 @@ class LedgerService:
         Idempotently aligns `balances`, `users`, and handle-alias balance docs to the
         canonical authoritative balance without deleting any historical records.
         """
+        self.invalidate_balance_cache(user_id)
         canonical = self.get_authoritative_user_balance(
             user_id=user_id,
             username=username,

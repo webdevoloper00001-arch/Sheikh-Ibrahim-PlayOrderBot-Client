@@ -348,13 +348,22 @@ _bg_thread: Optional[threading.Thread] = None
 _firestore_repo: Optional[Any] = None
 _bot_app: Optional[Any] = None
 
+_HEALTH_JSON_CACHE: Optional[Tuple[str, bytes]] = None
+
+
 def _get_health_json() -> bytes:
+    global _HEALTH_JSON_CACHE
+    env_bname = (os.getenv("BOT_DISPLAY_NAME") or "").strip()
+    if _HEALTH_JSON_CACHE is not None and _HEALTH_JSON_CACHE[0] == env_bname:
+        return _HEALTH_JSON_CACHE[1]
     try:
         from config import get_bot_display_name
         bname = get_bot_display_name()
     except Exception:
         bname = "PlayOrderBot"
-    return json.dumps({"status": "ok", "service": bname}).encode("utf-8")
+    payload = json.dumps({"status": "ok", "service": bname}).encode("utf-8")
+    _HEALTH_JSON_CACHE = (env_bname, payload)
+    return payload
 
 
 HEALTH_JSON = _get_health_json()
@@ -1355,7 +1364,11 @@ def handle_webhook_request(
         loop = _get_or_start_loop()
         future = asyncio.run_coroutine_threadsafe(_process_update_with_persistence(app, update), loop)
         try:
-            future.result(timeout=2.0)
+            inline_wait = max(0.02, float(os.getenv("WEBHOOK_INLINE_WAIT_SECONDS", "0.25")))
+        except ValueError:
+            inline_wait = 0.25
+        try:
+            future.result(timeout=inline_wait)
             processing_succeeded = True
             if repo is not None and claim_token is not None and hasattr(repo, "complete_webhook_update"):
                 if not repo.complete_webhook_update(update_id, claim_token):
