@@ -3457,7 +3457,12 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertTrue(json.loads(b_u.decode("utf-8"))["success"])
 
     def test_45_outbound_telegram_notification_and_error_dedup_60s(self):
+        import sys
         from unittest.mock import AsyncMock, MagicMock, patch
+        try:
+            import dotenv  # noqa: F401
+        except ImportError:
+            sys.modules.setdefault("dotenv", MagicMock())
         import bot as bot_mod
         from app.handlers.admin_api import _NOTIF_DEDUP_TS, _safe_send_telegram_notification
 
