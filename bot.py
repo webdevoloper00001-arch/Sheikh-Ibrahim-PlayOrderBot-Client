@@ -159,23 +159,26 @@ def create_application(
     if firestore_repo is None:
         from app.database.sqlite_repo import SQLiteRepository
 
+        hf_restored = False
         try:
             from app.services.db_backup_sync import restore_db_from_hf_if_needed
-            restore_db_from_hf_if_needed(getattr(app_config, "database_path", None))
+            hf_res = restore_db_from_hf_if_needed(getattr(app_config, "database_path", None))
+            hf_restored = bool(isinstance(hf_res, dict) and hf_res.get("restored"))
         except Exception as hf_restore_exc:
             logger.warning("Startup HF SQLite restore check note: %s", hf_restore_exc)
 
         firestore_repo = SQLiteRepository(db_path=getattr(app_config, "database_path", None), use_mock=False)
-        try:
-            from app.services.backup_service import BackupService
-            BackupService.auto_restore_from_telegram_if_empty(
-                firestore_repo,
-                db=getattr(firestore_repo, "db", None),
-                admin_ids=getattr(app_config, "admin_ids", None),
-                bot_token=getattr(app_config, "bot_token", None),
-            )
-        except Exception as restore_exc:
-            logger.warning("Startup auto-restore check note: %s", restore_exc)
+        if not hf_restored:
+            try:
+                from app.services.backup_service import BackupService
+                BackupService.auto_restore_from_telegram_if_empty(
+                    firestore_repo,
+                    db=getattr(firestore_repo, "db", None),
+                    admin_ids=getattr(app_config, "admin_ids", None),
+                    bot_token=getattr(app_config, "bot_token", None),
+                )
+            except Exception as restore_exc:
+                logger.warning("Startup auto-restore check note: %s", restore_exc)
         try:
             from app.services.db_backup_sync import start_periodic_backup_worker
             start_periodic_backup_worker(getattr(firestore_repo, "db_path", None))
@@ -410,9 +413,33 @@ def create_application(
     return application
 
 
+def _install_global_exception_hooks() -> None:
+    """Ensure uncaught thread/process exceptions are logged cleanly."""
+    import threading as _threading
+
+    def _sys_hook(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        logger.error("Uncaught exception: %s", exc_value, exc_info=(exc_type, exc_value, exc_tb))
+
+    def _thread_hook(args):
+        logger.error(
+            "Uncaught background thread exception in %s: %s",
+            getattr(args.thread, "name", "unknown"),
+            args.exc_value,
+            exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+        )
+
+    sys.excepthook = _sys_hook
+    if hasattr(_threading, "excepthook"):
+        _threading.excepthook = _thread_hook
+
+
 def main() -> None:
     """Main function to launch PlayOrderBot in polling or webhook mode."""
     load_dotenv(override=False)
+    _install_global_exception_hooks()
     webhook_mode = os.getenv("WEBHOOK_MODE", "").lower() in ("true", "1", "yes")
     if webhook_mode:
         from app.webhook import run_webhook_server

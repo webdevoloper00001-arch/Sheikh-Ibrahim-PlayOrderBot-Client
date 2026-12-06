@@ -3718,7 +3718,7 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
                 cs = int(conn.execute("PRAGMA cache_size;").fetchone()[0])
                 ts = int(conn.execute("PRAGMA temp_store;").fetchone()[0])
                 self.assertEqual(jm, "wal")
-                self.assertEqual(cs, -16000)
+                self.assertEqual(cs, -4000)
                 self.assertEqual(ts, 2)  # MEMORY
 
         # 3. LedgerService balance TTL cache invalidates immediately on write

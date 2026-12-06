@@ -45,7 +45,7 @@ class Database:
             "PRAGMA journal_mode = WAL;",
             "PRAGMA synchronous = NORMAL;",
             "PRAGMA busy_timeout = 30000;",
-            "PRAGMA cache_size = -16000;",
+            "PRAGMA cache_size = -4000;",
             "PRAGMA temp_store = MEMORY;",
             "PRAGMA mmap_size = 0;",
         ):

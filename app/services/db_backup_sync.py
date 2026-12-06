@@ -17,6 +17,7 @@ tests run without network calls or errors.
 
 from __future__ import annotations
 
+import gc
 import logging
 import os
 from pathlib import Path
@@ -31,7 +32,7 @@ logger = logging.getLogger("PlayOrderBot.Services.DbBackupSync")
 
 DEFAULT_BACKUP_FILENAME = "playorderbot_backup.sqlite"
 DEFAULT_DEBOUNCE_SECONDS = 15.0
-DEFAULT_PERIODIC_SECONDS = 300.0
+DEFAULT_PERIODIC_SECONDS = 900.0
 
 _state_lock = threading.Lock()
 _upload_lock = threading.Lock()
@@ -165,6 +166,7 @@ def restore_db_from_hf_if_needed(
         return {"status": "PRECHECK_ERROR", "restored": False, "error": str(exc)}
 
     tmp_dir = Path(tempfile.mkdtemp(prefix="hf_db_restore_"))
+    staged: Optional[Path] = None
     try:
         api = hf_api or _get_hf_api(token)
         downloaded_path_str = api.hf_hub_download(
@@ -213,7 +215,13 @@ def restore_db_from_hf_if_needed(
         logger.warning("Startup HF SQLite restore skipped/unavailable (%s/%s): %s", repo_id, filename, exc)
         return {"status": "NOT_FOUND_OR_ERROR", "restored": False, "error": str(exc)}
     finally:
+        if staged is not None and staged.exists():
+            try:
+                staged.unlink()
+            except OSError:
+                pass
         shutil.rmtree(tmp_dir, ignore_errors=True)
+        gc.collect()
 
 
 def create_online_sqlite_backup(src_db_path: Path, dest_backup_path: Path) -> bool:
@@ -299,6 +307,7 @@ def upload_backup_to_hf(
             return {"status": "ERROR", "uploaded": False, "error": str(exc)}
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
+            gc.collect()
 
 
 def mark_db_dirty(

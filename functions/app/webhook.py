@@ -408,9 +408,18 @@ def _get_or_start_loop() -> asyncio.AbstractEventLoop:
             ready = threading.Event()
             startup_errors: list[BaseException] = []
 
+            def _loop_exception_handler(_loop: Any, context: Dict[str, Any]) -> None:
+                exc = context.get("exception")
+                msg = context.get("message", "Unhandled asyncio loop exception")
+                if exc is not None:
+                    logger.error("Asyncio loop exception (%s): %s", msg, exc, exc_info=exc)
+                else:
+                    logger.error("Asyncio loop error: %s", msg)
+
             def _runner() -> None:
                 try:
                     asyncio.set_event_loop(loop)
+                    loop.set_exception_handler(_loop_exception_handler)
                     loop.call_soon(ready.set)
                     loop.run_forever()
                 except BaseException as exc:
@@ -522,18 +531,21 @@ def get_webhook_repository() -> Optional[Any]:
         except Exception:
             resolved_db_path = None
 
+        hf_restored = False
         try:
             from app.services.db_backup_sync import restore_db_from_hf_if_needed
-            restore_db_from_hf_if_needed(resolved_db_path)
+            hf_res = restore_db_from_hf_if_needed(resolved_db_path)
+            hf_restored = bool(isinstance(hf_res, dict) and hf_res.get("restored"))
         except Exception as hf_restore_exc:
             logger.warning("Startup HF SQLite restore check note: %s", hf_restore_exc)
 
         repo = SQLiteRepository(db_path=resolved_db_path, use_mock=False)
-        try:
-            from app.services.backup_service import BackupService
-            BackupService.auto_restore_from_telegram_if_empty(repo, db=getattr(repo, "db", None))
-        except Exception as restore_exc:
-            logger.warning("Startup auto-restore check note: %s", restore_exc)
+        if not hf_restored:
+            try:
+                from app.services.backup_service import BackupService
+                BackupService.auto_restore_from_telegram_if_empty(repo, db=getattr(repo, "db", None))
+            except Exception as restore_exc:
+                logger.warning("Startup auto-restore check note: %s", restore_exc)
         try:
             from app.services.db_backup_sync import start_periodic_backup_worker
             start_periodic_backup_worker(getattr(repo, "db_path", resolved_db_path))
