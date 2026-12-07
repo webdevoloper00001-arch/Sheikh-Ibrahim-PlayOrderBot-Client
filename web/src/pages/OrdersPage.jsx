@@ -705,7 +705,7 @@ export function OrdersPage() {
                           size="sm"
                         >
                           {(() => {
-                            const rawQty = order.product_amount ?? order.quantity ?? order.units ?? order.exact_list_price ?? order.list_price ?? order.rounded_amount ?? order.order_value_usd ?? 1;
+                            const rawQty = order.unit_amount ?? order.product_amount ?? order.quantity ?? order.units ?? order.exact_list_price ?? order.list_price ?? order.rounded_amount ?? order.order_value_usd ?? 1;
                             const cleanQty = Number(Number(rawQty || 1).toFixed(4)).toString();
                             const lbl = String(order.item_type || 'GPC').toUpperCase().includes('COUPON') ? 'Coupon' : 'GPC';
                             return `${cleanQty} ${lbl}`;
@@ -857,7 +857,7 @@ export function OrdersPage() {
                 <span className="text-slate-400 block">Item Classification</span>
                 <span className="font-semibold text-indigo-700">
                   {(() => {
-                    const rawQty = selectedOrder.product_amount ?? selectedOrder.quantity ?? selectedOrder.units ?? selectedOrder.exact_list_price ?? selectedOrder.list_price ?? selectedOrder.rounded_amount ?? selectedOrder.order_value_usd ?? 1;
+                    const rawQty = selectedOrder.unit_amount ?? selectedOrder.product_amount ?? selectedOrder.quantity ?? selectedOrder.units ?? selectedOrder.exact_list_price ?? selectedOrder.list_price ?? selectedOrder.rounded_amount ?? selectedOrder.order_value_usd ?? 1;
                     const cleanQty = Number(Number(rawQty || 1).toFixed(4)).toString();
                     const lbl = String(selectedOrder.item_type || 'GPC').toUpperCase().includes('COUPON') ? 'Coupon' : 'GPC';
                     return `${cleanQty} ${lbl}`;

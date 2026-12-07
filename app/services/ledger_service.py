@@ -759,7 +759,7 @@ class LedgerService:
             itype = str(o.get("item_type") or o.get("category") or "GPC").upper()
             is_coupon = ("COUPON" in itype or "IN_APP" in itype or "PLAY_POINT" in itype)
             qty_d = Decimal("1")
-            for _qk in ("product_amount", "quantity", "units", "exact_list_price", "list_price", "rounded_amount", "order_value_usd", "total_price"):
+            for _qk in ("unit_amount", "product_amount", "quantity", "units", "exact_list_price", "list_price", "rounded_amount", "order_value_usd", "total_price"):
                 _qv = o.get(_qk)
                 if _qv is not None and str(_qv).strip() != "":
                     try:

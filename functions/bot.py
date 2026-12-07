@@ -237,6 +237,7 @@ def create_application(
     order_service = OrderService(db, ledger_service, google_play_service=google_play_service, gpc_coupon_service=gpc_coupon_service, firestore_repo=firestore_repo, settings_service=settings_service)
     try:
         order_service.reconcile_misclassified_gpc_coupon_orders()
+        order_service.reconcile_historical_currency_conversions()
     except Exception as rec_exc:
         logger.warning("Startup order reconciliation note: %s", rec_exc)
 

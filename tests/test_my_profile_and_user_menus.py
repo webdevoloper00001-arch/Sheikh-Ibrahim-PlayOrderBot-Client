@@ -4410,6 +4410,111 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertEqual(fp["available_coupon"], 12)
         self.assertEqual(fp["available_bdt"], 840.0)
 
+    def test_55_historical_currency_reconciliation_and_hkd_10_ratio(self):
+        import json
+        from decimal import Decimal
+        from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request, reset_session_runtime
+        from app.services.gpc_coupon_service import CURRENCY_CONVERSION_RATIOS, GpcCouponService
+        from app.services.ledger_service import LedgerService
+        from app.services.order_service import OrderService
+        from app.services.pricing_service import PricingService
+        from app.services.settings_service import SettingsService
+        from app.services.user_service import UserService
+
+        reset_session_runtime()
+        uid = 8560559055
+        admin_id = 889904
+        us = UserService(firestore_repo=self.repo)
+        ls = LedgerService(firestore_repo=self.repo)
+        ss = SettingsService(firestore_repo=self.repo)
+        ps = PricingService(firestore_repo=self.repo, settings_service=ss)
+        gpc_svc = GpcCouponService(ss, pricing_service=ps)
+        ord_svc = OrderService(
+            ledger_service=ls,
+            gpc_coupon_service=gpc_svc,
+            firestore_repo=self.repo,
+            settings_service=ss,
+        )
+        us.get_or_create_user(uid, "hkd_reconcile_u", "HKD Reconcile")
+
+        # (a) Default HKD ratio is 10.0:1 (never hardcoded 8): 105.00 HKD -> 10.50 units
+        self.assertEqual(CURRENCY_CONVERSION_RATIOS["HKD"], Decimal("10.0"))
+        self.assertEqual(gpc_svc.get_conversion_ratio("HKD"), Decimal("10.0"))
+        self.assertEqual(
+            gpc_svc.calculate_reward_bdt(Decimal("105.00"), "Coupon", category_rate=Decimal("90"), currency="HKD"),
+            Decimal("945.00"),
+        )
+
+        # (b) Seed a historical HKD 105.00 order that was wrongly divided by 8 (13.125 units, 1181.25 BDT = 118125 paisa)
+        self.repo.client.collection("orders").document("ORD-HKD-105").set({
+            "id": "ORD-HKD-105",
+            "order_code": "ORD-HKD-105",
+            "order_id": "GPA.9055-0001-0001-00001",
+            "order_id_normalized": "GPA.9055-0001-0001-00001",
+            "user_id": uid,
+            "telegram_id": uid,
+            "item_type": "COUPON",
+            "currency": "HKD",
+            "list_price": 105.0,
+            "exact_list_price": 105.0,
+            "rounded_amount": 105.0,
+            "applied_conversion_ratio": 8.0,
+            "applied_reward_rate": 90.0,
+            "unit_amount": 13.125,
+            "product_amount": 13.125,
+            "reward_amount_minor": 118125,
+            "submission_status": "APPROVED",
+            "status": "APPROVED",
+            "financial_status": "CREDITED",
+        })
+        self.repo.append_ledger_entry({
+            "entry_code": "TX-HKD-105",
+            "user_id": uid,
+            "entry_type": "ORDER_CREDIT",
+            "amount_minor": 118125,
+            "related_order_id": "ORD-HKD-105",
+            "reference_id": "GPA.9055-0001-0001-00001",
+        })
+        self.repo.invalidate_orders_cache()
+        self.repo.invalidate_users_cache(uid)
+
+        # Run one-time idempotent currency conversion reconciliation
+        res_rec = ord_svc.reconcile_historical_currency_conversions()
+        self.assertEqual(res_rec["status"], "COMPLETED")
+        self.assertEqual(res_rec["updated"], 1)
+
+        # Running again is a strict no-op (ALREADY_COMPLETED)
+        res_rec2 = ord_svc.reconcile_historical_currency_conversions()
+        self.assertEqual(res_rec2["status"], "ALREADY_COMPLETED")
+        self.assertEqual(res_rec2["updated"], 0)
+
+        # Verify order, ledger balance, and Admin Panel all reflect 10.50 Coupon & 945.00 BDT (94500 paisa)
+        ls.invalidate_balance_cache(uid)
+        bal = ls.get_authoritative_user_balance(uid)
+        self.assertEqual(bal["available_paisa"], 94500)
+
+        sess = AdminSessionManager(firestore_repo=self.repo)
+        tok, _ = sess.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "super_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        st_fp, _, body_fp = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}/full-profile",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_fp, 200)
+        fp = json.loads(body_fp.decode("utf-8"))["profile"]
+        self.assertEqual(fp["available_bdt"], 945.0)
+        self.assertAlmostEqual(float(fp["orders"][0]["unit_amount"]), 10.5, places=4)
+        self.assertAlmostEqual(float(fp["orders"][0]["reward_bdt"]), 945.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

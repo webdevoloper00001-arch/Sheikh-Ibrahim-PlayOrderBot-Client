@@ -1808,6 +1808,8 @@ class OrderService:
                 "list_price": float(list_price) if list_price is not None else None,
                 "total_price": float(total_price) if total_price is not None else None,
                 "rounded_amount": float(rounded_amount) if rounded_amount is not None else None,
+                "unit_amount": float((exact_list_price / applied_ratio).quantize(Decimal("0.0001")).normalize()) if (exact_list_price is not None and applied_ratio and applied_ratio > Decimal("0")) else None,
+                "product_amount": float((exact_list_price / applied_ratio).quantize(Decimal("0.0001")).normalize()) if (exact_list_price is not None and applied_ratio and applied_ratio > Decimal("0")) else None,
                 "category_rate": float(category_rate) if category_rate is not None else None,
                 "applied_conversion_ratio": float(applied_ratio) if applied_ratio is not None else None,
                 "applied_reward_rate": float(category_rate) if category_rate is not None else None,
@@ -4451,6 +4453,217 @@ class OrderService:
             "scanned": scanned,
             "corrected": corrected,
             "net_delta_paisa": net_delta_paisa,
+        }
+
+    def reconcile_historical_currency_conversions(self, force: bool = False) -> Dict[str, Any]:
+        """
+        One-time idempotent startup/migration reconciliation pass over historical verified/approved/refunded
+        orders with recorded original currency & list_price:
+        recomputes unit_amount = list_price / active_conversion_ratio from Currency & Pricing,
+        updates differing orders & corresponding ledger entries, and reconciles affected user balances.
+        """
+        repo = self.firestore_repo
+        if repo is None:
+            return {"status": "SKIPPED_NO_REPO", "scanned": 0, "updated": 0}
+
+        if not force and hasattr(repo, "get_setting"):
+            try:
+                if repo.get_setting("currency_conversion_reconciliation_v1_done"):
+                    return {"status": "ALREADY_COMPLETED", "scanned": 0, "updated": 0}
+            except Exception:
+                pass
+
+        from app.services.pricing_service import PricingService
+        p_svc = PricingService(firestore_repo=repo, db=self.db, settings_service=self.settings_service)
+        active_ratios = p_svc.get_active_currency_ratios()
+
+        orders: List[Dict[str, Any]] = []
+        if hasattr(repo, "get_all_orders"):
+            try:
+                orders = repo.get_all_orders() or []
+            except Exception:
+                orders = []
+
+        scanned = 0
+        updated = 0
+        affected_uids: set = set()
+        all_txs: List[Dict[str, Any]] = []
+        if hasattr(repo, "list_all_ledger_transactions"):
+            try:
+                all_txs = repo.list_all_ledger_transactions() or []
+            except Exception:
+                all_txs = []
+
+        for o in orders:
+            if not isinstance(o, dict):
+                continue
+            st = str(o.get("submission_status") or o.get("status") or "").upper()
+            fst = str(o.get("financial_status") or "").upper()
+            if st == "REJECTED":
+                continue
+            is_ver_or_ref = (
+                st in ("APPROVED", "PROCESSED", "COMPLETED", "VERIFIED", "CREDITED", "REFUNDED", "REVERSED", "VOIDED")
+                or fst in ("CREDITED", "REVERSED", "REFUNDED", "VOIDED")
+                or bool(o.get("is_refunded"))
+            )
+            if not is_ver_or_ref:
+                continue
+
+            curr = str(o.get("currency") or "").strip().upper()
+            if not curr or curr not in active_ratios:
+                continue
+            raw_lp = o.get("exact_list_price") if o.get("exact_list_price") is not None else (
+                o.get("list_price") if o.get("list_price") is not None else o.get("rounded_amount")
+            )
+            if raw_lp is None:
+                continue
+            try:
+                lp_dec = Decimal(str(raw_lp).strip())
+                if lp_dec <= Decimal("0"):
+                    continue
+            except Exception:
+                continue
+
+            scanned += 1
+            active_ratio = active_ratios[curr]
+            if active_ratio <= Decimal("0"):
+                continue
+
+            true_units_dec = (lp_dec / active_ratio).quantize(Decimal("0.0001"))
+            true_units_clean = (
+                int(true_units_dec)
+                if true_units_dec == true_units_dec.to_integral_value()
+                else float(true_units_dec.normalize())
+            )
+
+            itype_raw = str(o.get("item_type") or o.get("category") or "GPC").strip().upper()
+            cat_norm = "Coupon" if ("COUPON" in itype_raw or "IN_APP" in itype_raw or "PLAY_POINT" in itype_raw) else "GPC"
+            uid = o.get("telegram_id") or o.get("user_id")
+
+            # Preserve order's effective rate at order time if recorded, else user's custom rate, else PricingService rate
+            rate_dec = None
+            for rk in ("applied_reward_rate", "category_rate"):
+                rv = o.get(rk)
+                if rv is not None:
+                    try:
+                        rd = Decimal(str(rv))
+                        if rd > Decimal("0"):
+                            rate_dec = rd
+                            break
+                    except Exception:
+                        pass
+            if rate_dec is None and uid is not None and hasattr(repo, "get_user"):
+                try:
+                    u_rec = repo.get_user(uid)
+                    if isinstance(u_rec, dict) and u_rec.get("custom_rate_enabled"):
+                        ck = "custom_coupon_rate_bdt" if cat_norm == "Coupon" else "custom_gpc_rate_bdt"
+                        cv = u_rec.get(ck) or u_rec.get("custom_rate_bdt")
+                        if cv is not None and Decimal(str(cv)) > Decimal("0"):
+                            rate_dec = Decimal(str(cv))
+                except Exception:
+                    pass
+            if rate_dec is None:
+                rate_dec = p_svc.get_rate(cat_norm, curr)
+
+            true_reward_bdt = (true_units_dec * rate_dec).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            true_reward_minor = int((true_reward_bdt * Decimal("100")).to_integral_value())
+
+            cur_ratio = o.get("applied_conversion_ratio")
+            cur_minor = int(o.get("reward_amount_minor") or o.get("reward_minor") or o.get("reward_paisa") or 0)
+            cur_units = o.get("unit_amount") if o.get("unit_amount") is not None else o.get("product_amount")
+
+            ratio_differs = cur_ratio is None or abs(Decimal(str(cur_ratio)) - active_ratio) > Decimal("0.0001")
+            minor_differs = cur_minor != true_reward_minor
+            units_differs = cur_units is None or abs(Decimal(str(cur_units)) - true_units_dec) > Decimal("0.0001")
+
+            if not (ratio_differs or minor_differs or units_differs):
+                continue
+
+            ocode = str(o.get("order_code") or o.get("id") or "").strip()
+            noid = str(o.get("order_id_normalized") or o.get("order_id") or "").strip()
+            patch_fields: Dict[str, Any] = {
+                "applied_conversion_ratio": float(active_ratio),
+                "unit_amount": true_units_clean,
+                "product_amount": true_units_clean,
+                "quantity": true_units_clean,
+                "units": true_units_clean,
+                "reward_amount_minor": true_reward_minor,
+                "reward_amount_bdt": float(true_reward_bdt),
+                "reward_bdt": float(true_reward_bdt),
+            }
+            if bool(o.get("is_refunded")) or st in ("REFUNDED", "REVERSED", "VOIDED") or fst in ("REVERSED", "REFUNDED", "VOIDED"):
+                patch_fields["reversed_paisa"] = true_reward_minor
+
+            if ocode and hasattr(repo, "update_order"):
+                try:
+                    repo.update_order(ocode, **patch_fields)
+                except Exception:
+                    pass
+            elif ocode and getattr(repo, "client", None) is not None:
+                try:
+                    repo.client.collection("orders").document(ocode).set(patch_fields, merge=True)
+                except Exception:
+                    pass
+
+            # Sync matching ORDER_CREDIT / REVERSAL ledger entries
+            refs_match = {r.upper() for r in (ocode, noid) if r}
+            for tx in all_txs:
+                if not isinstance(tx, dict):
+                    continue
+                tx_ref = str(tx.get("related_order_id") or tx.get("reference_id") or "").strip().upper()
+                if not tx_ref or tx_ref not in refs_match:
+                    continue
+                etype = str(tx.get("entry_type") or "").upper()
+                if etype not in ("ORDER_CREDIT", "REVERSAL", "REFUND", "ORDER_REVERSAL"):
+                    continue
+                signed_minor = -true_reward_minor if etype in ("REVERSAL", "REFUND", "ORDER_REVERSAL") else true_reward_minor
+                tx_patch = dict(tx)
+                tx_patch["amount_minor"] = signed_minor
+                if isinstance(tx_patch.get("lines"), list):
+                    new_lines = []
+                    for ln in tx_patch["lines"]:
+                        if isinstance(ln, dict):
+                            ln_c = dict(ln)
+                            ln_c["amount_minor"] = true_reward_minor
+                            new_lines.append(ln_c)
+                    tx_patch["lines"] = new_lines
+                tx_id = tx.get("entry_code") or tx.get("id")
+                if tx_id and getattr(repo, "client", None) is not None:
+                    try:
+                        repo.client.collection("ledger_transactions").document(str(tx_id)).set(tx_patch, merge=True)
+                    except Exception:
+                        pass
+
+            if uid is not None:
+                affected_uids.add(uid)
+            updated += 1
+
+        if affected_uids and self.ledger_service is not None and hasattr(self.ledger_service, "reconcile_user_balance"):
+            if hasattr(repo, "invalidate_orders_cache"):
+                repo.invalidate_orders_cache()
+            for a_uid in affected_uids:
+                try:
+                    self.ledger_service.reconcile_user_balance(a_uid)
+                except Exception:
+                    pass
+
+        if hasattr(repo, "set_setting"):
+            try:
+                repo.set_setting("currency_conversion_reconciliation_v1_done", True)
+            except Exception:
+                pass
+
+        logger.info(
+            "[CURRENCY_RECONCILE] scanned=%d updated=%d affected_users=%d",
+            scanned,
+            updated,
+            len(affected_uids),
+        )
+        return {
+            "status": "COMPLETED",
+            "scanned": scanned,
+            "updated": updated,
+            "affected_users": len(affected_uids),
         }
 
 

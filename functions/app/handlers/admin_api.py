@@ -144,7 +144,7 @@ def _extract_order_product_quantity(o: Any) -> Decimal:
     """Extracts the exact decimal GPC/Coupon unit quantity from an order record (USD-equivalent units)."""
     if not isinstance(o, dict):
         return Decimal("1")
-    for explicit_k in ("product_amount", "quantity", "units"):
+    for explicit_k in ("unit_amount", "product_amount", "quantity", "units"):
         v = o.get(explicit_k)
         if v is not None and str(v).strip() != "":
             try:

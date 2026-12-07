@@ -22,9 +22,9 @@ logger = logging.getLogger("PlayOrderBot.Services.Pricing")
 DEFAULT_CURRENCIES: List[Dict[str, Any]] = [
     {"code": "USD", "name": "US Dollar", "symbol": "$", "ratio": "1.0", "status": "ACTIVE", "is_default": True},
     {"code": "CHF", "name": "Swiss Franc", "symbol": "CHF", "ratio": "1.0", "status": "ACTIVE", "is_default": True},
-    {"code": "HKD", "name": "Hong Kong Dollar", "symbol": "HK$", "ratio": "8.0", "status": "ACTIVE", "is_default": False},
+    {"code": "HKD", "name": "Hong Kong Dollar", "symbol": "HK$", "ratio": "10.0", "status": "ACTIVE", "is_default": False},
     {"code": "SAR", "name": "Saudi Riyal", "symbol": "SAR", "ratio": "4.0", "status": "ACTIVE", "is_default": False},
-    {"code": "EUR", "name": "Euro", "symbol": "€", "ratio": "1.09", "status": "ACTIVE", "is_default": False},
+    {"code": "EUR", "name": "Euro", "symbol": "€", "ratio": "1.19", "status": "ACTIVE", "is_default": False},
     {"code": "JPY", "name": "Japanese Yen", "symbol": "¥", "ratio": "100.0", "status": "ACTIVE", "is_default": False},
     {"code": "AUD", "name": "Australian Dollar", "symbol": "A$", "ratio": "1.4", "status": "ACTIVE", "is_default": False},
     {"code": "GBP", "name": "British Pound", "symbol": "£", "ratio": "1.0", "status": "ACTIVE", "is_default": False},

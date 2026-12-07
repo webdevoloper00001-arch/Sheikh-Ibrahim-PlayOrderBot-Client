@@ -176,6 +176,7 @@ export function UserInspectionDrawer({
 
   const getOrderUnits = (ord) => {
     const cands = [
+      ord?.unit_amount,
       ord?.product_amount,
       ord?.quantity,
       ord?.units,

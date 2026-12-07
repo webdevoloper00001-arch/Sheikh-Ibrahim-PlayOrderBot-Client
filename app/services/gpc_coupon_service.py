@@ -27,10 +27,10 @@ SUPPORTED_CURRENCIES = {"USD", "HKD", "CHF", "SAR", "EUR", "JPY", "AUD", "GBP"}
 
 CURRENCY_CONVERSION_RATIOS: Dict[str, Decimal] = {
     "USD": Decimal("1"),
-    "HKD": Decimal("8"),
+    "HKD": Decimal("10.0"),
     "CHF": Decimal("1"),
     "SAR": Decimal("4"),
-    "EUR": Decimal("1.09"),
+    "EUR": Decimal("1.19"),
     "JPY": Decimal("100"),
     "AUD": Decimal("1.4"),
     "GBP": Decimal("1"),

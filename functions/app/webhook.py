@@ -570,6 +570,7 @@ def get_webhook_repository() -> Optional[Any]:
                 settings_service=_rec_settings,
             )
             _rec_orders.reconcile_misclassified_gpc_coupon_orders()
+            _rec_orders.reconcile_historical_currency_conversions()
         except Exception as rec_exc:
             logger.warning("Startup order reconciliation check note: %s", rec_exc)
         _firestore_repo = repo
