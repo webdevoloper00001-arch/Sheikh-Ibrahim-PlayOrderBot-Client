@@ -172,6 +172,14 @@ def generate_order_summary(
             ratio = Decimal(str(r_val)) if not isinstance(r_val, Decimal) else r_val
         except Exception:
             ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
+    elif repo is not None:
+        try:
+            from app.services.pricing_service import PricingService
+            _p_svc = PricingService(firestore_repo=repo)
+            r_val = _p_svc.get_ratio(curr)
+            ratio = Decimal(str(r_val)) if not isinstance(r_val, Decimal) else r_val
+        except Exception:
+            ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
     else:
         ratio = CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
 

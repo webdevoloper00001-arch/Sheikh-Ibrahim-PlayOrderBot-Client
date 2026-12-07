@@ -1564,27 +1564,20 @@ class SQLiteRepository(BaseRepository):
 
     get_balance = get_user_balance
 
-    def get_user_product_balances(self, user_id: int) -> Dict[str, int]:
-        """Returns GPC and Coupon counts for profile screen, unified across balances & ledger_balances."""
+    def get_user_product_balances(self, user_id: int) -> Dict[str, Any]:
+        """Returns current/remaining GPC and Coupon balances, matching Order Verified! (live balances doc)."""
+        uid_str = str(user_id).strip()
+        b_raw = (self._mock_data.get("balances", {}) or {}).get(uid_str)
         b_dao = self.get_user_balance(user_id)
-        b_raw = (self._mock_data.get("balances", {}) or {}).get(str(user_id).strip(), {})
-        # Prefer whichever record has higher lifetime_credited_paisa or settled zero state
-        b = b_dao
-        if isinstance(b_raw, dict) and b_raw:
-            raw_av = int(b_raw.get("available_paisa", 0) or 0)
-            raw_lp = int(b_raw.get("lifetime_paid_paisa", 0) or 0)
-            raw_lc = int(b_raw.get("lifetime_credited_paisa", 0) or 0)
-            dao_lc = int((b_dao or {}).get("lifetime_credited_paisa", 0) or 0)
-            dao_lp = int((b_dao or {}).get("lifetime_paid_paisa", 0) or 0)
-            if (raw_av == 0 and raw_lp > 0) or raw_lc > dao_lc or raw_lp > dao_lp:
-                b = b_raw
+        # Prefer the live balances doc (b_raw if populated, else b_dao); never inflate from stale historical snapshots
+        b = b_raw if isinstance(b_raw, dict) and b_raw else (b_dao or {})
         return {
-            "available_gpc": b.get("available_gpc", 0),
-            "gpc_balance": b.get("available_gpc", 0),
-            "available_coupon": b.get("available_coupon", 0),
-            "coupon_balance": b.get("available_coupon", 0),
-            "refunded_gpc": b.get("refunded_gpc", 0),
-            "refunded_coupon": b.get("refunded_coupon", 0),
+            "available_gpc": b.get("available_gpc", 0) or 0,
+            "gpc_balance": b.get("available_gpc", 0) or 0,
+            "available_coupon": b.get("available_coupon", 0) or 0,
+            "coupon_balance": b.get("available_coupon", 0) or 0,
+            "refunded_gpc": b.get("refunded_gpc", 0) or 0,
+            "refunded_coupon": b.get("refunded_coupon", 0) or 0,
         }
 
     # -------------------------------------------------------------------------
@@ -1724,6 +1717,15 @@ class SQLiteRepository(BaseRepository):
                         order_list_price = order_updates.get("rounded_amount")
                 if order_list_price is None:
                     order_list_price = o_existing.get("list_price") or o_existing.get("exact_list_price") or o_existing.get("rounded_amount") or 1
+                applied_ratio = (order_updates or {}).get("applied_conversion_ratio") or o_existing.get("applied_conversion_ratio")
+                credit_units = order_list_price
+                if applied_ratio is not None:
+                    try:
+                        r_dec = Decimal(str(applied_ratio))
+                        if r_dec > Decimal("0") and r_dec != Decimal("1"):
+                            credit_units = Decimal(str(order_list_price)) / r_dec
+                    except Exception:
+                        pass
 
                 cur_avail = int(b_data.get("available_paisa", 0))
                 cur_debt = int(b_data.get("outstanding_recovery_paisa", 0))
@@ -1738,9 +1740,9 @@ class SQLiteRepository(BaseRepository):
                 new_debt = max(0, -new_avail)
                 new_lifetime = cur_lifetime + amount_minor
                 if item_type_upper == "GPC":
-                    cur_gpc = _add_price(cur_gpc, order_list_price)
+                    cur_gpc = _add_price(cur_gpc, credit_units)
                 else:
-                    cur_coupon = _add_price(cur_coupon, order_list_price)
+                    cur_coupon = _add_price(cur_coupon, credit_units)
 
                 # Update Balance
                 txn.set(

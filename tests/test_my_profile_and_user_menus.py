@@ -4298,6 +4298,118 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertAlmostEqual(float(ord_rows[0]["product_amount"]), 13.125, places=4)
         self.assertAlmostEqual(float(ord_rows[0]["reward_amount_bdt"]), 1181.25, places=2)
 
+    def test_54_hkd_live_pricing_ratio_and_product_breakdown_parity(self):
+        import asyncio
+        import json
+        from decimal import Decimal
+        from unittest.mock import AsyncMock, MagicMock
+        from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request, reset_session_runtime
+        from app.handlers.user_handlers import show_profile
+        from app.services.gpc_coupon_service import GpcCouponService
+        from app.services.ledger_service import LedgerService
+        from app.services.pricing_service import PricingService
+        from app.services.settings_service import SettingsService
+        from app.services.user_service import UserService
+
+        reset_session_runtime()
+        uid = 8560559054
+        admin_id = 889904
+        us = UserService(firestore_repo=self.repo)
+        ls = LedgerService(firestore_repo=self.repo)
+        ss = SettingsService(firestore_repo=self.repo)
+        ps = PricingService(firestore_repo=self.repo, settings_service=ss)
+        us.get_or_create_user(uid, "hkd_parity_u", "HKD Parity")
+
+        # 1. Configure HKD = 10.0:1 in Currency & Pricing -> GpcCouponService must use 10.0, not hardcoded 8
+        ps.update_currency("HKD", ratio="10.0", status="ACTIVE", admin_id=admin_id)
+        gpc_svc = GpcCouponService(ss)
+        self.assertEqual(gpc_svc.get_conversion_ratio("HKD"), Decimal("10.0"))
+        self.assertEqual(gpc_svc.calculate_reward_bdt(Decimal("100"), "Coupon", currency="HKD"), Decimal("700.00"))
+
+        # 2. Historical orders total 117.02 Coupon, withdrawals already paid out 105.02, live remaining is 12
+        self.repo.client.collection("orders").document("ORD-HIST-BIG").set({
+            "id": "ORD-HIST-BIG",
+            "order_code": "ORD-HIST-BIG",
+            "order_id": "GPA.9054-0001-0001-00001",
+            "user_id": uid,
+            "telegram_id": uid,
+            "item_type": "COUPON",
+            "list_price": 105.02,
+            "reward_amount_minor": 735140,
+            "submission_status": "APPROVED",
+            "status": "APPROVED",
+            "financial_status": "CREDITED",
+        })
+        self.repo.client.collection("withdrawals").document("WD-HIST-BIG").set({
+            "id": "WD-HIST-BIG",
+            "payout_code": "WD-HIST-BIG",
+            "user_id": uid,
+            "telegram_id": uid,
+            "amount_minor": 735140,
+            "status": "PAID",
+            "payment_method": "bKash",
+        })
+        self.repo.client.collection("orders").document("ORD-CURR-12").set({
+            "id": "ORD-CURR-12",
+            "order_code": "ORD-CURR-12",
+            "order_id": "GPA.9054-0002-0002-00002",
+            "user_id": uid,
+            "telegram_id": uid,
+            "item_type": "COUPON",
+            "list_price": 120.0,
+            "applied_conversion_ratio": 10.0,
+            "reward_amount_minor": 84000,
+            "submission_status": "APPROVED",
+            "status": "APPROVED",
+            "financial_status": "CREDITED",
+        })
+        self.repo.update_balances(
+            uid,
+            available_paisa=84000,
+            lifetime_credited_paisa=819140,
+            lifetime_paid_paisa=735140,
+            available_gpc=0,
+            available_coupon=12,
+        )
+        self.repo.invalidate_users_cache(uid)
+        ls.invalidate_balance_cache(uid)
+
+        # Bot My Profile must show Coupon: 12 (NOT 117.02)
+        upd = MagicMock()
+        upd.callback_query = None
+        upd.effective_user = MagicMock(id=uid, username="hkd_parity_u", first_name="HKD Parity", last_name="", full_name="HKD Parity")
+        upd.effective_message = MagicMock()
+        upd.effective_message.reply_text = AsyncMock()
+        ctx = MagicMock()
+        ctx.user_data = {}
+        ctx.bot_data = {"firestore_repo": self.repo, "user_service": us, "ledger_service": ls}
+        asyncio.run(show_profile(upd, ctx))
+        prof_txt = upd.effective_message.reply_text.call_args[0][0]
+        self.assertIn("Coupon: 12", prof_txt)
+        self.assertNotIn("117.02", prof_txt)
+
+        # Admin User Inspector (/full-profile) must also show available_coupon == 12
+        sess = AdminSessionManager(firestore_repo=self.repo)
+        tok, _ = sess.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "super_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+        st_fp, _, body_fp = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}/full-profile",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_fp, 200)
+        fp = json.loads(body_fp.decode("utf-8"))["profile"]
+        self.assertEqual(fp["available_coupon"], 12)
+        self.assertEqual(fp["available_bdt"], 840.0)
+
 
 if __name__ == "__main__":
     unittest.main()

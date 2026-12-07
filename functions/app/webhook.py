@@ -553,12 +553,14 @@ def get_webhook_repository() -> Optional[Any]:
             logger.warning("HF periodic backup worker note: %s", hf_worker_exc)
         try:
             from app.services.settings_service import SettingsService
+            from app.services.pricing_service import PricingService
             from app.services.gpc_coupon_service import GpcCouponService
             from app.services.ledger_service import LedgerService
             from app.services.order_service import OrderService
 
             _rec_settings = SettingsService(getattr(repo, "db", None), firestore_repo=repo)
-            _rec_gpc = GpcCouponService(_rec_settings)
+            _rec_pricing = PricingService(firestore_repo=repo, db=getattr(repo, "db", None), settings_service=_rec_settings)
+            _rec_gpc = GpcCouponService(_rec_settings, pricing_service=_rec_pricing)
             _rec_ledger = LedgerService(getattr(repo, "db", None), firestore_repo=repo)
             _rec_orders = OrderService(
                 getattr(repo, "db", None),
@@ -861,7 +863,11 @@ def _trigger_pending_orders_conversion_on_startup(repo: Any) -> None:
         try:
             from app.services.order_service import OrderService
             from app.services.gpc_coupon_service import GpcCouponService
-            gpc_svc = GpcCouponService()
+            from app.services.pricing_service import PricingService
+            from app.services.settings_service import SettingsService
+            _st_settings = SettingsService(getattr(repo, "db", None), firestore_repo=repo)
+            _st_pricing = PricingService(firestore_repo=repo, db=getattr(repo, "db", None), settings_service=_st_settings)
+            gpc_svc = GpcCouponService(_st_settings, pricing_service=_st_pricing)
             ord_svc = OrderService(firestore_repo=repo, gpc_coupon_service=gpc_svc)
             res = ord_svc.auto_approve_all_pending_orders()
             logger.info("Startup pending orders conversion completed: %s", res)

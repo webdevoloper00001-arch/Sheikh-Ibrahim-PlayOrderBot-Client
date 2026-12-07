@@ -461,11 +461,10 @@ export function OrdersPage() {
                     setOffset(0);
                     setStatusFilter(tab.key);
                   }}
-                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${
-                    statusFilter === tab.key
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors ${statusFilter === tab.key
+                    ? 'bg-white text-slate-900 shadow-xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                    }`}
                 >
                   {tab.label}
                 </button>
@@ -657,8 +656,8 @@ export function OrdersPage() {
               searchTerm
                 ? `No orders matched search term "${searchTerm}".`
                 : startDate || endDate
-                ? 'No orders in selected date range.'
-                : 'No orders in this category.'
+                  ? 'No orders in selected date range.'
+                  : 'No orders in this category.'
             }
             actionLabel="Reset Filters"
             onAction={handleResetFilters}
@@ -856,14 +855,19 @@ export function OrdersPage() {
               </div>
               <div>
                 <span className="text-slate-400 block">Item Classification</span>
-                <span className="font-semibold text-slate-800">
-                  {selectedOrder.item_type || 'GPC'}
+                <span className="font-semibold text-indigo-700">
+                  {(() => {
+                    const rawQty = selectedOrder.product_amount ?? selectedOrder.quantity ?? selectedOrder.units ?? selectedOrder.exact_list_price ?? selectedOrder.list_price ?? selectedOrder.rounded_amount ?? selectedOrder.order_value_usd ?? 1;
+                    const cleanQty = Number(Number(rawQty || 1).toFixed(4)).toString();
+                    const lbl = String(selectedOrder.item_type || 'GPC').toUpperCase().includes('COUPON') ? 'Coupon' : 'GPC';
+                    return `${cleanQty} ${lbl}`;
+                  })()}
                 </span>
               </div>
               <div>
                 <span className="text-slate-400 block">Verified Reward</span>
-                <span className="font-bold text-emerald-700">
-                  ৳{(selectedOrder.reward_amount_bdt !== undefined && selectedOrder.reward_amount_bdt !== null ? Number(selectedOrder.reward_amount_bdt) : (selectedOrder.reward_amount_minor || 0) / 100).toFixed(2)} BDT
+                <span className="font-bold font-mono text-emerald-700">
+                  +৳{Number(selectedOrder.reward_amount_bdt !== undefined && selectedOrder.reward_amount_bdt !== null ? selectedOrder.reward_amount_bdt : (selectedOrder.reward_amount_minor || 0) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT
                 </span>
               </div>
               <div>

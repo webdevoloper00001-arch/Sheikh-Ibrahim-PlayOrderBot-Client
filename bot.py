@@ -223,8 +223,6 @@ def create_application(
             google_play_service.credential_source,
         )
     settings_service = SettingsService(db, firestore_repo=firestore_repo)
-    gpc_coupon_service = GpcCouponService(settings_service)
-    order_service = OrderService(db, ledger_service, google_play_service=google_play_service, gpc_coupon_service=gpc_coupon_service, firestore_repo=firestore_repo, settings_service=settings_service)
     audit_service = AuditService(db, firestore_repo=firestore_repo)
     support_service = SupportService(db, firestore_repo=firestore_repo)
 
@@ -235,6 +233,8 @@ def create_application(
         audit_service=audit_service,
         settings_service=settings_service,
     )
+    gpc_coupon_service = GpcCouponService(settings_service, pricing_service=pricing_service)
+    order_service = OrderService(db, ledger_service, google_play_service=google_play_service, gpc_coupon_service=gpc_coupon_service, firestore_repo=firestore_repo, settings_service=settings_service)
     try:
         order_service.reconcile_misclassified_gpc_coupon_orders()
     except Exception as rec_exc:

@@ -141,13 +141,30 @@ def _safe_float_val(val: Any, default: float = 0.0) -> float:
 
 
 def _extract_order_product_quantity(o: Any) -> Decimal:
-    """Extracts the exact decimal GPC/Coupon unit quantity from an order record."""
+    """Extracts the exact decimal GPC/Coupon unit quantity from an order record (USD-equivalent units)."""
     if not isinstance(o, dict):
         return Decimal("1")
+    for explicit_k in ("product_amount", "quantity", "units"):
+        v = o.get(explicit_k)
+        if v is not None and str(v).strip() != "":
+            try:
+                d = Decimal(str(v).strip())
+                if d > Decimal("0"):
+                    return d
+            except Exception:
+                pass
+    ratio_val = o.get("applied_conversion_ratio")
+    if ratio_val is None and isinstance(o.get("calculation_metadata"), dict):
+        ratio_val = o["calculation_metadata"].get("conversion_ratio")
+    ratio_dec = Decimal("1")
+    if ratio_val is not None:
+        try:
+            rd = Decimal(str(ratio_val).strip())
+            if rd > Decimal("0"):
+                ratio_dec = rd
+        except Exception:
+            pass
     for k in (
-        "product_amount",
-        "quantity",
-        "units",
         "exact_list_price",
         "list_price",
         "rounded_amount",
@@ -159,7 +176,7 @@ def _extract_order_product_quantity(o: Any) -> Decimal:
             try:
                 d = Decimal(str(v).strip())
                 if d > Decimal("0"):
-                    return d
+                    return (d / ratio_dec) if ratio_dec != Decimal("1") else d
             except Exception:
                 pass
     return Decimal("1")
@@ -5577,6 +5594,33 @@ def _handle_admin_api_request_inner(
                 return orders_out, withdrawals_out, txs_out
 
             def _compute_product_breakdown_from_orders(orders_list: List[Dict[str, Any]], aliases_ordered: List[str], bal_dict: Dict[str, Any]) -> Tuple[Any, Any, Any, Any]:
+                # Priority 1: Live remaining product balances (matching Bot Order Verified! & My Profile)
+                if hasattr(repo, "get_user_product_balances"):
+                    for qk in aliases_ordered:
+                        try:
+                            pb = repo.get_user_product_balances(qk) or {}
+                            if any(float(pb.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon")):
+                                return (
+                                    _clean_decimal_num(Decimal(str(pb.get("available_gpc", 0) or 0))),
+                                    _clean_decimal_num(Decimal(str(pb.get("available_coupon", 0) or 0))),
+                                    _clean_decimal_num(Decimal(str(pb.get("refunded_gpc", 0) or 0))),
+                                    _clean_decimal_num(Decimal(str(pb.get("refunded_coupon", 0) or 0))),
+                                )
+                        except Exception:
+                            pass
+                if any(float(bal_dict.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon")):
+                    return (
+                        _clean_decimal_num(Decimal(str(bal_dict.get("available_gpc", 0) or 0))),
+                        _clean_decimal_num(Decimal(str(bal_dict.get("available_coupon", 0) or 0))),
+                        _clean_decimal_num(Decimal(str(bal_dict.get("refunded_gpc", 0) or 0))),
+                        _clean_decimal_num(Decimal(str(bal_dict.get("refunded_coupon", 0) or 0))),
+                    )
+                if int(bal_dict.get("available_paisa", 0) or 0) == 0 and (
+                    int(bal_dict.get("lifetime_paid_paisa", 0) or 0) > 0 or int(bal_dict.get("reserved_paisa", 0) or 0) > 0
+                ):
+                    return 0, 0, _clean_decimal_num(Decimal(str(bal_dict.get("refunded_gpc", 0) or 0))), _clean_decimal_num(Decimal(str(bal_dict.get("refunded_coupon", 0) or 0)))
+
+                # Priority 2: Fallback to orders_list when balances doc has no tracked product balances
                 if orders_list:
                     a_gpc = Decimal("0")
                     a_coup = Decimal("0")
@@ -5614,25 +5658,7 @@ def _handle_admin_api_request_inner(
                         _clean_decimal_num(r_gpc),
                         _clean_decimal_num(r_coup),
                     )
-                if hasattr(repo, "get_user_product_balances"):
-                    for qk in aliases_ordered:
-                        try:
-                            pb = repo.get_user_product_balances(qk) or {}
-                            if any(float(pb.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon")):
-                                return (
-                                    _clean_decimal_num(Decimal(str(pb.get("available_gpc", 0) or 0))),
-                                    _clean_decimal_num(Decimal(str(pb.get("available_coupon", 0) or 0))),
-                                    _clean_decimal_num(Decimal(str(pb.get("refunded_gpc", 0) or 0))),
-                                    _clean_decimal_num(Decimal(str(pb.get("refunded_coupon", 0) or 0))),
-                                )
-                        except Exception:
-                            pass
-                return (
-                    _clean_decimal_num(Decimal(str(bal_dict.get("available_gpc", 0) or 0))),
-                    _clean_decimal_num(Decimal(str(bal_dict.get("available_coupon", 0) or 0))),
-                    _clean_decimal_num(Decimal(str(bal_dict.get("refunded_gpc", 0) or 0))),
-                    _clean_decimal_num(Decimal(str(bal_dict.get("refunded_coupon", 0) or 0))),
-                )
+                return 0, 0, 0, 0
 
             def _collect_merged_payment_methods(aliases_ordered: List[str], u_rec: Dict[str, Any], w_list: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
                 merged: Dict[str, Any] = {}

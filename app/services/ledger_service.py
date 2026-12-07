@@ -533,6 +533,26 @@ class LedgerService:
 
         truth = self._compute_ledger_truth_from_events(user_orders, user_withdrawals, user_txs, candidates=candidates)
         if truth.get("has_financial_events"):
+            # Sync product breakdown from the live balances doc (matching Order Verified! & My Profile)
+            # when tracked product balances exist or user has settled to zero after payouts.
+            if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_user_product_balances"):
+                for _pk in candidates:
+                    try:
+                        _pb = self.firestore_repo.get_user_product_balances(_pk) or {}
+                        _raw_b = self.get_user_balance(_pk) or {}
+                        _has_pb = any(float(_pb.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon"))
+                        _settled_zero = (
+                            int(truth.get("available_paisa", 0) or 0) == 0
+                            and (int(truth.get("lifetime_paid_paisa", 0) or 0) > 0 or int(truth.get("reserved_paisa", 0) or 0) > 0)
+                        )
+                        if _has_pb or _settled_zero or int(_raw_b.get("lifetime_paid_paisa", 0) or 0) > 0:
+                            truth["available_gpc"] = _pb.get("available_gpc", 0) or 0
+                            truth["available_coupon"] = _pb.get("available_coupon", 0) or 0
+                            truth["refunded_gpc"] = _pb.get("refunded_gpc", 0) or 0
+                            truth["refunded_coupon"] = _pb.get("refunded_coupon", 0) or 0
+                            break
+                    except Exception:
+                        pass
             _BALANCE_TTL_CACHE[_bal_cache_key] = (_time_bal.time(), dict(truth))
             return truth
 

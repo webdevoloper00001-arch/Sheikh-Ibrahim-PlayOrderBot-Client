@@ -101,12 +101,26 @@ class GpcCouponService:
                 pass
         return curr in self.SUPPORTED_CURRENCIES
 
+    def _get_live_pricing_service(self) -> Optional[Any]:
+        if self.pricing_service is not None:
+            return self.pricing_service
+        repo = getattr(self.settings_service, "firestore_repo", None) if self.settings_service is not None else None
+        db = getattr(self.settings_service, "db", None) if self.settings_service is not None else None
+        if repo is not None or db is not None:
+            try:
+                from app.services.pricing_service import PricingService
+                return PricingService(firestore_repo=repo, db=db, settings_service=self.settings_service)
+            except Exception:
+                pass
+        return None
+
     def get_conversion_ratio(self, currency: str = "USD") -> Decimal:
         """Returns the dynamic or default conversion ratio for a currency."""
         curr = (currency or "USD").strip().upper()
-        if self.pricing_service and hasattr(self.pricing_service, "get_ratio"):
+        p_svc = self._get_live_pricing_service()
+        if p_svc and hasattr(p_svc, "get_ratio"):
             try:
-                return self.pricing_service.get_ratio(curr)
+                return p_svc.get_ratio(curr)
             except Exception:
                 pass
         return CURRENCY_CONVERSION_RATIOS.get(curr, Decimal("1"))
@@ -748,8 +762,9 @@ class GpcCouponService:
         if not self.is_currency_supported(curr):
             raise ValueError(f"Currency '{curr}' is not supported. Supported: {self.SUPPORTED_CURRENCIES}")
 
-        if self.pricing_service and category_rate is None and hasattr(self.pricing_service, "calculate_reward_with_rules"):
-            reward_bdt, applied_ratio, rule_id = self.pricing_service.calculate_reward_with_rules(amt, category, curr)
+        p_svc = self._get_live_pricing_service()
+        if p_svc and category_rate is None and hasattr(p_svc, "calculate_reward_with_rules"):
+            reward_bdt, applied_ratio, rule_id = p_svc.calculate_reward_with_rules(amt, category, curr)
             return reward_bdt
 
         rate = category_rate if category_rate is not None else self.get_rate(category, curr)
