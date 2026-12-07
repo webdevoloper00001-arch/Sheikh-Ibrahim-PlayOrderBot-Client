@@ -3401,7 +3401,7 @@ export function UserInspectionDrawer({
           isOpen={true}
           onClose={() => setItemTypeModal(null)}
           title={`Submitted ${itemTypeModal === 'GPC' ? 'Google Play (GPC)' : 'In-App Coupon'} Orders`}
-          maxWidth="max-w-2xl"
+          maxWidth="max-w-4xl"
         >
           <div className="space-y-4">
             <p className="text-xs text-slate-500">
@@ -3431,72 +3431,180 @@ export function UserInspectionDrawer({
                 );
               }
 
-              return (
-                <div className="max-h-96 overflow-y-auto border border-slate-200 rounded-xl">
-                  <table className="w-full text-left text-xs">
-                    <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold">
-                      <tr>
-                        <th className="py-2 px-3">#</th>
-                        <th className="py-2 px-3">GPA Order ID</th>
-                        <th className="py-2 px-3">Order Code</th>
-                        <th className="py-2 px-3">Status</th>
-                        <th className="py-2 px-3">Reward</th>
-                        <th className="py-2 px-3">Date</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 font-mono">
-                      {uniqueList.map((ord, idx) => {
-                        const gpaId = ord.order_id || ord.order_id_normalized || ord.developer_reference || ord.order_code || 'N/A';
-                        const code = ord.order_code || ord.id || 'N/A';
-                        const rew = ord.reward_bdt != null ? `৳${Number(ord.reward_bdt).toFixed(2)}` : (ord.reward_amount_minor ? `৳${(ord.reward_amount_minor / 100).toFixed(2)}` : 'N/A');
-                        const st = String(ord.status || ord.submission_status || 'APPROVED').toUpperCase();
-                        const isCopiedGpa = copiedId === `gpa-${idx}`;
-                        const isCopiedCode = copiedId === `code-${idx}`;
+              const getListedInfo = (ord) => {
+                const rawListed = ord.listed_price ?? ord.exact_list_price ?? ord.list_price ?? ord.rounded_amount ?? ord.total_price;
+                if (rawListed === null || rawListed === undefined || rawListed === '' || Number.isNaN(Number(rawListed))) {
+                  return null;
+                }
+                const amount = Number(rawListed);
+                const currency = String(ord.currency || '').trim().toUpperCase() || null;
+                return { amount, currency };
+              };
 
-                        return (
-                          <tr key={`item-${idx}`} className="hover:bg-slate-50/60">
-                            <td className="py-2 px-3 text-slate-400 font-sans">{idx + 1}</td>
-                            <td className="py-2 px-3 font-semibold text-slate-800">
-                              <div className="flex items-center gap-1.5">
-                                <span className="truncate max-w-[170px]" title={gpaId}>{gpaId}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopy(gpaId, `gpa-${idx}`)}
-                                  className="text-slate-400 hover:text-brand-600 p-0.5"
-                                  title="Copy GPA Order ID"
-                                >
-                                  {isCopiedGpa ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-2 px-3 text-slate-600">
-                              <div className="flex items-center gap-1.5">
-                                <span>{code}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleCopy(code, `code-${idx}`)}
-                                  className="text-slate-400 hover:text-brand-600 p-0.5"
-                                  title="Copy Order Code"
-                                >
-                                  {isCopiedCode ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
-                                </button>
-                              </div>
-                            </td>
-                            <td className="py-2 px-3 font-sans">
-                              {renderStatusBadge(st)}
-                            </td>
-                            <td className="py-2 px-3 text-emerald-700 font-sans font-bold">
-                              {rew}
-                            </td>
-                            <td className="py-2 px-3 text-slate-400 font-sans text-[11px]">
-                              {ord.created_at ? String(ord.created_at).split('T')[0] : 'N/A'}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
+              const getUsdEquiv = (ord) => {
+                const rawUsd = ord.usd_amount ?? ord.product_amount ?? ord.unit_amount ?? ord.order_value_usd ?? ord.amount_usd;
+                if (rawUsd === null || rawUsd === undefined || rawUsd === '' || Number.isNaN(Number(rawUsd))) {
+                  return null;
+                }
+                return Number(rawUsd);
+              };
+
+              const getRewardBdt = (ord) => {
+                if (ord.reward_bdt !== null && ord.reward_bdt !== undefined && !Number.isNaN(Number(ord.reward_bdt))) {
+                  return Number(ord.reward_bdt);
+                }
+                if (ord.reward_amount_minor !== null && ord.reward_amount_minor !== undefined && !Number.isNaN(Number(ord.reward_amount_minor))) {
+                  return Number(ord.reward_amount_minor) / 100;
+                }
+                return null;
+              };
+
+              const listedByCurrency = {};
+              let totalUsd = 0;
+              let hasAnyUsd = false;
+              let totalRewardBdt = 0;
+              let hasAnyReward = false;
+
+              for (const ord of uniqueList) {
+                const listed = getListedInfo(ord);
+                if (listed) {
+                  const key = listed.currency || 'LISTED';
+                  listedByCurrency[key] = (listedByCurrency[key] || 0) + listed.amount;
+                }
+                const usd = getUsdEquiv(ord);
+                if (usd !== null) {
+                  totalUsd += usd;
+                  hasAnyUsd = true;
+                }
+                const rew = getRewardBdt(ord);
+                if (rew !== null) {
+                  totalRewardBdt += rew;
+                  hasAnyReward = true;
+                }
+              }
+
+              const listedSummaryParts = Object.entries(listedByCurrency).map(([curr, sum]) => {
+                if (curr === 'BDT') return `৳${formatBdtAmount(sum)}`;
+                if (curr === 'USD') return `$${sum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+                if (curr === 'LISTED') return sum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+                return `${curr} ${sum.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
+              });
+
+              return (
+                <>
+                  {/* Aggregate Summary Header */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 bg-slate-50 border border-slate-200 rounded-xl p-3">
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Orders</div>
+                      <div className="text-sm font-bold text-slate-800 mt-0.5">{uniqueList.length}</div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Listed Price</div>
+                      <div className="text-sm font-bold text-slate-800 mt-0.5 truncate" title={listedSummaryParts.join(' • ') || 'N/A'}>
+                        {listedSummaryParts.length > 0 ? listedSummaryParts.join(' • ') : 'N/A'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total USD</div>
+                      <div className="text-sm font-bold text-indigo-700 mt-0.5">
+                        {hasAnyUsd ? `$${totalUsd.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}` : 'N/A'}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Total Reward (BDT)</div>
+                      <div className="text-sm font-bold text-emerald-700 mt-0.5">
+                        {hasAnyReward ? `৳${formatBdtAmount(totalRewardBdt)}` : 'N/A'}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="max-h-96 overflow-y-auto border border-slate-200 rounded-xl">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-slate-50 border-b border-slate-200 text-slate-500 uppercase text-[10px] font-bold">
+                        <tr>
+                          <th className="py-2 px-3">#</th>
+                          <th className="py-2 px-3">GPA Order ID</th>
+                          <th className="py-2 px-3">Order Code</th>
+                          <th className="py-2 px-3">Listed Price</th>
+                          <th className="py-2 px-3">USD Equiv.</th>
+                          <th className="py-2 px-3">Status</th>
+                          <th className="py-2 px-3">Reward</th>
+                          <th className="py-2 px-3">Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100 font-mono">
+                        {uniqueList.map((ord, idx) => {
+                          const gpaId = ord.order_id || ord.order_id_normalized || ord.developer_reference || ord.order_code || 'N/A';
+                          const code = ord.order_code || ord.id || 'N/A';
+                          const listed = getListedInfo(ord);
+                          const listedText = listed
+                            ? (listed.currency === 'BDT'
+                                ? `৳${formatBdtAmount(listed.amount)}`
+                                : listed.currency
+                                  ? `${listed.currency} ${listed.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
+                                  : listed.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }))
+                            : 'N/A';
+                          const usdVal = getUsdEquiv(ord);
+                          const usdText = usdVal !== null
+                            ? `$${usdVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
+                            : 'N/A';
+                          const rewVal = getRewardBdt(ord);
+                          const rew = rewVal !== null ? `৳${formatBdtAmount(rewVal)}` : 'N/A';
+                          const st = String(ord.status || ord.submission_status || 'APPROVED').toUpperCase();
+                          const isCopiedGpa = copiedId === `gpa-${idx}`;
+                          const isCopiedCode = copiedId === `code-${idx}`;
+
+                          return (
+                            <tr key={`item-${idx}`} className="hover:bg-slate-50/60">
+                              <td className="py-2 px-3 text-slate-400 font-sans">{idx + 1}</td>
+                              <td className="py-2 px-3 font-semibold text-slate-800">
+                                <div className="flex items-center gap-1.5">
+                                  <span className="truncate max-w-[160px]" title={gpaId}>{gpaId}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(gpaId, `gpa-${idx}`)}
+                                    className="text-slate-400 hover:text-brand-600 p-0.5"
+                                    title="Copy GPA Order ID"
+                                  >
+                                    {isCopiedGpa ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="py-2 px-3 text-slate-600">
+                                <div className="flex items-center gap-1.5">
+                                  <span>{code}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleCopy(code, `code-${idx}`)}
+                                    className="text-slate-400 hover:text-brand-600 p-0.5"
+                                    title="Copy Order Code"
+                                  >
+                                    {isCopiedCode ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                                  </button>
+                                </div>
+                              </td>
+                              <td className="py-2 px-3 text-slate-700 font-sans font-medium whitespace-nowrap">
+                                {listedText}
+                              </td>
+                              <td className="py-2 px-3 text-indigo-700 font-sans font-semibold whitespace-nowrap">
+                                {usdText}
+                              </td>
+                              <td className="py-2 px-3 font-sans">
+                                {renderStatusBadge(st)}
+                              </td>
+                              <td className="py-2 px-3 text-emerald-700 font-sans font-bold whitespace-nowrap">
+                                {rew}
+                              </td>
+                              <td className="py-2 px-3 text-slate-400 font-sans text-[11px] whitespace-nowrap">
+                                {ord.created_at ? String(ord.created_at).split('T')[0] : 'N/A'}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </>
               );
             })()}
 

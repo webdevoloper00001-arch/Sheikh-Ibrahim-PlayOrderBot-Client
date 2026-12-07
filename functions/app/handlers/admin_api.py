@@ -6245,12 +6245,40 @@ def _handle_admin_api_request_inner(
                     coupon_orders_list = []
                     for o in sanitized_orders:
                         itype = str(o.get("item_type") or o.get("category") or "GPC").strip().upper()
+                        raw_curr = str(o.get("currency") or "").strip().upper() or None
+                        listed_val = None
+                        for _lk in ("exact_list_price", "list_price", "rounded_amount", "total_price"):
+                            _lv = o.get(_lk)
+                            if _lv is not None and str(_lv).strip() != "":
+                                try:
+                                    listed_val = float(_lv)
+                                    break
+                                except Exception:
+                                    pass
+                        has_usd_source = any(
+                            o.get(_uk) is not None and str(o.get(_uk)).strip() != ""
+                            for _uk in ("unit_amount", "product_amount", "quantity", "units", "order_value_usd", "amount_usd", "exact_list_price", "list_price", "rounded_amount", "total_price")
+                        )
+                        usd_val = None
+                        if has_usd_source:
+                            try:
+                                usd_val = _clean_decimal_num(_extract_order_product_quantity(o))
+                            except Exception:
+                                usd_val = o.get("order_value_usd")
                         simple_o = {
                             "order_code": o.get("order_code") or o.get("id") or "N/A",
                             "order_id": o.get("order_id_normalized") or o.get("order_id") or o.get("developer_reference") or o.get("order_code") or "N/A",
                             "item_type": "GPC" if "GPC" in itype else "COUPON",
                             "status": o.get("submission_status") or o.get("status") or "APPROVED",
-                            "reward_bdt": o.get("reward_bdt") or (_safe_minor_to_bdt(o.get("reward_amount_minor", 0))),
+                            "reward_bdt": o.get("reward_bdt") if o.get("reward_bdt") is not None else (_safe_minor_to_bdt(o.get("reward_amount_minor", 0))),
+                            "currency": raw_curr,
+                            "listed_price": listed_val,
+                            "list_price": o.get("list_price"),
+                            "exact_list_price": o.get("exact_list_price"),
+                            "usd_amount": usd_val,
+                            "order_value_usd": o.get("order_value_usd") if o.get("order_value_usd") is not None else usd_val,
+                            "product_amount": o.get("product_amount") if o.get("product_amount") is not None else usd_val,
+                            "applied_conversion_ratio": o.get("applied_conversion_ratio"),
                             "created_at": o.get("created_at") or o.get("submitted_at"),
                         }
                         if "COUPON" in itype or "IN_APP" in itype:

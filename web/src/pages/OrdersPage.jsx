@@ -713,7 +713,22 @@ export function OrdersPage() {
                         </Badge>
                       </TableCell>
                       <TableCell className="text-slate-700">
-                        ${order.order_value_usd ? Number(order.order_value_usd).toFixed(2) : '0.00'}
+                        <div>
+                          ${order.order_value_usd ? Number(order.order_value_usd).toFixed(2) : (order.product_amount ? Number(order.product_amount).toFixed(2) : '0.00')}
+                        </div>
+                        {(() => {
+                          const rawListed = order.exact_list_price ?? order.list_price ?? order.rounded_amount;
+                          if (rawListed === null || rawListed === undefined || rawListed === '' || Number.isNaN(Number(rawListed))) return null;
+                          const curr = String(order.currency || '').trim().toUpperCase();
+                          const formatted = curr === 'BDT'
+                            ? `৳${Number(rawListed).toFixed(2)}`
+                            : `${curr ? `${curr} ` : ''}${Number(rawListed).toFixed(2)}`;
+                          return (
+                            <div className="text-[11px] text-slate-400 font-mono">
+                              Listed: {formatted}
+                            </div>
+                          );
+                        })()}
                       </TableCell>
                       <TableCell className="font-semibold font-mono text-emerald-700">
                         +৳{Number(order.reward_amount_bdt ?? order.reward_bdt ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT
