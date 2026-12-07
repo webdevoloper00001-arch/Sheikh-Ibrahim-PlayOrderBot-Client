@@ -1584,6 +1584,73 @@ class SQLiteRepository(BaseRepository):
     # ATOMIC FINANCIAL TRANSACTIONS
     # -------------------------------------------------------------------------
 
+    @staticmethod
+    def _resolve_order_product_units(
+        order_dict: Optional[Dict[str, Any]],
+        order_updates: Optional[Dict[str, Any]] = None,
+    ) -> Decimal:
+        """Resolves USD-equivalent GPC/Coupon units using unit_amount/product_amount or list_price / conversion_ratio."""
+        sources = [d for d in (order_updates, order_dict) if isinstance(d, dict)]
+        for _uk in ("unit_amount", "product_amount", "quantity", "units"):
+            for src in sources:
+                _uv = src.get(_uk)
+                if _uv is not None and str(_uv).strip() != "":
+                    try:
+                        _ud = Decimal(str(_uv).strip())
+                        if _ud > Decimal("0"):
+                            return _ud
+                    except Exception:
+                        pass
+        raw_lp = None
+        for _lk in ("list_price", "exact_list_price", "rounded_amount"):
+            for src in sources:
+                if src.get(_lk) is not None and str(src.get(_lk)).strip() != "":
+                    raw_lp = src.get(_lk)
+                    break
+            if raw_lp is not None:
+                break
+        if raw_lp is None:
+            return Decimal("1")
+        try:
+            lp_dec = Decimal(str(raw_lp).strip())
+        except Exception:
+            return Decimal("1")
+        if lp_dec <= Decimal("0"):
+            return Decimal("1")
+        applied_ratio = None
+        for src in sources:
+            if src.get("applied_conversion_ratio") is not None:
+                applied_ratio = src.get("applied_conversion_ratio")
+                break
+            if isinstance(src.get("calculation_metadata"), dict) and src["calculation_metadata"].get("conversion_ratio") is not None:
+                applied_ratio = src["calculation_metadata"]["conversion_ratio"]
+                break
+        r_dec = Decimal("1")
+        if applied_ratio is not None:
+            try:
+                cand = Decimal(str(applied_ratio).strip())
+                if cand > Decimal("0"):
+                    r_dec = cand
+            except Exception:
+                pass
+        else:
+            curr_u = ""
+            for src in sources:
+                c = str(src.get("currency") or src.get("currency_code") or "").strip().upper()
+                if c:
+                    curr_u = c
+                    break
+            fallback_ratios = {
+                "HKD": Decimal("10"),
+                "SAR": Decimal("4"),
+                "EUR": Decimal("1.19"),
+                "JPY": Decimal("100"),
+                "AUD": Decimal("1.4"),
+            }
+            if curr_u in fallback_ratios:
+                r_dec = fallback_ratios[curr_u]
+        return (lp_dec / r_dec) if r_dec != Decimal("1") else lp_dec
+
     def _sync_user_balance_aliases(self, uid: Union[int, str], balance_dict: Dict[str, Any]) -> None:
         """
         Atomically persists the canonical balance dict to SQLite kv_store under str(uid),
@@ -1594,6 +1661,10 @@ class SQLiteRepository(BaseRepository):
         if not uid_str:
             return
         clean_bal = dict(balance_dict)
+        if "available_gpc" in clean_bal:
+            clean_bal["gpc_balance"] = clean_bal.get("available_gpc", 0) or 0
+        if "available_coupon" in clean_bal:
+            clean_bal["coupon_balance"] = clean_bal.get("available_coupon", 0) or 0
         avail_val = int(clean_bal.get("available_paisa", 0) or 0)
         res_val = int(clean_bal.get("reserved_paisa", 0) or 0)
         lp_val = int(clean_bal.get("lifetime_paid_paisa", 0) or 0)
@@ -1717,15 +1788,7 @@ class SQLiteRepository(BaseRepository):
                         order_list_price = order_updates.get("rounded_amount")
                 if order_list_price is None:
                     order_list_price = o_existing.get("list_price") or o_existing.get("exact_list_price") or o_existing.get("rounded_amount") or 1
-                applied_ratio = (order_updates or {}).get("applied_conversion_ratio") or o_existing.get("applied_conversion_ratio")
-                credit_units = order_list_price
-                if applied_ratio is not None:
-                    try:
-                        r_dec = Decimal(str(applied_ratio))
-                        if r_dec > Decimal("0") and r_dec != Decimal("1"):
-                            credit_units = Decimal(str(order_list_price)) / r_dec
-                    except Exception:
-                        pass
+                credit_units = self._resolve_order_product_units(o_existing, order_updates)
 
                 cur_avail = int(b_data.get("available_paisa", 0))
                 cur_debt = int(b_data.get("outstanding_recovery_paisa", 0))
@@ -1888,31 +1951,7 @@ class SQLiteRepository(BaseRepository):
             if order_list_price is None:
                 order_list_price = 1
 
-            credit_units = None
-            for _uk in ("unit_amount", "product_amount"):
-                _uv = (order_updates or {}).get(_uk) if order_updates else None
-                if _uv is None and existing_order:
-                    _uv = existing_order.get(_uk)
-                if _uv is not None and str(_uv).strip() != "":
-                    try:
-                        _ud = Decimal(str(_uv).strip())
-                        if _ud > Decimal("0"):
-                            credit_units = _ud
-                            break
-                    except Exception:
-                        pass
-            if credit_units is None:
-                applied_ratio = (order_updates or {}).get("applied_conversion_ratio") if order_updates else None
-                if applied_ratio is None and existing_order:
-                    applied_ratio = existing_order.get("applied_conversion_ratio")
-                credit_units = order_list_price
-                if applied_ratio is not None:
-                    try:
-                        r_dec = Decimal(str(applied_ratio))
-                        if r_dec > Decimal("0") and r_dec != Decimal("1"):
-                            credit_units = Decimal(str(order_list_price)) / r_dec
-                    except Exception:
-                        pass
+            credit_units = self._resolve_order_product_units(existing_order, order_updates)
 
             cur_avail = int(b.get("available_paisa", 0))
             cur_debt = int(b.get("outstanding_recovery_paisa", 0))
@@ -2147,7 +2186,7 @@ class SQLiteRepository(BaseRepository):
                 cur_lifetime = int(b_data.get("lifetime_credited_paisa", 0))
                 cur_gpc = b_data.get("available_gpc", 0)
 
-                order_lp = o_data.get("list_price") or o_data.get("exact_list_price") or o_data.get("rounded_amount") or 1
+                order_lp = self._resolve_order_product_units(o_data)
                 new_pending = max(0, cur_pending - deduct_amt)
                 new_avail = cur_avail + credit_amt
                 new_lifetime = cur_lifetime + credit_amt
@@ -3334,7 +3373,7 @@ class SQLiteRepository(BaseRepository):
                 unrecovered_paisa = new_debt
                 new_refunded_bdt = cur_refunded_bdt + reward_minor
 
-                order_lp = o_data.get("list_price") or o_data.get("exact_list_price") or o_data.get("rounded_amount") or 1
+                order_lp = self._resolve_order_product_units(o_data)
                 updates: Dict[str, Any] = {
                     "available_paisa": new_avail,
                     "outstanding_recovery_paisa": new_debt,
@@ -3494,7 +3533,7 @@ class SQLiteRepository(BaseRepository):
 
             uid = int(o["user_id"])
             item_type = (o.get("item_type") or "GPC").strip().upper()
-            order_lp = o.get("list_price") or o.get("exact_list_price") or o.get("rounded_amount") or 1
+            order_lp = self._resolve_order_product_units(o)
 
             b = self.get_user_balance(uid)
             cur_avail = int(b.get("available_paisa", 0))

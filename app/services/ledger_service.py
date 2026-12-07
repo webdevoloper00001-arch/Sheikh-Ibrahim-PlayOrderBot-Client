@@ -1121,11 +1121,15 @@ class LedgerService:
                 c_av = int(canonical.get("available_paisa", 0) or 0)
                 c_rs = int(canonical.get("reserved_paisa", 0) or 0)
                 c_lp = int(canonical.get("lifetime_paid_paisa", 0) or 0)
+                c_gpc = float(canonical.get("available_gpc", 0) or 0)
+                c_cpn = float(canonical.get("available_coupon", 0) or 0)
                 b_matches = (
                     isinstance(cur_b, dict)
                     and int(cur_b.get("available_paisa", 0) or 0) == c_av
                     and int(cur_b.get("reserved_paisa", 0) or 0) == c_rs
                     and int(cur_b.get("lifetime_paid_paisa", 0) or 0) == c_lp
+                    and abs(float(cur_b.get("available_gpc", 0) or 0) - c_gpc) < 1e-4
+                    and abs(float(cur_b.get("available_coupon", 0) or 0) - c_cpn) < 1e-4
                 )
                 u_matches = (
                     not isinstance(cur_u, dict)

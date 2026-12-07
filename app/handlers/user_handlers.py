@@ -511,6 +511,14 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             bal = (await asyncio.to_thread(ls.get_user_balance, user_id)) or {}
         avail_paisa = int(bal.get("available_paisa", 0) or 0)
         pend_paisa = int(bal.get("pending_paisa", 0) or 0)
+        if "available_gpc" in bal:
+            available_gpc_val = bal.get("available_gpc", 0) or 0
+        if "available_coupon" in bal:
+            available_coupon_val = bal.get("available_coupon", 0) or 0
+        if "refunded_gpc" in bal:
+            refunded_gpc_val = bal.get("refunded_gpc", 0) or 0
+        if "refunded_coupon" in bal:
+            refunded_coupon_val = bal.get("refunded_coupon", 0) or 0
     else:
         avail_paisa = 0
         pend_paisa = 0

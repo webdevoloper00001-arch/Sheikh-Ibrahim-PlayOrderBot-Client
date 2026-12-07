@@ -546,6 +546,20 @@ class TestDbBackupSync(unittest.TestCase):
         prof = data.get("profile") or data
         self.assertAlmostEqual(float(prof.get("available_coupon", 0)), 22.52, places=2)
 
+        # Startup/on-demand reconciliation must heal stale 117.02 in balances table back to 22.52
+        from app.services.ledger_service import LedgerService
+        ls = LedgerService(firestore_repo=repo)
+        ls.reconcile_user_balance(uid)
+        healed_pb = repo.get_user_product_balances(uid)
+        self.assertAlmostEqual(float(healed_pb.get("available_coupon", 0)), 22.52, places=2)
+
+        # Refunding the HKD 105.0 order must deduct 10.5 units (leaving 12.02), NOT 105.0 units!
+        ok_rev, _ = repo.atomic_refund_order("ORD-9CF59C5F", 94500, 9195266251)
+        self.assertTrue(ok_rev)
+        after_rev_pb = repo.get_user_product_balances(uid)
+        self.assertAlmostEqual(float(after_rev_pb.get("available_coupon", 0)), 12.02, places=2)
+        self.assertAlmostEqual(float(after_rev_pb.get("refunded_coupon", 0)), 10.5, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()
