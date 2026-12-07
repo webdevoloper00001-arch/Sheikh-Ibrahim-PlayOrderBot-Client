@@ -111,8 +111,13 @@ function resolveApiBaseUrl() {
     const meta = document?.querySelector?.('meta[name="api-base-url"]')?.getAttribute?.('content');
     if (meta && meta.trim()) return meta.trim().replace(/\/+$/, '');
     const host = (window.location?.hostname || '').toLowerCase();
-    if (host === 'hujkgfujg-playorderbot-admin.hf.space' || (host.endsWith('.hf.space') && host.includes('playorderbot-admin'))) {
-      return 'https://sheikh-ibrahim-playorderbot-client.onrender.com';
+    const path = (window.location?.pathname || '').toLowerCase();
+    if (
+      host === 'hujkgfujg-playorderbot-admin.hf.space' ||
+      (host.endsWith('.hf.space') && host.includes('playorderbot-admin')) ||
+      ((host === 'huggingface.co' || host.endsWith('.huggingface.co')) && path.includes('/spaces/hujkgfujg/playorderbot-admin'))
+    ) {
+      return 'https://sheikh-ibrahim-playorderbot-client-dtku.onrender.com';
     }
   }
   return '';

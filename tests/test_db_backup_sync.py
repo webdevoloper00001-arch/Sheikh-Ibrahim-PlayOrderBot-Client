@@ -323,7 +323,8 @@ class TestDbBackupSync(unittest.TestCase):
         from app.webhook import dispatch_admin_api_request
 
         origin = "https://hujkgfujg-playorderbot-admin.hf.space"
-        self.assertTrue(validate_origin_header({"Origin": origin, "Host": "sheikh-ibrahim-playorderbot-client.onrender.com"}))
+        self.assertTrue(validate_origin_header({"Origin": origin, "Host": "sheikh-ibrahim-playorderbot-client-dtku.onrender.com"}))
+        self.assertTrue(validate_origin_header({"Origin": "https://huggingface.co", "Host": "sheikh-ibrahim-playorderbot-client-dtku.onrender.com"}))
 
         status_opt, opt_headers, _ = dispatch_admin_api_request(
             method="OPTIONS",
@@ -349,7 +350,7 @@ class TestDbBackupSync(unittest.TestCase):
                 path="/api/admin/auth/login",
                 headers={
                     "Origin": origin,
-                    "Host": "sheikh-ibrahim-playorderbot-client.onrender.com",
+                    "Host": "sheikh-ibrahim-playorderbot-client-dtku.onrender.com",
                     "Content-Type": "application/json",
                 },
                 body_bytes=json.dumps({"username": "9195266251", "password": "TestPass123!"}).encode("utf-8"),
