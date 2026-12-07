@@ -140,6 +140,39 @@ def _safe_float_val(val: Any, default: float = 0.0) -> float:
     return default
 
 
+def _extract_order_product_quantity(o: Any) -> Decimal:
+    """Extracts the exact decimal GPC/Coupon unit quantity from an order record."""
+    if not isinstance(o, dict):
+        return Decimal("1")
+    for k in (
+        "product_amount",
+        "quantity",
+        "units",
+        "exact_list_price",
+        "list_price",
+        "rounded_amount",
+        "order_value_usd",
+        "total_price",
+    ):
+        v = o.get(k)
+        if v is not None and str(v).strip() != "":
+            try:
+                d = Decimal(str(v).strip())
+                if d > Decimal("0"):
+                    return d
+            except Exception:
+                pass
+    return Decimal("1")
+
+
+def _clean_decimal_num(d: Decimal) -> Any:
+    """Returns int if whole number, else rounded float up to 4 decimals without binary drift."""
+    d_q = d.quantize(Decimal("0.0001"))
+    if d_q == d_q.to_integral_value():
+        return int(d_q)
+    return float(d_q.normalize())
+
+
 def _normalize_order_record(o: Any, ord_svc: Any = None) -> Any:
     """Ensures consistent status, submission_status, reward_amount_bdt, order_value_usd, and expiration for order records."""
     if not isinstance(o, dict):
@@ -168,6 +201,12 @@ def _normalize_order_record(o: Any, ord_svc: Any = None) -> Any:
             except Exception:
                 raw_type = "GPC"
         doc["item_type"] = raw_type
+
+        qty_dec = _extract_order_product_quantity(doc)
+        qty_clean = _clean_decimal_num(qty_dec)
+        doc["product_amount"] = qty_clean
+        doc["quantity"] = qty_clean
+        doc["units"] = qty_clean
 
         # Order value USD normalization
         if doc.get("order_value_usd") is None:
@@ -5537,12 +5576,12 @@ def _handle_admin_api_request_inner(
                 txs_out.sort(key=lambda x: str(x.get("created_at") or x.get("timestamp") or ""), reverse=True)
                 return orders_out, withdrawals_out, txs_out
 
-            def _compute_product_breakdown_from_orders(orders_list: List[Dict[str, Any]], aliases_ordered: List[str], bal_dict: Dict[str, Any]) -> Tuple[int, int, int, int]:
+            def _compute_product_breakdown_from_orders(orders_list: List[Dict[str, Any]], aliases_ordered: List[str], bal_dict: Dict[str, Any]) -> Tuple[Any, Any, Any, Any]:
                 if orders_list:
-                    a_gpc = 0
-                    a_coup = 0
-                    r_gpc = 0
-                    r_coup = 0
+                    a_gpc = Decimal("0")
+                    a_coup = Decimal("0")
+                    r_gpc = Decimal("0")
+                    r_coup = Decimal("0")
                     for o in orders_list:
                         if not isinstance(o, dict):
                             continue
@@ -5558,35 +5597,41 @@ def _handle_admin_api_request_inner(
                             or rev_p > 0
                         )
                         is_ver = bool(st in ("APPROVED", "PROCESSED", "COMPLETED", "VERIFIED", "CREDITED") or f_st == "CREDITED")
+                        qty_d = _extract_order_product_quantity(o)
                         if is_ref:
                             if is_coupon:
-                                r_coup += 1
+                                r_coup += qty_d
                             else:
-                                r_gpc += 1
+                                r_gpc += qty_d
                         elif is_ver:
                             if is_coupon:
-                                a_coup += 1
+                                a_coup += qty_d
                             else:
-                                a_gpc += 1
-                    return a_gpc, a_coup, r_gpc, r_coup
+                                a_gpc += qty_d
+                    return (
+                        _clean_decimal_num(a_gpc),
+                        _clean_decimal_num(a_coup),
+                        _clean_decimal_num(r_gpc),
+                        _clean_decimal_num(r_coup),
+                    )
                 if hasattr(repo, "get_user_product_balances"):
                     for qk in aliases_ordered:
                         try:
                             pb = repo.get_user_product_balances(qk) or {}
-                            if any(int(pb.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon")):
+                            if any(float(pb.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon")):
                                 return (
-                                    int(pb.get("available_gpc", 0) or 0),
-                                    int(pb.get("available_coupon", 0) or 0),
-                                    int(pb.get("refunded_gpc", 0) or 0),
-                                    int(pb.get("refunded_coupon", 0) or 0),
+                                    _clean_decimal_num(Decimal(str(pb.get("available_gpc", 0) or 0))),
+                                    _clean_decimal_num(Decimal(str(pb.get("available_coupon", 0) or 0))),
+                                    _clean_decimal_num(Decimal(str(pb.get("refunded_gpc", 0) or 0))),
+                                    _clean_decimal_num(Decimal(str(pb.get("refunded_coupon", 0) or 0))),
                                 )
                         except Exception:
                             pass
                 return (
-                    int(bal_dict.get("available_gpc", 0) or 0),
-                    int(bal_dict.get("available_coupon", 0) or 0),
-                    int(bal_dict.get("refunded_gpc", 0) or 0),
-                    int(bal_dict.get("refunded_coupon", 0) or 0),
+                    _clean_decimal_num(Decimal(str(bal_dict.get("available_gpc", 0) or 0))),
+                    _clean_decimal_num(Decimal(str(bal_dict.get("available_coupon", 0) or 0))),
+                    _clean_decimal_num(Decimal(str(bal_dict.get("refunded_gpc", 0) or 0))),
+                    _clean_decimal_num(Decimal(str(bal_dict.get("refunded_coupon", 0) or 0))),
                 )
 
             def _collect_merged_payment_methods(aliases_ordered: List[str], u_rec: Dict[str, Any], w_list: List[Dict[str, Any]]) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
@@ -5748,6 +5793,10 @@ def _handle_admin_api_request_inner(
                         if _om is not None:
                             _ord_u.setdefault("reward_minor", _om)
                             _ord_u.setdefault("reward_amount_minor", _om)
+                        _qty_u = _clean_decimal_num(_extract_order_product_quantity(_ord_u))
+                        _ord_u["product_amount"] = _qty_u
+                        _ord_u["quantity"] = _qty_u
+                        _ord_u["units"] = _qty_u
 
                 for _w_u in withdrawals_u:
                     if isinstance(_w_u, dict):
@@ -6098,6 +6147,10 @@ def _handle_admin_api_request_inner(
                             if _o_minor is not None:
                                 o_item.setdefault("reward_minor", _o_minor)
                                 o_item.setdefault("reward_amount_minor", _o_minor)
+                            _qty_fp = _clean_decimal_num(_extract_order_product_quantity(o_item))
+                            o_item["product_amount"] = _qty_fp
+                            o_item["quantity"] = _qty_fp
+                            o_item["units"] = _qty_fp
 
                             st = str(o_item.get("status") or "").upper()
                             if st in ("APPROVED", "PROCESSED", "COMPLETED"):

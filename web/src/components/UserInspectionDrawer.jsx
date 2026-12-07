@@ -166,6 +166,43 @@ export function UserInspectionDrawer({
   // All Activity Stream Filter & Search State
   const [activityFilter, setActivityFilter] = useState('all');
   const [activitySearch, setActivitySearch] = useState('');
+  const [orderTypeFilter, setOrderTypeFilter] = useState('ALL');
+
+  const formatOrderUnits = (val) => {
+    const n = Number(val ?? 0);
+    if (!Number.isFinite(n)) return '0';
+    return Number(n.toFixed(4)).toString();
+  };
+
+  const getOrderUnits = (ord) => {
+    const cands = [
+      ord?.product_amount,
+      ord?.quantity,
+      ord?.units,
+      ord?.exact_list_price,
+      ord?.list_price,
+      ord?.rounded_amount,
+      ord?.order_value_usd,
+      ord?.total_price,
+    ];
+    for (const v of cands) {
+      if (v !== null && v !== undefined && v !== '' && Number(v) > 0 && !Number.isNaN(Number(v))) {
+        return Number(v);
+      }
+    }
+    return 1;
+  };
+
+  const getOrderProductLabel = (ord) => {
+    const t = String(ord?.item_type || (ord?.item_name && ord.item_name.includes('Coupon') ? 'COUPON' : 'GPC')).toUpperCase();
+    return t.includes('COUPON') || t.includes('IN_APP') || t.includes('PLAY_POINT') ? 'Coupon' : 'GPC';
+  };
+
+  const formatBdtAmount = (val) => {
+    const n = Number(val || 0);
+    if (!Number.isFinite(n)) return '0.00';
+    return n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  };
 
   // Submitted Orders Item Type Modal ('GPC' | 'COUPON' | null)
   const [itemTypeModal, setItemTypeModal] = useState(null);
@@ -963,7 +1000,8 @@ export function UserInspectionDrawer({
     // 1. Orders
     ordersList.forEach((ord, idx) => {
       const ordId = ord.order_code || ord.order_id || ord.id || `row-${idx}`;
-      const itype = ord.item_type || (ord.item_name && ord.item_name.includes('Coupon') ? 'COUPON' : 'GPC');
+      const itype = getOrderProductLabel(ord);
+      const qtyUnits = getOrderUnits(ord);
       const st = String(ord.status || 'PENDING').toUpperCase();
       const rAmount = (() => {
         const bdtCandidates = [ord.reward_bdt, ord.reward_amount_bdt, ord.payout_bdt, ord.bdt_amount, ord.amount_bdt];
@@ -981,6 +1019,8 @@ export function UserInspectionDrawer({
         type: 'order',
         title: `Google Play Order: ${ord.order_id || ordId}`,
         itemType: itype,
+        productAmount: qtyUnits,
+        productLabel: `${formatOrderUnits(qtyUnits)} ${itype}`,
         status: st,
         amountBdt: rAmount,
         isCredit: true,
@@ -1329,25 +1369,25 @@ export function UserInspectionDrawer({
                           <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
                             <span className="text-[10px] text-slate-500 block font-medium">Available GPC</span>
                             <span className="font-bold text-blue-700 text-sm mt-0.5 block">
-                              {profile?.available_gpc ?? finSummary?.available_gpc ?? 0} <span className="text-[10px] font-normal text-slate-500">units</span>
+                              {formatOrderUnits(profile?.available_gpc ?? finSummary?.available_gpc ?? 0)} <span className="text-[10px] font-normal text-slate-500">units</span>
                             </span>
                           </div>
                           <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
                             <span className="text-[10px] text-slate-500 block font-medium">Available Coupon</span>
                             <span className="font-bold text-purple-700 text-sm mt-0.5 block">
-                              {profile?.available_coupon ?? finSummary?.available_coupon ?? 0} <span className="text-[10px] font-normal text-slate-500">units</span>
+                              {formatOrderUnits(profile?.available_coupon ?? finSummary?.available_coupon ?? 0)} <span className="text-[10px] font-normal text-slate-500">units</span>
                             </span>
                           </div>
                           <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
                             <span className="text-[10px] text-slate-500 block font-medium">Refunded GPC</span>
                             <span className="font-bold text-rose-600 text-sm mt-0.5 block">
-                              {profile?.refunded_gpc ?? finSummary?.refunded_gpc ?? 0} <span className="text-[10px] font-normal text-slate-500">units</span>
+                              {formatOrderUnits(profile?.refunded_gpc ?? finSummary?.refunded_gpc ?? 0)} <span className="text-[10px] font-normal text-slate-500">units</span>
                             </span>
                           </div>
                           <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
                             <span className="text-[10px] text-slate-500 block font-medium">Refunded Coupon</span>
                             <span className="font-bold text-rose-600 text-sm mt-0.5 block">
-                              {profile?.refunded_coupon ?? finSummary?.refunded_coupon ?? 0} <span className="text-[10px] font-normal text-slate-500">units</span>
+                              {formatOrderUnits(profile?.refunded_coupon ?? finSummary?.refunded_coupon ?? 0)} <span className="text-[10px] font-normal text-slate-500">units</span>
                             </span>
                           </div>
                         </div>
@@ -2093,9 +2133,9 @@ export function UserInspectionDrawer({
                                     >
                                       {evt.status}
                                     </Badge>
-                                    {evt.itemType && (
-                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
-                                        {evt.itemType}
+                                    {(evt.productLabel || evt.itemType) && (
+                                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+                                        {evt.productLabel || evt.itemType}
                                       </span>
                                     )}
                                   </div>
@@ -2139,7 +2179,7 @@ export function UserInspectionDrawer({
                                   ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                   : 'bg-rose-50 text-rose-700 border border-rose-200'
                                   }`}>
-                                  {evt.isCredit ? '+' : '-'}৳{parseFloat(evt.amountBdt || 0).toFixed(2)}
+                                  {evt.isCredit ? '+' : '-'}৳{formatBdtAmount(evt.amountBdt)} BDT
                                 </span>
                                 <span className="block text-[10px] text-slate-400 mt-1 uppercase font-semibold">
                                   {evt.type}
@@ -2398,10 +2438,29 @@ export function UserInspectionDrawer({
                 {/* TAB 3: ORDERS */}
                 {activeTab === 'orders' && (
                   <div className="space-y-4">
-                    <div className="flex items-center justify-between">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                         Submitted Play Orders ({ordersList.length})
                       </h3>
+                      <div className="flex items-center gap-1.5">
+                        {[
+                          { key: 'ALL', label: 'All' },
+                          { key: 'GPC', label: 'GPC' },
+                          { key: 'COUPON', label: 'Coupon' },
+                        ].map((pill) => (
+                          <button
+                            key={pill.key}
+                            type="button"
+                            onClick={() => setOrderTypeFilter(pill.key)}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all ${orderTypeFilter === pill.key
+                              ? 'bg-brand-600 text-white border-brand-600 shadow-xs'
+                              : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                              }`}
+                          >
+                            {pill.label}
+                          </button>
+                        ))}
+                      </div>
                     </div>
 
                     {ordersList.length === 0 ? (
@@ -2411,50 +2470,59 @@ export function UserInspectionDrawer({
                       </div>
                     ) : (
                       <div className="space-y-2">
-                        {ordersList.map((ord, idx) => (
-                          <div
-                            key={ord.order_code || ord.order_id || `user-ord-${idx}`}
-                            className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex flex-col sm:flex-row justify-between sm:items-center gap-2"
-                          >
-                            <div className="space-y-0.5">
-                              <div className="flex items-center gap-2">
-                                <span className="font-mono font-bold text-slate-900">
-                                  {ord.order_code || ord.order_id}
-                                </span>
-                                {renderStatusBadge(ord.status)}
-                              </div>
-                              <div className="text-[11px] text-slate-500 flex gap-2">
-                                <span>Google Play Order</span>
-                                {ord.created_at && (
-                                  <span>• {ord.created_at.split('T')[0]}</span>
-                                )}
-                              </div>
-                            </div>
-                            <div className="flex items-center gap-4 text-right">
-                              <div>
-                                <span className="text-[10px] text-slate-400 block">Reward</span>
-                                <span className="font-bold text-slate-900">
-                                  ৳{(() => {
-                                    const bdtCands = [ord.reward_amount_bdt, ord.reward_bdt, ord.payout_bdt, ord.bdt_amount, ord.amount_bdt];
-                                    for (const v of bdtCands) {
-                                      if (v !== null && v !== undefined && Number(v) !== 0 && !Number.isNaN(Number(v))) return Number(v);
-                                    }
-                                    const minCands = [ord.reward_amount_minor, ord.reward_amount_paisa, ord.reward_minor, ord.reward_paisa, ord.amount_minor, ord.amount_paisa];
-                                    for (const m of minCands) {
-                                      if (m !== null && m !== undefined && Number(m) !== 0 && !Number.isNaN(Number(m))) return Number(m) / 100;
-                                    }
-                                    return 0;
-                                  })().toFixed(2)} BDT
-                                </span>
-                              </div>
-                              {ord.order_value_usd && (
-                                <div className="text-slate-500 text-[11px]">
-                                  ${ord.order_value_usd} USD
+                        {ordersList
+                          .filter((ord) => {
+                            if (orderTypeFilter === 'ALL') return true;
+                            const lbl = getOrderProductLabel(ord).toUpperCase();
+                            return orderTypeFilter === 'COUPON' ? lbl === 'COUPON' : lbl === 'GPC';
+                          })
+                          .map((ord, idx) => {
+                            const qtyVal = getOrderUnits(ord);
+                            const prodLabel = getOrderProductLabel(ord);
+                            const rewardVal = (() => {
+                              const bdtCands = [ord.reward_amount_bdt, ord.reward_bdt, ord.payout_bdt, ord.bdt_amount, ord.amount_bdt];
+                              for (const v of bdtCands) {
+                                if (v !== null && v !== undefined && Number(v) !== 0 && !Number.isNaN(Number(v))) return Number(v);
+                              }
+                              const minCands = [ord.reward_amount_minor, ord.reward_amount_paisa, ord.reward_minor, ord.reward_paisa, ord.amount_minor, ord.amount_paisa];
+                              for (const m of minCands) {
+                                if (m !== null && m !== undefined && Number(m) !== 0 && !Number.isNaN(Number(m))) return Number(m) / 100;
+                              }
+                              return 0;
+                            })();
+                            return (
+                              <div
+                                key={ord.order_code || ord.order_id || `user-ord-${idx}`}
+                                className="p-3 bg-slate-50 rounded-xl border border-slate-200 text-xs flex flex-col sm:flex-row justify-between sm:items-center gap-2"
+                              >
+                                <div className="space-y-0.5">
+                                  <div className="flex items-center gap-2 flex-wrap">
+                                    <span className="font-mono font-bold text-slate-900">
+                                      {ord.order_code || ord.order_id}
+                                    </span>
+                                    {renderStatusBadge(ord.status)}
+                                    <span className="text-[11px] font-bold px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200/70">
+                                      {formatOrderUnits(qtyVal)} {prodLabel}
+                                    </span>
+                                  </div>
+                                  <div className="text-[11px] text-slate-500 flex gap-2">
+                                    <span>Google Play Order</span>
+                                    {ord.created_at && (
+                                      <span>• {ord.created_at.split('T')[0]}</span>
+                                    )}
+                                  </div>
                                 </div>
-                              )}
-                            </div>
-                          </div>
-                        ))}
+                                <div className="flex items-center gap-4 text-right">
+                                  <div>
+                                    <span className="text-[10px] text-slate-400 block">Reward</span>
+                                    <span className="font-bold font-mono text-emerald-700">
+                                      +৳{formatBdtAmount(rewardVal)} BDT
+                                    </span>
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
                       </div>
                     )}
 

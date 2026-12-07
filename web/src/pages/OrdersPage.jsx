@@ -705,14 +705,19 @@ export function OrdersPage() {
                           variant={order.item_type === 'GPC' ? 'purple' : 'cyan'}
                           size="sm"
                         >
-                          {order.item_type || 'GPC'}
+                          {(() => {
+                            const rawQty = order.product_amount ?? order.quantity ?? order.units ?? order.exact_list_price ?? order.list_price ?? order.rounded_amount ?? order.order_value_usd ?? 1;
+                            const cleanQty = Number(Number(rawQty || 1).toFixed(4)).toString();
+                            const lbl = String(order.item_type || 'GPC').toUpperCase().includes('COUPON') ? 'Coupon' : 'GPC';
+                            return `${cleanQty} ${lbl}`;
+                          })()}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-slate-700">
                         ${order.order_value_usd ? Number(order.order_value_usd).toFixed(2) : '0.00'}
                       </TableCell>
-                      <TableCell className="font-semibold text-slate-900">
-                        ৳{order.reward_amount_bdt ? Number(order.reward_amount_bdt).toFixed(2) : '0.00'}
+                      <TableCell className="font-semibold font-mono text-emerald-700">
+                        +৳{Number(order.reward_amount_bdt ?? order.reward_bdt ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} BDT
                       </TableCell>
                       <TableCell>
                         <div className="flex items-center gap-1 text-xs text-slate-600">

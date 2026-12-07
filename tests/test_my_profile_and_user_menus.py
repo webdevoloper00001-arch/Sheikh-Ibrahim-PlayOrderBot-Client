@@ -4190,6 +4190,114 @@ class TestMyProfileAndUserMenus(unittest.TestCase):
         self.assertIn("06 Dec 2026, 09:09 PM BDT", pdf_txt)
         self.assertIn("Page 1 of 1", pdf_txt)
 
+    def test_53_order_decimal_units_and_bdt_reward_serialization(self):
+        import json
+        from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request, reset_session_runtime
+        from app.services.ledger_service import LedgerService
+        from app.services.user_service import UserService
+
+        reset_session_runtime()
+        uid = 8560559053
+        admin_id = 889904
+        us = UserService(firestore_repo=self.repo)
+        ls = LedgerService(firestore_repo=self.repo)
+        us.get_or_create_user(uid, "decimal_orders_u", "Decimal Orders")
+
+        orders_seed = [
+            ("ORD-DEC-1", "GPA.9053-0001-0001-00001", "COUPON", 0.51, 4590, "APPROVED", "CREDITED", False, 0),
+            ("ORD-DEC-2", "GPA.9053-0002-0002-00002", "COUPON", 13.125, 118125, "APPROVED", "CREDITED", False, 0),
+            ("ORD-DEC-3", "GPA.9053-0003-0003-00003", "GPC", 2.01, 16080, "APPROVED", "CREDITED", False, 0),
+            ("ORD-DEC-4", "GPA.9053-0004-0004-00004", "GPC", 1.5, 12000, "REFUNDED", "REVERSED", True, 12000),
+        ]
+        for ocode, oid, itype, qty, reward_m, st, fst, is_ref, rev_p in orders_seed:
+            self.repo.client.collection("orders").document(ocode).set({
+                "id": ocode,
+                "order_code": ocode,
+                "order_id": oid,
+                "order_id_normalized": oid,
+                "user_id": uid,
+                "telegram_id": uid,
+                "item_type": itype,
+                "exact_list_price": qty,
+                "list_price": qty,
+                "rounded_amount": qty,
+                "reward_amount_minor": reward_m,
+                "submission_status": st,
+                "status": st,
+                "financial_status": fst,
+                "is_refunded": is_ref,
+                "reversed_paisa": rev_p,
+            })
+        self.repo.invalidate_users_cache(uid)
+        self.repo.invalidate_orders_cache()
+
+        sess = AdminSessionManager(firestore_repo=self.repo)
+        tok, _ = sess.create_session(
+            user_id=admin_id,
+            user_data={"user_id": admin_id, "username": "super_admin", "role": "super_admin"},
+            password_verified=True,
+        )
+
+        # 1. GET /api/admin/users/{uid}
+        st_u, _, body_u = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_u, 200)
+        u_obj = json.loads(body_u.decode("utf-8"))["user"]
+        self.assertAlmostEqual(float(u_obj["available_coupon"]), 13.635, places=4)
+        self.assertAlmostEqual(float(u_obj["available_gpc"]), 2.01, places=4)
+        self.assertAlmostEqual(float(u_obj["refunded_gpc"]), 1.5, places=4)
+        by_code = {o["order_code"]: o for o in u_obj["orders"]}
+        self.assertAlmostEqual(float(by_code["ORD-DEC-1"]["product_amount"]), 0.51, places=4)
+        self.assertAlmostEqual(float(by_code["ORD-DEC-1"]["reward_bdt"]), 45.90, places=2)
+        self.assertAlmostEqual(float(by_code["ORD-DEC-2"]["product_amount"]), 13.125, places=4)
+        self.assertAlmostEqual(float(by_code["ORD-DEC-2"]["reward_bdt"]), 1181.25, places=2)
+        self.assertAlmostEqual(float(by_code["ORD-DEC-3"]["product_amount"]), 2.01, places=4)
+        self.assertAlmostEqual(float(by_code["ORD-DEC-3"]["reward_bdt"]), 160.80, places=2)
+
+        # 2. GET /api/admin/users/{uid}/full-profile
+        st_fp, _, body_fp = handle_admin_api_request(
+            method="GET",
+            path=f"/api/admin/users/{uid}/full-profile",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_fp, 200)
+        fp = json.loads(body_fp.decode("utf-8"))["profile"]
+        self.assertAlmostEqual(float(fp["available_coupon"]), 13.635, places=4)
+        self.assertAlmostEqual(float(fp["available_gpc"]), 2.01, places=4)
+        fp_by_code = {o["order_code"]: o for o in fp["orders"]}
+        self.assertAlmostEqual(float(fp_by_code["ORD-DEC-2"]["units"]), 13.125, places=4)
+        self.assertAlmostEqual(float(fp_by_code["ORD-DEC-2"]["reward_bdt"]), 1181.25, places=2)
+
+        # 3. GET /api/admin/orders
+        st_o, _, body_o = handle_admin_api_request(
+            method="GET",
+            path="/api/admin/orders?search=ORD-DEC-2",
+            headers={"Authorization": f"Bearer {tok}"},
+            body_bytes=b"",
+            firestore_repo=self.repo,
+            ledger_service=ls,
+            user_service=us,
+            admin_ids={admin_id},
+        )
+        self.assertEqual(st_o, 200)
+        ord_rows = json.loads(body_o.decode("utf-8"))["orders"]
+        self.assertEqual(len(ord_rows), 1)
+        self.assertAlmostEqual(float(ord_rows[0]["product_amount"]), 13.125, places=4)
+        self.assertAlmostEqual(float(ord_rows[0]["reward_amount_bdt"]), 1181.25, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

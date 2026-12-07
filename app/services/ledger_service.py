@@ -4,6 +4,7 @@ Calculates balances strictly from append-only ledger entries using integer minor
 """
 
 from datetime import datetime
+from decimal import Decimal
 import logging
 import sqlite3
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -697,10 +698,10 @@ class LedgerService:
         paid_withdrawals_paisa = 0
         pending_withdrawals_paisa = 0
 
-        avail_gpc = 0
-        avail_coupon = 0
-        ref_gpc = 0
-        ref_coupon = 0
+        avail_gpc = Decimal("0")
+        avail_coupon = Decimal("0")
+        ref_gpc = Decimal("0")
+        ref_coupon = Decimal("0")
 
         seen_orders = set()
         seen_order_refs = set()
@@ -737,6 +738,17 @@ class LedgerService:
             )
             itype = str(o.get("item_type") or o.get("category") or "GPC").upper()
             is_coupon = ("COUPON" in itype or "IN_APP" in itype or "PLAY_POINT" in itype)
+            qty_d = Decimal("1")
+            for _qk in ("product_amount", "quantity", "units", "exact_list_price", "list_price", "rounded_amount", "order_value_usd", "total_price"):
+                _qv = o.get(_qk)
+                if _qv is not None and str(_qv).strip() != "":
+                    try:
+                        _qd = Decimal(str(_qv).strip())
+                        if _qd > Decimal("0"):
+                            qty_d = _qd
+                            break
+                    except Exception:
+                        pass
 
             if was_credited:
                 orders_event_count += 1
@@ -748,14 +760,14 @@ class LedgerService:
                         seen_order_refs.add(noid)
                 if is_ref:
                     if is_coupon:
-                        ref_coupon += 1
+                        ref_coupon += qty_d
                     else:
-                        ref_gpc += 1
+                        ref_gpc += qty_d
                 else:
                     if is_coupon:
-                        avail_coupon += 1
+                        avail_coupon += qty_d
                     else:
-                        avail_gpc += 1
+                        avail_gpc += qty_d
 
             if is_ref and (was_credited or rev_p > 0 or fst in ("REVERSED", "REFUNDED", "VOIDED")):
                 orders_event_count += 1
@@ -834,10 +846,10 @@ class LedgerService:
             "credited_orders_paisa": credited_orders_paisa,
             "admin_adjustment_paisa": admin_adjustments_paisa,
             "refunded_balance_paisa": refund_deductions_paisa,
-            "available_gpc": avail_gpc,
-            "available_coupon": avail_coupon,
-            "refunded_gpc": ref_gpc,
-            "refunded_coupon": ref_coupon,
+            "available_gpc": int(avail_gpc) if avail_gpc == avail_gpc.to_integral_value() else float(avail_gpc.quantize(Decimal("0.0001")).normalize()),
+            "available_coupon": int(avail_coupon) if avail_coupon == avail_coupon.to_integral_value() else float(avail_coupon.quantize(Decimal("0.0001")).normalize()),
+            "refunded_gpc": int(ref_gpc) if ref_gpc == ref_gpc.to_integral_value() else float(ref_gpc.quantize(Decimal("0.0001")).normalize()),
+            "refunded_coupon": int(ref_coupon) if ref_coupon == ref_coupon.to_integral_value() else float(ref_coupon.quantize(Decimal("0.0001")).normalize()),
         }
 
     def compute_all_users_authoritative_balances(
