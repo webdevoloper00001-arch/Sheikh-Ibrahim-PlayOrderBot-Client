@@ -6208,16 +6208,26 @@ def _handle_admin_api_request_inner(
                             o_item["quantity"] = _qty_fp
                             o_item["units"] = _qty_fp
 
-                            st = str(o_item.get("status") or "").upper()
-                            if st in ("APPROVED", "PROCESSED", "COMPLETED"):
+                            raw_f_st = str(o_item.get("financial_status") or "").strip().upper()
+                            is_refunded_order = bool(o_item.get("is_refunded")) or raw_f_st in ("REVERSED", "REFUNDED", "VOIDED") or _safe_int_val(o_item.get("reversed_paisa") or 0) > 0
+                            st = str(o_item.get("submission_status") or o_item.get("status") or "").strip().upper()
+                            if not st and raw_f_st == "CREDITED":
+                                st = "APPROVED"
+                            if is_refunded_order:
+                                st = "REFUNDED"
+                            elif st in ("APPROVED", "PROCESSED", "COMPLETED", "VERIFIED", "CREDITED", "PAID"):
                                 approved_count += 1
                                 total_rewards_earned_minor += _safe_int_val(_o_minor, 0)
-                            elif st in ("REJECTED", "EXPIRED"):
+                            elif st in ("REJECTED", "DECLINED", "EXPIRED", "FAILED", "CANCELLED", "CANCELED", "INVALID"):
                                 rejected_count += 1
-                            elif st in ("REFUNDED", "REVERSED", "VOIDED"):
+                            elif st in ("REFUNDED", "REVERSED", "VOIDED", "RETURNED"):
                                 pass
                             elif st in ("PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "PROCESSING", "SUBMITTED"):
                                 pending_count += 1
+                            if st and not o_item.get("status"):
+                                o_item["status"] = st
+                            if st and not o_item.get("submission_status"):
+                                o_item["submission_status"] = st
 
                             if not is_super:
                                 for sensitive_field in ("wallet", "account_number", "recipient_wallet", "bank_account"):

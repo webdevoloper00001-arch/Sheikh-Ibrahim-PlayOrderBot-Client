@@ -378,6 +378,105 @@ class TestDbBackupSync(unittest.TestCase):
         user_obj = data.get("user") or {}
         self.assertEqual(int(user_obj.get("telegram_id") or user_obj.get("id") or user_obj.get("user_id") or 0), 9195266251)
 
+    def test_09_user_full_profile_order_status_counts_and_listed_prices(self):
+        import json
+        from unittest.mock import patch
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request
+        from app.services.settings_service import SettingsService
+
+        repo = SQLiteRepository(db_path=self.tmp_dir / "full_profile_counts.sqlite", use_mock=False)
+        settings_svc = SettingsService(firestore_repo=repo)
+        repo.get_or_create_user(44556677, username="siddoghosh", first_name="Siddo")
+
+        # 3 approved/verified orders + 1 declined order across GPC & Coupon
+        repo.create_order({
+            "order_code": "ORD-GPC-1",
+            "order_id": "GPA.1000-0000-0000-00001",
+            "user_id": 44556677,
+            "telegram_id": 44556677,
+            "item_type": "GPC",
+            "status": "VERIFIED",
+            "currency": "USD",
+            "list_price": 2.01,
+            "product_amount": 2.01,
+            "reward_bdt": 180.90,
+            "reward_amount_minor": 18090,
+        })
+        repo.create_order({
+            "order_code": "ORD-CPN-1",
+            "order_id": "GPA.1000-0000-0000-00002",
+            "user_id": 44556677,
+            "telegram_id": 44556677,
+            "item_type": "COUPON",
+            "submission_status": "approved",
+            "financial_status": "CREDITED",
+            "currency": "HKD",
+            "exact_list_price": 131.25,
+            "product_amount": 13.125,
+            "reward_bdt": 1181.25,
+            "reward_amount_minor": 118125,
+        })
+        repo.create_order({
+            "order_code": "ORD-CPN-2",
+            "order_id": "GPA.1000-0000-0000-00003",
+            "user_id": 44556677,
+            "telegram_id": 44556677,
+            "item_type": "COUPON",
+            "status": "",
+            "financial_status": "CREDITED",
+            "currency": "USD",
+            "list_price": 5.00,
+            "product_amount": 5,
+            "reward_bdt": 450.0,
+            "reward_amount_minor": 45000,
+        })
+        repo.create_order({
+            "order_code": "ORD-REJ-1",
+            "order_id": "GPA.1000-0000-0000-00004",
+            "user_id": 44556677,
+            "telegram_id": 44556677,
+            "item_type": "GPC",
+            "status": "declined",
+            "currency": "USD",
+            "list_price": 1.00,
+            "product_amount": 1,
+            "reward_bdt": 0.0,
+            "reward_amount_minor": 0,
+        })
+
+        sess_mgr = AdminSessionManager(firestore_repo=repo)
+        tok, _sess = sess_mgr.create_session(9195266251, {"telegram_id": 9195266251, "role": "super_admin"})
+        _sess.password_verified = True
+
+        with patch("app.handlers.admin_api.is_authorized_admin", return_value=True):
+            status, _, body = handle_admin_api_request(
+                method="GET",
+                path="/api/admin/users/44556677/full-profile",
+                headers={"Authorization": f"Bearer {tok}"},
+                body_bytes=b"",
+                firestore_repo=repo,
+                settings_service=settings_svc,
+                session_manager=sess_mgr,
+                admin_ids={9195266251},
+            )
+
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        summary = data.get("orders_summary") or (data.get("profile") or {}).get("orders_summary") or {}
+        self.assertEqual(summary.get("total_orders"), 4)
+        self.assertEqual(summary.get("approved_orders"), 3)
+        self.assertEqual(summary.get("rejected_orders"), 1)
+        gpc_list = summary.get("gpc_orders") or []
+        cpn_list = summary.get("coupon_orders") or []
+        self.assertEqual(len(gpc_list), 2)
+        self.assertEqual(len(cpn_list), 2)
+        hkd_cpn = next(o for o in cpn_list if o.get("order_code") == "ORD-CPN-1")
+        self.assertEqual(hkd_cpn.get("currency"), "HKD")
+        self.assertEqual(hkd_cpn.get("listed_price"), 131.25)
+        self.assertEqual(hkd_cpn.get("usd_amount"), 13.125)
+        self.assertEqual(hkd_cpn.get("reward_bdt"), 1181.25)
+
 
 if __name__ == "__main__":
     unittest.main()

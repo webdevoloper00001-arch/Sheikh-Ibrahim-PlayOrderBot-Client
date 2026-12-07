@@ -962,19 +962,58 @@ export function UserInspectionDrawer({
     return result;
   }, [profile?.transactions]);
   const paymentMethods = profile?.payment_methods || {};
-  const ordersSummary = profile?.orders_summary || {
-    total_orders: ordersList.length,
-    approved_orders: ordersList.filter((o) => ['APPROVED', 'COMPLETED', 'PROCESSED'].includes(String(o.status || '').toUpperCase())).length,
-    pending_orders: ordersList.filter((o) => ['PENDING', 'PENDING_REVIEW', 'PENDING_VERIFICATION', 'PROCESSING', 'SUBMITTED'].includes(String(o.status || '').toUpperCase())).length,
-    rejected_orders: ordersList.filter((o) => ['REJECTED', 'EXPIRED'].includes(String(o.status || '').toUpperCase())).length,
-    refunded_orders: ordersList.filter((o) => ['REFUNDED', 'RETURNED', 'REVERSED'].includes(String(o.status || '').toUpperCase())).length,
-    total_reward_earned_bdt: ordersList
-      .filter((o) => ['APPROVED', 'COMPLETED', 'PROCESSED'].includes(String(o.status || '').toUpperCase()))
-      .reduce((sum, o) => sum + (o.reward_amount_bdt || (o.reward_minor || 0) / 100), 0),
-    total_reward_earned_paisa: ordersList
-      .filter((o) => ['APPROVED', 'COMPLETED', 'PROCESSED'].includes(String(o.status || '').toUpperCase()))
-      .reduce((sum, o) => sum + (o.reward_minor || Math.round((o.reward_amount_bdt || 0) * 100)), 0),
+  const getNormalizedOrderStatus = (o) => {
+    const fSt = String(o?.financial_status || '').trim().toUpperCase();
+    if (o?.is_refunded || ['REVERSED', 'REFUNDED', 'VOIDED'].includes(fSt) || Number(o?.reversed_paisa || 0) > 0) {
+      return 'REFUNDED';
+    }
+    const raw = String(o?.submission_status || o?.status || '').trim().toUpperCase();
+    if (!raw && fSt === 'CREDITED') return 'APPROVED';
+    return raw;
   };
+  const isApprovedOrderStatus = (st) => ['APPROVED', 'COMPLETED', 'PROCESSED', 'VERIFIED', 'CREDITED', 'PAID'].includes(st);
+  const isRejectedOrderStatus = (st) => ['REJECTED', 'DECLINED', 'EXPIRED', 'FAILED', 'CANCELLED', 'CANCELED', 'INVALID'].includes(st);
+  const isPendingOrderStatus = (st) => ['PENDING', 'PENDING_REVIEW', 'PENDING_VERIFICATION', 'PROCESSING', 'SUBMITTED'].includes(st);
+  const isRefundedOrderStatus = (st) => ['REFUNDED', 'RETURNED', 'REVERSED', 'VOIDED'].includes(st);
+
+  const computedApprovedOrders = ordersList.filter((o) => isApprovedOrderStatus(getNormalizedOrderStatus(o))).length;
+  const computedPendingOrders = ordersList.filter((o) => isPendingOrderStatus(getNormalizedOrderStatus(o))).length;
+  const computedRejectedOrders = ordersList.filter((o) => isRejectedOrderStatus(getNormalizedOrderStatus(o))).length;
+  const computedRefundedOrders = ordersList.filter((o) => isRefundedOrderStatus(getNormalizedOrderStatus(o))).length;
+
+  const ordersSummary = profile?.orders_summary
+    ? {
+        ...profile.orders_summary,
+        approved_orders:
+          Number(profile.orders_summary.approved_orders || 0) > 0
+            ? Number(profile.orders_summary.approved_orders)
+            : computedApprovedOrders,
+        rejected_orders:
+          Number(profile.orders_summary.rejected_orders || 0) > 0
+            ? Number(profile.orders_summary.rejected_orders)
+            : computedRejectedOrders,
+        pending_orders:
+          Number(profile.orders_summary.pending_orders || 0) > 0
+            ? Number(profile.orders_summary.pending_orders)
+            : computedPendingOrders,
+        refunded_orders:
+          Number(profile.orders_summary.refunded_orders || 0) > 0
+            ? Number(profile.orders_summary.refunded_orders)
+            : computedRefundedOrders,
+      }
+    : {
+        total_orders: ordersList.length,
+        approved_orders: computedApprovedOrders,
+        pending_orders: computedPendingOrders,
+        rejected_orders: computedRejectedOrders,
+        refunded_orders: computedRefundedOrders,
+        total_reward_earned_bdt: ordersList
+          .filter((o) => isApprovedOrderStatus(getNormalizedOrderStatus(o)))
+          .reduce((sum, o) => sum + (o.reward_amount_bdt || (o.reward_minor || 0) / 100), 0),
+        total_reward_earned_paisa: ordersList
+          .filter((o) => isApprovedOrderStatus(getNormalizedOrderStatus(o)))
+          .reduce((sum, o) => sum + (o.reward_minor || Math.round((o.reward_amount_bdt || 0) * 100)), 0),
+      };
   const withdrawalsSummary = profile?.withdrawals_summary || {
     total_withdrawals: withdrawalsList.length,
     paid_withdrawals: withdrawalsList.filter((w) => String(w.status).toUpperCase() === 'PAID').length,
