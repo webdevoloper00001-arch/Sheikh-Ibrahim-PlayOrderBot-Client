@@ -248,12 +248,28 @@ class TestGpcCouponClassificationRegression(unittest.TestCase):
                 "reward_amount_minor": 8080,
                 "review_note": "Auto-verified by Google Play Developer API orders.get (GPC: List=1.01, Total=0.90, Rounded=1.01)",
             })
-            # Initial balance = 8080 + 8080 = 16160 paisa (161.60 BDT)
-            repo.update_balances(uid, available_paisa=16160, balance_minor=16160, lifetime_credited_paisa=16160)
+            # 3) Valid Coupon order credited at historical rate (must NEVER emit Corrected Coupon -> Coupon)
+            repo.create_order({
+                "order_code": "ORD-9CF59C5F",
+                "user_id": uid,
+                "telegram_id": uid,
+                "order_id_normalized": "GPA.3352-7981-1668-88888",
+                "item_type": "Coupon",
+                "category": "Coupon",
+                "list_price": 105.0,
+                "total_price": 5.25,
+                "currency": "HKD",
+                "submission_status": "APPROVED",
+                "financial_status": "CREDITED",
+                "reward_amount_minor": 73500,
+                "review_note": "Auto-verified Coupon",
+            })
+            # Initial balance = 8080 + 8080 + 73500 = 89660 paisa
+            repo.update_balances(uid, available_paisa=89660, balance_minor=89660, lifetime_credited_paisa=89660)
 
             # First reconciliation run
             res1 = order_svc.reconcile_misclassified_gpc_coupon_orders()
-            self.assertEqual(res1["scanned"], 2)
+            self.assertEqual(res1["scanned"], 3)
             self.assertEqual(res1["corrected"], 1)
             self.assertEqual(res1["net_delta_paisa"], -1010)
 
@@ -264,22 +280,26 @@ class TestGpcCouponClassificationRegression(unittest.TestCase):
             self.assertEqual(o_bad["reward_amount_minor"], 7070)
             self.assertIn("[RECONCILED_CATEGORY]", o_bad["review_note"])
 
-            # Verify valid GPC order untouched
+            # Verify valid GPC and Coupon orders untouched
             o_good = orders_by_code["ORD-VALIDGPC1"]
             self.assertEqual(o_good["item_type"], "GPC")
             self.assertEqual(o_good["reward_amount_minor"], 8080)
             self.assertNotIn("[RECONCILED_CATEGORY]", o_good["review_note"])
+            o_cpn = orders_by_code["ORD-9CF59C5F"]
+            self.assertEqual(o_cpn["item_type"], "Coupon")
+            self.assertEqual(o_cpn["reward_amount_minor"], 73500)
+            self.assertNotIn("[RECONCILED_CATEGORY]", o_cpn["review_note"])
 
-            # Verify user balance reduced by 10.10 BDT (16160 -> 15150)
+            # Verify user balance reduced by 10.10 BDT (89660 -> 88650)
             bal1 = repo.get_user_balance(uid)
-            self.assertEqual(bal1["available_paisa"], 15150)
+            self.assertEqual(bal1["available_paisa"], 88650)
 
             # Second reconciliation run -> strict no-op
             res2 = order_svc.reconcile_misclassified_gpc_coupon_orders()
             self.assertEqual(res2["corrected"], 0)
             self.assertEqual(res2["net_delta_paisa"], 0)
             bal2 = repo.get_user_balance(uid)
-            self.assertEqual(bal2["available_paisa"], 15150)
+            self.assertEqual(bal2["available_paisa"], 88650)
         finally:
             SQLiteRepository.invalidate_all_caches()
             shutil.rmtree(tmp, ignore_errors=True)

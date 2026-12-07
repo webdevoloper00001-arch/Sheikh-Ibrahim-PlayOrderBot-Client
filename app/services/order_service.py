@@ -4346,6 +4346,8 @@ class OrderService:
 
             raw_cat = str(o.get("item_type") or o.get("category") or "").upper()
             stored_cat = "GPC" if "GPC" in raw_cat else ("Coupon" if "COUPON" in raw_cat else None)
+            if stored_cat == true_category:
+                continue
 
             category_rate = self.gpc_coupon_service.get_rate(true_category, currency)
             user_custom_paisa = self.get_custom_user_rate(uid, item_type=true_category)
@@ -4368,13 +4370,17 @@ class OrderService:
             if true_reward_paisa <= 0:
                 continue
 
-            if o.get("reward_amount_minor") is not None:
-                stored_reward_paisa = int(o.get("reward_amount_minor"))
-            elif o.get("reward_paisa") is not None:
-                stored_reward_paisa = int(o.get("reward_paisa"))
-            elif o.get("amount_bdt") is not None:
-                stored_reward_paisa = int((Decimal(str(o.get("amount_bdt"))) * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
-            else:
+            stored_reward_paisa = None
+            for _mk in ("reward_amount_minor", "reward_amount_paisa", "reward_minor", "reward_paisa", "payout_minor", "payout_paisa", "amount_minor", "amount_paisa"):
+                if o.get(_mk) is not None and int(o.get(_mk) or 0) != 0:
+                    stored_reward_paisa = int(o.get(_mk))
+                    break
+            if stored_reward_paisa is None:
+                for _bk in ("reward_amount_bdt", "reward_bdt", "payout_bdt", "bdt_amount", "amount_bdt"):
+                    if o.get(_bk) is not None and str(o.get(_bk)).strip() != "":
+                        stored_reward_paisa = int((Decimal(str(o.get(_bk))) * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                        break
+            if stored_reward_paisa is None:
                 stored_reward_paisa = 0
 
             if stored_cat == true_category and stored_reward_paisa == true_reward_paisa:
@@ -4395,6 +4401,8 @@ class OrderService:
                     category=true_category,
                     reward_amount_minor=true_reward_paisa,
                     reward_paisa=true_reward_paisa,
+                    reward_bdt=float(true_bdt_dec),
+                    reward_amount_bdt=float(true_bdt_dec),
                     amount_bdt=float(true_bdt_dec),
                     review_note=new_note,
                 )

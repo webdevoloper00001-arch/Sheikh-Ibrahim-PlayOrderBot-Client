@@ -528,25 +528,25 @@ export function UserInspectionDrawer({
     }
   };
 
-    const resolvedAdjustTargetId = useMemo(() => {
-      const candidates = [
-        profile?.telegram_id,
-        profile?.user_id,
-        profile?.uid,
-        profile?.id,
-        canonicalUserId,
-      ];
-      for (const c of candidates) {
-        if (c !== null && c !== undefined) {
-          const s = String(c).trim();
-          if (/^-?\d+$/.test(s)) return parseInt(s, 10);
-        }
+  const resolvedAdjustTargetId = useMemo(() => {
+    const candidates = [
+      profile?.telegram_id,
+      profile?.user_id,
+      profile?.uid,
+      profile?.id,
+      canonicalUserId,
+    ];
+    for (const c of candidates) {
+      if (c !== null && c !== undefined) {
+        const s = String(c).trim();
+        if (/^-?\d+$/.test(s)) return parseInt(s, 10);
       }
-      return canonicalUserId;
-    }, [profile, canonicalUserId]);
+    }
+    return canonicalUserId;
+  }, [profile, canonicalUserId]);
 
-    // Handler: Execute Balance Adjustment (Super Admin Only)
-    const handleExecuteBalanceAdjustment = async () => {
+  // Handler: Execute Balance Adjustment (Super Admin Only)
+  const handleExecuteBalanceAdjustment = async () => {
     const targetId = resolvedAdjustTargetId || canonicalUserId;
     if (!targetId) {
       setBalanceError('No valid user selected.');
@@ -983,37 +983,37 @@ export function UserInspectionDrawer({
 
   const ordersSummary = profile?.orders_summary
     ? {
-        ...profile.orders_summary,
-        approved_orders:
-          Number(profile.orders_summary.approved_orders || 0) > 0
-            ? Number(profile.orders_summary.approved_orders)
-            : computedApprovedOrders,
-        rejected_orders:
-          Number(profile.orders_summary.rejected_orders || 0) > 0
-            ? Number(profile.orders_summary.rejected_orders)
-            : computedRejectedOrders,
-        pending_orders:
-          Number(profile.orders_summary.pending_orders || 0) > 0
-            ? Number(profile.orders_summary.pending_orders)
-            : computedPendingOrders,
-        refunded_orders:
-          Number(profile.orders_summary.refunded_orders || 0) > 0
-            ? Number(profile.orders_summary.refunded_orders)
-            : computedRefundedOrders,
-      }
+      ...profile.orders_summary,
+      approved_orders:
+        Number(profile.orders_summary.approved_orders || 0) > 0
+          ? Number(profile.orders_summary.approved_orders)
+          : computedApprovedOrders,
+      rejected_orders:
+        Number(profile.orders_summary.rejected_orders || 0) > 0
+          ? Number(profile.orders_summary.rejected_orders)
+          : computedRejectedOrders,
+      pending_orders:
+        Number(profile.orders_summary.pending_orders || 0) > 0
+          ? Number(profile.orders_summary.pending_orders)
+          : computedPendingOrders,
+      refunded_orders:
+        Number(profile.orders_summary.refunded_orders || 0) > 0
+          ? Number(profile.orders_summary.refunded_orders)
+          : computedRefundedOrders,
+    }
     : {
-        total_orders: ordersList.length,
-        approved_orders: computedApprovedOrders,
-        pending_orders: computedPendingOrders,
-        rejected_orders: computedRejectedOrders,
-        refunded_orders: computedRefundedOrders,
-        total_reward_earned_bdt: ordersList
-          .filter((o) => isApprovedOrderStatus(getNormalizedOrderStatus(o)))
-          .reduce((sum, o) => sum + (o.reward_amount_bdt || (o.reward_minor || 0) / 100), 0),
-        total_reward_earned_paisa: ordersList
-          .filter((o) => isApprovedOrderStatus(getNormalizedOrderStatus(o)))
-          .reduce((sum, o) => sum + (o.reward_minor || Math.round((o.reward_amount_bdt || 0) * 100)), 0),
-      };
+      total_orders: ordersList.length,
+      approved_orders: computedApprovedOrders,
+      pending_orders: computedPendingOrders,
+      rejected_orders: computedRejectedOrders,
+      refunded_orders: computedRefundedOrders,
+      total_reward_earned_bdt: ordersList
+        .filter((o) => isApprovedOrderStatus(getNormalizedOrderStatus(o)))
+        .reduce((sum, o) => sum + (o.reward_amount_bdt || (o.reward_minor || 0) / 100), 0),
+      total_reward_earned_paisa: ordersList
+        .filter((o) => isApprovedOrderStatus(getNormalizedOrderStatus(o)))
+        .reduce((sum, o) => sum + (o.reward_minor || Math.round((o.reward_amount_bdt || 0) * 100)), 0),
+    };
   const withdrawalsSummary = profile?.withdrawals_summary || {
     total_withdrawals: withdrawalsList.length,
     paid_withdrawals: withdrawalsList.filter((w) => String(w.status).toUpperCase() === 'PAID').length,
@@ -3578,10 +3578,10 @@ export function UserInspectionDrawer({
                           const listed = getListedInfo(ord);
                           const listedText = listed
                             ? (listed.currency === 'BDT'
-                                ? `৳${formatBdtAmount(listed.amount)}`
-                                : listed.currency
-                                  ? `${listed.currency} ${listed.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
-                                  : listed.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }))
+                              ? `৳${formatBdtAmount(listed.amount)}`
+                              : listed.currency
+                                ? `${listed.currency} ${listed.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`
+                                : listed.amount.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 4 }))
                             : 'N/A';
                           const usdVal = getUsdEquiv(ord);
                           const usdText = usdVal !== null
