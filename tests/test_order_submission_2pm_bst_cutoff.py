@@ -54,7 +54,7 @@ from app.services.ledger_service import LedgerService
 from app.services.order_service import OrderService, check_today_2pm_bst_cutoff
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-EXPECTED_CLIENT_JS_SHA256 = "DE6EB792114AF763C5BC682955E0DB1A471E8A511C1CD6988678143B996D1CB4"
+EXPECTED_CLIENT_JS_SHA256 = "1CE14D84B6AD674EFC545AB6C3B6ABCC11E7F088F7784964D51CA9DA043DB58E"
 BST_TZ = timezone(timedelta(hours=6), name="BST")
 
 

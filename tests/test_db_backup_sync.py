@@ -323,8 +323,20 @@ class TestDbBackupSync(unittest.TestCase):
         from app.webhook import dispatch_admin_api_request
 
         origin = "https://hujkgfujg-playorderbot-admin.hf.space"
+        static_origin = "https://hujkgfujg-playorderbot-admin.static.hf.space"
         self.assertTrue(validate_origin_header({"Origin": origin, "Host": "sheikh-ibrahim-playorderbot-client-dtku.onrender.com"}))
+        self.assertTrue(validate_origin_header({"Origin": static_origin, "Host": "sheikh-ibrahim-playorderbot-client-dtku.onrender.com"}))
         self.assertTrue(validate_origin_header({"Origin": "https://huggingface.co", "Host": "sheikh-ibrahim-playorderbot-client-dtku.onrender.com"}))
+
+        status_rec_opt, rec_opt_headers, _ = dispatch_admin_api_request(
+            method="OPTIONS",
+            path="/api/admin/auth/recovery/request",
+            headers={"Origin": static_origin},
+            body_bytes=b"",
+        )
+        self.assertEqual(status_rec_opt, 204)
+        self.assertEqual(rec_opt_headers.get("Access-Control-Allow-Origin"), static_origin)
+        self.assertEqual(rec_opt_headers.get("Access-Control-Allow-Credentials"), "true")
 
         status_opt, opt_headers, _ = dispatch_admin_api_request(
             method="OPTIONS",

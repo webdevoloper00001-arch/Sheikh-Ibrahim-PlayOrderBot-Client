@@ -114,7 +114,8 @@ function resolveApiBaseUrl() {
     const path = (window.location?.pathname || '').toLowerCase();
     if (
       host === 'hujkgfujg-playorderbot-admin.hf.space' ||
-      (host.endsWith('.hf.space') && host.includes('playorderbot-admin')) ||
+      host === 'hujkgfujg-playorderbot-admin.static.hf.space' ||
+      ((host.endsWith('.hf.space') || host.endsWith('.static.hf.space')) && host.includes('playorderbot-admin')) ||
       ((host === 'huggingface.co' || host.endsWith('.huggingface.co')) && path.includes('/spaces/hujkgfujg/playorderbot-admin'))
     ) {
       return 'https://sheikh-ibrahim-playorderbot-client-dtku.onrender.com';
