@@ -30,7 +30,7 @@ from config import get_bot_display_name
 
 logger = logging.getLogger("PlayOrderBot.Services.Backup")
 
-MAX_BACKUP_RESTORE_BYTES = 50 * 1024 * 1024  # 50 MiB
+MAX_BACKUP_RESTORE_BYTES = 200 * 1024 * 1024  # 200 MiB
 SQLITE_HEADER_MAGIC = b"SQLite format 3\x00"
 
 _AUTO_BACKUP_LOCK = threading.Lock()
@@ -255,7 +255,7 @@ class BackupService:
         if not raw_bytes:
             return False, "Uploaded backup file is empty.", {}
         if len(raw_bytes) > MAX_BACKUP_RESTORE_BYTES:
-            return False, "Backup file exceeds 50 MB limit.", {}
+            return False, "Backup file exceeds 200 MB limit.", {}
 
         if raw_bytes[:2] == b"\x1f\x8b":
             try:

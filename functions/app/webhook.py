@@ -45,6 +45,7 @@ logger = logging.getLogger("PlayOrderBot.Webhook")
 
 MAX_WEBHOOK_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB safety cap
 MAX_VIDEO_UPLOAD_BODY_BYTES = 52 * 1024 * 1024  # 52 MiB cap for /api/admin/video-tutorials/upload (50 MB video + multipart headers)
+MAX_DB_RESTORE_BODY_BYTES = 200 * 1024 * 1024  # 200 MiB cap for /api/admin/database/restore
 
 ADMIN_CSP_HEADER = (
     "default-src 'self'; "
@@ -1558,21 +1559,25 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
             content_len = 0
 
         raw_req_path = (getattr(self, "path", "/") or "/").split("?", 1)[0].rstrip("/")
-        max_allowed_bytes = (
-            MAX_VIDEO_UPLOAD_BODY_BYTES
-            if raw_req_path in ("/api/admin/video-tutorials/upload", "/api/admin/database/restore")
-            else MAX_WEBHOOK_BODY_BYTES
-        )
+        if raw_req_path == "/api/admin/database/restore":
+            max_allowed_bytes = MAX_DB_RESTORE_BODY_BYTES
+        elif raw_req_path == "/api/admin/video-tutorials/upload":
+            max_allowed_bytes = MAX_VIDEO_UPLOAD_BODY_BYTES
+        else:
+            max_allowed_bytes = MAX_WEBHOOK_BODY_BYTES
 
         if content_len > max_allowed_bytes:
             body = b""
             status = 413
-            resp_headers = {"Content-Type": "application/json; charset=utf-8"}
+            resp_headers = {
+                "Content-Type": "application/json; charset=utf-8",
+                **_build_cors_headers(getattr(self, "headers", None)),
+            }
             resp_body = json.dumps({
                 "ok": False,
                 "success": False,
                 "error": "payload_too_large",
-                "message": "Uploaded file exceeds the 50 MB Telegram Bot API video upload limit.",
+                "message": "Uploaded file exceeds the maximum allowed upload size limit.",
             }).encode("utf-8")
         else:
             try:
@@ -1590,7 +1595,11 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
             except Exception as exc:
                 logger.exception("Unhandled error in webhook HTTP handler for %s %s: %s", method, getattr(self, "path", "/"), exc)
                 status = 500
-                resp_headers = {"Content-Type": "application/json; charset=utf-8", "X-Content-Type-Options": "nosniff"}
+                resp_headers = {
+                    "Content-Type": "application/json; charset=utf-8",
+                    "X-Content-Type-Options": "nosniff",
+                    **_build_cors_headers(headers_dict),
+                }
                 resp_body = json.dumps({"error": "internal_error", "message": f"{type(exc).__name__}: {str(exc)}"}).encode("utf-8")
 
         try:

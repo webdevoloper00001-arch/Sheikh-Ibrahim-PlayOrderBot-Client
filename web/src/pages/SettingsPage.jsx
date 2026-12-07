@@ -31,7 +31,7 @@ import { AlertBanner } from '../components/common/AlertBanner';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { settingsApi } from '../api/settings';
-import { passwordApi, getCachedUser, getSessionToken, resolveApiUrl } from '../api/client';
+import { passwordApi, getCachedUser, getSessionToken, getCsrfToken, resolveApiUrl, API_BASE_URL } from '../api/client';
 
 export function SettingsPage() {
   const [activeTab, setActiveTab] = useState('settings'); // 'settings' | 'history' | 'security'
@@ -292,6 +292,7 @@ export function SettingsPage() {
       const token = getSessionToken();
       const resp = await fetch(resolveApiUrl('/api/admin/database/backup'), {
         method: 'GET',
+        credentials: API_BASE_URL ? 'omit' : 'same-origin',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (!resp.ok) {
@@ -324,9 +325,14 @@ export function SettingsPage() {
     setBackupSuccess(null);
     try {
       const token = getSessionToken();
+      const csrfToken = getCsrfToken();
       const resp = await fetch(resolveApiUrl('/api/admin/database/telegram-backup'), {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: API_BASE_URL ? 'omit' : 'same-origin',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
       });
       const data = await resp.json();
       if (!resp.ok || !data.success) {
@@ -350,14 +356,42 @@ export function SettingsPage() {
     setBackupSuccess(null);
     try {
       const token = getSessionToken();
+      const csrfToken = getCsrfToken();
+      let uploadPayload = restoreFile;
+      let uploadFilename = restoreFile.name || 'backup.db';
+      try {
+        if (
+          typeof CompressionStream !== 'undefined' &&
+          !uploadFilename.toLowerCase().endsWith('.gz')
+        ) {
+          const compressedStream = restoreFile.stream().pipeThrough(new CompressionStream('gzip'));
+          const compressedBlob = await new Response(compressedStream).blob();
+          if (compressedBlob.size > 0 && compressedBlob.size < restoreFile.size) {
+            uploadPayload = compressedBlob;
+            uploadFilename = `${uploadFilename}.gz`;
+          }
+        }
+      } catch {
+        // Fallback to uncompressed file upload if browser CompressionStream fails
+      }
       const fd = new FormData();
-      fd.append('file', restoreFile);
+      fd.append('file', uploadPayload, uploadFilename);
       const resp = await fetch(resolveApiUrl('/api/admin/database/restore'), {
         method: 'POST',
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        credentials: API_BASE_URL ? 'omit' : 'same-origin',
+        headers: {
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        },
         body: fd,
       });
-      const data = await resp.json();
+      const rawText = await resp.text();
+      let data = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = { success: false, message: rawText || `Database restore failed (HTTP ${resp.status}).` };
+      }
       if (!resp.ok || !data.success) {
         throw new Error(data.message || 'Database restore failed.');
       }
