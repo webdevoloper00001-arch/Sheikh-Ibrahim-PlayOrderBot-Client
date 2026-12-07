@@ -759,16 +759,40 @@ class LedgerService:
             itype = str(o.get("item_type") or o.get("category") or "GPC").upper()
             is_coupon = ("COUPON" in itype or "IN_APP" in itype or "PLAY_POINT" in itype)
             qty_d = Decimal("1")
-            for _qk in ("unit_amount", "product_amount", "quantity", "units", "exact_list_price", "list_price", "rounded_amount", "order_value_usd", "total_price"):
+            found_explicit_qty = False
+            for _qk in ("unit_amount", "product_amount", "quantity", "units"):
                 _qv = o.get(_qk)
                 if _qv is not None and str(_qv).strip() != "":
                     try:
                         _qd = Decimal(str(_qv).strip())
                         if _qd > Decimal("0"):
                             qty_d = _qd
+                            found_explicit_qty = True
                             break
                     except Exception:
                         pass
+            if not found_explicit_qty:
+                _ratio_v = o.get("applied_conversion_ratio")
+                if _ratio_v is None and isinstance(o.get("calculation_metadata"), dict):
+                    _ratio_v = o["calculation_metadata"].get("conversion_ratio")
+                _ratio_d = Decimal("1")
+                if _ratio_v is not None:
+                    try:
+                        _rd = Decimal(str(_ratio_v).strip())
+                        if _rd > Decimal("0"):
+                            _ratio_d = _rd
+                    except Exception:
+                        pass
+                for _qk in ("exact_list_price", "list_price", "rounded_amount", "order_value_usd", "total_price"):
+                    _qv = o.get(_qk)
+                    if _qv is not None and str(_qv).strip() != "":
+                        try:
+                            _qd = Decimal(str(_qv).strip())
+                            if _qd > Decimal("0"):
+                                qty_d = (_qd / _ratio_d) if _ratio_d != Decimal("1") else _qd
+                                break
+                        except Exception:
+                            pass
 
             if was_credited:
                 orders_event_count += 1

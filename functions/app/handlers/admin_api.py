@@ -5623,39 +5623,61 @@ def _handle_admin_api_request_inner(
                 txs_out.sort(key=lambda x: str(x.get("created_at") or x.get("timestamp") or ""), reverse=True)
                 return orders_out, withdrawals_out, txs_out
 
-            def _compute_product_breakdown_from_orders(orders_list: List[Dict[str, Any]], aliases_ordered: List[str], bal_dict: Dict[str, Any]) -> Tuple[Any, Any, Any, Any]:
+            def _compute_product_breakdown_from_orders(
+                orders_list: List[Dict[str, Any]],
+                aliases_ordered: List[str],
+                bal_dict: Dict[str, Any],
+                gpc_rate: float = 80.0,
+                coupon_rate: float = 70.0,
+            ) -> Tuple[Any, Any, Any, Any]:
+                avail_paisa = int(bal_dict.get("available_paisa", 0) or 0)
+                has_withdrawals = (
+                    int(bal_dict.get("lifetime_paid_paisa", 0) or 0) > 0
+                    or int(bal_dict.get("reserved_paisa", 0) or 0) > 0
+                )
+
+                def _pb_is_stale(g_val: Any, c_val: Any) -> bool:
+                    if avail_paisa <= 0 and (float(g_val or 0) > 0 or float(c_val or 0) > 0):
+                        return True
+                    if has_withdrawals:
+                        est_paisa = int(round((float(g_val or 0) * float(gpc_rate or 80.0) + float(c_val or 0) * float(coupon_rate or 70.0)) * 100))
+                        if est_paisa > avail_paisa + 5000:
+                            return True
+                    return False
+
                 # Priority 1: Live remaining product balances (matching Bot Order Verified! & My Profile)
                 if hasattr(repo, "get_user_product_balances"):
                     for qk in aliases_ordered:
                         try:
                             pb = repo.get_user_product_balances(qk) or {}
                             if any(float(pb.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon")):
-                                return (
-                                    _clean_decimal_num(Decimal(str(pb.get("available_gpc", 0) or 0))),
-                                    _clean_decimal_num(Decimal(str(pb.get("available_coupon", 0) or 0))),
-                                    _clean_decimal_num(Decimal(str(pb.get("refunded_gpc", 0) or 0))),
-                                    _clean_decimal_num(Decimal(str(pb.get("refunded_coupon", 0) or 0))),
-                                )
+                                if not _pb_is_stale(pb.get("available_gpc", 0), pb.get("available_coupon", 0)):
+                                    return (
+                                        _clean_decimal_num(Decimal(str(pb.get("available_gpc", 0) or 0))),
+                                        _clean_decimal_num(Decimal(str(pb.get("available_coupon", 0) or 0))),
+                                        _clean_decimal_num(Decimal(str(pb.get("refunded_gpc", 0) or 0))),
+                                        _clean_decimal_num(Decimal(str(pb.get("refunded_coupon", 0) or 0))),
+                                    )
                         except Exception:
                             pass
                 if any(float(bal_dict.get(f, 0) or 0) > 0 for f in ("available_gpc", "available_coupon", "refunded_gpc", "refunded_coupon")):
-                    return (
-                        _clean_decimal_num(Decimal(str(bal_dict.get("available_gpc", 0) or 0))),
-                        _clean_decimal_num(Decimal(str(bal_dict.get("available_coupon", 0) or 0))),
-                        _clean_decimal_num(Decimal(str(bal_dict.get("refunded_gpc", 0) or 0))),
-                        _clean_decimal_num(Decimal(str(bal_dict.get("refunded_coupon", 0) or 0))),
-                    )
-                if int(bal_dict.get("available_paisa", 0) or 0) == 0 and (
-                    int(bal_dict.get("lifetime_paid_paisa", 0) or 0) > 0 or int(bal_dict.get("reserved_paisa", 0) or 0) > 0
-                ):
+                    if not _pb_is_stale(bal_dict.get("available_gpc", 0), bal_dict.get("available_coupon", 0)):
+                        return (
+                            _clean_decimal_num(Decimal(str(bal_dict.get("available_gpc", 0) or 0))),
+                            _clean_decimal_num(Decimal(str(bal_dict.get("available_coupon", 0) or 0))),
+                            _clean_decimal_num(Decimal(str(bal_dict.get("refunded_gpc", 0) or 0))),
+                            _clean_decimal_num(Decimal(str(bal_dict.get("refunded_coupon", 0) or 0))),
+                        )
+                if avail_paisa <= 0 and has_withdrawals:
                     return 0, 0, _clean_decimal_num(Decimal(str(bal_dict.get("refunded_gpc", 0) or 0))), _clean_decimal_num(Decimal(str(bal_dict.get("refunded_coupon", 0) or 0)))
 
-                # Priority 2: Fallback to orders_list when balances doc has no tracked product balances
+                # Priority 2: Fallback to orders_list (withdrawal-aware so withdrawn historical orders are excluded)
                 if orders_list:
                     a_gpc = Decimal("0")
                     a_coup = Decimal("0")
                     r_gpc = Decimal("0")
                     r_coup = Decimal("0")
+                    ver_orders = []
                     for o in orders_list:
                         if not isinstance(o, dict):
                             continue
@@ -5678,10 +5700,41 @@ def _handle_admin_api_request_inner(
                             else:
                                 r_gpc += qty_d
                         elif is_ver:
-                            if is_coupon:
-                                a_coup += qty_d
-                            else:
-                                a_gpc += qty_d
+                            ver_orders.append((o, is_coupon, qty_d))
+
+                    if avail_paisa > 0 or not has_withdrawals:
+                        if has_withdrawals and avail_paisa > 0:
+                            ver_orders.sort(
+                                key=lambda item: str(item[0].get("verified_at") or item[0].get("created_at") or item[0].get("updated_at") or ""),
+                                reverse=True,
+                            )
+                            accum_paisa = 0
+                            for o, is_coupon, qty_d in ver_orders:
+                                o_p = 0
+                                for _mk in ("reward_amount_minor", "reward_amount_paisa", "reward_minor", "reward_paisa", "payout_minor", "payout_paisa", "amount_minor", "amount_paisa"):
+                                    if o.get(_mk) is not None and _safe_int_val(o.get(_mk), 0) > 0:
+                                        o_p = _safe_int_val(o.get(_mk), 0)
+                                        break
+                                if o_p <= 0:
+                                    for _bk in ("reward_amount_bdt", "reward_bdt", "payout_bdt", "bdt_amount", "amount_bdt"):
+                                        if o.get(_bk) is not None and _safe_float_val(o.get(_bk), 0.0) > 0:
+                                            o_p = int(round(_safe_float_val(o.get(_bk), 0.0) * 100))
+                                            break
+                                if o_p > 0 and accum_paisa + o_p > avail_paisa + 100:
+                                    continue
+                                accum_paisa += o_p
+                                if is_coupon:
+                                    a_coup += qty_d
+                                else:
+                                    a_gpc += qty_d
+                                if accum_paisa >= avail_paisa:
+                                    break
+                        else:
+                            for o, is_coupon, qty_d in ver_orders:
+                                if is_coupon:
+                                    a_coup += qty_d
+                                else:
+                                    a_gpc += qty_d
                     return (
                         _clean_decimal_num(a_gpc),
                         _clean_decimal_num(a_coup),
@@ -6043,9 +6096,6 @@ def _handle_admin_api_request_inner(
                     res_minor = max(res_minor, w_pending_pre)
                     life_minor = max(life_minor, w_paid_pre)
 
-                    # Product balances (GPC & Coupon counts unified across all user aliases)
-                    avail_gpc, avail_coupon, ref_gpc, ref_coupon = _compute_product_breakdown_from_orders(orders, aliases_ordered, bal)
-
                     # Effective rates & real-bot formula calculation
                     from app.services.settings_service import DEFAULT_RATES
                     default_gpc_usd = float(DEFAULT_RATES.get("rate_usa_gpc_usd", 80.00))
@@ -6124,6 +6174,15 @@ def _handle_admin_api_request_inner(
                                     cr_float = cf
                             except (ValueError, TypeError):
                                 pass
+
+                    # Product balances (GPC & Coupon counts unified across all user aliases, withdrawal-aware)
+                    avail_gpc, avail_coupon, ref_gpc, ref_coupon = _compute_product_breakdown_from_orders(
+                        orders,
+                        aliases_ordered,
+                        bal,
+                        gpc_rate=effective_gpc_rate,
+                        coupon_rate=effective_coupon_rate,
+                    )
 
                     calc_bot_reward_bdt = round((avail_gpc * effective_gpc_rate) + (avail_coupon * effective_coupon_rate), 2)
 
