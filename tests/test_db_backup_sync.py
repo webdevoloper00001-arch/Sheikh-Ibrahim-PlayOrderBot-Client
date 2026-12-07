@@ -178,8 +178,8 @@ class TestDbBackupSync(unittest.TestCase):
         self.assertEqual(res_clean["status"], "SKIPPED_CLEAN")
         self.assertEqual(mock_api.upload_file.call_count, 1)
 
-    def test_05_gzip_upload_and_restore_with_legacy_fallback_and_3600s_policy(self):
-        self.assertGreaterEqual(DEFAULT_PERIODIC_SECONDS, 3600.0)
+    def test_05_gzip_upload_and_restore_with_legacy_fallback_and_21600s_policy(self):
+        self.assertGreaterEqual(DEFAULT_PERIODIC_SECONDS, 21600.0)
         os.environ["HF_TOKEN"] = "hf_test_token"
         os.environ["HF_BACKUP_REPO"] = "user/playorderbot-db-backup"
         os.environ.pop("DISABLE_HF_BACKUP_SYNC", None)
@@ -264,6 +264,50 @@ class TestDbBackupSync(unittest.TestCase):
                     os.environ.pop(k, None)
                 else:
                     os.environ[k] = v
+
+    def test_07_api_gzip_compression_and_hf_cors_headers(self):
+        from app.webhook import dispatch_admin_api_request, _maybe_gzip_response
+
+        origin = "https://user-admin-panel.hf.space"
+        status, cors_headers, body = dispatch_admin_api_request(
+            method="OPTIONS",
+            path="/api/admin/dashboard",
+            headers={"Origin": origin},
+            body_bytes=b"",
+        )
+        self.assertEqual(status, 204)
+        self.assertEqual(body, b"")
+        self.assertEqual(cors_headers.get("Access-Control-Allow-Origin"), origin)
+        self.assertEqual(cors_headers.get("Access-Control-Allow-Credentials"), "true")
+        self.assertIn("X-Admin-Token", cors_headers.get("Access-Control-Allow-Headers", ""))
+        self.assertIn("X-CSRF-Token", cors_headers.get("Access-Control-Allow-Headers", ""))
+        self.assertIn("Content-Disposition", cors_headers.get("Access-Control-Expose-Headers", ""))
+
+        # Large JSON payload should be gzip-compressed when Accept-Encoding includes gzip
+        raw_payload = b'{"ok": true, "rows": [' + b','.join([b'{"id": 1, "name": "alpha"}'] * 40) + b']}'
+        comp_headers, comp_body = _maybe_gzip_response(
+            method="GET",
+            path="/api/admin/users",
+            request_headers={"Accept-Encoding": "gzip, deflate, br"},
+            resp_headers={"Content-Type": "application/json; charset=utf-8", "Vary": "Origin"},
+            resp_body=raw_payload,
+        )
+        self.assertEqual(comp_headers.get("Content-Encoding"), "gzip")
+        self.assertIn("Origin", comp_headers.get("Vary", ""))
+        self.assertIn("Accept-Encoding", comp_headers.get("Vary", ""))
+        self.assertLess(len(comp_body), len(raw_payload))
+        self.assertEqual(gzip.decompress(comp_body), raw_payload)
+
+        # Small payload (<= 512 bytes) or missing Accept-Encoding must remain uncompressed
+        small_headers, small_body = _maybe_gzip_response(
+            method="GET",
+            path="/api/admin/health",
+            request_headers={"Accept-Encoding": "gzip"},
+            resp_headers={"Content-Type": "application/json; charset=utf-8"},
+            resp_body=b'{"ok": true}',
+        )
+        self.assertNotIn("Content-Encoding", small_headers)
+        self.assertEqual(small_body, b'{"ok": true}')
 
 
 if __name__ == "__main__":

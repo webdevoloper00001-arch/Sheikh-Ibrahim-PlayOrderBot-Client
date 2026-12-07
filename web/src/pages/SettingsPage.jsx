@@ -31,7 +31,7 @@ import { AlertBanner } from '../components/common/AlertBanner';
 import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { settingsApi } from '../api/settings';
-import { passwordApi, getCachedUser, getSessionToken } from '../api/client';
+import { passwordApi, getCachedUser, getSessionToken, resolveApiUrl } from '../api/client';
 
 export function SettingsPage() {
   const [activeTab, setActiveTab] = useState('settings'); // 'settings' | 'history' | 'security'
@@ -290,7 +290,7 @@ export function SettingsPage() {
     setBackupSuccess(null);
     try {
       const token = getSessionToken();
-      const resp = await fetch('/api/admin/database/backup', {
+      const resp = await fetch(resolveApiUrl('/api/admin/database/backup'), {
         method: 'GET',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
@@ -324,7 +324,7 @@ export function SettingsPage() {
     setBackupSuccess(null);
     try {
       const token = getSessionToken();
-      const resp = await fetch('/api/admin/database/telegram-backup', {
+      const resp = await fetch(resolveApiUrl('/api/admin/database/telegram-backup'), {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
@@ -352,7 +352,7 @@ export function SettingsPage() {
       const token = getSessionToken();
       const fd = new FormData();
       fd.append('file', restoreFile);
-      const resp = await fetch('/api/admin/database/restore', {
+      const resp = await fetch(resolveApiUrl('/api/admin/database/restore'), {
         method: 'POST',
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: fd,

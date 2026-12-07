@@ -20,7 +20,7 @@ import { Badge } from '../components/common/Badge';
 import { Button } from '../components/common/Button';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import { apiClient, getSessionToken } from '../api/client';
+import { apiClient, getSessionToken, resolveApiUrl, API_BASE_URL } from '../api/client';
 
 const PERIOD_OPTIONS = [
   { key: 'today', label: 'Today' },
@@ -233,8 +233,8 @@ export function AdminPortfolioPage() {
         if (appliedRange.end) params.set('end_date', appliedRange.end);
       }
       const token = getSessionToken();
-      const res = await fetch(`/api/admin/portfolio/export-pdf?${params.toString()}`, {
-        credentials: 'same-origin',
+      const res = await fetch(resolveApiUrl(`/api/admin/portfolio/export-pdf?${params.toString()}`), {
+        credentials: API_BASE_URL ? 'omit' : 'same-origin',
         headers: {
           ...(token ? { Authorization: `Bearer ${token}`, 'x-admin-token': token } : {}),
         },

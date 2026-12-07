@@ -57,7 +57,7 @@ from app.services.backup_service import BackupService, SQLITE_HEADER_MAGIC
 from app.webhook import get_webhook_repository, reset_webhook_runtime, _shutdown_webhook_runtime
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-EXPECTED_CLIENT_JS_SHA256 = "B7E0E710ABE2B1CE33BEBAB9B7AEADD199352A2D880708CD676330543DD28EB0"
+EXPECTED_CLIENT_JS_SHA256 = "D22F7EDFFB8716E4BAF45830B1F005A40A9505BDD8463F9FC04BD1B47E0DC337"
 
 
 class TestPersistenceAndStartupSafety(unittest.TestCase):

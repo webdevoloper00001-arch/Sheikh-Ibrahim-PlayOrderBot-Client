@@ -33,8 +33,8 @@ logger = logging.getLogger("PlayOrderBot.Services.DbBackupSync")
 
 DEFAULT_BACKUP_FILENAME = "playorderbot_backup.sqlite.gz"
 LEGACY_BACKUP_FILENAME = "playorderbot_backup.sqlite"
-DEFAULT_DEBOUNCE_SECONDS = 15.0
-DEFAULT_PERIODIC_SECONDS = 3600.0
+DEFAULT_DEBOUNCE_SECONDS = 21600.0
+DEFAULT_PERIODIC_SECONDS = 21600.0
 
 _state_lock = threading.Lock()
 _upload_lock = threading.Lock()
@@ -441,14 +441,14 @@ def start_periodic_backup_worker(
                     interval_seconds = float(env_interval)
                 except ValueError:
                     pass
-            interval = max(3600.0, float(interval_seconds))
+            interval = max(21600.0, float(interval_seconds))
 
             def _worker() -> None:
                 logger.info("Started HF SQLite periodic backup worker (interval=%ss).", interval)
                 while not _periodic_stop.wait(interval):
                     try:
                         if is_db_dirty():
-                            upload_backup_to_hf(db_path=_last_db_path, reason="periodic_3600s", force=False)
+                            upload_backup_to_hf(db_path=_last_db_path, reason=f"periodic_{int(interval)}s", force=False)
                     except Exception as exc:
                         logger.debug("Periodic HF SQLite backup note: %s", exc)
 

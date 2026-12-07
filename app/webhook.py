@@ -11,6 +11,7 @@ as the persistent state store:
 """
 
 import asyncio
+import gzip
 import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import inspect
@@ -215,6 +216,122 @@ def _serve_admin_spa_fallback(
         )
 
 
+def _is_allowed_cors_origin(origin: str) -> bool:
+    if not origin:
+        return False
+    norm = origin.strip().rstrip("/")
+    lower = norm.lower()
+    configured = ",".join(
+        part for part in (
+            os.getenv("ALLOWED_CORS_ORIGINS", ""),
+            os.getenv("ADMIN_PANEL_ORIGIN", ""),
+        ) if part
+    )
+    if configured:
+        for item in configured.split(","):
+            cand = item.strip().rstrip("/").lower()
+            if cand and (cand == "*" or cand == lower):
+                return True
+    try:
+        parsed = urllib.parse.urlparse(lower)
+    except Exception:
+        return False
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    host = (parsed.hostname or "").lower()
+    if host in ("localhost", "127.0.0.1"):
+        return True
+    if parsed.scheme == "https" and (
+        host.endswith(".hf.space")
+        or host == "huggingface.co"
+        or host.endswith(".huggingface.co")
+        or host.endswith(".vercel.app")
+    ):
+        return True
+    return False
+
+
+def _build_cors_headers(request_headers: Optional[Mapping[str, str]]) -> Dict[str, str]:
+    origin = ""
+    if request_headers:
+        for k, v in request_headers.items():
+            if str(k).lower() == "origin":
+                origin = str(v or "").strip()
+                break
+    cors: Dict[str, str] = {
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
+        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Token, X-CSRF-Token, X-Requested-With, Accept, Origin",
+        "Access-Control-Expose-Headers": "Content-Disposition, Content-Encoding, Content-Length",
+        "Access-Control-Max-Age": "86400",
+    }
+    if origin and _is_allowed_cors_origin(origin):
+        cors["Access-Control-Allow-Origin"] = origin
+        cors["Access-Control-Allow-Credentials"] = "true"
+        cors["Vary"] = "Origin"
+    else:
+        cors["Access-Control-Allow-Origin"] = "*"
+    return cors
+
+
+def _maybe_gzip_response(
+    method: str,
+    path: str,
+    request_headers: Optional[Mapping[str, str]],
+    resp_headers: Dict[str, str],
+    resp_body: bytes,
+) -> Tuple[Dict[str, str], bytes]:
+    """Compress eligible /api/* and text/JSON responses > 512 bytes when client accepts gzip."""
+    if (method or "").upper() == "HEAD" or not resp_body or len(resp_body) <= 512:
+        return resp_headers, resp_body
+
+    for hk in resp_headers:
+        if str(hk).lower() == "content-encoding":
+            return resp_headers, resp_body
+
+    accept_enc = ""
+    if request_headers:
+        for k, v in request_headers.items():
+            if str(k).lower() == "accept-encoding":
+                accept_enc = str(v or "").lower()
+                break
+    if "gzip" not in accept_enc:
+        return resp_headers, resp_body
+
+    norm_path = (path or "/").split("?", 1)[0]
+    ctype = ""
+    for hk, hv in resp_headers.items():
+        if str(hk).lower() == "content-type":
+            ctype = str(hv or "").lower()
+            break
+
+    is_eligible = norm_path.startswith("/api/") or any(
+        ctype.startswith(prefix)
+        for prefix in ("application/json", "text/", "application/javascript", "image/svg+xml")
+    )
+    if not is_eligible:
+        return resp_headers, resp_body
+
+    compressed = gzip.compress(resp_body, compresslevel=6)
+    if len(compressed) >= len(resp_body):
+        return resp_headers, resp_body
+
+    updated = dict(resp_headers)
+    updated["Content-Encoding"] = "gzip"
+    existing_vary = ""
+    vary_key = "Vary"
+    for hk, hv in updated.items():
+        if str(hk).lower() == "vary":
+            vary_key = hk
+            existing_vary = str(hv or "")
+            break
+    if existing_vary:
+        if "accept-encoding" not in existing_vary.lower():
+            updated[vary_key] = f"{existing_vary}, Accept-Encoding"
+    else:
+        updated[vary_key] = "Accept-Encoding"
+    return updated, compressed
+
+
 def dispatch_admin_api_request(
     method: str,
     path: str,
@@ -225,13 +342,12 @@ def dispatch_admin_api_request(
     Ingress boundary routing /api/admin/* requests to the Admin API dispatcher.
     Prepares a clean boundary for TMA authentication and dashboard APIs.
     """
+    cors_headers = _build_cors_headers(headers)
     base_headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-cache, no-store, must-revalidate",
         "X-Content-Type-Options": "nosniff",
-        "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Requested-With, Accept, Origin",
+        **cors_headers,
     }
     if (method or "").upper() == "OPTIONS":
         return 204, base_headers, b""
@@ -268,6 +384,7 @@ def dispatch_admin_api_request(
         for k, v in base_headers.items():
             if k not in out_headers:
                 out_headers[k] = v
+        out_headers.update(cors_headers)
         return status, out_headers, body
     except (ImportError, AttributeError):
         logger.warning(
@@ -1476,6 +1593,13 @@ class WebhookHTTPRequestHandler(BaseHTTPRequestHandler):
                 resp_body = json.dumps({"error": "internal_error", "message": f"{type(exc).__name__}: {str(exc)}"}).encode("utf-8")
 
         try:
+            resp_headers, resp_body = _maybe_gzip_response(
+                method=method,
+                path=getattr(self, "path", "/"),
+                request_headers=getattr(self, "headers", None),
+                resp_headers=resp_headers,
+                resp_body=resp_body,
+            )
             self.send_response(status)
             for hk, hv in resp_headers.items():
                 self.send_header(hk, hv)

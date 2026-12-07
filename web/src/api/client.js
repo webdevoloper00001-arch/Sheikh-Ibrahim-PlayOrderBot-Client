@@ -102,6 +102,16 @@ export const setCachedUser = (userData) => {
 /**
  * Base fetch client for /api/admin/* endpoints.
  */
+const RAW_API_BASE_URL = (import.meta?.env?.VITE_API_BASE_URL || '').trim();
+export const API_BASE_URL = RAW_API_BASE_URL.replace(/\/+$/, '');
+
+export function resolveApiUrl(endpoint) {
+  if (!endpoint) return API_BASE_URL || '';
+  if (/^https?:\/\//i.test(endpoint)) return endpoint;
+  const path = endpoint.startsWith('/') ? endpoint : `/api/admin/${endpoint}`;
+  return API_BASE_URL ? `${API_BASE_URL}${path}` : path;
+}
+
 export async function apiClient(endpoint, options = {}) {
   const token = getSessionToken();
   const csrfToken = getCsrfToken();
@@ -114,7 +124,7 @@ export async function apiClient(endpoint, options = {}) {
     ...(options.headers || {}),
   };
 
-  const url = endpoint.startsWith('/') ? endpoint : `/api/admin/${endpoint}`;
+  const url = resolveApiUrl(endpoint);
   const timeoutMs = options.timeout || 25000;
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
@@ -122,7 +132,7 @@ export async function apiClient(endpoint, options = {}) {
 
   try {
     const response = await fetch(url, {
-      credentials: 'same-origin',
+      credentials: options.credentials || (API_BASE_URL ? 'omit' : 'same-origin'),
       ...options,
       headers,
       signal,

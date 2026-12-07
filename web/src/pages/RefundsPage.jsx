@@ -24,7 +24,7 @@ import { Modal } from '../components/common/Modal';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
-import { disputesApi, ordersApi, getCachedUser } from '../api/client';
+import { disputesApi, ordersApi, getCachedUser, resolveApiUrl } from '../api/client';
 
 const STATUS_TABS = [
   { id: 'ALL', label: 'All Refunds' },
@@ -84,7 +84,7 @@ export function RefundsPage() {
     try {
       setIsExportingPdf(true);
       setActionError(null);
-      const url = `/api/admin/disputes/export-pdf?status=${encodeURIComponent(activeTab || 'ALL')}`;
+      const url = resolveApiUrl(`/api/admin/disputes/export-pdf?status=${encodeURIComponent(activeTab || 'ALL')}`);
       const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
       const res = await fetch(url, {
         headers: {
@@ -315,7 +315,7 @@ export function RefundsPage() {
     setSuccessMsg(null);
     try {
       const token = localStorage.getItem('playorder_admin_token') || sessionStorage.getItem('playorder_admin_token') || '';
-      const response = await fetch('/api/admin/refunds/sync', {
+      const response = await fetch(resolveApiUrl('/api/admin/refunds/sync'), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

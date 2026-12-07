@@ -4,7 +4,7 @@
  * Encapsulates report generation, live metric queries, and CSV/PDF export downloads.
  */
 
-import { apiClient, getSessionToken, getCsrfToken } from './client';
+import { apiClient, getSessionToken, getCsrfToken, resolveApiUrl } from './client';
 
 function buildQuery(params = {}) {
   const q = new URLSearchParams();
@@ -30,7 +30,7 @@ export const reportsApi = {
     if (token) headers['Authorization'] = `Bearer ${token}`;
     if (csrf) headers['X-CSRF-Token'] = csrf;
 
-    const res = await fetch(`/api/admin/reports/export${query}`, {
+    const res = await fetch(resolveApiUrl(`/api/admin/reports/export${query}`), {
       method: 'GET',
       headers,
     });

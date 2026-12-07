@@ -28,7 +28,7 @@ import { Modal } from '../components/common/Modal';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
 import { EmptyState } from '../components/common/EmptyState';
 import { AlertBanner } from '../components/common/AlertBanner';
-import { auditApi } from '../api/client';
+import { auditApi, resolveApiUrl } from '../api/client';
 
 const CATEGORIES = [
   { value: 'ALL', label: 'All Categories' },
@@ -275,7 +275,7 @@ export function AuditTrailPage() {
       if (endDate) params.set('end_date', endDate);
       params.set('format', 'csv');
 
-      const resp = await fetch(`/api/admin/audit-logs/export?${params.toString()}`, {
+      const resp = await fetch(resolveApiUrl(`/api/admin/audit-logs/export?${params.toString()}`), {
         headers: {
           Authorization: `Bearer ${token}`,
         },
