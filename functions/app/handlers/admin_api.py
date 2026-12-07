@@ -1765,7 +1765,37 @@ def validate_origin_header(
     if allowed_hosts:
         trusted_hosts.update(h.lower().split(":")[0] for h in allowed_hosts)
 
-    return origin_host in trusted_hosts
+    configured = ",".join(
+        part for part in (
+            os.getenv("ALLOWED_CORS_ORIGINS", ""),
+            os.getenv("ADMIN_PANEL_ORIGIN", ""),
+        ) if part
+    )
+    if configured:
+        for item in configured.split(","):
+            cand = item.strip().rstrip("/")
+            if cand == "*":
+                return True
+            if cand:
+                try:
+                    c_host = (urllib.parse.urlparse(cand).netloc or cand).lower().split(":")[0]
+                    if c_host:
+                        trusted_hosts.add(c_host)
+                except Exception:
+                    pass
+
+    if origin_host in trusted_hosts:
+        return True
+
+    if parsed.scheme == "https" and (
+        origin_host.endswith(".hf.space")
+        or origin_host == "huggingface.co"
+        or origin_host.endswith(".huggingface.co")
+        or origin_host.endswith(".vercel.app")
+    ):
+        return True
+
+    return False
 
 
 def validate_csrf_header(

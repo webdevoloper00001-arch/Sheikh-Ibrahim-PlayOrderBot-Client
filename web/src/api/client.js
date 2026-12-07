@@ -102,8 +102,23 @@ export const setCachedUser = (userData) => {
 /**
  * Base fetch client for /api/admin/* endpoints.
  */
-const RAW_API_BASE_URL = (import.meta?.env?.VITE_API_BASE_URL || '').trim();
-export const API_BASE_URL = RAW_API_BASE_URL.replace(/\/+$/, '');
+function resolveApiBaseUrl() {
+  const envUrl = (import.meta?.env?.VITE_API_BASE_URL || '').trim();
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    const winUrl = (window.__PLAYORDER_API_BASE_URL__ || '').trim();
+    if (winUrl) return winUrl.replace(/\/+$/, '');
+    const meta = document?.querySelector?.('meta[name="api-base-url"]')?.getAttribute?.('content');
+    if (meta && meta.trim()) return meta.trim().replace(/\/+$/, '');
+    const host = (window.location?.hostname || '').toLowerCase();
+    if (host === 'hujkgfujg-playorderbot-admin.hf.space' || (host.endsWith('.hf.space') && host.includes('playorderbot-admin'))) {
+      return 'https://sheikh-ibrahim-playorderbot-client.onrender.com';
+    }
+  }
+  return '';
+}
+
+export const API_BASE_URL = resolveApiBaseUrl();
 
 export function resolveApiUrl(endpoint) {
   if (!endpoint) return API_BASE_URL || '';

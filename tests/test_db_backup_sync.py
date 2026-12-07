@@ -309,6 +309,62 @@ class TestDbBackupSync(unittest.TestCase):
         self.assertNotIn("Content-Encoding", small_headers)
         self.assertEqual(small_body, b'{"ok": true}')
 
+    def test_08_hf_space_cross_origin_admin_login_succeeds(self):
+        import json
+        from unittest.mock import patch
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.handlers.admin_api import (
+            AdminSessionManager,
+            NonceRegistry,
+            validate_origin_header,
+        )
+        from app.services.admin_password_service import AdminPasswordManager
+        from app.services.settings_service import SettingsService
+        from app.webhook import dispatch_admin_api_request
+
+        origin = "https://hujkgfujg-playorderbot-admin.hf.space"
+        self.assertTrue(validate_origin_header({"Origin": origin, "Host": "sheikh-ibrahim-playorderbot-client.onrender.com"}))
+
+        status_opt, opt_headers, _ = dispatch_admin_api_request(
+            method="OPTIONS",
+            path="/api/admin/auth/login",
+            headers={"Origin": origin},
+            body_bytes=b"",
+        )
+        self.assertEqual(status_opt, 204)
+        self.assertEqual(opt_headers.get("Access-Control-Allow-Origin"), origin)
+        self.assertEqual(opt_headers.get("Access-Control-Allow-Credentials"), "true")
+
+        repo = SQLiteRepository(db_path=self.tmp_dir / "hf_login.sqlite", use_mock=False)
+        settings_svc = SettingsService(firestore_repo=repo)
+        pwd_mgr = AdminPasswordManager(settings_service=settings_svc, firestore_repo=repo)
+        pwd_mgr.set_password_hash(pwd_mgr.hash_password("TestPass123!"))
+
+        with patch("app.handlers.admin_api.resolve_admin_id", return_value=(True, 9195266251, "9195266251")), \
+             patch("app.handlers.admin_api.is_authorized_admin", return_value=True), \
+             patch("app.handlers.admin_api.get_password_manager", return_value=pwd_mgr), \
+             patch("app.handlers.admin_api._SESSION_MANAGER", AdminSessionManager(firestore_repo=repo)):
+            status, resp_headers, resp_body = dispatch_admin_api_request(
+                method="POST",
+                path="/api/admin/auth/login",
+                headers={
+                    "Origin": origin,
+                    "Host": "sheikh-ibrahim-playorderbot-client.onrender.com",
+                    "Content-Type": "application/json",
+                },
+                body_bytes=json.dumps({"username": "9195266251", "password": "TestPass123!"}).encode("utf-8"),
+            )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(resp_headers.get("Access-Control-Allow-Origin"), origin)
+        self.assertEqual(resp_headers.get("Access-Control-Allow-Credentials"), "true")
+        data = json.loads(resp_body.decode("utf-8"))
+        self.assertTrue(data.get("ok"))
+        self.assertTrue(data.get("session_token"))
+        self.assertTrue(data.get("csrf_token"))
+        user_obj = data.get("user") or {}
+        self.assertEqual(int(user_obj.get("telegram_id") or user_obj.get("id") or user_obj.get("user_id") or 0), 9195266251)
+
 
 if __name__ == "__main__":
     unittest.main()
