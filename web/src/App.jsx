@@ -21,6 +21,33 @@ import { VideoTutorialsPage } from './pages/VideoTutorialsPage';
 import { ReportsPage } from './pages/ReportsPage';
 import { SettingsPage } from './pages/SettingsPage';
 
+const VALID_MODULES = new Set([
+  'dashboard',
+  'orders',
+  'users',
+  'withdrawals',
+  'payment-methods',
+  'currency-pricing',
+  'portfolio',
+  'refunds',
+  'broadcast',
+  'video-tutorials',
+  'reports',
+  'settings',
+]);
+
+function getInitialModuleFromHash() {
+  try {
+    const raw = (window.location.hash || '').replace(/^#\/?/, '').split('?')[0].trim().toLowerCase();
+    if (raw && VALID_MODULES.has(raw)) {
+      return raw;
+    }
+  } catch {
+    // Ignore hash parse issues in restricted environments
+  }
+  return 'dashboard';
+}
+
 export function App() {
   const {
     isAuthenticated,
@@ -37,8 +64,28 @@ export function App() {
     logout,
   } = useTelegramAuth();
 
-  const [activeModule, setActiveModule] = useState('dashboard');
+  const [activeModule, setActiveModule] = useState(getInitialModuleFromHash);
   const [isRefreshing, setIsRefreshing] = useState(false);
+
+  // Keep URL hash in sync so page reloads on static hosts preserve active view without 404
+  useEffect(() => {
+    const targetHash = `#/${activeModule}`;
+    if (window.location.hash !== targetHash) {
+      try {
+        window.history.replaceState(null, '', targetHash);
+      } catch {
+        // Ignore history API errors
+      }
+    }
+  }, [activeModule]);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      setActiveModule(getInitialModuleFromHash());
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   // Listen for backend 403 password_verification_required signals
   useEffect(() => {

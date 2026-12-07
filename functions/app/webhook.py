@@ -1382,21 +1382,22 @@ def handle_webhook_request(
             body_bytes=body_bytes,
         )
 
-    # 3. Static frontend assets (/admin/assets/*)
-    if norm_path in ("/admin/assets", "/admin/assets/"):
+    # 3. Static frontend assets (/admin/assets/* and /assets/* for relative ./assets/ base)
+    if norm_path in ("/admin/assets", "/admin/assets/", "/assets", "/assets/"):
         return (
             404,
             base_headers,
             b"" if norm_method == "HEAD" else json.dumps({"error": "not_found"}).encode("utf-8"),
         )
 
-    if norm_path.startswith("/admin/assets/"):
+    if norm_path.startswith("/admin/assets/") or norm_path.startswith("/assets/"):
         if not _is_feature_enabled("admin_panel", default=True):
             return 404, base_headers, json.dumps({"error": "not_found", "message": "Admin panel is disabled."}).encode("utf-8")
         if norm_method not in ("GET", "HEAD"):
             return 405, base_headers, json.dumps({"error": "method_not_allowed"}).encode("utf-8")
+        prefix = "/admin/assets/" if norm_path.startswith("/admin/assets/") else "/assets/"
         return _serve_admin_static_asset(
-            rel_path=norm_path[len("/admin/assets/"):],
+            rel_path=norm_path[len(prefix):],
             method=norm_method,
             base_headers=base_headers,
         )

@@ -25,7 +25,7 @@ import { Input } from '../components/common/Input';
 import { Modal } from '../components/common/Modal';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { LoadingSpinner } from '../components/common/LoadingSpinner';
-import { apiClient, getSessionToken, getCsrfToken } from '../api/client';
+import { apiClient, getSessionToken, getCsrfToken, resolveApiUrl, API_BASE_URL } from '../api/client';
 
 const MAX_VIDEO_UPLOAD_BYTES = 50 * 1024 * 1024; // 50 MB Telegram Bot API limit
 
@@ -194,8 +194,8 @@ export function VideoTutorialsPage() {
 
       const data = await new Promise((resolve, reject) => {
         const xhr = new XMLHttpRequest();
-        xhr.open('POST', '/api/admin/video-tutorials/upload', true);
-        xhr.withCredentials = true;
+        xhr.open('POST', resolveApiUrl('/api/admin/video-tutorials/upload'), true);
+        xhr.withCredentials = !API_BASE_URL;
         if (token) {
           xhr.setRequestHeader('Authorization', `Bearer ${token}`);
         }
