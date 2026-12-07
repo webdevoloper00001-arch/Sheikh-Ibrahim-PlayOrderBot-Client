@@ -164,6 +164,17 @@ def _extract_order_product_quantity(o: Any) -> Decimal:
                 ratio_dec = rd
         except Exception:
             pass
+    else:
+        curr_u = str(o.get("currency") or o.get("currency_code") or "").strip().upper()
+        fallback_ratios = {
+            "HKD": Decimal("10"),
+            "SAR": Decimal("4"),
+            "EUR": Decimal("1.19"),
+            "JPY": Decimal("100"),
+            "AUD": Decimal("1.4"),
+        }
+        if curr_u in fallback_ratios:
+            ratio_dec = fallback_ratios[curr_u]
     for k in (
         "exact_list_price",
         "list_price",
@@ -5639,10 +5650,9 @@ def _handle_admin_api_request_inner(
                 def _pb_is_stale(g_val: Any, c_val: Any) -> bool:
                     if avail_paisa <= 0 and (float(g_val or 0) > 0 or float(c_val or 0) > 0):
                         return True
-                    if has_withdrawals:
-                        est_paisa = int(round((float(g_val or 0) * float(gpc_rate or 80.0) + float(c_val or 0) * float(coupon_rate or 70.0)) * 100))
-                        if est_paisa > avail_paisa + 5000:
-                            return True
+                    est_paisa = int(round((float(g_val or 0) * float(gpc_rate or 80.0) + float(c_val or 0) * float(coupon_rate or 70.0)) * 100))
+                    if est_paisa > avail_paisa + 5000:
+                        return True
                     return False
 
                 # Priority 1: Live remaining product balances (matching Bot Order Verified! & My Profile)

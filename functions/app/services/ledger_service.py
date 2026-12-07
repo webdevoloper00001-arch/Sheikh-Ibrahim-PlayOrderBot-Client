@@ -545,9 +545,15 @@ class LedgerService:
                             int(truth.get("available_paisa", 0) or 0) == 0
                             and (int(truth.get("lifetime_paid_paisa", 0) or 0) > 0 or int(truth.get("reserved_paisa", 0) or 0) > 0)
                         )
-                        if _has_pb or _settled_zero or int(_raw_b.get("lifetime_paid_paisa", 0) or 0) > 0:
-                            truth["available_gpc"] = _pb.get("available_gpc", 0) or 0
-                            truth["available_coupon"] = _pb.get("available_coupon", 0) or 0
+                        _pb_g = float(_pb.get("available_gpc", 0) or 0)
+                        _pb_c = float(_pb.get("available_coupon", 0) or 0)
+                        _av_p = int(truth.get("available_paisa", 0) or 0)
+                        _pb_est_p = int(round((_pb_g * 80.0 + _pb_c * 70.0) * 100))
+                        _pb_inflated = (_av_p <= 0 and (_pb_g > 0 or _pb_c > 0)) or (_pb_est_p > _av_p + 50000)
+                        if (_has_pb and not _pb_inflated) or _settled_zero or int(_raw_b.get("lifetime_paid_paisa", 0) or 0) > 0:
+                            if not _pb_inflated:
+                                truth["available_gpc"] = _pb.get("available_gpc", 0) or 0
+                                truth["available_coupon"] = _pb.get("available_coupon", 0) or 0
                             truth["refunded_gpc"] = _pb.get("refunded_gpc", 0) or 0
                             truth["refunded_coupon"] = _pb.get("refunded_coupon", 0) or 0
                             break

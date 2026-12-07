@@ -477,6 +477,75 @@ class TestDbBackupSync(unittest.TestCase):
         self.assertEqual(hkd_cpn.get("usd_amount"), 13.125)
         self.assertEqual(hkd_cpn.get("reward_bdt"), 1181.25)
 
+    def test_10_hkd_order_without_withdrawals_does_not_inflate_available_coupon(self):
+        import json
+        from unittest.mock import patch
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.handlers.admin_api import AdminSessionManager, handle_admin_api_request
+        from app.services.settings_service import SettingsService
+
+        repo = SQLiteRepository(db_path=self.tmp_dir / "hkd_no_withdraw.sqlite", use_mock=False)
+        settings_svc = SettingsService(firestore_repo=repo)
+        uid = 77889900
+        repo.get_or_create_user(uid, username="no_withdraw_user", first_name="Test")
+
+        # User has ZERO withdrawals, 1 HKD 105.0 Coupon order (= 10.5 units, 945 BDT) + 1 USD 12.02 Coupon order (= 12.02 units, 1081.80 BDT)
+        repo.atomic_credit_order(
+            order_code="ORD-9CF59C5F",
+            user_id=uid,
+            amount_minor=94500,
+            item_type="Coupon",
+            order_updates={
+                "currency": "HKD",
+                "list_price": 105.0,
+                "total_price": 5.25,
+                "applied_conversion_ratio": 10.0,
+                "unit_amount": 10.5,
+                "product_amount": 10.5,
+                "reward_bdt": 945.0,
+            },
+        )
+        repo.atomic_credit_order(
+            order_code="ORD-USD-1202",
+            user_id=uid,
+            amount_minor=108180,
+            item_type="Coupon",
+            order_updates={
+                "currency": "USD",
+                "list_price": 12.02,
+                "total_price": 1.0,
+                "applied_conversion_ratio": 1.0,
+                "unit_amount": 12.02,
+                "product_amount": 12.02,
+                "reward_bdt": 1081.80,
+            },
+        )
+        # Verify credit_order_reward did NOT store 105 + 12.02 = 117.02 in balances
+        pb = repo.get_user_product_balances(uid)
+        self.assertAlmostEqual(float(pb.get("available_coupon", 0)), 22.52, places=2)
+
+        # Even if balances table had legacy stale 117.02, /full-profile must NOT return 117.02!
+        repo.update_balances(uid, available_coupon=117.02)
+        sess_mgr = AdminSessionManager(firestore_repo=repo)
+        tok, _sess = sess_mgr.create_session(9195266251, {"telegram_id": 9195266251, "role": "super_admin"})
+        _sess.password_verified = True
+
+        with patch("app.handlers.admin_api.is_authorized_admin", return_value=True):
+            status, _, body = handle_admin_api_request(
+                method="GET",
+                path=f"/api/admin/users/{uid}/full-profile",
+                headers={"Authorization": f"Bearer {tok}"},
+                body_bytes=b"",
+                firestore_repo=repo,
+                settings_service=settings_svc,
+                session_manager=sess_mgr,
+                admin_ids={9195266251},
+            )
+        self.assertEqual(status, 200)
+        data = json.loads(body.decode("utf-8"))
+        prof = data.get("profile") or data
+        self.assertAlmostEqual(float(prof.get("available_coupon", 0)), 22.52, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

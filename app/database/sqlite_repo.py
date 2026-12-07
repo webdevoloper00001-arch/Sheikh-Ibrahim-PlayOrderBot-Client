@@ -1888,6 +1888,32 @@ class SQLiteRepository(BaseRepository):
             if order_list_price is None:
                 order_list_price = 1
 
+            credit_units = None
+            for _uk in ("unit_amount", "product_amount"):
+                _uv = (order_updates or {}).get(_uk) if order_updates else None
+                if _uv is None and existing_order:
+                    _uv = existing_order.get(_uk)
+                if _uv is not None and str(_uv).strip() != "":
+                    try:
+                        _ud = Decimal(str(_uv).strip())
+                        if _ud > Decimal("0"):
+                            credit_units = _ud
+                            break
+                    except Exception:
+                        pass
+            if credit_units is None:
+                applied_ratio = (order_updates or {}).get("applied_conversion_ratio") if order_updates else None
+                if applied_ratio is None and existing_order:
+                    applied_ratio = existing_order.get("applied_conversion_ratio")
+                credit_units = order_list_price
+                if applied_ratio is not None:
+                    try:
+                        r_dec = Decimal(str(applied_ratio))
+                        if r_dec > Decimal("0") and r_dec != Decimal("1"):
+                            credit_units = Decimal(str(order_list_price)) / r_dec
+                    except Exception:
+                        pass
+
             cur_avail = int(b.get("available_paisa", 0))
             cur_debt = int(b.get("outstanding_recovery_paisa", 0))
 
@@ -1901,9 +1927,9 @@ class SQLiteRepository(BaseRepository):
             b["available_paisa"] = new_avail
             b["lifetime_credited_paisa"] = int(b.get("lifetime_credited_paisa", 0)) + amount_minor
             if item_type_upper == "GPC":
-                b["available_gpc"] = _add_price(b.get("available_gpc", 0), order_list_price)
+                b["available_gpc"] = _add_price(b.get("available_gpc", 0), credit_units)
             else:
-                b["available_coupon"] = _add_price(b.get("available_coupon", 0), order_list_price)
+                b["available_coupon"] = _add_price(b.get("available_coupon", 0), credit_units)
             b["updated_at"] = now_str
             self._sync_user_balance_aliases(uid, b)
 
