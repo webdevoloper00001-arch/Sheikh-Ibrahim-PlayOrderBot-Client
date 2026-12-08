@@ -168,17 +168,17 @@ def create_application(
             logger.warning("Startup HF SQLite restore check note: %s", hf_restore_exc)
 
         firestore_repo = SQLiteRepository(db_path=getattr(app_config, "database_path", None), use_mock=False)
-        if not hf_restored:
-            try:
-                from app.services.backup_service import BackupService
-                BackupService.auto_restore_from_telegram_if_empty(
-                    firestore_repo,
-                    db=getattr(firestore_repo, "db", None),
-                    admin_ids=getattr(app_config, "admin_ids", None),
-                    bot_token=getattr(app_config, "bot_token", None),
-                )
-            except Exception as restore_exc:
-                logger.warning("Startup auto-restore check note: %s", restore_exc)
+        try:
+            from app.services.backup_service import BackupService
+            BackupService.auto_restore_from_telegram_if_empty(
+                firestore_repo,
+                db=getattr(firestore_repo, "db", None),
+                admin_ids=getattr(app_config, "admin_ids", None),
+                bot_token=getattr(app_config, "bot_token", None),
+                allow_richer_restore=hf_restored,
+            )
+        except Exception as restore_exc:
+            logger.warning("Startup auto-restore check note: %s", restore_exc)
         try:
             from app.services.db_backup_sync import start_periodic_backup_worker
             start_periodic_backup_worker(getattr(firestore_repo, "db_path", None))

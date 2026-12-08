@@ -735,10 +735,18 @@ class BackupService:
         if firestore_repo is not None:
             if hasattr(firestore_repo, "invalidate_all_caches"):
                 firestore_repo.invalidate_all_caches()
+            ttl_cache = getattr(firestore_repo, "_ttl_collection_cache", None)
+            if isinstance(ttl_cache, dict):
+                ttl_cache.clear()
             if hasattr(firestore_repo, "_load_from_sqlite") and getattr(firestore_repo, "_persist_enabled", False):
                 firestore_repo._load_from_sqlite()
             if hasattr(firestore_repo, "checkpoint_wal"):
                 firestore_repo.checkpoint_wal("PASSIVE")
+        try:
+            from app.services.order_service import OrderService
+            OrderService._runtime_orders.clear()
+        except Exception:
+            pass
         try:
             from config import set_bot_display_name, set_binance_usdt_bdt_rate
             set_bot_display_name(None)
@@ -758,17 +766,18 @@ class BackupService:
         db: Optional[Any] = None,
         admin_ids: Optional[Set[int]] = None,
         bot_token: Optional[str] = None,
+        allow_richer_restore: bool = False,
     ) -> Tuple[bool, str, Dict[str, Any]]:
         """
         Zero-Touch Startup Auto-Restore:
-        If local database is empty (zero users & zero orders), checks BACKUP_CHAT_ID /
-        configured ADMIN_IDS via `getChat` (pinned message) and falls back to scanning
-        recent Telegram backup documents / local safety snapshots, validates that the
-        snapshot is non-empty, and restores all tables + live caches before serving traffic.
+        If local database is empty (or `allow_richer_restore=True` to upgrade from a sparser
+        snapshot), checks BACKUP_CHAT_ID / configured ADMIN_IDS via `getChat` (pinned message)
+        and recent Telegram backup documents, ranks valid snapshots by (orders, users, recency),
+        and restores the richest and latest valid snapshot.
         """
         cur_u, cur_o = cls._get_local_db_counts(firestore_repo, db=db)
         repo_key = str(getattr(firestore_repo, "db_path", None) or id(firestore_repo or db))
-        if cur_u > 1 or cur_o > 0 or (cur_u > 0 and repo_key in _RESTORED_REPO_KEYS):
+        if not allow_richer_restore and (cur_u > 1 or cur_o > 0 or (cur_u > 0 and repo_key in _RESTORED_REPO_KEYS)):
             _LAST_KNOWN_VALID_COUNTS["users"] = max(_LAST_KNOWN_VALID_COUNTS.get("users", 0), cur_u)
             _LAST_KNOWN_VALID_COUNTS["orders"] = max(_LAST_KNOWN_VALID_COUNTS.get("orders", 0), cur_o)
             logger.info(
@@ -794,7 +803,7 @@ class BackupService:
 
         last_err = "NO_PINNED_BACKUP_DOCUMENT"
         seen_file_ids: Set[str] = set()
-        candidate_docs: List[Tuple[int, str, str, str]] = []  # (chat_id, file_id, filename, source_label)
+        candidate_docs: List[Tuple[int, str, str, str, int]] = []  # (chat_id, file_id, filename, source_label, recency)
 
         if token and candidate_chats:
             # 1. Check pinned_message.document on BACKUP_CHAT_ID and all ADMIN_IDS
@@ -805,9 +814,10 @@ class BackupService:
                     doc = pinned.get("document") or {}
                     file_id = doc.get("file_id")
                     fname = str(doc.get("file_name") or "pinned_backup")
+                    recency = int(pinned.get("date") or pinned.get("message_id") or 0)
                     if file_id and file_id not in seen_file_ids:
                         seen_file_ids.add(file_id)
-                        candidate_docs.append((chat_id, file_id, fname, "pinned_message"))
+                        candidate_docs.append((chat_id, file_id, fname, "pinned_message", recency))
                 except Exception as exc:
                     last_err = f"AUTO_RESTORE_ERROR: {exc}"
                     logger.warning("[STARTUP_RESTORE] getChat failed for chat_id=%s: %s", chat_id, exc)
@@ -819,7 +829,7 @@ class BackupService:
                 )
                 results = updates_resp.get("result") or []
                 if isinstance(results, list):
-                    recent_matches: List[Tuple[int, int, str, str]] = []
+                    recent_matches: List[Tuple[int, int, str, str, int]] = []
                     candidate_set = set(candidate_chats)
                     for upd in results:
                         msg_obj = upd.get("message") or upd.get("channel_post") or {}
@@ -834,16 +844,18 @@ class BackupService:
                             and fname.lower().endswith((".db", ".sqlite", ".sqlite3", ".json", ".db.gz", ".sqlite.gz", ".sqlite3.gz", ".json.gz"))
                         ):
                             m_id = int(msg_obj.get("message_id") or 0)
-                            recent_matches.append((m_id, int(c_id), f_id, fname))
-                    recent_matches.sort(key=lambda item: item[0], reverse=True)
-                    for _, c_id, f_id, fname in recent_matches:
+                            m_date = int(msg_obj.get("date") or m_id or 0)
+                            recent_matches.append((m_id, int(c_id), f_id, fname, m_date))
+                    recent_matches.sort(key=lambda item: (item[4], item[0]), reverse=True)
+                    for _, c_id, f_id, fname, m_date in recent_matches:
                         seen_file_ids.add(f_id)
-                        candidate_docs.append((c_id, f_id, fname, "recent_message"))
+                        candidate_docs.append((c_id, f_id, fname, "recent_message", m_date))
             except Exception as upd_exc:
                 logger.debug("[STARTUP_RESTORE] getUpdates scan skipped/unavailable: %s", upd_exc)
 
-            # 3. Evaluate candidate documents in order, validating non-empty content before restoring
-            for chat_id, file_id, fname, source_label in candidate_docs:
+            # 3. Evaluate top candidate documents and choose the snapshot with the most data & latest recency
+            best_candidate: Optional[Tuple[Tuple[int, int, int], int, str, str, str, int, int, bytes]] = None
+            for chat_id, file_id, fname, source_label, recency in candidate_docs[:6]:
                 try:
                     file_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}")
                     file_path = (file_info.get("result") or {}).get("file_path")
@@ -863,16 +875,26 @@ class BackupService:
                         snap_u,
                         snap_o,
                     )
-                    if not is_valid_non_empty or (snap_u <= cur_u and snap_o <= cur_o):
+                    if not is_valid_non_empty or (snap_o <= cur_o and snap_u <= cur_u):
                         logger.warning(
                             "[STARTUP_RESTORE] status=SKIPPED_CANDIDATE users=%d orders=%d file_id=%s",
                             snap_u,
                             snap_o,
                             file_id,
                         )
-                        last_err = "EMPTY_BACKUP_SNAPSHOT"
+                        last_err = "EMPTY_BACKUP_SNAPSHOT" if not is_valid_non_empty else "LOCAL_DB_ALREADY_UP_TO_DATE"
                         continue
 
+                    score = (snap_o, snap_u, recency)
+                    if best_candidate is None or score > best_candidate[0]:
+                        best_candidate = (score, chat_id, file_id, fname, source_label, snap_u, snap_o, file_bytes)
+                except Exception as exc:
+                    last_err = f"AUTO_RESTORE_ERROR: {exc}"
+                    logger.warning("[STARTUP_RESTORE] Candidate chat_id=%s file=%s error: %s", chat_id, fname, exc)
+
+            if best_candidate is not None:
+                _, chat_id, file_id, fname, source_label, snap_u, snap_o, file_bytes = best_candidate
+                try:
                     ok, msg, details = cls.restore_backup_snapshot(
                         raw_bytes=file_bytes,
                         firestore_repo=firestore_repo,
@@ -896,7 +918,7 @@ class BackupService:
                     last_err = msg
                 except Exception as exc:
                     last_err = f"AUTO_RESTORE_ERROR: {exc}"
-                    logger.warning("[STARTUP_RESTORE] Candidate chat_id=%s file=%s error: %s", chat_id, fname, exc)
+                    logger.warning("[STARTUP_RESTORE] Best candidate chat_id=%s file=%s error: %s", chat_id, fname, exc)
         elif not token or not candidate_chats:
             last_err = "TELEGRAM_BACKUP_UNCONFIGURED"
 

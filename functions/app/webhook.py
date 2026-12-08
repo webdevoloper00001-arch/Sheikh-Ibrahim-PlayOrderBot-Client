@@ -658,12 +658,15 @@ def get_webhook_repository() -> Optional[Any]:
             logger.warning("Startup HF SQLite restore check note: %s", hf_restore_exc)
 
         repo = SQLiteRepository(db_path=resolved_db_path, use_mock=False)
-        if not hf_restored:
-            try:
-                from app.services.backup_service import BackupService
-                BackupService.auto_restore_from_telegram_if_empty(repo, db=getattr(repo, "db", None))
-            except Exception as restore_exc:
-                logger.warning("Startup auto-restore check note: %s", restore_exc)
+        try:
+            from app.services.backup_service import BackupService
+            BackupService.auto_restore_from_telegram_if_empty(
+                repo,
+                db=getattr(repo, "db", None),
+                allow_richer_restore=hf_restored,
+            )
+        except Exception as restore_exc:
+            logger.warning("Startup auto-restore check note: %s", restore_exc)
         try:
             from app.services.db_backup_sync import start_periodic_backup_worker
             start_periodic_backup_worker(getattr(repo, "db_path", resolved_db_path))
