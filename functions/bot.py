@@ -499,18 +499,19 @@ def main() -> None:
                     gp_svc = getattr(ord_svc, "google_play_service", None)
                     if gp_svc is not None and gp_svc.has_credentials():
                         ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=max_live_verify)
-                try:
-                    from app.services.backup_service import BackupService
-                    BackupService.send_telegram_admin_backup(
-                        firestore_repo=application.bot_data.get("firestore_repo"),
-                        db=application.bot_data.get("db"),
-                        admin_ids=getattr(app_config, "admin_ids", None),
-                        bot_token=getattr(app_config, "bot_token", None),
-                        force=False,
-                        min_interval_seconds=21600.0,
-                    )
-                except Exception as bak_exc:
-                    logger.debug("Periodic admin auto-backup note: %s", bak_exc)
+                if os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "true").strip().lower() not in ("1", "true", "yes"):
+                    try:
+                        from app.services.backup_service import BackupService
+                        BackupService.send_telegram_admin_backup(
+                            firestore_repo=application.bot_data.get("firestore_repo"),
+                            db=application.bot_data.get("db"),
+                            admin_ids=getattr(app_config, "admin_ids", None),
+                            bot_token=getattr(app_config, "bot_token", None),
+                            force=False,
+                            min_interval_seconds=43200.0,
+                        )
+                    except Exception as bak_exc:
+                        logger.debug("Periodic admin auto-backup note: %s", bak_exc)
             except Exception as exc:
                 logger.warning("Polling refund watcher error: %s", exc)
             _time.sleep(interval)

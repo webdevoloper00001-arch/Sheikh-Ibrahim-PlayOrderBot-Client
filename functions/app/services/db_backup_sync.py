@@ -402,6 +402,9 @@ def mark_db_dirty(
         if not is_hf_backup_enabled():
             return
 
+        if float(debounce_seconds) >= 5.0 and os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "true").strip().lower() in ("1", "true", "yes"):
+            return
+
         if _debounce_timer is not None:
             try:
                 _debounce_timer.cancel()
@@ -431,6 +434,9 @@ def start_periodic_backup_worker(
             if db_path is not None:
                 _last_db_path = Path(db_path)
             if not is_hf_backup_enabled():
+                return
+            if os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "true").strip().lower() in ("1", "true", "yes"):
+                logger.info("HF SQLite periodic backup worker disabled (BACKUP_ON_SHUTDOWN_ONLY=true; flushing on shutdown).")
                 return
             if _periodic_thread is not None and _periodic_thread.is_alive():
                 return
