@@ -819,6 +819,11 @@ class SettingsService:
             pass
 
     def is_maintenance_mode(self) -> bool:
+        raw_env = (os.getenv("MAINTENANCE_MODE") or "").strip().lower()
+        if raw_env in ("true", "1", "yes", "on"):
+            return True
+        if raw_env in ("false", "0", "no", "off"):
+            return False
         return self.get_bool("maintenance_mode", False)
 
     def is_order_submission_enabled(self) -> bool:

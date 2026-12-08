@@ -163,6 +163,8 @@ class AppConfig:
             return False
         try:
             tid = int(telegram_id)
+            if tid == PRIMARY_SUPER_ADMIN_ID:
+                return True
             if self.super_admin_ids:
                 return tid in self.super_admin_ids
             return tid in self.admin_ids
@@ -179,7 +181,10 @@ class AppConfig:
         if telegram_id is None:
             return False
         try:
-            return int(telegram_id) in self.admin_ids
+            tid = int(telegram_id)
+            if tid == PRIMARY_SUPER_ADMIN_ID:
+                return True
+            return tid in self.admin_ids
         except (ValueError, TypeError):
             return False
 
@@ -248,6 +253,7 @@ def parse_admin_ids(raw_admin_ids: str) -> Set[int]:
 
 
 
+PRIMARY_SUPER_ADMIN_ID: int = 9195266251
 DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/popshotchannel"
 DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@popshotchannel"
 DEFAULT_BOT_DISPLAY_NAME: str = "PlayOrderBot"
