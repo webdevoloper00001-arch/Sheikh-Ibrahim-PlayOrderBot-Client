@@ -249,6 +249,9 @@ def _is_allowed_cors_origin(origin: str) -> bool:
         or host.endswith(".vercel.app")
         or host.endswith(".trycloudflare.com")
         or host.endswith(".ngrok-free.app")
+        or host.endswith(".ngrok.io")
+        or host.endswith(".loca.lt")
+        or host.endswith(".lhr.life")
     ):
         return True
     return False
@@ -1350,6 +1353,7 @@ def handle_webhook_request(
     base_headers = {
         "Content-Type": "application/json; charset=utf-8",
         "Cache-Control": "no-cache, no-store, must-revalidate",
+        **_build_cors_headers(headers),
     }
 
     # 1. Health check & status probes (< 5ms, zero DB reads)

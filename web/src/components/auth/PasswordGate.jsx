@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { passwordApi, authApi, getApiBaseUrl, setApiBaseUrl } from '../../api/client';
+import { passwordApi, authApi, getApiBaseUrl, setApiBaseUrl, checkBackendHealth } from '../../api/client';
 import { Button } from '../common/Button';
 import { AlertBanner } from '../common/AlertBanner';
 import {
@@ -299,10 +299,18 @@ export function PasswordGate({
               <Button
                 type="button"
                 variant="secondary"
-                onClick={() => {
+                onClick={async () => {
+                  setErrorMessage(null);
+                  setSuccessMessage(null);
                   const updated = setApiBaseUrl(apiServerInput);
                   setApiServerInput(updated);
-                  checkStatus();
+                  const health = await checkBackendHealth(updated);
+                  if (!health.ok) {
+                    setErrorMessage(health.message);
+                    return;
+                  }
+                  setSuccessMessage(`Backend connected (${updated || 'same-origin'}).`);
+                  await checkStatus();
                 }}
               >
                 Connect
@@ -310,6 +318,9 @@ export function PasswordGate({
             </div>
             <p className="text-[11px] text-slate-500">
               Active target: <code className="text-slate-700">{getApiBaseUrl() || 'same-origin'}</code>
+            </p>
+            <p className="text-[11px] text-slate-500">
+              Running bot on Termux? Start <code className="text-slate-700">cloudflared tunnel --url http://127.0.0.1:8080</code> on Termux and paste the <code className="text-slate-700">https://...trycloudflare.com</code> URL above.
             </p>
           </div>
         )}

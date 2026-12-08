@@ -115,7 +115,15 @@ function resolveApiBaseUrl() {
   if (typeof window !== 'undefined') {
     try {
       const qs = new URLSearchParams(window.location?.search || '');
-      const paramUrl = (qs.get('api_base') || '').trim();
+      let paramUrl = (qs.get('api_base') || '').trim();
+      if (!paramUrl && document?.referrer) {
+        try {
+          const refUrl = new URL(document.referrer);
+          paramUrl = (refUrl.searchParams.get('api_base') || '').trim();
+        } catch {
+          // Ignore invalid referrer
+        }
+      }
       if (paramUrl.toLowerCase() === 'reset' || paramUrl.toLowerCase() === 'clear') {
         localStorage.removeItem(API_BASE_STORAGE_KEY);
       } else if (/^https?:\/\//i.test(paramUrl)) {
@@ -160,7 +168,12 @@ export function getApiBaseUrl() {
 }
 
 export function setApiBaseUrl(newUrl) {
-  const cleaned = String(newUrl || '').trim().replace(/\/+$/, '');
+  let cleaned = String(newUrl || '').trim().replace(/\/+$/, '');
+  if (cleaned && !/^https?:\/\//i.test(cleaned)) {
+    cleaned = /^(localhost|127\.0\.0\.1)(:\d+)?$/i.test(cleaned)
+      ? `http://${cleaned}`
+      : `https://${cleaned}`;
+  }
   if (typeof window !== 'undefined') {
     try {
       if (cleaned && /^https?:\/\//i.test(cleaned)) {
@@ -174,6 +187,41 @@ export function setApiBaseUrl(newUrl) {
   }
   API_BASE_URL = cleaned && /^https?:\/\//i.test(cleaned) ? cleaned : resolveApiBaseUrl();
   return API_BASE_URL;
+}
+
+export async function checkBackendHealth(targetBaseUrl) {
+  const base = String(targetBaseUrl ?? getApiBaseUrl() ?? '').trim().replace(/\/+$/, '');
+  const healthUrl = base ? `${base}/health` : '/health';
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 6000);
+  try {
+    const resp = await fetch(healthUrl, {
+      method: 'GET',
+      credentials: 'omit',
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      return {
+        ok: false,
+        status: resp.status,
+        url: healthUrl,
+        message: `Backend responded with HTTP ${resp.status} at ${healthUrl}.`,
+      };
+    }
+    return { ok: true, status: resp.status, url: healthUrl, message: 'Connected to backend.' };
+  } catch (err) {
+    const timedOut = err?.name === 'AbortError';
+    return {
+      ok: false,
+      status: 0,
+      url: healthUrl,
+      message: timedOut
+        ? `Health check timed out at ${healthUrl}. Check that the tunnel and bot are running.`
+        : `Cannot reach backend at ${healthUrl}. Make sure your bot and HTTPS tunnel (if running on Termux) are active.`,
+    };
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 export function resolveApiUrl(endpoint) {
