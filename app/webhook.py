@@ -608,16 +608,20 @@ def _shutdown_webhook_runtime() -> None:
             except Exception as exc:
                 logger.warning("Graceful bot application shutdown error: %s", type(exc).__name__)
         if _firestore_repo is not None:
+            hf_enabled = False
             try:
-                from app.services.backup_service import BackupService
-                BackupService.flush_pending_auto_backup(_firestore_repo)
-            except Exception as exc:
-                logger.warning("Auto-backup flush on shutdown error: %s", exc)
-            try:
-                from app.services.db_backup_sync import flush_backup_now
-                flush_backup_now(getattr(_firestore_repo, "db_path", None), reason="shutdown")
+                from app.services.db_backup_sync import flush_backup_now, is_hf_backup_enabled
+                hf_enabled = is_hf_backup_enabled()
+                if hf_enabled:
+                    flush_backup_now(getattr(_firestore_repo, "db_path", None), reason="shutdown")
             except Exception as exc:
                 logger.warning("HF backup flush on shutdown error: %s", exc)
+            if not hf_enabled or os.getenv("TELEGRAM_AUTO_BACKUP_WITH_HF", "").strip().lower() in ("1", "true", "yes"):
+                try:
+                    from app.services.backup_service import BackupService
+                    BackupService.flush_pending_auto_backup(_firestore_repo)
+                except Exception as exc:
+                    logger.warning("Auto-backup flush on shutdown error: %s", exc)
             if hasattr(_firestore_repo, "checkpoint_wal"):
                 try:
                     _firestore_repo.checkpoint_wal("TRUNCATE")

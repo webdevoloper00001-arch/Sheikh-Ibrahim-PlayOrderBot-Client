@@ -522,15 +522,24 @@ def main() -> None:
     import atexit as _atexit
     def _graceful_backup_atexit() -> None:
         try:
-            from app.services.backup_service import BackupService
             repo_ref = application.bot_data.get("firestore_repo") if application else None
             if repo_ref is not None:
-                BackupService.flush_pending_auto_backup(
-                    repo_ref,
-                    db=getattr(repo_ref, "db", None),
-                    admin_ids=getattr(app_config, "admin_ids", None),
-                    bot_token=getattr(app_config, "bot_token", None),
-                )
+                hf_enabled = False
+                try:
+                    from app.services.db_backup_sync import flush_backup_now, is_hf_backup_enabled
+                    hf_enabled = is_hf_backup_enabled()
+                    if hf_enabled:
+                        flush_backup_now(getattr(repo_ref, "db_path", None), reason="shutdown")
+                except Exception:
+                    pass
+                if not hf_enabled or os.getenv("TELEGRAM_AUTO_BACKUP_WITH_HF", "").strip().lower() in ("1", "true", "yes"):
+                    from app.services.backup_service import BackupService
+                    BackupService.flush_pending_auto_backup(
+                        repo_ref,
+                        db=getattr(repo_ref, "db", None),
+                        admin_ids=getattr(app_config, "admin_ids", None),
+                        bot_token=getattr(app_config, "bot_token", None),
+                    )
         except Exception:
             pass
     _atexit.register(_graceful_backup_atexit)
