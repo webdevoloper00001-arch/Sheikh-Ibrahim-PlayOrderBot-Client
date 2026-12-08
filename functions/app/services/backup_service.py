@@ -357,6 +357,18 @@ class BackupService:
                 cls._hydrate_live_caches(firestore_repo)
 
                 try:
+                    with target_db.get_connection() as wconn:
+                        wconn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                except Exception:
+                    pass
+
+                try:
+                    from app.services.ledger_service import LedgerService
+                    LedgerService.invalidate_balance_cache(None)
+                except Exception as led_exc:
+                    logger.warning("Post-restore ledger cache clear note: %s", led_exc)
+
+                try:
                     from app.services.db_backup_sync import mark_db_dirty, flush_backup_now
                     db_file = getattr(target_db, "db_path", None)
                     mark_db_dirty(db_path=db_file, reason="restore", debounce_seconds=0.0)
