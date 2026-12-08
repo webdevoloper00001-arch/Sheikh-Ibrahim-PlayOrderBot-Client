@@ -356,6 +356,14 @@ class BackupService:
 
                 cls._hydrate_live_caches(firestore_repo)
 
+                try:
+                    from app.services.db_backup_sync import mark_db_dirty, flush_backup_now
+                    db_file = getattr(target_db, "db_path", None)
+                    mark_db_dirty(db_path=db_file, reason="restore", debounce_seconds=0.0)
+                    flush_backup_now(db_path=db_file, reason="restore")
+                except Exception as sync_exc:
+                    logger.warning("Post-restore HF backup sync note: %s", sync_exc)
+
                 logger.info(
                     "SQLite backup restored by %s (rows=%d, table_counts=%s, pre_snap=%s)",
                     actor_id,

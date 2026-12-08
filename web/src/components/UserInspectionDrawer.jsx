@@ -1406,30 +1406,54 @@ export function UserInspectionDrawer({
                           </span>
                         </div>
                         <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs">
-                          <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
+                          <button
+                            type="button"
+                            onClick={() => setItemTypeModal('AVAILABLE_GPC')}
+                            className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs hover:border-blue-300 hover:bg-blue-50/40 transition-all cursor-pointer text-center"
+                            title="Click to view Available GPC order details"
+                          >
                             <span className="text-[10px] text-slate-500 block font-medium">Available GPC</span>
                             <span className="font-bold text-blue-700 text-sm mt-0.5 block">
                               {formatOrderUnits(profile?.available_gpc ?? finSummary?.available_gpc ?? 0)} <span className="text-[10px] font-normal text-slate-500">units</span>
                             </span>
-                          </div>
-                          <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
+                            <span className="text-[9px] text-blue-600/80 font-medium block mt-0.5">View details →</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setItemTypeModal('AVAILABLE_COUPON')}
+                            className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs hover:border-purple-300 hover:bg-purple-50/40 transition-all cursor-pointer text-center"
+                            title="Click to view Available Coupon order details"
+                          >
                             <span className="text-[10px] text-slate-500 block font-medium">Available Coupon</span>
                             <span className="font-bold text-purple-700 text-sm mt-0.5 block">
                               {formatOrderUnits(profile?.available_coupon ?? finSummary?.available_coupon ?? 0)} <span className="text-[10px] font-normal text-slate-500">units</span>
                             </span>
-                          </div>
-                          <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
+                            <span className="text-[9px] text-purple-600/80 font-medium block mt-0.5">View details →</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setItemTypeModal('REFUNDED_GPC')}
+                            className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs hover:border-rose-300 hover:bg-rose-50/40 transition-all cursor-pointer text-center"
+                            title="Click to view Refunded GPC order details"
+                          >
                             <span className="text-[10px] text-slate-500 block font-medium">Refunded GPC</span>
                             <span className="font-bold text-rose-600 text-sm mt-0.5 block">
                               {formatOrderUnits(profile?.refunded_gpc ?? finSummary?.refunded_gpc ?? 0)} <span className="text-[10px] font-normal text-slate-500">units</span>
                             </span>
-                          </div>
-                          <div className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs">
+                            <span className="text-[9px] text-rose-600/80 font-medium block mt-0.5">View details →</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setItemTypeModal('REFUNDED_COUPON')}
+                            className="bg-white p-2 rounded-lg border border-slate-200/80 shadow-2xs hover:border-rose-300 hover:bg-rose-50/40 transition-all cursor-pointer text-center"
+                            title="Click to view Refunded Coupon order details"
+                          >
                             <span className="text-[10px] text-slate-500 block font-medium">Refunded Coupon</span>
                             <span className="font-bold text-rose-600 text-sm mt-0.5 block">
                               {formatOrderUnits(profile?.refunded_coupon ?? finSummary?.refunded_coupon ?? 0)} <span className="text-[10px] font-normal text-slate-500">units</span>
                             </span>
-                          </div>
+                            <span className="text-[9px] text-rose-600/80 font-medium block mt-0.5">View details →</span>
+                          </button>
                         </div>
                       </div>
 
@@ -3434,23 +3458,54 @@ export function UserInspectionDrawer({
         </Modal>
       )}
 
-      {/* Click-to-View Submitted Orders Modal (GPC / Coupon) */}
+      {/* Click-to-View Submitted / Product Breakdown Orders Modal */}
       {itemTypeModal && (
         <Modal
           isOpen={true}
           onClose={() => setItemTypeModal(null)}
-          title={`Submitted ${itemTypeModal === 'GPC' ? 'Google Play (GPC)' : 'In-App Coupon'} Orders`}
+          title={
+            itemTypeModal === 'GPC'
+              ? 'Submitted Google Play (GPC) Orders'
+              : itemTypeModal === 'COUPON'
+                ? 'Submitted In-App Coupon Orders'
+                : itemTypeModal === 'AVAILABLE_GPC'
+                  ? 'Available Google Play (GPC) Orders'
+                  : itemTypeModal === 'AVAILABLE_COUPON'
+                    ? 'Available In-App Coupon Orders'
+                    : itemTypeModal === 'REFUNDED_GPC'
+                      ? 'Refunded Google Play (GPC) Orders'
+                      : 'Refunded In-App Coupon Orders'
+          }
           maxWidth="max-w-4xl"
         >
           <div className="space-y-4">
             <p className="text-xs text-slate-500">
-              Listing all submitted orders of category <span className="font-bold text-slate-800">{itemTypeModal}</span> for user <span className="font-bold text-slate-800">{profile?.username ? `@${profile.username}` : (profile?.display_name || canonicalUserId)}</span>. Click copy on any Order ID or Code to copy to clipboard.
+              Listing <span className="font-bold text-slate-800">{itemTypeModal.replace(/_/g, ' ')}</span> orders for user <span className="font-bold text-slate-800">{profile?.username ? `@${profile.username}` : (profile?.display_name || canonicalUserId)}</span>. Click copy on any Order ID or Code to copy to clipboard.
             </p>
 
             {(() => {
-              const rawList = itemTypeModal === 'GPC'
-                ? (ordersSummary.gpc_orders || ordersList.filter(o => !String(o.item_type || o.category || '').toUpperCase().includes('COUPON')))
-                : (ordersSummary.coupon_orders || ordersList.filter(o => String(o.item_type || o.category || '').toUpperCase().includes('COUPON')));
+              const allGpc = ordersSummary.gpc_orders || ordersList.filter(o => !String(o.item_type || o.category || '').toUpperCase().includes('COUPON'));
+              const allCoupon = ordersSummary.coupon_orders || ordersList.filter(o => String(o.item_type || o.category || '').toUpperCase().includes('COUPON'));
+              let rawList = [];
+              if (itemTypeModal === 'GPC') {
+                rawList = allGpc;
+              } else if (itemTypeModal === 'COUPON') {
+                rawList = allCoupon;
+              } else if (itemTypeModal === 'AVAILABLE_GPC') {
+                rawList = allGpc.filter((o) => {
+                  const st = getNormalizedOrderStatus(o);
+                  return !isRefundedOrderStatus(st) && isApprovedOrderStatus(st);
+                });
+              } else if (itemTypeModal === 'AVAILABLE_COUPON') {
+                rawList = allCoupon.filter((o) => {
+                  const st = getNormalizedOrderStatus(o);
+                  return !isRefundedOrderStatus(st) && isApprovedOrderStatus(st);
+                });
+              } else if (itemTypeModal === 'REFUNDED_GPC') {
+                rawList = allGpc.filter((o) => isRefundedOrderStatus(getNormalizedOrderStatus(o)));
+              } else if (itemTypeModal === 'REFUNDED_COUPON') {
+                rawList = allCoupon.filter((o) => isRefundedOrderStatus(getNormalizedOrderStatus(o)));
+              }
 
               const seenIds = new Set();
               const uniqueList = [];
