@@ -515,7 +515,7 @@ class BackupService:
             upload_bytes = snap_bytes
             upload_fname = fname
             if not fname.lower().endswith(".gz") and snap_bytes[:2] != b"\x1f\x8b":
-                gz_bytes = gzip.compress(snap_bytes, compresslevel=6)
+                gz_bytes = gzip.compress(snap_bytes, compresslevel=9)
                 if len(gz_bytes) < len(snap_bytes):
                     upload_bytes = gz_bytes
                     upload_fname = f"{fname}.gz"
@@ -586,9 +586,9 @@ class BackupService:
         def _run() -> None:
             try:
                 try:
-                    default_interval = max(60.0, float(os.getenv("TELEGRAM_AUTO_BACKUP_INTERVAL_SECONDS", "21600")))
+                    default_interval = max(60.0, float(os.getenv("TELEGRAM_AUTO_BACKUP_INTERVAL_SECONDS", "43200")))
                 except ValueError:
-                    default_interval = 21600.0
+                    default_interval = 43200.0
                 min_interval = default_interval if float(delay_seconds) >= 5.0 else max(0.0, float(delay_seconds) - 1.0)
                 cls.send_telegram_admin_backup(
                     firestore_repo=firestore_repo,
@@ -822,40 +822,42 @@ class BackupService:
                     last_err = f"AUTO_RESTORE_ERROR: {exc}"
                     logger.warning("[STARTUP_RESTORE] getChat failed for chat_id=%s: %s", chat_id, exc)
 
-            # 2. Scan recent updates/messages for backup documents in candidate_chats (non-webhook or pre-webhook)
-            try:
-                updates_resp = cls._telegram_get_json(
-                    f"https://api.telegram.org/bot{token}/getUpdates?limit=100&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D"
-                )
-                results = updates_resp.get("result") or []
-                if isinstance(results, list):
-                    recent_matches: List[Tuple[int, int, str, str, int]] = []
-                    candidate_set = set(candidate_chats)
-                    for upd in results:
-                        msg_obj = upd.get("message") or upd.get("channel_post") or {}
-                        c_id = (msg_obj.get("chat") or {}).get("id")
-                        doc = msg_obj.get("document") or {}
-                        f_id = doc.get("file_id")
-                        fname = str(doc.get("file_name") or "")
-                        if (
-                            c_id in candidate_set
-                            and f_id
-                            and f_id not in seen_file_ids
-                            and fname.lower().endswith((".db", ".sqlite", ".sqlite3", ".json", ".db.gz", ".sqlite.gz", ".sqlite3.gz", ".json.gz"))
-                        ):
-                            m_id = int(msg_obj.get("message_id") or 0)
-                            m_date = int(msg_obj.get("date") or m_id or 0)
-                            recent_matches.append((m_id, int(c_id), f_id, fname, m_date))
-                    recent_matches.sort(key=lambda item: (item[4], item[0]), reverse=True)
-                    for _, c_id, f_id, fname, m_date in recent_matches:
-                        seen_file_ids.add(f_id)
-                        candidate_docs.append((c_id, f_id, fname, "recent_message", m_date))
-            except Exception as upd_exc:
-                logger.debug("[STARTUP_RESTORE] getUpdates scan skipped/unavailable: %s", upd_exc)
+            # 2. Scan recent updates/messages for backup documents in candidate_chats (non-webhook mode only)
+            is_webhook_mode = os.getenv("WEBHOOK_MODE", "").strip().lower() in ("1", "true", "yes")
+            if not is_webhook_mode:
+                try:
+                    updates_resp = cls._telegram_get_json(
+                        f"https://api.telegram.org/bot{token}/getUpdates?limit=50&allowed_updates=%5B%22message%22%2C%22channel_post%22%5D"
+                    )
+                    results = updates_resp.get("result") or []
+                    if isinstance(results, list):
+                        recent_matches: List[Tuple[int, int, str, str, int]] = []
+                        candidate_set = set(candidate_chats)
+                        for upd in results:
+                            msg_obj = upd.get("message") or upd.get("channel_post") or {}
+                            c_id = (msg_obj.get("chat") or {}).get("id")
+                            doc = msg_obj.get("document") or {}
+                            f_id = doc.get("file_id")
+                            fname = str(doc.get("file_name") or "")
+                            if (
+                                c_id in candidate_set
+                                and f_id
+                                and f_id not in seen_file_ids
+                                and fname.lower().endswith((".db", ".sqlite", ".sqlite3", ".json", ".db.gz", ".sqlite.gz", ".sqlite3.gz", ".json.gz"))
+                            ):
+                                m_id = int(msg_obj.get("message_id") or 0)
+                                m_date = int(msg_obj.get("date") or m_id or 0)
+                                recent_matches.append((m_id, int(c_id), f_id, fname, m_date))
+                        recent_matches.sort(key=lambda item: (item[4], item[0]), reverse=True)
+                        for _, c_id, f_id, fname, m_date in recent_matches:
+                            seen_file_ids.add(f_id)
+                            candidate_docs.append((c_id, f_id, fname, "recent_message", m_date))
+                except Exception as upd_exc:
+                    logger.debug("[STARTUP_RESTORE] getUpdates scan skipped/unavailable: %s", upd_exc)
 
-            # 3. Evaluate top candidate documents and choose the snapshot with the most data & latest recency
+            # 3. Evaluate top candidate documents (capped to 2 to minimize startup bandwidth) and choose richest & latest
             best_candidate: Optional[Tuple[Tuple[int, int, int], int, str, str, str, int, int, bytes]] = None
-            for chat_id, file_id, fname, source_label, recency in candidate_docs[:6]:
+            for chat_id, file_id, fname, source_label, recency in candidate_docs[:2]:
                 try:
                     file_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}")
                     file_path = (file_info.get("result") or {}).get("file_path")

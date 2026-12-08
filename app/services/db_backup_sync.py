@@ -33,8 +33,8 @@ logger = logging.getLogger("PlayOrderBot.Services.DbBackupSync")
 
 DEFAULT_BACKUP_FILENAME = "playorderbot_backup.sqlite.gz"
 LEGACY_BACKUP_FILENAME = "playorderbot_backup.sqlite"
-DEFAULT_DEBOUNCE_SECONDS = 21600.0
-DEFAULT_PERIODIC_SECONDS = 21600.0
+DEFAULT_DEBOUNCE_SECONDS = 43200.0
+DEFAULT_PERIODIC_SECONDS = 43200.0
 
 _state_lock = threading.Lock()
 _upload_lock = threading.Lock()
@@ -94,7 +94,7 @@ def is_db_dirty() -> bool:
 
 def _gzip_compress_file(src_path: Path, dst_gz_path: Path, chunk_size: int = 1024 * 1024) -> None:
     """Streams `src_path` into `dst_gz_path` using chunked gzip compression (low RAM)."""
-    with open(src_path, "rb") as f_in, gzip.open(dst_gz_path, "wb", compresslevel=6) as f_out:
+    with open(src_path, "rb") as f_in, gzip.open(dst_gz_path, "wb", compresslevel=9) as f_out:
         shutil.copyfileobj(f_in, f_out, length=chunk_size)
 
 

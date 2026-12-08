@@ -281,8 +281,8 @@ def _maybe_gzip_response(
     resp_headers: Dict[str, str],
     resp_body: bytes,
 ) -> Tuple[Dict[str, str], bytes]:
-    """Compress eligible /api/* and text/JSON responses > 512 bytes when client accepts gzip."""
-    if (method or "").upper() == "HEAD" or not resp_body or len(resp_body) <= 512:
+    """Compress eligible /api/* and text/JSON responses > 256 bytes when client accepts gzip."""
+    if (method or "").upper() == "HEAD" or not resp_body or len(resp_body) <= 256:
         return resp_headers, resp_body
 
     for hk in resp_headers:
@@ -1735,13 +1735,13 @@ def run_webhook_server(host: str = "0.0.0.0", port: Optional[int] = None) -> Non
                 if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
                     return
                 try:
-                    interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "21600")))
+                    interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "43200")))
                 except ValueError:
-                    interval = 21600.0
+                    interval = 43200.0
                 try:
-                    max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "20")))
+                    max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "10")))
                 except ValueError:
-                    max_live_verify = 20
+                    max_live_verify = 10
                 try:
                     startup_delay = max(0.0, float(os.getenv("REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90")))
                 except ValueError:
