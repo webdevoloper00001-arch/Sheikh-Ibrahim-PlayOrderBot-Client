@@ -176,7 +176,7 @@ export function UsersPage() {
       if (document.visibilityState === 'visible') {
         fetchUsers();
       }
-    }, 30000);
+    }, 300000);
     return () => {
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);

@@ -410,7 +410,7 @@ export function WithdrawalsPage() {
       if (document.visibilityState === 'visible') {
         fetchWithdrawals();
       }
-    }, 30000);
+    }, 300000);
     return () => {
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);

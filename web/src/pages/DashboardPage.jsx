@@ -228,7 +228,7 @@ export function DashboardPage({ onNavigate }) {
       if (document.visibilityState === 'visible') {
         loadData(true);
       }
-    }, 30000);
+    }, 300000);
     return () => {
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
