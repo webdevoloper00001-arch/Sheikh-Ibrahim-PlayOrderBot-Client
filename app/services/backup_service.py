@@ -339,16 +339,20 @@ class BackupService:
                                     continue
                                 col_sql = ", ".join(f'"{c}"' for c in shared_cols)
                                 placeholders = ", ".join("?" for _ in shared_cols)
-                                rows = src_conn.execute(f'SELECT {col_sql} FROM "{tbl}";').fetchall()
-                                if not rows:
-                                    continue
-                                dst_conn.executemany(
-                                    f'INSERT OR REPLACE INTO "{tbl}" ({col_sql}) VALUES ({placeholders});',
-                                    [tuple(r[c] for c in shared_cols) for r in rows],
-                                )
-                                restored_rows += len(rows)
-                                restored_tables.append(tbl)
-                                restored_counts_by_table[tbl] = len(rows)
+                                cur = src_conn.execute(f'SELECT {col_sql} FROM "{tbl}";')
+                                insert_sql = f'INSERT OR REPLACE INTO "{tbl}" ({col_sql}) VALUES ({placeholders});'
+                                while True:
+                                    batch = cur.fetchmany(500)
+                                    if not batch:
+                                        break
+                                    dst_conn.executemany(
+                                        insert_sql,
+                                        [tuple(r[c] for c in shared_cols) for r in batch],
+                                    )
+                                    restored_rows += len(batch)
+                                    restored_counts_by_table[tbl] = restored_counts_by_table.get(tbl, 0) + len(batch)
+                                if restored_counts_by_table.get(tbl, 0) > 0:
+                                    restored_tables.append(tbl)
                         finally:
                             dst_conn.execute("PRAGMA foreign_keys = ON;")
                 finally:
@@ -371,8 +375,13 @@ class BackupService:
                 try:
                     from app.services.db_backup_sync import mark_db_dirty, flush_backup_now
                     db_file = getattr(target_db, "db_path", None)
-                    mark_db_dirty(db_path=db_file, reason="restore", debounce_seconds=0.0)
-                    flush_backup_now(db_path=db_file, reason="restore")
+                    mark_db_dirty(db_path=db_file, reason="restore", debounce_seconds=5.0)
+                    threading.Thread(
+                        target=flush_backup_now,
+                        kwargs={"db_path": db_file, "reason": "restore"},
+                        name="post-restore-hf-sync",
+                        daemon=True,
+                    ).start()
                 except Exception as sync_exc:
                     logger.warning("Post-restore HF backup sync note: %s", sync_exc)
 
@@ -503,11 +512,18 @@ class BackupService:
                     )
 
             snap_bytes, fname, _, meta = cls.create_backup_snapshot(firestore_repo, db=db)
+            upload_bytes = snap_bytes
+            upload_fname = fname
+            if not fname.lower().endswith(".gz") and snap_bytes[:2] != b"\x1f\x8b":
+                gz_bytes = gzip.compress(snap_bytes, compresslevel=6)
+                if len(gz_bytes) < len(snap_bytes):
+                    upload_bytes = gz_bytes
+                    upload_fname = f"{fname}.gz"
             bot_name = get_bot_display_name()
             caption = (
                 f"🗄️ {bot_name} Database Backup\n"
-                f"• File: {fname}\n"
-                f"• Size: {len(snap_bytes)} bytes\n"
+                f"• File: {upload_fname}\n"
+                f"• Size: {len(upload_bytes)} bytes\n"
                 f"• Timestamp: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}"
             )
 
@@ -517,7 +533,7 @@ class BackupService:
             for chat_id in targets:
                 try:
                     if token:
-                        msg_id = cls._post_telegram_document(token, chat_id, fname, snap_bytes, caption)
+                        msg_id = cls._post_telegram_document(token, chat_id, upload_fname, upload_bytes, caption)
                         sent_to.append(chat_id)
                         if chat_id == primary_chat_id and msg_id:
                             try:
@@ -538,8 +554,9 @@ class BackupService:
                 _LAST_KNOWN_VALID_COUNTS["users"] = max(_LAST_KNOWN_VALID_COUNTS.get("users", 0), cur_users)
                 _LAST_KNOWN_VALID_COUNTS["orders"] = max(_LAST_KNOWN_VALID_COUNTS.get("orders", 0), cur_orders)
                 return True, f"Backup sent to {len(sent_to)} admin(s).", {
-                    "filename": fname,
-                    "size_bytes": len(snap_bytes),
+                    "filename": upload_fname,
+                    "size_bytes": len(upload_bytes),
+                    "raw_size_bytes": len(snap_bytes),
                     "sent_to": sent_to,
                     "pinned_in": pinned_in,
                     "errors": errors,
@@ -568,7 +585,11 @@ class BackupService:
 
         def _run() -> None:
             try:
-                min_interval = 3600.0 if float(delay_seconds) >= 5.0 else max(0.0, float(delay_seconds) - 1.0)
+                try:
+                    default_interval = max(60.0, float(os.getenv("TELEGRAM_AUTO_BACKUP_INTERVAL_SECONDS", "21600")))
+                except ValueError:
+                    default_interval = 21600.0
+                min_interval = default_interval if float(delay_seconds) >= 5.0 else max(0.0, float(delay_seconds) - 1.0)
                 cls.send_telegram_admin_backup(
                     firestore_repo=firestore_repo,
                     db=db,
@@ -810,7 +831,7 @@ class BackupService:
                             c_id in candidate_set
                             and f_id
                             and f_id not in seen_file_ids
-                            and fname.lower().endswith((".db", ".sqlite", ".sqlite3", ".json"))
+                            and fname.lower().endswith((".db", ".sqlite", ".sqlite3", ".json", ".db.gz", ".sqlite.gz", ".sqlite3.gz", ".json.gz"))
                         ):
                             m_id = int(msg_obj.get("message_id") or 0)
                             recent_matches.append((m_id, int(c_id), f_id, fname))

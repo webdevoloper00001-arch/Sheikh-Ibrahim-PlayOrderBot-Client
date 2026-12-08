@@ -1732,9 +1732,13 @@ def run_webhook_server(host: str = "0.0.0.0", port: Optional[int] = None) -> Non
                 if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
                     return
                 try:
-                    interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "3600")))
+                    interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "21600")))
                 except ValueError:
-                    interval = 3600.0
+                    interval = 21600.0
+                try:
+                    max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "20")))
+                except ValueError:
+                    max_live_verify = 20
                 try:
                     startup_delay = max(0.0, float(os.getenv("REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90")))
                 except ValueError:
@@ -1750,7 +1754,7 @@ def run_webhook_server(host: str = "0.0.0.0", port: Optional[int] = None) -> Non
                         if ord_svc is not None and hasattr(ord_svc, "reconcile_voided_purchases"):
                             gp_svc = getattr(ord_svc, "google_play_service", None)
                             if gp_svc is not None and gp_svc.has_credentials():
-                                stats = ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=40)
+                                stats = ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=max_live_verify)
                                 if stats.get("refunded", 0) > 0:
                                     logger.info("Background refund watcher detected & processed %s refund(s).", stats.get("refunded"))
                     except Exception as r_exc:

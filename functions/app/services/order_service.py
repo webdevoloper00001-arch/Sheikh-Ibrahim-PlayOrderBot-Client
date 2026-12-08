@@ -4052,9 +4052,21 @@ class OrderService:
             }
 
         try:
+            import os as _os
+            from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+            try:
+                window_days = max(1, int(_os.getenv("REFUND_SCAN_WINDOW_DAYS", "7")))
+            except (TypeError, ValueError):
+                window_days = 7
+            cutoff_dt = _dt.now(_tz.utc) - _td(days=window_days)
+            effective_start_millis = (
+                start_time_millis
+                if start_time_millis is not None
+                else int(cutoff_dt.timestamp() * 1000)
+            )
             try:
                 voided_resp = self.google_play_service.list_voided_purchases(
-                    start_time_millis=start_time_millis
+                    start_time_millis=effective_start_millis
                 )
             except Exception as exc:
                 logger.error("Failed to query voided purchases API: %s", exc)
@@ -4142,15 +4154,8 @@ class OrderService:
                 except Exception as list_exc:
                     logger.debug("reconcile_voided_purchases recent orders fetch note: %s", list_exc)
 
-                import os as _os
                 import time as _time
-                from datetime import datetime as _dt, timedelta as _td, timezone as _tz
                 now_ts = _time.time()
-                try:
-                    window_days = max(1, int(_os.getenv("REFUND_SCAN_WINDOW_DAYS", "30")))
-                except (TypeError, ValueError):
-                    window_days = 30
-                cutoff_dt = _dt.now(_tz.utc) - _td(days=window_days)
 
                 def _within_refund_window(o_dict: Dict[str, Any]) -> bool:
                     raw_ts = o_dict.get("created_at") or o_dict.get("purchase_date") or o_dict.get("updated_at")

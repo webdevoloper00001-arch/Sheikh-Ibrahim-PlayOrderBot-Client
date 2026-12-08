@@ -479,9 +479,13 @@ def main() -> None:
         if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
             return
         try:
-            interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "3600")))
+            interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "21600")))
         except ValueError:
-            interval = 3600.0
+            interval = 21600.0
+        try:
+            max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "20")))
+        except ValueError:
+            max_live_verify = 20
         try:
             startup_delay = max(0.0, float(os.getenv("REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90")))
         except ValueError:
@@ -494,7 +498,7 @@ def main() -> None:
                 if ord_svc is not None and hasattr(ord_svc, "reconcile_voided_purchases"):
                     gp_svc = getattr(ord_svc, "google_play_service", None)
                     if gp_svc is not None and gp_svc.has_credentials():
-                        ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=40)
+                        ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=max_live_verify)
                 try:
                     from app.services.backup_service import BackupService
                     BackupService.send_telegram_admin_backup(

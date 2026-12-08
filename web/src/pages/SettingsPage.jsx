@@ -376,7 +376,8 @@ export function SettingsPage() {
       }
       const fd = new FormData();
       fd.append('file', uploadPayload, uploadFilename);
-      const resp = await fetch(resolveApiUrl('/api/admin/database/restore'), {
+      const restoreUrl = resolveApiUrl('/api/admin/database/restore');
+      const fetchOpts = {
         method: 'POST',
         credentials: API_BASE_URL ? 'omit' : 'same-origin',
         headers: {
@@ -384,7 +385,21 @@ export function SettingsPage() {
           ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
         },
         body: fd,
-      });
+      };
+      let resp;
+      try {
+        resp = await fetch(restoreUrl, fetchOpts);
+      } catch (netErr) {
+        // Warm up sleeping backend (e.g. Render free tier cold start) and retry once
+        await fetch(resolveApiUrl('/health'), { credentials: 'omit' }).catch(() => {});
+        try {
+          resp = await fetch(restoreUrl, fetchOpts);
+        } catch (retryErr) {
+          throw new Error(
+            'Cannot reach backend server (it may be waking up or timed out during upload). Please wait 20-30 seconds and try again.'
+          );
+        }
+      }
       const rawText = await resp.text();
       let data = {};
       try {
