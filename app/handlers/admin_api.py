@@ -4312,7 +4312,16 @@ def _handle_admin_api_request_inner(
                 offset=offset,
                 **extra_kwargs,
             )
-            normalized_orders = [_normalize_order_record(o) for o in orders_list]
+            normalized_orders = []
+            for o in orders_list:
+                norm_o = _normalize_order_record(o)
+                if isinstance(norm_o, dict):
+                    scr_val = norm_o.get("receipt_screenshots")
+                    if isinstance(scr_val, list):
+                        norm_o["receipt_screenshots_count"] = len(scr_val)
+                    for heavy_k in ("raw_api_response", "raw_receipt", "screenshot_base64", "proof_image_base64", "raw_payload", "receipt_screenshots"):
+                        norm_o.pop(heavy_k, None)
+                normalized_orders.append(norm_o)
 
             # Augment normalized orders with user display name & handle (bulk-loaded to avoid N+1)
             user_cache: Dict[str, Any] = {}

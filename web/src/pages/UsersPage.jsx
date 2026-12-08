@@ -165,22 +165,7 @@ export function UsersPage() {
 
   useEffect(() => {
     fetchUsers();
-    const onFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
-        fetchUsers();
-      }
-    };
-    window.addEventListener('focus', onFocusOrVisible);
-    document.addEventListener('visibilitychange', onFocusOrVisible);
-    const intervalId = setInterval(() => {
-      if (document.visibilityState === 'visible') {
-        fetchUsers();
-      }
-    }, 300000);
     return () => {
-      window.removeEventListener('focus', onFocusOrVisible);
-      document.removeEventListener('visibilitychange', onFocusOrVisible);
-      clearInterval(intervalId);
       if (abortControllerRef.current) {
         abortControllerRef.current.abort();
       }

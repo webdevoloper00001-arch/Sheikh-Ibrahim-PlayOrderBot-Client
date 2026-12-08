@@ -479,9 +479,9 @@ def main() -> None:
         if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
             return
         try:
-            interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "43200")))
+            interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "86400")))
         except ValueError:
-            interval = 43200.0
+            interval = 86400.0
         try:
             max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "10")))
         except ValueError:
