@@ -1038,6 +1038,7 @@ class SQLiteRepository(BaseRepository):
         username: Optional[str] = None,
         first_name: Optional[str] = None,
         referrer_id: Optional[int] = None,
+        clear_empty_username: bool = False,
     ) -> Dict[str, Any]:
         """Atomically gets an existing user or creates a new one with a default balance record."""
         tid = int(telegram_id)
@@ -1051,14 +1052,29 @@ class SQLiteRepository(BaseRepository):
                 data = user_doc.to_dict() or {}
                 if "id" not in data:
                     data["id"] = int(data.get("telegram_id") or doc_id)
-                updates: Dict[str, Any] = {"updated_at": now_str}
-                if username and username != data.get("username"):
-                    updates["username"] = username
-                    data["username"] = username
-                if first_name and first_name != data.get("first_name"):
-                    updates["first_name"] = first_name
-                    data["first_name"] = first_name
-                user_ref.update(updates)
+                updates: Dict[str, Any] = {}
+                clean_uname = str(username).strip().lstrip("@") if (isinstance(username, str) and username.strip()) else None
+                clean_fname = str(first_name).strip() if (isinstance(first_name, str) and first_name.strip()) else None
+                if clean_uname is not None:
+                    if clean_uname != data.get("username"):
+                        updates["username"] = clean_uname
+                        data["username"] = clean_uname
+                elif clear_empty_username and data.get("username"):
+                    updates["username"] = None
+                    data["username"] = None
+                if clean_fname is not None and (clean_fname != data.get("first_name") or clean_fname != data.get("display_name")):
+                    updates["first_name"] = clean_fname
+                    updates["display_name"] = clean_fname
+                    data["first_name"] = clean_fname
+                    data["display_name"] = clean_fname
+                if updates:
+                    updates["updated_at"] = now_str
+                    data["updated_at"] = now_str
+                    user_ref.update(updates)
+                    try:
+                        self.invalidate_users_cache(tid)
+                    except Exception:
+                        pass
                 data["is_new"] = False
                 return data
 
@@ -1103,15 +1119,37 @@ class SQLiteRepository(BaseRepository):
             result["is_new"] = True
             return result
 
-        # Mock / In-Memory Mode
+        # Mock / In-Memory Mode (with SQLite kv_store persistence)
+        clean_uname = str(username).strip().lstrip("@") if (isinstance(username, str) and username.strip()) else None
+        clean_fname = str(first_name).strip() if (isinstance(first_name, str) and first_name.strip()) else None
         users = self._mock_data["users"]
         if doc_id in users:
             u = users[doc_id]
-            if username:
-                u["username"] = username
-            if first_name:
-                u["first_name"] = first_name
-            u["updated_at"] = now_str
+            changed = False
+            if clean_uname is not None:
+                if u.get("username") != clean_uname:
+                    u["username"] = clean_uname
+                    changed = True
+            elif clear_empty_username and u.get("username"):
+                u["username"] = None
+                changed = True
+            if clean_fname is not None and (u.get("first_name") != clean_fname or u.get("display_name") != clean_fname):
+                u["first_name"] = clean_fname
+                u["display_name"] = clean_fname
+                changed = True
+            if changed:
+                u["updated_at"] = now_str
+                if self._persist_enabled:
+                    self._persist_doc("users", doc_id, u)
+                try:
+                    self.invalidate_users_cache(tid)
+                except Exception:
+                    pass
+                try:
+                    from app.services.db_backup_sync import mark_db_dirty
+                    mark_db_dirty(db_path=getattr(self.db, "db_path", None), reason="user_identity_sync")
+                except Exception:
+                    pass
             res = dict(u)
             res["is_new"] = False
             return res

@@ -87,6 +87,7 @@ class UserService:
             username=uname,
             first_name=full_name,
             referrer_id=referrer_id,
+            clear_empty_username=True,
         )
 
     def get_or_create_user(
@@ -95,20 +96,34 @@ class UserService:
         username: Optional[str] = None,
         first_name: Optional[str] = None,
         referrer_id: Optional[int] = None,
+        clear_empty_username: bool = False,
     ) -> Dict[str, Any]:
         """Registers a user automatically or returns the existing profile."""
         tid = int(telegram_id)
-        uname = str(username).strip() if (username is not None and isinstance(username, str)) else None
-        fname = self._runtime_display_names.get(tid) or (str(first_name).strip() if (first_name is not None and isinstance(first_name, str)) else None)
+        uname = str(username).strip().lstrip("@") if (username is not None and isinstance(username, str) and username.strip()) else None
+        if first_name is not None and isinstance(first_name, str) and first_name.strip():
+            fname = first_name.strip()
+            self._runtime_display_names[tid] = fname
+        else:
+            fname = self._runtime_display_names.get(tid)
 
         if self.firestore_repo is not None:
             try:
-                res = self.firestore_repo.get_or_create_user(
-                    telegram_id=tid,
-                    username=uname,
-                    first_name=fname,
-                    referrer_id=referrer_id,
-                )
+                try:
+                    res = self.firestore_repo.get_or_create_user(
+                        telegram_id=tid,
+                        username=uname,
+                        first_name=fname,
+                        referrer_id=referrer_id,
+                        clear_empty_username=clear_empty_username,
+                    )
+                except TypeError:
+                    res = self.firestore_repo.get_or_create_user(
+                        telegram_id=tid,
+                        username=uname,
+                        first_name=fname,
+                        referrer_id=referrer_id,
+                    )
                 if res and isinstance(res, dict) and "id" not in res:
                     res["id"] = res.get("telegram_id") or tid
                 return res

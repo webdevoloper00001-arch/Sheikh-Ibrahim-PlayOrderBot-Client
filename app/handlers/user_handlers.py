@@ -335,8 +335,11 @@ async def show_profile(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
     telegram_id = profile.get("telegram_id") or user_id
 
-    raw_uname = getattr(user, "username", None) if user else profile.get("username")
-    username = raw_uname if (isinstance(raw_uname, str) and raw_uname.strip()) else profile.get("username")
+    if user is not None:
+        raw_uname = getattr(user, "username", None)
+        username = raw_uname if (isinstance(raw_uname, str) and raw_uname.strip()) else ""
+    else:
+        username = profile.get("username")
     if username and isinstance(username, str) and username.strip():
         clean_uname = username.strip().lstrip("@")
         username_display = f"@{clean_uname}"

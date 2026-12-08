@@ -560,6 +560,45 @@ class TestDbBackupSync(unittest.TestCase):
         self.assertAlmostEqual(float(after_rev_pb.get("available_coupon", 0)), 12.02, places=2)
         self.assertAlmostEqual(float(after_rev_pb.get("refunded_coupon", 0)), 10.5, places=2)
 
+    def test_11_user_name_and_username_change_persists_to_bot_and_admin(self):
+        from types import SimpleNamespace
+        from app.database.sqlite_repo import SQLiteRepository
+        from app.services.user_service import UserService
+
+        db_path = self.tmp_dir / "user_identity_sync.sqlite"
+        repo = SQLiteRepository(db_path=db_path, use_mock=False)
+        us = UserService(firestore_repo=repo)
+        uid = 6566915317
+
+        # 1. Initial registration
+        u1 = SimpleNamespace(id=uid, username="old_handle", first_name="Old", last_name="Name", full_name="Old Name")
+        prof1 = us.sync_telegram_user(u1)
+        self.assertEqual(prof1.get("username"), "old_handle")
+        self.assertEqual(prof1.get("first_name"), "Old Name")
+
+        # 2. User changes Telegram name and @username
+        u2 = SimpleNamespace(id=uid, username="new_handle", first_name="New", last_name="Display", full_name="New Display")
+        prof2 = us.sync_telegram_user(u2)
+        self.assertEqual(prof2.get("username"), "new_handle")
+        self.assertEqual(prof2.get("first_name"), "New Display")
+
+        # Verify persisted in SQLite across fresh repo read (Admin Panel / restart)
+        SQLiteRepository.invalidate_all_caches()
+        repo2 = SQLiteRepository(db_path=db_path, use_mock=False)
+        stored = repo2.get_user(uid)
+        self.assertEqual(stored.get("username"), "new_handle")
+        self.assertEqual(stored.get("first_name"), "New Display")
+        self.assertEqual(stored.get("display_name") or stored.get("first_name"), "New Display")
+
+        # 3. User removes Telegram username
+        us2 = UserService(firestore_repo=repo2)
+        u3 = SimpleNamespace(id=uid, username=None, first_name="New", last_name="Display", full_name="New Display")
+        prof3 = us2.sync_telegram_user(u3)
+        self.assertIsNone(prof3.get("username"))
+        SQLiteRepository.invalidate_all_caches()
+        repo3 = SQLiteRepository(db_path=db_path, use_mock=False)
+        self.assertIsNone((repo3.get_user(uid) or {}).get("username"))
+
 
 if __name__ == "__main__":
     unittest.main()
