@@ -3486,21 +3486,53 @@ export function UserInspectionDrawer({
             {(() => {
               const allGpc = ordersSummary.gpc_orders || ordersList.filter(o => !String(o.item_type || o.category || '').toUpperCase().includes('COUPON'));
               const allCoupon = ordersSummary.coupon_orders || ordersList.filter(o => String(o.item_type || o.category || '').toUpperCase().includes('COUPON'));
+              const getOrdUnits = (ord) => {
+                const rawU = ord?.usd_amount ?? ord?.product_amount ?? ord?.unit_amount ?? ord?.order_value_usd ?? ord?.amount_usd ?? ord?.exact_list_price ?? ord?.list_price ?? ord?.total_price ?? 0;
+                const n = Number(rawU);
+                return Number.isFinite(n) && n > 0 ? n : 0;
+              };
+              const filterAvailableToCap = (list, targetAvailRaw) => {
+                const unpaid = list.filter((o) => {
+                  const st = getNormalizedOrderStatus(o);
+                  return !isRefundedOrderStatus(st) && isApprovedOrderStatus(st) && !o?.is_paid && !o?.paid_at && !o?.payout_code;
+                });
+                const seen = new Set();
+                const deduped = [];
+                for (const o of unpaid) {
+                  const oid = o.order_code || o.order_id || o.id;
+                  if (!oid || !seen.has(oid)) {
+                    if (oid) seen.add(oid);
+                    deduped.push(o);
+                  }
+                }
+                deduped.sort((a, b) => String(b.created_at || b.purchase_date || '').localeCompare(String(a.created_at || a.purchase_date || '')));
+                const targetAvail = Number(targetAvailRaw);
+                if (!Number.isFinite(targetAvail) || targetAvail < 0) return deduped;
+                if (targetAvail <= 0.0001) return [];
+                const totalUnits = deduped.reduce((acc, o) => acc + getOrdUnits(o), 0);
+                if (totalUnits <= targetAvail + 0.01) return deduped;
+                const matched = [];
+                let running = 0;
+                for (const o of deduped) {
+                  const u = getOrdUnits(o);
+                  if (running + u <= targetAvail + 0.01) {
+                    matched.push(o);
+                    running += u;
+                    if (Math.abs(targetAvail - running) <= 0.01) break;
+                  }
+                }
+                return matched;
+              };
+
               let rawList = [];
               if (itemTypeModal === 'GPC') {
                 rawList = allGpc;
               } else if (itemTypeModal === 'COUPON') {
                 rawList = allCoupon;
               } else if (itemTypeModal === 'AVAILABLE_GPC') {
-                rawList = allGpc.filter((o) => {
-                  const st = getNormalizedOrderStatus(o);
-                  return !isRefundedOrderStatus(st) && isApprovedOrderStatus(st);
-                });
+                rawList = filterAvailableToCap(allGpc, profile?.available_gpc ?? finSummary?.available_gpc);
               } else if (itemTypeModal === 'AVAILABLE_COUPON') {
-                rawList = allCoupon.filter((o) => {
-                  const st = getNormalizedOrderStatus(o);
-                  return !isRefundedOrderStatus(st) && isApprovedOrderStatus(st);
-                });
+                rawList = filterAvailableToCap(allCoupon, profile?.available_coupon ?? finSummary?.available_coupon);
               } else if (itemTypeModal === 'REFUNDED_GPC') {
                 rawList = allGpc.filter((o) => isRefundedOrderStatus(getNormalizedOrderStatus(o)));
               } else if (itemTypeModal === 'REFUNDED_COUPON') {
