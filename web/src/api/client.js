@@ -102,48 +102,86 @@ export const setCachedUser = (userData) => {
 /**
  * Base fetch client for /api/admin/* endpoints.
  */
+const SUSPENDED_RENDER_HOST = 'sheikh-ibrahim-playorderbot-client-dtku.onrender.com';
+const API_BASE_STORAGE_KEY = 'playorder_api_base_url';
+
+function _isSuspendedDefaultUrl(url) {
+  return Boolean(url && String(url).toLowerCase().includes(SUSPENDED_RENDER_HOST));
+}
+
 function resolveApiBaseUrl() {
-  const envUrl = (import.meta?.env?.VITE_API_BASE_URL || '').trim();
-  if (envUrl) return envUrl.replace(/\/+$/, '');
+  const envUrl = (import.meta?.env?.VITE_API_BASE_URL || import.meta?.env?.VITE_FALLBACK_API_BASE_URL || '').trim();
+  if (envUrl && !_isSuspendedDefaultUrl(envUrl)) return envUrl.replace(/\/+$/, '');
   if (typeof window !== 'undefined') {
     try {
       const qs = new URLSearchParams(window.location?.search || '');
       const paramUrl = (qs.get('api_base') || '').trim();
-      if (/^https?:\/\//i.test(paramUrl)) {
+      if (paramUrl.toLowerCase() === 'reset' || paramUrl.toLowerCase() === 'clear') {
+        localStorage.removeItem(API_BASE_STORAGE_KEY);
+      } else if (/^https?:\/\//i.test(paramUrl)) {
         const cleaned = paramUrl.replace(/\/+$/, '');
-        localStorage.setItem('playorder_api_base_url', cleaned);
+        localStorage.setItem(API_BASE_STORAGE_KEY, cleaned);
         return cleaned;
       }
-      const lsUrl = (localStorage.getItem('playorder_api_base_url') || '').trim();
-      if (/^https?:\/\//i.test(lsUrl)) return lsUrl.replace(/\/+$/, '');
+      const lsUrl = (localStorage.getItem(API_BASE_STORAGE_KEY) || '').trim();
+      if (_isSuspendedDefaultUrl(lsUrl)) {
+        localStorage.removeItem(API_BASE_STORAGE_KEY);
+      } else if (/^https?:\/\//i.test(lsUrl)) {
+        return lsUrl.replace(/\/+$/, '');
+      }
     } catch {
       // Ignore storage/URL parse restrictions
     }
     const winUrl = (window.__PLAYORDER_API_BASE_URL__ || '').trim();
-    if (winUrl) return winUrl.replace(/\/+$/, '');
+    if (winUrl && !_isSuspendedDefaultUrl(winUrl)) return winUrl.replace(/\/+$/, '');
     const meta = document?.querySelector?.('meta[name="api-base-url"]')?.getAttribute?.('content');
-    if (meta && meta.trim()) return meta.trim().replace(/\/+$/, '');
+    if (meta && meta.trim() && !_isSuspendedDefaultUrl(meta)) return meta.trim().replace(/\/+$/, '');
     const host = (window.location?.hostname || '').toLowerCase();
     const path = (window.location?.pathname || '').toLowerCase();
+    if (host === 'localhost' || host === '127.0.0.1') {
+      return '';
+    }
     if (
       host === 'hujkgfujg-playorderbot-admin.hf.space' ||
       host === 'hujkgfujg-playorderbot-admin.static.hf.space' ||
       ((host.endsWith('.hf.space') || host.endsWith('.static.hf.space')) && host.includes('playorderbot-admin')) ||
       ((host === 'huggingface.co' || host.endsWith('.huggingface.co')) && path.includes('/spaces/hujkgfujg/playorderbot-admin'))
     ) {
-      return 'https://sheikh-ibrahim-playorderbot-client-dtku.onrender.com';
+      return 'http://127.0.0.1:8080';
     }
   }
   return '';
 }
 
-export const API_BASE_URL = resolveApiBaseUrl();
+export let API_BASE_URL = resolveApiBaseUrl();
+
+export function getApiBaseUrl() {
+  return API_BASE_URL;
+}
+
+export function setApiBaseUrl(newUrl) {
+  const cleaned = String(newUrl || '').trim().replace(/\/+$/, '');
+  if (typeof window !== 'undefined') {
+    try {
+      if (cleaned && /^https?:\/\//i.test(cleaned)) {
+        localStorage.setItem(API_BASE_STORAGE_KEY, cleaned);
+      } else {
+        localStorage.removeItem(API_BASE_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+  API_BASE_URL = cleaned && /^https?:\/\//i.test(cleaned) ? cleaned : resolveApiBaseUrl();
+  return API_BASE_URL;
+}
 
 export function resolveApiUrl(endpoint) {
-  if (!endpoint) return API_BASE_URL || '';
+  const base = getApiBaseUrl();
+  if (!endpoint) return base || '';
   if (/^https?:\/\//i.test(endpoint)) return endpoint;
   const path = endpoint.startsWith('/') ? endpoint : `/api/admin/${endpoint}`;
-  return API_BASE_URL ? `${API_BASE_URL}${path}` : path;
+  return base ? `${base}${path}` : path;
 }
 
 export async function apiClient(endpoint, options = {}) {
@@ -212,11 +250,16 @@ export async function apiClient(endpoint, options = {}) {
         message: 'Request timed out after 25 seconds. Please check your connection and retry.',
       };
     }
+    const rawMsg = String(error?.message || '');
+    const isUnreachable = rawMsg === 'Failed to fetch' || rawMsg.includes('NetworkError') || rawMsg.includes('fetch');
+    const targetDesc = API_BASE_URL || (typeof window !== 'undefined' ? window.location.origin : 'backend server');
     return {
       ok: false,
       status: 0,
       error: 'network_error',
-      message: error?.message || 'Network request failed',
+      message: isUnreachable
+        ? `Cannot connect to backend API (${targetDesc}). Start your local bot (python bot.py) or update the Backend Server URL.`
+        : (rawMsg || 'Network request failed'),
     };
   } finally {
     clearTimeout(timeoutId);

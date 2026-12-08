@@ -470,8 +470,15 @@ def main() -> None:
     app_config = application.bot_data["config"]
     logger.info("Initializing %s production runner (polling mode)...", app_config.bot_display_name)
 
-    # Start lightweight HTTP health-check server for container platforms
-    health_server = start_health_server(host="0.0.0.0", port=app_config.port)
+    # Start local HTTP API + Admin UI + /health server for polling mode (WEBHOOK_MODE=false)
+    from app.webhook import start_local_admin_http_server, stop_local_admin_http_server
+    admin_http_server = start_local_admin_http_server(
+        application=application,
+        firestore_repo=application.bot_data.get("firestore_repo"),
+        host="0.0.0.0",
+        port=app_config.port,
+    )
+    health_server = None if admin_http_server is not None else start_health_server(host="0.0.0.0", port=app_config.port)
 
     # Start background immediate refund watcher thread for polling mode
     def _polling_refund_watcher() -> None:
@@ -548,6 +555,8 @@ def main() -> None:
     try:
         application.run_polling(allowed_updates=Update.ALL_TYPES, bootstrap_retries=3)
     finally:
+        if admin_http_server:
+            stop_local_admin_http_server(admin_http_server)
         if health_server:
             stop_health_server(health_server)
         try:

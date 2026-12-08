@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { passwordApi, authApi } from '../../api/client';
+import { passwordApi, authApi, getApiBaseUrl, setApiBaseUrl } from '../../api/client';
 import { Button } from '../common/Button';
 import { AlertBanner } from '../common/AlertBanner';
 import {
@@ -42,6 +42,8 @@ export function PasswordGate({
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState(null);
   const [successMessage, setSuccessMessage] = useState(null);
+  const [apiServerInput, setApiServerInput] = useState(() => getApiBaseUrl() || '');
+  const [showApiConfig, setShowApiConfig] = useState(false);
 
   // Check password configuration and lockout status on mount
   const checkStatus = useCallback(async () => {
@@ -59,6 +61,9 @@ export function PasswordGate({
         } else {
           setLockoutRemaining(0);
         }
+      } else if (res.error === 'network_error' || res.status === 0) {
+        setShowApiConfig(true);
+        setErrorMessage(res.message);
       }
     } catch {
       // Safe fallback
@@ -118,6 +123,9 @@ export function PasswordGate({
           if (onUnlocked) onUnlocked();
         }, 300);
       } else {
+        if (res.error === 'network_error' || res.status === 0) {
+          setShowApiConfig(true);
+        }
         if (res.retry_after) {
           setLockoutRemaining(res.retry_after);
         }
@@ -263,6 +271,47 @@ export function PasswordGate({
         )}
         {successMessage && (
           <AlertBanner variant="success" title="Success" message={successMessage} />
+        )}
+
+        {/* Backend Server URL Configuration (auto-opens if unreachable or toggled) */}
+        <div className="text-right">
+          <button
+            type="button"
+            onClick={() => setShowApiConfig((prev) => !prev)}
+            className="text-[11px] font-medium text-slate-500 hover:text-slate-700 hover:underline"
+          >
+            {showApiConfig ? 'Hide Backend Server Settings' : 'Backend Server URL'}
+          </button>
+        </div>
+        {showApiConfig && (
+          <div className="p-3 bg-slate-50 border border-slate-200 rounded-xl space-y-2">
+            <label className="block text-[11px] font-semibold text-slate-700 uppercase tracking-wider">
+              Backend API URL
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={apiServerInput}
+                onChange={(e) => setApiServerInput(e.target.value)}
+                placeholder="http://127.0.0.1:8080 or https://..."
+                className="flex-1 px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  const updated = setApiBaseUrl(apiServerInput);
+                  setApiServerInput(updated);
+                  checkStatus();
+                }}
+              >
+                Connect
+              </Button>
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Active target: <code className="text-slate-700">{getApiBaseUrl() || 'same-origin'}</code>
+            </p>
+          </div>
         )}
 
         {/* =================================================================== */}

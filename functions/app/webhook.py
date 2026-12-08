@@ -247,6 +247,8 @@ def _is_allowed_cors_origin(origin: str) -> bool:
         or host == "huggingface.co"
         or host.endswith(".huggingface.co")
         or host.endswith(".vercel.app")
+        or host.endswith(".trycloudflare.com")
+        or host.endswith(".ngrok-free.app")
     ):
         return True
     return False
@@ -1781,4 +1783,51 @@ def run_webhook_server(host: str = "0.0.0.0", port: Optional[int] = None) -> Non
         stop_event.set()
         server.server_close()
         _shutdown_webhook_runtime()
+
+
+def start_local_admin_http_server(
+    application: Any,
+    firestore_repo: Optional[Any] = None,
+    host: str = "0.0.0.0",
+    port: int = 8080,
+) -> Optional[ThreadingHTTPServer]:
+    """
+    Starts the full PlayOrderBot HTTP API + static Admin Control Center server in a
+    background thread for polling mode (`WEBHOOK_MODE=false`) without registering a
+    Telegram webhook. Serves `/api/admin/*`, `/health`, and `web/dist` at `/`.
+    """
+    global _bot_app, _firestore_repo
+    with _state_lock:
+        _bot_app = application
+        if firestore_repo is not None:
+            _firestore_repo = firestore_repo
+
+    WebhookHTTPRequestHandler.timeout = 30.0
+    ThreadingHTTPServer.allow_reuse_address = True
+    try:
+        server = ThreadingHTTPServer((host, int(port)), WebhookHTTPRequestHandler)
+        server.daemon_threads = True
+        thread = threading.Thread(
+            target=server.serve_forever,
+            kwargs={"poll_interval": 0.5},
+            name="local-admin-http-server",
+            daemon=True,
+        )
+        thread.start()
+        logger.info("Local Admin & Health HTTP server listening on %s:%s (API + UI enabled)", host, port)
+        return server
+    except Exception as exc:
+        logger.warning("Failed to start local admin HTTP server on %s:%s: %s", host, port, exc)
+        return None
+
+
+def stop_local_admin_http_server(server: Optional[ThreadingHTTPServer]) -> None:
+    """Stops the background local Admin HTTP server cleanly."""
+    if server is None:
+        return
+    try:
+        server.shutdown()
+        server.server_close()
+    except Exception as exc:
+        logger.warning("Error stopping local admin HTTP server: %s", exc)
 
