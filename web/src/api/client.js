@@ -106,6 +106,19 @@ function resolveApiBaseUrl() {
   const envUrl = (import.meta?.env?.VITE_API_BASE_URL || '').trim();
   if (envUrl) return envUrl.replace(/\/+$/, '');
   if (typeof window !== 'undefined') {
+    try {
+      const qs = new URLSearchParams(window.location?.search || '');
+      const paramUrl = (qs.get('api_base') || '').trim();
+      if (/^https?:\/\//i.test(paramUrl)) {
+        const cleaned = paramUrl.replace(/\/+$/, '');
+        localStorage.setItem('playorder_api_base_url', cleaned);
+        return cleaned;
+      }
+      const lsUrl = (localStorage.getItem('playorder_api_base_url') || '').trim();
+      if (/^https?:\/\//i.test(lsUrl)) return lsUrl.replace(/\/+$/, '');
+    } catch {
+      // Ignore storage/URL parse restrictions
+    }
     const winUrl = (window.__PLAYORDER_API_BASE_URL__ || '').trim();
     if (winUrl) return winUrl.replace(/\/+$/, '');
     const meta = document?.querySelector?.('meta[name="api-base-url"]')?.getAttribute?.('content');

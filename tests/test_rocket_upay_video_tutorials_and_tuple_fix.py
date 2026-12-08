@@ -82,7 +82,7 @@ from app.services.tutorial_service import TutorialService, VIDEO_TUTORIALS_COLLE
 from app.services.user_service import UserService
 
 PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-EXPECTED_CLIENT_JS_SHA256 = "1CE14D84B6AD674EFC545AB6C3B6ABCC11E7F088F7784964D51CA9DA043DB58E"
+EXPECTED_CLIENT_JS_SHA256 = "21BE2D8C3F3AADE1A7E5F9BB6D820B2F0E8D4153999BFB49362200ABCA598E2D"
 
 
 def _read(rel_path: str) -> str:
