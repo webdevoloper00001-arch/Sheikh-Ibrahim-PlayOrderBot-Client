@@ -4293,7 +4293,7 @@ class OrderService:
 
         import time as _time
         now_ts = _time.time()
-        eff_interval = 0.0 if force else (3600.0 if min_interval_seconds is None else float(min_interval_seconds))
+        eff_interval = 0.0 if force else (86400.0 if min_interval_seconds is None else float(min_interval_seconds))
         if eff_interval > 0:
             last_ts = float(getattr(self, "_last_global_reconcile_at", 0.0) or 0.0)
             if self.firestore_repo is not None and hasattr(self.firestore_repo, "get_setting"):
