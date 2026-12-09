@@ -3453,6 +3453,288 @@ class OrderService:
             "total_credited_bdt": f"{total_credited_paisa / 100:.2f}",
         }
 
+    def reverify_pending_orders(
+        self,
+        admin_telegram_id: int = 0,
+        limit: Optional[int] = None,
+        order_code: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """
+        Safely re-verifies existing PENDING / PENDING_REVIEW orders with a `GPA.` order ID
+        against Google Play Developer API (`verify_order_by_id`), crediting & approving only
+        orders confirmed as valid, unrefunded, non-duplicate, and within eligibility rules.
+        Orders whose verification fails or is inconclusive remain safely in pending/review.
+        """
+        if not self.google_play_service or not self.google_play_service.has_credentials():
+            return {
+                "success": False,
+                "error": "google_play_unconfigured",
+                "message": "Google Play service account credentials not configured on server.",
+                "total_pending_scanned": 0,
+                "verified_and_approved_count": 0,
+                "already_credited_count": 0,
+                "skipped_count": 0,
+                "failed_or_pending_count": 0,
+                "total_credited_paisa": 0,
+                "total_credited_bdt": "0.00",
+                "results": [],
+            }
+
+        repo = self.firestore_repo
+        if repo is None:
+            return {
+                "success": False,
+                "error": "no_repository",
+                "message": "No active database repository available.",
+                "total_pending_scanned": 0,
+                "verified_and_approved_count": 0,
+                "already_credited_count": 0,
+                "skipped_count": 0,
+                "failed_or_pending_count": 0,
+                "total_credited_paisa": 0,
+                "total_credited_bdt": "0.00",
+                "results": [],
+            }
+
+        all_orders: List[Dict[str, Any]] = []
+        if hasattr(repo, "get_all_orders") and callable(repo.get_all_orders):
+            all_orders = repo.get_all_orders() or []
+        elif hasattr(repo, "client") and repo.client is not None and not getattr(repo, "use_mock", False):
+            col = repo.get_collection_name if hasattr(repo, "get_collection_name") else (lambda x: x)
+            all_orders = [d.to_dict() for d in repo.client.collection(col("orders")).stream()]
+        elif getattr(repo, "use_mock", False):
+            all_orders = list(repo._mock_data.get("orders", {}).values())
+
+        approved_gpa_map: Dict[str, str] = {}
+        for o in all_orders:
+            if not isinstance(o, dict):
+                continue
+            st = str(o.get("submission_status") or o.get("status") or "").upper()
+            fst = str(o.get("financial_status") or "").upper()
+            gpa = str(o.get("order_id_normalized") or o.get("order_id") or "").strip().upper()
+            ocode = str(o.get("order_code") or "")
+            if gpa.startswith("GPA.") and ocode and (st == "APPROVED" or fst == "CREDITED"):
+                approved_gpa_map.setdefault(gpa, ocode)
+
+        pending_statuses = {"PENDING", "PENDING_REVIEW", "PENDING_VERIFICATION", "SUBMITTED"}
+        target_code_filter = str(order_code or "").strip().upper() or None
+        candidates: List[Dict[str, Any]] = []
+        for o in all_orders:
+            if not isinstance(o, dict):
+                continue
+            ocode = str(o.get("order_code") or "").strip()
+            if not ocode:
+                continue
+            if target_code_filter and ocode.upper() != target_code_filter:
+                continue
+            st = str(o.get("submission_status") or o.get("status") or "").upper()
+            fst = str(o.get("financial_status") or "").upper()
+            gpa = str(o.get("order_id_normalized") or o.get("order_id") or "").strip().upper()
+            if st not in pending_statuses:
+                continue
+            if o.get("is_refunded") or fst in ("REVERSED", "CREDITED"):
+                continue
+            if not gpa.startswith("GPA."):
+                continue
+            candidates.append(o)
+
+        if limit is not None and limit > 0:
+            candidates = candidates[:int(limit)]
+
+        now_str = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S")
+        verified_and_approved = 0
+        already_credited = 0
+        skipped_count = 0
+        failed_or_pending = 0
+        total_credited_paisa = 0
+        results: List[Dict[str, Any]] = []
+
+        common_start_dt = self.get_common_purchase_start_time()
+
+        for o in candidates:
+            ocode = str(o["order_code"])
+            norm_gpa = str(o.get("order_id_normalized") or o.get("order_id") or "").strip().upper()
+            try:
+                user_id = int(o.get("user_id") or o.get("telegram_id") or 0)
+            except (TypeError, ValueError):
+                user_id = 0
+
+            if user_id <= 0:
+                skipped_count += 1
+                results.append({"order_code": ocode, "order_id": norm_gpa, "outcome": "SKIPPED_INVALID_USER"})
+                continue
+
+            existing_holder = approved_gpa_map.get(norm_gpa)
+            if existing_holder and existing_holder != ocode:
+                skipped_count += 1
+                results.append({
+                    "order_code": ocode,
+                    "order_id": norm_gpa,
+                    "outcome": "SKIPPED_DUPLICATE_ORDER_ID",
+                    "existing_order_code": existing_holder,
+                })
+                continue
+
+            try:
+                verify_res: VerificationResult = self.google_play_service.verify_order_by_id(norm_gpa, bypass_cache=True)
+            except Exception as api_exc:
+                failed_or_pending += 1
+                logger.warning("Re-verify API error for %s (%s): %s", ocode, norm_gpa, api_exc)
+                results.append({"order_code": ocode, "order_id": norm_gpa, "outcome": "API_ERROR", "reason": str(api_exc)})
+                continue
+
+            if verify_res.status != VerificationStatus.VERIFIED:
+                failed_or_pending += 1
+                results.append({
+                    "order_code": ocode,
+                    "order_id": norm_gpa,
+                    "outcome": f"HELD_{verify_res.status.value}",
+                    "reason": verify_res.message,
+                })
+                continue
+
+            tok_hash = o.get("purchase_token_hash")
+            if verify_res.purchase_token:
+                tok_hash = hash_token(verify_res.purchase_token)
+                dup_tok = self.check_token_duplicate(tok_hash)
+                if dup_tok and str(dup_tok.get("order_code") or "") != ocode:
+                    skipped_count += 1
+                    results.append({
+                        "order_code": ocode,
+                        "order_id": norm_gpa,
+                        "outcome": "SKIPPED_DUPLICATE_TOKEN",
+                        "existing_order_code": dup_tok.get("order_code"),
+                    })
+                    continue
+
+            details_dict = verify_res.sanitized_details if isinstance(verify_res.sanitized_details, dict) else {}
+            raw_pt = (
+                verify_res.purchase_time_millis
+                or details_dict.get("purchase_time_millis")
+                or details_dict.get("purchased_at")
+                or details_dict.get("purchase_date")
+                or o.get("purchase_date")
+            )
+            purchase_dt = parse_purchase_datetime(raw_pt)
+            if purchase_dt is None:
+                failed_or_pending += 1
+                results.append({"order_code": ocode, "order_id": norm_gpa, "outcome": "HELD_DATE_UNVERIFIABLE"})
+                continue
+
+            purchase_utc = purchase_dt.astimezone(timezone.utc) if purchase_dt.tzinfo else purchase_dt.replace(tzinfo=timezone.utc)
+            if common_start_dt is not None:
+                cs_utc = common_start_dt.astimezone(timezone.utc) if common_start_dt.tzinfo else common_start_dt.replace(tzinfo=timezone.utc)
+                if purchase_utc <= cs_utc:
+                    skipped_count += 1
+                    results.append({"order_code": ocode, "order_id": norm_gpa, "outcome": "SKIPPED_BEFORE_COMMON_START"})
+                    continue
+
+            is_exp, _ = check_order_expiration(purchase_utc, datetime.now(timezone.utc), days=30)
+            if is_exp:
+                skipped_count += 1
+                results.append({"order_code": ocode, "order_id": norm_gpa, "outcome": "SKIPPED_EXPIRED_30D"})
+                continue
+
+            raw_lp = (
+                details_dict.get("list_price")
+                or details_dict.get("total_price")
+                or o.get("list_price")
+                or o.get("rounded_amount")
+                or o.get("total_price")
+                or 1
+            )
+            raw_tp = details_dict.get("total_price") or o.get("total_price") or raw_lp
+            curr = str(details_dict.get("currency") or o.get("currency") or "USD").strip().upper() or "USD"
+            item_type = str(o.get("item_type") or "").strip().upper()
+            if not item_type and self.gpc_coupon_service is not None:
+                try:
+                    item_type = self.gpc_coupon_service.detect_order_category(list_price=raw_lp, total_price=raw_tp)
+                except Exception:
+                    item_type = "GPC"
+            item_type = item_type or "GPC"
+
+            final_paisa = int(o.get("reward_amount_minor") or 0)
+            if final_paisa <= 0:
+                if self.gpc_coupon_service is not None:
+                    try:
+                        bdt = self.gpc_coupon_service.calculate_reward_bdt(list_price=raw_lp, category=item_type, currency=curr)
+                        final_paisa = int((bdt * Decimal("100")).quantize(Decimal("1"), rounding=ROUND_HALF_UP))
+                    except Exception:
+                        final_paisa = self.get_default_reward_paisa(item_type)
+                else:
+                    final_paisa = self.get_default_reward_paisa(item_type)
+            if final_paisa <= 0:
+                final_paisa = self.get_default_reward_paisa(item_type)
+            final_paisa = self.get_effective_user_rate(user_id, default_paisa=final_paisa, item_type=item_type)
+
+            purchase_date_str = purchase_dt.strftime("%Y-%m-%d %H:%M:%S")
+            v_data = json.dumps(verify_res.sanitized_details) if verify_res.sanitized_details else o.get("verification_data")
+
+            order_updates = {
+                "application_package": verify_res.package_name or o.get("application_package"),
+                "product_id": verify_res.product_id or o.get("product_id"),
+                "purchase_token_hash": tok_hash,
+                "purchase_date": purchase_date_str,
+                "list_price": float(raw_lp) if raw_lp is not None else o.get("list_price"),
+                "total_price": float(raw_tp) if raw_tp is not None else o.get("total_price"),
+                "currency": curr,
+                "item_type": item_type,
+                "submission_status": "APPROVED",
+                "status": "APPROVED",
+                "verification_status": "AUTO_VERIFIED_APPROVED",
+                "financial_status": "CREDITED",
+                "reviewed_by": int(admin_telegram_id),
+                "reviewed_at": now_str,
+                "review_note": "Auto-verified via Google Play API backfill",
+                "reward_amount_minor": final_paisa,
+                "verification_data": v_data,
+                "verified_at": now_str,
+            }
+
+            credited = repo.atomic_credit_order(
+                user_id=user_id,
+                order_code=ocode,
+                amount_minor=final_paisa,
+                item_type=item_type,
+                order_updates=order_updates,
+            )
+            if credited:
+                verified_and_approved += 1
+                total_credited_paisa += final_paisa
+                approved_gpa_map[norm_gpa] = ocode
+                if ocode in self._runtime_orders:
+                    self._runtime_orders[ocode].update(order_updates)
+                results.append({
+                    "order_code": ocode,
+                    "order_id": norm_gpa,
+                    "outcome": "VERIFIED_AND_APPROVED",
+                    "reward_amount_minor": final_paisa,
+                })
+            else:
+                already_credited += 1
+                results.append({"order_code": ocode, "order_id": norm_gpa, "outcome": "ALREADY_CREDITED_OR_LOCKED"})
+
+        logger.info(
+            "Re-verify pending orders completed: scanned=%d, verified_approved=%d, already_credited=%d, skipped=%d, held=%d, credited_paisa=%d",
+            len(candidates),
+            verified_and_approved,
+            already_credited,
+            skipped_count,
+            failed_or_pending,
+            total_credited_paisa,
+        )
+        return {
+            "success": True,
+            "total_pending_scanned": len(candidates),
+            "verified_and_approved_count": verified_and_approved,
+            "already_credited_count": already_credited,
+            "skipped_count": skipped_count,
+            "failed_or_pending_count": failed_or_pending,
+            "total_credited_paisa": total_credited_paisa,
+            "total_credited_bdt": f"{total_credited_paisa / 100:.2f}",
+            "results": results,
+        }
+
     _notified_refund_keys: set = set()
     _notified_refund_lock = threading.Lock()
 

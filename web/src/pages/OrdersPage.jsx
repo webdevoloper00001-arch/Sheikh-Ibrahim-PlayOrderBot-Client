@@ -29,7 +29,7 @@ import { EmptyState } from '../components/common/EmptyState';
 import { AlertBanner } from '../components/common/AlertBanner';
 import { SummaryCard } from '../components/common/SummaryCard';
 import { ActiveFilterBar } from '../components/common/ActiveFilterBar';
-import { ordersApi } from '../api/client';
+import { ordersApi, apiClient } from '../api/client';
 
 const STATUS_TABS = [
   { key: 'ALL', label: 'All Orders' },
@@ -62,6 +62,7 @@ export function OrdersPage() {
   const limit = 20;
 
   const [loading, setLoading] = useState(true);
+  const [reverifyLoading, setReverifyLoading] = useState(false);
   const [error, setError] = useState(null);
   const [actionSuccess, setActionSuccess] = useState(null);
 
@@ -370,15 +371,48 @@ export function OrdersPage() {
             Server-side search, 30-day purchase eligibility enforcement, and double-entry ledger credits.
           </p>
         </div>
-        <Button
-          size="sm"
-          variant="outline"
-          onClick={fetchOrders}
-          disabled={loading}
-        >
-          <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
-          Refresh
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={async () => {
+              setReverifyLoading(true);
+              setError(null);
+              setActionSuccess(null);
+              try {
+                const res = await apiClient('/api/admin/orders/reverify-pending', {
+                  method: 'POST',
+                  body: JSON.stringify({}),
+                });
+                if (!res.ok) {
+                  throw new Error(res.message || res.data?.message || 'Failed to auto-verify pending orders.');
+                }
+                setActionSuccess(
+                  res.message ||
+                    `Auto-verified ${res.verified_and_approved_count || 0} of ${res.total_pending_scanned || 0} pending order(s) (৳${res.total_credited_bdt || '0.00'} credited).`
+                );
+                await fetchOrders();
+              } catch (err) {
+                setError(err.message || 'Auto-verify pending orders failed.');
+              } finally {
+                setReverifyLoading(false);
+              }
+            }}
+            disabled={reverifyLoading || loading}
+          >
+            <CheckCircle2 className={`w-3.5 h-3.5 mr-1.5 ${reverifyLoading ? 'animate-pulse' : ''}`} />
+            {reverifyLoading ? 'Verifying...' : 'Auto-Verify Pending Orders'}
+          </Button>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={fetchOrders}
+            disabled={loading}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${loading ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+        </div>
       </div>
 
       {actionSuccess && (
