@@ -4268,7 +4268,7 @@ class OrderService:
         self,
         start_time_millis: Optional[int] = None,
         also_verify_recent_orders: bool = True,
-        max_live_verify: int = 50,
+        max_live_verify: int = 200,
         order_cooldown_seconds: float = 600.0,
         force: bool = False,
         min_interval_seconds: Optional[float] = None,
@@ -4337,9 +4337,9 @@ class OrderService:
             import os as _os
             from datetime import datetime as _dt, timedelta as _td, timezone as _tz
             try:
-                window_days = max(1, int(_os.getenv("REFUND_SCAN_WINDOW_DAYS", "30")))
+                window_days = max(1, int(_os.getenv("REFUND_SCAN_WINDOW_DAYS", "5")))
             except (TypeError, ValueError):
-                window_days = 30
+                window_days = 5
             cutoff_dt = _dt.now(_tz.utc) - _td(days=window_days)
             effective_start_millis = (
                 start_time_millis

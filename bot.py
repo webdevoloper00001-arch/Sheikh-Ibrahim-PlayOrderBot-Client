@@ -509,9 +509,9 @@ def main() -> None:
         except ValueError:
             interval = 86400.0
         try:
-            max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "10")))
+            max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "200")))
         except ValueError:
-            max_live_verify = 10
+            max_live_verify = 200
         try:
             startup_delay = max(0.0, float(os.getenv("REFUND_WATCHER_STARTUP_DELAY_SECONDS", "300")))
         except ValueError:
