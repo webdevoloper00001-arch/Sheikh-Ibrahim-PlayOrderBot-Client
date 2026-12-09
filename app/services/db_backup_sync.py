@@ -402,7 +402,7 @@ def mark_db_dirty(
         if not is_hf_backup_enabled():
             return
 
-        if float(debounce_seconds) >= 5.0 and os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "true").strip().lower() in ("1", "true", "yes"):
+        if os.getenv("HF_BACKUP_ON_SHUTDOWN_ONLY", "false").strip().lower() in ("1", "true", "yes") and float(debounce_seconds) >= 5.0:
             return
 
         if _debounce_timer is not None:
