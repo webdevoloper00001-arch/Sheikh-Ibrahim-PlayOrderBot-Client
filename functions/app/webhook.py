@@ -622,7 +622,7 @@ def _shutdown_webhook_runtime() -> None:
                     flush_backup_now(getattr(_firestore_repo, "db_path", None), reason="shutdown")
             except Exception as exc:
                 logger.warning("HF backup flush on shutdown error: %s", exc)
-            if not hf_enabled or os.getenv("TELEGRAM_AUTO_BACKUP_WITH_HF", "").strip().lower() in ("1", "true", "yes"):
+            if not hf_enabled or os.getenv("TELEGRAM_AUTO_BACKUP_WITH_HF", "true").strip().lower() in ("1", "true", "yes"):
                 try:
                     from app.services.backup_service import BackupService
                     BackupService.flush_pending_auto_backup(_firestore_repo)
@@ -1746,13 +1746,13 @@ def run_webhook_server(host: str = "0.0.0.0", port: Optional[int] = None) -> Non
                 if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
                     return
                 try:
-                    interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "86400")))
+                    interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "3600")))
                 except ValueError:
-                    interval = 86400.0
+                    interval = 3600.0
                 try:
-                    max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "10")))
+                    max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "40")))
                 except ValueError:
-                    max_live_verify = 10
+                    max_live_verify = 40
                 try:
                     startup_delay = max(0.0, float(os.getenv("REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90")))
                 except ValueError:

@@ -498,13 +498,13 @@ def main() -> None:
         if os.getenv("DISABLE_BACKGROUND_REFUND_SYNC", "").strip().lower() in ("1", "true", "yes"):
             return
         try:
-            interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "86400")))
+            interval = max(60.0, float(os.getenv("REFUND_POLL_INTERVAL_SECONDS", "3600")))
         except ValueError:
-            interval = 86400.0
+            interval = 3600.0
         try:
-            max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "10")))
+            max_live_verify = max(1, int(os.getenv("REFUND_WATCHER_MAX_LIVE_VERIFY", "40")))
         except ValueError:
-            max_live_verify = 10
+            max_live_verify = 40
         try:
             startup_delay = max(0.0, float(os.getenv("REFUND_WATCHER_STARTUP_DELAY_SECONDS", "90")))
         except ValueError:
@@ -518,7 +518,7 @@ def main() -> None:
                     gp_svc = getattr(ord_svc, "google_play_service", None)
                     if gp_svc is not None and gp_svc.has_credentials():
                         ord_svc.reconcile_voided_purchases(also_verify_recent_orders=True, max_live_verify=max_live_verify)
-                if os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "true").strip().lower() not in ("1", "true", "yes"):
+                if os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "false").strip().lower() not in ("1", "true", "yes"):
                     try:
                         from app.services.backup_service import BackupService
                         BackupService.send_telegram_admin_backup(
@@ -527,7 +527,7 @@ def main() -> None:
                             admin_ids=getattr(app_config, "admin_ids", None),
                             bot_token=getattr(app_config, "bot_token", None),
                             force=False,
-                            min_interval_seconds=43200.0,
+                            min_interval_seconds=3600.0,
                         )
                     except Exception as bak_exc:
                         logger.debug("Periodic admin auto-backup note: %s", bak_exc)
@@ -551,7 +551,7 @@ def main() -> None:
                         flush_backup_now(getattr(repo_ref, "db_path", None), reason="shutdown")
                 except Exception:
                     pass
-                if not hf_enabled or os.getenv("TELEGRAM_AUTO_BACKUP_WITH_HF", "").strip().lower() in ("1", "true", "yes"):
+                if not hf_enabled or os.getenv("TELEGRAM_AUTO_BACKUP_WITH_HF", "true").strip().lower() in ("1", "true", "yes"):
                     from app.services.backup_service import BackupService
                     BackupService.flush_pending_auto_backup(
                         repo_ref,

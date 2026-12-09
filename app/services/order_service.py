@@ -4055,9 +4055,9 @@ class OrderService:
             import os as _os
             from datetime import datetime as _dt, timedelta as _td, timezone as _tz
             try:
-                window_days = max(1, int(_os.getenv("REFUND_SCAN_WINDOW_DAYS", "7")))
+                window_days = max(1, int(_os.getenv("REFUND_SCAN_WINDOW_DAYS", "30")))
             except (TypeError, ValueError):
-                window_days = 7
+                window_days = 30
             cutoff_dt = _dt.now(_tz.utc) - _td(days=window_days)
             effective_start_millis = (
                 start_time_millis

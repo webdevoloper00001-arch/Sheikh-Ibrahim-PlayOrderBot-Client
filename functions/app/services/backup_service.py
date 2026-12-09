@@ -578,7 +578,7 @@ class BackupService:
         so rapid writes coalesce into a single background backup after `delay_seconds`.
         """
         global _DEBOUNCE_TIMER
-        if float(delay_seconds) >= 5.0 and os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "true").strip().lower() in ("1", "true", "yes"):
+        if float(delay_seconds) >= 5.0 and os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "false").strip().lower() in ("1", "true", "yes"):
             return
         token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
         primary_chat_id, _ = resolve_backup_chat_id(admin_ids)
@@ -588,9 +588,9 @@ class BackupService:
         def _run() -> None:
             try:
                 try:
-                    default_interval = max(60.0, float(os.getenv("TELEGRAM_AUTO_BACKUP_INTERVAL_SECONDS", "43200")))
+                    default_interval = max(60.0, float(os.getenv("TELEGRAM_AUTO_BACKUP_INTERVAL_SECONDS", "3600")))
                 except ValueError:
-                    default_interval = 43200.0
+                    default_interval = 3600.0
                 min_interval = default_interval if float(delay_seconds) >= 5.0 else max(0.0, float(delay_seconds) - 1.0)
                 cls.send_telegram_admin_backup(
                     firestore_repo=firestore_repo,
@@ -857,9 +857,9 @@ class BackupService:
                 except Exception as upd_exc:
                     logger.debug("[STARTUP_RESTORE] getUpdates scan skipped/unavailable: %s", upd_exc)
 
-            # 3. Evaluate top candidate documents (capped to 2 to minimize startup bandwidth) and choose richest & latest
+            # 3. Evaluate top candidate documents (up to 6) and choose richest & latest
             best_candidate: Optional[Tuple[Tuple[int, int, int], int, str, str, str, int, int, bytes]] = None
-            for chat_id, file_id, fname, source_label, recency in candidate_docs[:2]:
+            for chat_id, file_id, fname, source_label, recency in candidate_docs[:6]:
                 try:
                     file_info = cls._telegram_get_json(f"https://api.telegram.org/bot{token}/getFile?file_id={file_id}")
                     file_path = (file_info.get("result") or {}).get("file_path")
