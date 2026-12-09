@@ -248,6 +248,7 @@ def _is_allowed_cors_origin(origin: str) -> bool:
         or host.endswith(".huggingface.co")
         or host.endswith(".vercel.app")
         or host.endswith(".trycloudflare.com")
+        or host.endswith(".share.zrok.io")
         or host.endswith(".ngrok-free.app")
         or host.endswith(".ngrok.io")
         or host.endswith(".loca.lt")
