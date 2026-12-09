@@ -8,20 +8,32 @@ services:
     envVars:
       - key: WEBHOOK_MODE
         value: "true"
+      - key: USE_FIRESTORE
+        value: "false"
       - key: DATABASE_PATH
-        value: "data/playorderbot.sqlite"
+        value: "data/playorderbot.db"
       - key: WEBHOOK_LEASE_SECONDS
         value: "65"
       - key: GOOGLE_PLAY_AUTO_VERIFY
         value: "true"
       - key: GOOGLE_PLAY_OWNED_PACKAGES
-        value: "com.imagefiletoolkit.image_file_toolkit"
+        value: "com.serenebyte.popshot"
       - key: DEFAULT_LANGUAGE
         value: "en"
       - key: BOT_DISPLAY_NAME
         value: "PlayOrderBot"
-      - key: WEBHOOK_URL
-        value: "https://sheikh-ibrahim-playorderbot-client.onrender.com/webhook"
+      - key: ADMIN_WEBAPP_URL
+        value: "https://huggingface.co/spaces/hujkgfujg/playorderbot-admin"
+      - key: HF_BACKUP_REPO
+        value: "hujkgfujg/Sheikh-Ibrahim-PlayOrderBot-Client"
+      - key: BACKUP_ON_SHUTDOWN_ONLY
+        value: "true"
+      - key: TELEGRAM_AUTO_BACKUP_WITH_HF
+        value: "false"
+      - key: REFUND_POLL_INTERVAL_SECONDS
+        value: "86400"
+      - key: REFUND_SCAN_WINDOW_DAYS
+        value: "5"
       - key: TELEGRAM_BOT_TOKEN
         sync: false
       - key: TELEGRAM_WEBHOOK_SECRET
@@ -29,5 +41,9 @@ services:
       - key: TELEGRAM_ADMIN_IDS
         sync: false
       - key: GOOGLE_SERVICE_ACCOUNT_JSON
+        sync: false
+      - key: HF_TOKEN
+        sync: false
+      - key: GITHUB_DISPATCH_TOKEN
         sync: false
 

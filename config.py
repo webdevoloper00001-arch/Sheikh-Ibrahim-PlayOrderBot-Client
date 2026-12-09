@@ -151,8 +151,17 @@ class AppConfig:
         return bool(getattr(self, attr_name, False))
 
     def get_admin_webapp_url(self) -> Optional[str]:
-        """Returns validated Admin Mini App URL, or None if missing or invalid."""
-        return validate_admin_webapp_url(self.admin_webapp_url)
+        """Returns validated Admin Mini App URL, auto-binding RENDER_EXTERNAL_URL as api_base for HF Spaces."""
+        validated = validate_admin_webapp_url(self.admin_webapp_url)
+        if not validated:
+            return None
+        lower = validated.lower()
+        if ("huggingface.co/spaces/" in lower or ".hf.space" in lower) and "api_base=" not in lower:
+            render_ext = (os.getenv("RENDER_EXTERNAL_URL") or os.getenv("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+            if render_ext.startswith("https://") or render_ext.startswith("http://"):
+                sep = "&" if "?" in validated else "?"
+                return f"{validated}{sep}api_base={urllib.parse.quote(render_ext, safe='')}"
+        return validated
 
     def get_collection(self, base_name: str) -> str:
         """Dynamic collection resolver respecting custom overrides and optional namespace prefix."""
