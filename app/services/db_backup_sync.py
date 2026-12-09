@@ -33,7 +33,7 @@ logger = logging.getLogger("PlayOrderBot.Services.DbBackupSync")
 
 DEFAULT_BACKUP_FILENAME = "playorderbot_backup.sqlite.gz"
 LEGACY_BACKUP_FILENAME = "playorderbot_backup.sqlite"
-DEFAULT_DEBOUNCE_SECONDS = 60.0
+DEFAULT_DEBOUNCE_SECONDS = 15.0
 DEFAULT_PERIODIC_SECONDS = 21600.0
 
 _state_lock = threading.Lock()
@@ -297,6 +297,46 @@ def create_online_sqlite_backup(src_db_path: Path, dest_backup_path: Path) -> bo
     return verify_sqlite_integrity(dest_backup_path)
 
 
+def _trigger_github_backup_dispatch(reason: str) -> None:
+    """
+    Sends a tiny (~300-byte) repository_dispatch event to GitHub Actions so GitHub
+    immediately fetches the updated HF backup and sends the .db file to Telegram
+    with zero Render-to-Telegram file bandwidth.
+    """
+    gh_token = (
+        os.getenv("GITHUB_DISPATCH_TOKEN")
+        or os.getenv("GH_BACKUP_TOKEN")
+        or os.getenv("GITHUB_TOKEN")
+        or ""
+    ).strip()
+    if not gh_token:
+        return
+    gh_repo = (
+        os.getenv("GITHUB_DISPATCH_REPO")
+        or "webdevoloper00001-arch/Sheikh-Ibrahim-PlayOrderBot-Client"
+    ).strip()
+    if not gh_repo or "/" not in gh_repo:
+        return
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            url=f"https://api.github.com/repos/{gh_repo}/dispatches",
+            data=f'{{"event_type":"hf-backup-updated","client_payload":{{"reason":"{str(reason)[:64]}"}}}}'.encode("utf-8"),
+            headers={
+                "Accept": "application/vnd.github+json",
+                "Authorization": f"Bearer {gh_token}",
+                "User-Agent": "PlayOrderBot-Backup-Sync",
+                "Content-Type": "application/json",
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5.0) as resp:
+            if resp.status in (200, 201, 202, 204):
+                logger.info("Triggered instant GitHub Actions Telegram backup dispatch (%s).", reason)
+    except Exception as exc:
+        logger.debug("GitHub backup dispatch note (%s): %s", reason, exc)
+
+
 def upload_backup_to_hf(
     db_path: Optional[Path | str] = None,
     reason: str = "periodic",
@@ -368,6 +408,7 @@ def upload_backup_to_hf(
                 reason,
                 uploaded_bytes,
             )
+            _trigger_github_backup_dispatch(reason)
             return {
                 "status": "UPLOADED",
                 "uploaded": True,
