@@ -480,6 +480,18 @@ def main() -> None:
     )
     health_server = None if admin_http_server is not None else start_health_server(host="0.0.0.0", port=app_config.port)
 
+    tunnel_started = False
+    if os.getenv("AUTO_CLOUDFLARE_TUNNEL", "").strip().lower() in ("1", "true", "yes"):
+        try:
+            from app.tunnel_helper import start_cloudflared_tunnel_in_background
+            tunnel_started = start_cloudflared_tunnel_in_background(
+                port=app_config.port,
+                bot_token=getattr(app_config, "bot_token", None),
+                admin_ids=getattr(app_config, "admin_ids", None),
+            )
+        except Exception as tun_exc:
+            logger.warning("Auto Cloudflare tunnel startup note: %s", tun_exc)
+
     # Start background immediate refund watcher thread for polling mode
     def _polling_refund_watcher() -> None:
         import time as _time
@@ -555,6 +567,12 @@ def main() -> None:
     try:
         application.run_polling(allowed_updates=Update.ALL_TYPES, bootstrap_retries=3)
     finally:
+        if tunnel_started:
+            try:
+                from app.tunnel_helper import stop_cloudflared_tunnel
+                stop_cloudflared_tunnel()
+            except Exception:
+                pass
         if admin_http_server:
             stop_local_admin_http_server(admin_http_server)
         if health_server:
