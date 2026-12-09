@@ -33,7 +33,7 @@ logger = logging.getLogger("PlayOrderBot.Services.DbBackupSync")
 
 DEFAULT_BACKUP_FILENAME = "playorderbot_backup.sqlite.gz"
 LEGACY_BACKUP_FILENAME = "playorderbot_backup.sqlite"
-DEFAULT_DEBOUNCE_SECONDS = 300.0
+DEFAULT_DEBOUNCE_SECONDS = 60.0
 DEFAULT_PERIODIC_SECONDS = 21600.0
 
 _state_lock = threading.Lock()

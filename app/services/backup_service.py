@@ -588,9 +588,9 @@ class BackupService:
         def _run() -> None:
             try:
                 try:
-                    default_interval = max(60.0, float(os.getenv("TELEGRAM_AUTO_BACKUP_INTERVAL_SECONDS", "3600")))
+                    default_interval = max(60.0, float(os.getenv("TELEGRAM_AUTO_BACKUP_INTERVAL_SECONDS", "600")))
                 except ValueError:
-                    default_interval = 3600.0
+                    default_interval = 600.0
                 min_interval = default_interval if float(delay_seconds) >= 5.0 else max(0.0, float(delay_seconds) - 1.0)
                 cls.send_telegram_admin_backup(
                     firestore_repo=firestore_repo,

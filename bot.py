@@ -527,7 +527,7 @@ def main() -> None:
                             admin_ids=getattr(app_config, "admin_ids", None),
                             bot_token=getattr(app_config, "bot_token", None),
                             force=False,
-                            min_interval_seconds=3600.0,
+                            min_interval_seconds=600.0,
                         )
                     except Exception as bak_exc:
                         logger.debug("Periodic admin auto-backup note: %s", bak_exc)
