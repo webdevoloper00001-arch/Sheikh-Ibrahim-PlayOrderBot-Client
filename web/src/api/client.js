@@ -131,7 +131,10 @@ function resolveApiBaseUrl() {
         return cleaned;
       }
       const lsUrl = (localStorage.getItem(API_BASE_STORAGE_KEY) || '').trim();
-      if (_isSuspendedDefaultUrl(lsUrl)) {
+      const isStaleTunnelOrLocal =
+        /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/i.test(lsUrl) ||
+        /(\.share\.zrok\.io|\.trycloudflare\.com)/i.test(lsUrl);
+      if (_isSuspendedDefaultUrl(lsUrl) || isStaleTunnelOrLocal) {
         localStorage.removeItem(API_BASE_STORAGE_KEY);
       } else if (/^https?:\/\//i.test(lsUrl)) {
         return lsUrl.replace(/\/+$/, '');
