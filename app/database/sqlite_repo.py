@@ -887,6 +887,9 @@ class SQLiteRepository(BaseRepository):
                 from app.services.backup_service import BackupService, CRITICAL_BACKUP_COLLECTIONS
                 if collection in CRITICAL_BACKUP_COLLECTIONS:
                     BackupService.schedule_debounced_auto_backup(self, db=getattr(self, "db", None), delay_seconds=10.0)
+                _ephemeral_cols = {"webhook_leases", "nonces", "admin_sessions", "rate_limits", "locks"}
+                _ephemeral_setting_ids = {"last_refund_scan_at", "last_refund_reconcile_at"}
+                if collection not in _ephemeral_cols and not (collection == "settings" and str(doc_id) in _ephemeral_setting_ids):
                     try:
                         from app.services.db_backup_sync import mark_db_dirty
                         mark_db_dirty(db_path=getattr(self, "db_path", None), reason=f"write:{collection}")
@@ -905,6 +908,12 @@ class SQLiteRepository(BaseRepository):
                     "DELETE FROM kv_store WHERE collection = ? AND doc_id = ?",
                     (collection, str(doc_id)),
                 )
+            if not getattr(self, "_suppress_auto_backup", False) and collection not in {"webhook_leases", "nonces", "admin_sessions", "rate_limits", "locks"}:
+                try:
+                    from app.services.db_backup_sync import mark_db_dirty
+                    mark_db_dirty(db_path=getattr(self, "db_path", None), reason=f"delete:{collection}")
+                except Exception:
+                    pass
         except Exception as exc:
             logger.error("Failed to delete doc [%s/%s] from SQLite kv_store: %s", collection, doc_id, exc)
 
