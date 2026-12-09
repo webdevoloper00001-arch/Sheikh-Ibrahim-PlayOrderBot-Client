@@ -578,7 +578,7 @@ class BackupService:
         so rapid writes coalesce into a single background backup after `delay_seconds`.
         """
         global _DEBOUNCE_TIMER
-        if float(delay_seconds) >= 5.0 and os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "false").strip().lower() in ("1", "true", "yes"):
+        if float(delay_seconds) >= 5.0 and os.getenv("BACKUP_ON_SHUTDOWN_ONLY", "true").strip().lower() in ("1", "true", "yes"):
             return
         token = (bot_token or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
         primary_chat_id, _ = resolve_backup_chat_id(admin_ids)

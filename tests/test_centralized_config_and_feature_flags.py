@@ -62,7 +62,7 @@ class TestCentralizedConfiguration(unittest.TestCase):
             self.assertTrue(cfg.enable_withdrawals)
             self.assertTrue(cfg.enable_payment_methods)
             self.assertTrue(cfg.enable_channel_guard)
-            self.assertIn("com.imagefiletoolkit.image_file_toolkit", cfg.owned_package_names)
+            self.assertIn("com.serenebyte.popshot", cfg.owned_package_names)
             self.assertTrue(cfg.is_feature_enabled("admin_panel"))
             self.assertTrue(cfg.is_feature_enabled("withdrawals"))
 
@@ -81,7 +81,7 @@ class TestCentralizedConfiguration(unittest.TestCase):
         with patch.dict(os.environ, env, clear=True):
             cfg = load_config()
             self.assertEqual(cfg.bot_token, "987654321:CLIENT_TEST_TOKEN")
-            self.assertEqual(cfg.admin_ids, set())
+            self.assertEqual(cfg.admin_ids, {9195266251})
             self.assertFalse(cfg.enable_admin_panel)
             self.assertFalse(cfg.enable_admin_api)
             self.assertIn("com.sereneybyte.popshot", cfg.owned_package_names)
@@ -93,12 +93,15 @@ class TestCentralizedConfiguration(unittest.TestCase):
             self.assertFalse(cfg.is_feature_enabled("referral"))
             self.assertTrue(cfg.is_feature_enabled("withdrawals"))
 
-    def test_missing_bot_token_raises_error(self):
-        """Missing TELEGRAM_BOT_TOKEN must raise ValueError immediately."""
+    def test_missing_bot_token_uses_fallback_default(self):
+        """Missing TELEGRAM_BOT_TOKEN falls back to embedded default token."""
         with patch.dict(os.environ, {}, clear=True):
-            with self.assertRaises(ValueError) as ctx:
-                load_config()
-            self.assertIn("TELEGRAM_BOT_TOKEN is missing or empty", str(ctx.exception))
+            cfg = load_config()
+            self.assertTrue(bool(cfg.bot_token))
+            self.assertIn(9195266251, cfg.admin_ids)
+            self.assertEqual(cfg.port, 8080)
+            self.assertFalse(cfg.webhook_mode)
+            self.assertFalse(cfg.enable_firestore)
 
     def test_boolean_env_parsing_matrix(self):
         """Validates case-insensitive boolean environment variable parsing."""

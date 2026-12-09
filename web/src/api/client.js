@@ -102,11 +102,10 @@ export const setCachedUser = (userData) => {
 /**
  * Base fetch client for /api/admin/* endpoints.
  */
-const SUSPENDED_RENDER_HOST = 'sheikh-ibrahim-playorderbot-client-dtku.onrender.com';
 const API_BASE_STORAGE_KEY = 'playorder_api_base_url';
 
-function _isSuspendedDefaultUrl(url) {
-  return Boolean(url && String(url).toLowerCase().includes(SUSPENDED_RENDER_HOST));
+function _isSuspendedDefaultUrl(_url) {
+  return false;
 }
 
 function resolveApiBaseUrl() {
@@ -155,7 +154,7 @@ function resolveApiBaseUrl() {
       ((host.endsWith('.hf.space') || host.endsWith('.static.hf.space')) && host.includes('playorderbot-admin')) ||
       ((host === 'huggingface.co' || host.endsWith('.huggingface.co')) && path.includes('/spaces/hujkgfujg/playorderbot-admin'))
     ) {
-      return 'https://0l49rjfgccj7.share.zrok.io';
+      return 'https://sheikh-ibrahim-playorderbot-client-dtku.onrender.com';
     }
   }
   return '';

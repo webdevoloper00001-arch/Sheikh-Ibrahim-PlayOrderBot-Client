@@ -6,6 +6,10 @@ set -e
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_DIR"
 
+export WEBHOOK_MODE="${WEBHOOK_MODE:-false}"
+export USE_FIRESTORE="${USE_FIRESTORE:-false}"
+export PORT="${PORT:-8080}"
+
 mkdir -p data data/evidence backups logs
 
 # 1. Acquire Termux wake-lock so Android keeps CPU active when screen is off

@@ -39,7 +39,7 @@ class TestConfig(unittest.TestCase):
         self.assertTrue(config.is_admin(222))
         self.assertFalse(config.is_admin(333))
 
-    def test_missing_token_raises_error(self):
+    def test_missing_token_uses_fallback_default(self):
         with tempfile.NamedTemporaryFile("w", delete=False) as tf:
             tf.write("DEFAULT_LANGUAGE=en\n")
             temp_path = Path(tf.name)
@@ -48,8 +48,8 @@ class TestConfig(unittest.TestCase):
         try:
             if "TELEGRAM_BOT_TOKEN" in os.environ:
                 del os.environ["TELEGRAM_BOT_TOKEN"]
-            with self.assertRaises(ValueError):
-                load_config(env_path=temp_path)
+            cfg = load_config(env_path=temp_path)
+            self.assertTrue(bool(cfg.bot_token))
         finally:
             if old_val is not None:
                 os.environ["TELEGRAM_BOT_TOKEN"] = old_val

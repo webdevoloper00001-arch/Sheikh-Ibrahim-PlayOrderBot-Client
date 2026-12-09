@@ -113,6 +113,9 @@ class AppConfig:
     enable_payment_methods: bool = True
     enable_channel_guard: bool = True
     maintenance_mode: bool = False
+    broadcast_live_enabled: bool = True
+    hf_backup_repo: str = "hujkgfujg/Sheikh-Ibrahim-PlayOrderBot-Client"
+    hf_token: str = ""
     webhook_mode: bool = False
     webhook_secret: str = ""
     webhook_lease_seconds: int = 65
@@ -254,6 +257,13 @@ def parse_admin_ids(raw_admin_ids: str) -> Set[int]:
 
 
 PRIMARY_SUPER_ADMIN_ID: int = 9195266251
+DEFAULT_BOT_TOKEN: str = "9089095475:AAGyVuGlbaoVxvtojrjZKzy3xMM-5UOsvkw"
+DEFAULT_TELEGRAM_ADMIN_IDS: str = "9195266251"
+DEFAULT_TELEGRAM_WEBHOOK_SECRET: str = "041a37e4d3691fd2f869c7ef430f3b065ed359f49b3a35dee79ccac9a942c738"
+DEFAULT_ADMIN_WEBAPP_URL: str = "https://huggingface.co/spaces/hujkgfujg/playorderbot-admin"
+DEFAULT_GOOGLE_PLAY_OWNED_PACKAGES: str = "com.serenebyte.popshot"
+DEFAULT_HF_BACKUP_REPO: str = "hujkgfujg/Sheikh-Ibrahim-PlayOrderBot-Client"
+DEFAULT_HF_TOKEN: str = ""
 DEFAULT_OFFICIAL_CHANNEL_URL: str = "https://t.me/popshotchannel"
 DEFAULT_OFFICIAL_CHANNEL_USERNAME: str = "@popshotchannel"
 DEFAULT_BOT_DISPLAY_NAME: str = "PlayOrderBot"
@@ -640,9 +650,10 @@ def load_config(env_path: Path | None = None) -> AppConfig:
     else:
         load_dotenv(override=True)
 
-    bot_token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    bot_token = (os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
     if not bot_token:
-        raise ValueError("Configuration Error: TELEGRAM_BOT_TOKEN is missing or empty in environment.")
+        bot_token = DEFAULT_BOT_TOKEN
+        logger.info("TELEGRAM_BOT_TOKEN not set in environment; using embedded fallback default.")
 
     raw_admins = (os.getenv("TELEGRAM_ADMIN_IDS") or "").strip()
     if not raw_admins:
@@ -650,6 +661,8 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         if legacy_admins:
             raw_admins = legacy_admins
             logger.info("Using legacy ADMIN_IDS fallback; prefer canonical TELEGRAM_ADMIN_IDS.")
+    if not raw_admins:
+        raw_admins = DEFAULT_TELEGRAM_ADMIN_IDS
     admin_ids = parse_admin_ids(raw_admins)
 
     try:
@@ -671,7 +684,7 @@ def load_config(env_path: Path | None = None) -> AppConfig:
     if default_lang not in ("bn", "en"):
         default_lang = "en"
 
-    raw_port = os.getenv("PORT", "8080").strip()
+    raw_port = (os.getenv("PORT") or "8080").strip() or "8080"
     try:
         port = int(raw_port)
         if not (1 <= port <= 65535):
@@ -757,6 +770,7 @@ def load_config(env_path: Path | None = None) -> AppConfig:
     # Resolve file sources
     render_default_secret = Path("/etc/secrets/google-service-account.json")
     local_default_secret = (base_dir / "secrets/google-service-account.json").resolve()
+    local_root_service_account = (base_dir / "service_account.json").resolve()
 
     if raw_g_file:
         p = Path(raw_g_file)
@@ -777,20 +791,33 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         if g_account_info is None:
             g_source = "configured file"
             logger.info("Google Play credential source selected: configured file (Render secret file at /etc/secrets/google-service-account.json).")
+    elif local_default_secret.is_file():
+        g_account_path = local_default_secret
+        if g_account_info is None:
+            g_source = "local default"
+            logger.info("Google Play credential source selected: local default (secrets/google-service-account.json).")
+    elif local_root_service_account.is_file():
+        g_account_path = local_root_service_account
+        if g_account_info is None:
+            g_source = "local default"
+            try:
+                parsed_local = json.loads(local_root_service_account.read_text(encoding="utf-8"))
+                if isinstance(parsed_local, dict) and ("client_email" in parsed_local or "private_key" in parsed_local or "type" in parsed_local):
+                    if "private_key" in parsed_local and isinstance(parsed_local["private_key"], str):
+                        parsed_local["private_key"] = parsed_local["private_key"].replace("\\n", "\n")
+                    g_account_info = parsed_local
+            except Exception as exc:
+                logger.warning("Could not parse local service_account.json: %s", exc)
+            logger.info("Google Play credential source selected: local default (service_account.json).")
     else:
         g_account_path = local_default_secret
         if g_account_info is None:
-            if local_default_secret.is_file():
-                g_source = "local default"
-                logger.info("Google Play credential source selected: local default (secrets/google-service-account.json).")
-            else:
-                g_source = "missing"
-                logger.info("Google Play credential source selected: missing (no credentials configured).")
+            g_source = "missing"
+            logger.info("Google Play credential source selected: missing (no credentials configured).")
 
-    raw_owned = os.getenv(
-        "GOOGLE_PLAY_OWNED_PACKAGES",
-        "com.imagefiletoolkit.image_file_toolkit,com.serenebyte.popshot",
-    ).strip()
+    raw_owned = (
+        os.getenv("GOOGLE_PLAY_OWNED_PACKAGES") or DEFAULT_GOOGLE_PLAY_OWNED_PACKAGES
+    ).strip() or DEFAULT_GOOGLE_PLAY_OWNED_PACKAGES
     owned_packages = {p.strip() for p in raw_owned.split(",") if p.strip()}
 
     raw_skus = os.getenv("GOOGLE_PLAY_ALLOWED_SKUS", "").strip()
@@ -844,7 +871,23 @@ def load_config(env_path: Path | None = None) -> AppConfig:
     enable_payment_methods = _parse_bool_env("ENABLE_PAYMENT_METHODS", default=True)
     enable_channel_guard = _parse_bool_env("ENABLE_CHANNEL_GUARD", default=True)
     webhook_mode = _parse_bool_env("WEBHOOK_MODE", default=False)
-    webhook_secret = (os.getenv("TELEGRAM_WEBHOOK_SECRET") or os.getenv("WEBHOOK_SECRET_TOKEN") or "").strip()
+    webhook_secret = (
+        os.getenv("TELEGRAM_WEBHOOK_SECRET")
+        or os.getenv("WEBHOOK_SECRET_TOKEN")
+        or DEFAULT_TELEGRAM_WEBHOOK_SECRET
+    ).strip() or DEFAULT_TELEGRAM_WEBHOOK_SECRET
+
+    broadcast_live_enabled = _parse_bool_env("BROADCAST_LIVE_ENABLED", default=True)
+    if os.getenv("BROADCAST_LIVE_ENABLED") is None:
+        os.environ["BROADCAST_LIVE_ENABLED"] = "true" if broadcast_live_enabled else "false"
+
+    hf_backup_repo = (os.getenv("HF_BACKUP_REPO") or "").strip() or DEFAULT_HF_BACKUP_REPO
+    if not (os.getenv("HF_BACKUP_REPO") or "").strip():
+        os.environ["HF_BACKUP_REPO"] = hf_backup_repo
+
+    hf_token = (os.getenv("HF_TOKEN") or "").strip() or DEFAULT_HF_TOKEN
+    if hf_token and not (os.getenv("HF_TOKEN") or "").strip():
+        os.environ["HF_TOKEN"] = hf_token
 
     raw_lease = os.getenv("WEBHOOK_LEASE_SECONDS", "65").strip()
     try:
@@ -855,7 +898,11 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         lease_sec = 65
 
     admin_dist = os.getenv("ADMIN_WEB_DIST_DIR", "").strip() or None
-    raw_admin_webapp = (os.getenv("ADMIN_WEBAPP_URL") or os.getenv("ADMIN_MINI_APP_URL") or "").strip()
+    raw_admin_webapp = (
+        os.getenv("ADMIN_WEBAPP_URL")
+        or os.getenv("ADMIN_MINI_APP_URL")
+        or DEFAULT_ADMIN_WEBAPP_URL
+    ).strip() or DEFAULT_ADMIN_WEBAPP_URL
     admin_webapp_url = validate_admin_webapp_url(raw_admin_webapp)
     firebase_proj = (os.getenv("FIREBASE_PROJECT_ID") or os.getenv("GOOGLE_CLOUD_PROJECT") or "sheikh-ibrahim-playorderbot").strip()
 
@@ -1001,6 +1048,9 @@ def load_config(env_path: Path | None = None) -> AppConfig:
         enable_payment_methods=enable_payment_methods,
         enable_channel_guard=enable_channel_guard,
         maintenance_mode=maintenance_mode,
+        broadcast_live_enabled=broadcast_live_enabled,
+        hf_backup_repo=hf_backup_repo,
+        hf_token=hf_token,
         webhook_mode=webhook_mode,
         webhook_secret=webhook_secret,
         webhook_lease_seconds=lease_sec,
