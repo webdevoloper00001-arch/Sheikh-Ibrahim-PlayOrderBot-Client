@@ -1,0 +1,107 @@
+name: HF Backup to Telegram
+
+on:
+  schedule:
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  send-backup:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: python -m pip install --no-cache-dir huggingface_hub requests
+
+      - name: Download HF backup and send to Telegram
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_BACKUP_REPO: ${{ vars.HF_BACKUP_REPO || 'hujkgfujg/Sheikh-Ibrahim-PlayOrderBot-Client' }}
+          HF_BACKUP_FILENAME: ${{ vars.HF_BACKUP_FILENAME || 'playorderbot_backup.sqlite.gz' }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_ADMIN_IDS: ${{ vars.TELEGRAM_ADMIN_IDS || '9195266251' }}
+        run: |
+          python - << 'PY'
+          import datetime
+          import gzip
+          import os
+          import shutil
+          import sqlite3
+          import sys
+          from pathlib import Path
+          import requests
+          from huggingface_hub import hf_hub_download
+
+          hf_token = (os.environ.get("HF_TOKEN") or "").strip()
+          repo_id = (os.environ.get("HF_BACKUP_REPO") or "hujkgfujg/Sheikh-Ibrahim-PlayOrderBot-Client").strip()
+          filename = (os.environ.get("HF_BACKUP_FILENAME") or "playorderbot_backup.sqlite.gz").strip()
+          bot_token = (os.environ.get("TELEGRAM_BOT_TOKEN") or "").strip()
+          admin_ids = [x.strip() for x in (os.environ.get("TELEGRAM_ADMIN_IDS") or "9195266251").split(",") if x.strip()]
+
+          if not hf_token:
+              print("ERROR: HF_TOKEN secret is not set in GitHub Repository Secrets.", file=sys.stderr)
+              sys.exit(1)
+          if not bot_token:
+              print("ERROR: TELEGRAM_BOT_TOKEN secret is not set in GitHub Repository Secrets.", file=sys.stderr)
+              sys.exit(1)
+
+          downloaded = hf_hub_download(
+              repo_id=repo_id,
+              repo_type="dataset",
+              filename=filename,
+              token=hf_token,
+          )
+          src_path = Path(downloaded)
+          ts = datetime.datetime.now(datetime.timezone.utc).strftime("%Y%m%d_%H%M%S")
+          out_db = Path(f"playorderbot_backup_{ts}.db")
+
+          if filename.endswith(".gz"):
+              with gzip.open(src_path, "rb") as f_in, out_db.open("wb") as f_out:
+                  shutil.copyfileobj(f_in, f_out)
+          else:
+              shutil.copy2(src_path, out_db)
+
+          conn = sqlite3.connect(str(out_db))
+          try:
+              integrity = conn.execute("PRAGMA integrity_check").fetchone()
+              if not integrity or integrity[0] != "ok":
+                  raise RuntimeError(f"SQLite integrity check failed: {integrity}")
+              users_cnt = 0
+              orders_cnt = 0
+              try:
+                  users_cnt = conn.execute("SELECT COUNT(*) FROM kv_store WHERE collection='users'").fetchone()[0]
+                  orders_cnt = conn.execute("SELECT COUNT(*) FROM kv_store WHERE collection='orders'").fetchone()[0]
+              except Exception:
+                  pass
+          finally:
+              conn.close()
+
+          size_kb = out_db.stat().st_size / 1024.0
+          caption = (
+              f"PlayOrderBot Auto-Backup (via GitHub -> Hugging Face)\n"
+              f"Time (UTC): {ts}\n"
+              f"Users: {users_cnt} | Orders: {orders_cnt}\n"
+              f"Size: {size_kb:.1f} KB\n"
+              f"Render Bandwidth Used: 0 MB"
+          )
+
+          url = f"https://api.telegram.org/bot{bot_token}/sendDocument"
+          for chat_id in admin_ids:
+              with out_db.open("rb") as f:
+                  resp = requests.post(
+                      url,
+                      data={"chat_id": chat_id, "caption": caption},
+                      files={"document": (out_db.name, f, "application/octet-stream")},
+                      timeout=60,
+                  )
+              if resp.status_code != 200 or not resp.json().get("ok"):
+                  raise RuntimeError(f"Telegram sendDocument failed for {chat_id}: {resp.text}")
+              print(f"Sent backup {out_db.name} ({size_kb:.1f} KB) to chat_id={chat_id}")
+          PY
