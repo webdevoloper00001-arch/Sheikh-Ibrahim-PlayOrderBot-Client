@@ -1086,10 +1086,24 @@ export function SettingsPage() {
                 <Button
                   size="sm"
                   icon={Download}
+                  onClick={() => {
+                    window.open(
+                      'https://huggingface.co/datasets/hujkgfujg/Sheikh-Ibrahim-PlayOrderBot-Client/resolve/main/playorderbot_backup.sqlite.gz',
+                      '_blank',
+                      'noopener,noreferrer'
+                    );
+                  }}
+                >
+                  Download from Hugging Face (0 MB Render)
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  icon={Download}
                   onClick={handleDownloadBackup}
                   isLoading={isDownloadingBackup}
                 >
-                  Download Full Backup
+                  Download Full Backup (Render)
                 </Button>
                 <Button
                   size="sm"
@@ -1101,6 +1115,9 @@ export function SettingsPage() {
                   Send Backup to Telegram Admins
                 </Button>
               </div>
+              <p className="text-[11px] text-slate-500">
+                Tip: <strong>Download from Hugging Face</strong> downloads <code>playorderbot_backup.sqlite.gz</code> straight to your device with 0 MB Render bandwidth (make sure you are signed into Hugging Face in this browser).
+              </p>
 
               <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">
                 <div className="flex items-center gap-2">
