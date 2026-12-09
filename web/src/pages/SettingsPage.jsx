@@ -1085,6 +1085,20 @@ export function SettingsPage() {
               <div className="flex flex-wrap items-center gap-3">
                 <Button
                   size="sm"
+                  icon={Send}
+                  onClick={() => {
+                    window.open(
+                      'https://github.com/webdevoloper00001-arch/Sheikh-Ibrahim-PlayOrderBot-Client/actions/workflows/hf_backup_to_telegram.yml',
+                      '_blank',
+                      'noopener,noreferrer'
+                    );
+                  }}
+                >
+                  Send to Telegram via GitHub (0 MB Render)
+                </Button>
+                <Button
+                  size="sm"
+                  variant="secondary"
                   icon={Download}
                   onClick={() => {
                     window.open(
@@ -1096,27 +1110,9 @@ export function SettingsPage() {
                 >
                   Download from Hugging Face (0 MB Render)
                 </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={Download}
-                  onClick={handleDownloadBackup}
-                  isLoading={isDownloadingBackup}
-                >
-                  Download Full Backup (Render)
-                </Button>
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  icon={Send}
-                  onClick={handleSendTelegramBackup}
-                  isLoading={isSendingTelegramBackup}
-                >
-                  Send Backup to Telegram Admins
-                </Button>
               </div>
               <p className="text-[11px] text-slate-500">
-                Tip: <strong>Download from Hugging Face</strong> downloads <code>playorderbot_backup.sqlite.gz</code> straight to your device with 0 MB Render bandwidth (make sure you are signed into Hugging Face in this browser).
+                Both actions use <strong>0 MB Render bandwidth</strong>: GitHub Actions automatically sends the latest <code>.db</code> backup to Telegram every 6 hours (or click <em>Send to Telegram via GitHub</em> → <em>Run workflow</em> anytime).
               </p>
 
               <div className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/70 space-y-3">

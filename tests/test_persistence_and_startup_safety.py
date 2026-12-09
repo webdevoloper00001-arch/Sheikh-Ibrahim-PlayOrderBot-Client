@@ -274,8 +274,8 @@ class TestPersistenceAndStartupSafety(unittest.TestCase):
             settings_src = fh.read()
         for snippet in (
             "Database Backup & Restore",
-            "Download Full Backup",
-            "Send Backup to Telegram Admins",
+            "Send to Telegram via GitHub",
+            "Download from Hugging Face",
             "Restore Backup",
             "/api/admin/database/backup",
             "/api/admin/database/restore",
