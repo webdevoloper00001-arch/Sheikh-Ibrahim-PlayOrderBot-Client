@@ -260,14 +260,22 @@ def _is_allowed_cors_origin(origin: str) -> bool:
 
 def _build_cors_headers(request_headers: Optional[Mapping[str, str]]) -> Dict[str, str]:
     origin = ""
+    req_headers = ""
     if request_headers:
         for k, v in request_headers.items():
-            if str(k).lower() == "origin":
+            kl = str(k).lower()
+            if kl == "origin":
                 origin = str(v or "").strip()
-                break
+            elif kl == "access-control-request-headers":
+                req_headers = str(v or "").strip()
+    allow_headers = (
+        req_headers
+        if req_headers
+        else "*, Content-Type, Authorization, X-Admin-Token, X-CSRF-Token, X-Requested-With, Accept, Origin"
+    )
     cors: Dict[str, str] = {
         "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS, HEAD",
-        "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Admin-Token, X-CSRF-Token, X-Requested-With, Accept, Origin",
+        "Access-Control-Allow-Headers": allow_headers,
         "Access-Control-Expose-Headers": "Content-Disposition, Content-Encoding, Content-Length",
         "Access-Control-Max-Age": "86400",
     }

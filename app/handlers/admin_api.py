@@ -4586,6 +4586,63 @@ def _handle_admin_api_request_inner(
                 }).encode("utf-8"),
             )
 
+        # POST /api/admin/orders/reverify-pending — Re-verify pending GPA orders via Google Play API
+        if len(parts) == 4 and parts[3] in ("reverify-pending", "verify-pending") and norm_method == "POST":
+            if not has_admin_permission(auth_user_id, "orders:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):
+                return (
+                    403,
+                    base_headers,
+                    json.dumps({
+                        "success": False,
+                        "error": "permission_denied",
+                        "message": "Access denied: 'orders:write' permission required.",
+                    }).encode("utf-8"),
+                )
+            if not ord_svc or not hasattr(ord_svc, "reverify_pending_orders"):
+                return (
+                    500,
+                    base_headers,
+                    json.dumps({"success": False, "error": "service_unavailable", "message": "Order service unavailable."}).encode("utf-8"),
+                )
+            req_order_code = json_payload.get("order_code") if isinstance(json_payload, dict) else None
+            req_limit = None
+            if isinstance(json_payload, dict) and json_payload.get("limit") is not None:
+                try:
+                    req_limit = max(1, int(json_payload.get("limit")))
+                except (TypeError, ValueError):
+                    req_limit = None
+            reverify_stats = ord_svc.reverify_pending_orders(
+                admin_telegram_id=auth_user_id,
+                limit=req_limit,
+                order_code=req_order_code,
+            )
+            if not reverify_stats.get("success") and reverify_stats.get("error") == "google_play_unconfigured":
+                return (
+                    503,
+                    base_headers,
+                    json.dumps(reverify_stats).encode("utf-8"),
+                )
+            if aud_svc and hasattr(aud_svc, "log"):
+                try:
+                    aud_svc.log(
+                        actor_id=f"admin_{auth_user_id}",
+                        action="REVERIFY_PENDING_ORDERS",
+                        entity_type="orders",
+                        entity_id=str(req_order_code or "batch"),
+                        details=reverify_stats,
+                    )
+                except Exception:
+                    pass
+            return (
+                200,
+                base_headers,
+                json.dumps({
+                    "success": True,
+                    "message": f"Re-verified {reverify_stats.get('total_pending_scanned', 0)} pending order(s); {reverify_stats.get('verified_and_approved_count', 0)} approved.",
+                    **reverify_stats,
+                }).encode("utf-8"),
+            )
+
         # POST /api/admin/orders/auto-approve-pending — Batch auto-approve any pending orders
         if len(parts) == 4 and parts[3] in ("auto-approve-pending", "auto-approve") and norm_method == "POST":
             if not has_admin_permission(auth_user_id, "orders:write", user_data=getattr(session, "user_data", None), admin_ids=admin_ids):

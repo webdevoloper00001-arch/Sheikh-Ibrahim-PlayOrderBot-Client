@@ -195,3 +195,23 @@ PlayOrderBot supports serverless deployment via **Firebase Cloud Functions (Pyth
 * **Total Estimated Monthly Infrastructure Cost:** **$0.00** (100% covered by Google Cloud Free Tier).
 
 
+
+
+---
+
+## 24/7 Android Termux Quick Start
+
+Run PlayOrderBot + Local Admin API (`0.0.0.0:8080`, `WEBHOOK_MODE=false`) + self-healing tunnel inside a persistent `tmux` session (`playorder`):
+
+```bash
+git clone https://github.com/webdevoloper00001-arch/Sheikh-Ibrahim-PlayOrderBot-Client.git && cd Sheikh-Ibrahim-PlayOrderBot-Client && chmod +x termux_start.sh && ./termux_start.sh
+```
+
+To update an existing installation and restart:
+
+```bash
+git pull origin main && chmod +x termux_start.sh && ./termux_start.sh
+```
+
+* **View live logs:** `tmux attach -t playorder` (`Ctrl+B` then `D` to detach without stopping).
+* **Admin Panel:** Open `https://huggingface.co/spaces/hujkgfujg/playorderbot-admin?api_base=<YOUR_TUNNEL_URL>`.

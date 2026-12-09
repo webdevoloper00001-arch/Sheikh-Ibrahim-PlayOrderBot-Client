@@ -159,10 +159,17 @@ def create_application(
     if firestore_repo is None:
         from app.database.sqlite_repo import SQLiteRepository
 
+        db_target = getattr(app_config, "database_path", None)
+        if db_target:
+            try:
+                Path(db_target).parent.mkdir(parents=True, exist_ok=True)
+            except OSError as dir_exc:
+                logger.warning("Could not pre-create SQLite directory for %s: %s", db_target, dir_exc)
+
         hf_restored = False
         try:
             from app.services.db_backup_sync import restore_db_from_hf_if_needed
-            hf_res = restore_db_from_hf_if_needed(getattr(app_config, "database_path", None))
+            hf_res = restore_db_from_hf_if_needed(db_target)
             hf_restored = bool(isinstance(hf_res, dict) and hf_res.get("restored"))
         except Exception as hf_restore_exc:
             logger.warning("Startup HF SQLite restore check note: %s", hf_restore_exc)
