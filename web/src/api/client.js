@@ -155,7 +155,7 @@ function resolveApiBaseUrl() {
       ((host.endsWith('.hf.space') || host.endsWith('.static.hf.space')) && host.includes('playorderbot-admin')) ||
       ((host === 'huggingface.co' || host.endsWith('.huggingface.co')) && path.includes('/spaces/hujkgfujg/playorderbot-admin'))
     ) {
-      return 'http://127.0.0.1:8080';
+      return 'https://0l49rjfgccj7.share.zrok.io';
     }
   }
   return '';
