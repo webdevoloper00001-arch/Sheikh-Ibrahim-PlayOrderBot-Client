@@ -3837,6 +3837,64 @@ async def ref_handle_my_all_orders(update: Update, context: ContextTypes.DEFAULT
         await _safe_reply_text(update.effective_message, text, reply_markup=reply_markup, parse_mode="Markdown")
 
 
+def _get_today_bst_date_str() -> str:
+    """Returns today's YYYY-MM-DD date string in Asia/Dhaka (UTC+6)."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    return (_dt.now(_tz.utc) + _td(hours=6)).strftime("%Y-%m-%d")
+
+
+def _is_daily_pdf_limit_reached(context: ContextTypes.DEFAULT_TYPE, telegram_id: int) -> bool:
+    """Returns True if a non-admin user has already downloaded a PDF report today."""
+    try:
+        from config import get_config
+        cfg = get_config()
+        if cfg and cfg.is_admin(telegram_id):
+            return False
+    except Exception:
+        pass
+
+    today_str = _get_today_bst_date_str()
+    key = f"user_pdf_last_date:{telegram_id}"
+    repo = context.bot_data.get("firestore_repo") or context.bot_data.get("repository")
+    if repo is not None and hasattr(repo, "get_setting"):
+        try:
+            val = repo.get_setting(key)
+            if isinstance(val, str) and val.strip() == today_str:
+                return True
+        except Exception:
+            pass
+    mem_map = context.bot_data.setdefault("_daily_pdf_downloads", {})
+    return mem_map.get(str(telegram_id)) == today_str
+
+
+def _record_daily_pdf_download(context: ContextTypes.DEFAULT_TYPE, telegram_id: int) -> None:
+    """Records that the user downloaded their 1 allowed PDF report for today."""
+    today_str = _get_today_bst_date_str()
+    key = f"user_pdf_last_date:{telegram_id}"
+    mem_map = context.bot_data.setdefault("_daily_pdf_downloads", {})
+    mem_map[str(telegram_id)] = today_str
+    repo = context.bot_data.get("firestore_repo") or context.bot_data.get("repository")
+    if repo is not None and hasattr(repo, "set_setting"):
+        try:
+            repo.set_setting(key, today_str, updated_by=f"USER:{telegram_id}")
+        except Exception:
+            pass
+
+
+def _daily_pdf_limit_message(lang: str) -> str:
+    if lang == "bn":
+        return (
+            "⏳ **আজকের PDF লিমিট শেষ!**\n\n"
+            "প্রতিদিন প্রতি ইউজার সর্বোচ্চ **১ বার** PDF রিপোর্ট ডাউনলোড করতে পারবেন।\n"
+            "অনুগ্রহ করে আগামীকাল আবার চেষ্টা করুন।"
+        )
+    return (
+        "⏳ **Daily PDF Limit Reached!**\n\n"
+        "You can download up to **1 PDF report per day**.\n"
+        "Please try again tomorrow."
+    )
+
+
 async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     """Handles PDF report generation requests from My All Orders."""
     query = update.callback_query
@@ -3859,6 +3917,14 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
         user_name = profile.get("username") or user.username or profile.get("first_name") or user.first_name or "User"
 
         data = query.data
+
+        if _is_daily_pdf_limit_reached(context, int(tid)):
+            await query.edit_message_text(
+                _daily_pdf_limit_message(lang),
+                reply_markup=get_back_to_menu_keyboard(lang),
+                parse_mode="Markdown",
+            )
+            return
 
         if data == "orders_pdf:all":
             orders = await asyncio.to_thread(os.get_all_submitted_orders, user_id=uid, telegram_id=tid)
@@ -3921,6 +3987,7 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                     filename=f"All_Orders_{user.id}.pdf",
                     caption=caption,
                 )
+            _record_daily_pdf_download(context, int(tid))
 
         elif data == "orders_pdf:refunded":
             orders = await asyncio.to_thread(os.get_refunded_orders, user_id=uid, telegram_id=tid)
@@ -3943,6 +4010,7 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                     filename=f"Refunded_Orders_{user.id}.pdf",
                     caption=f"↩️ Refunded Orders ({len(orders)} total)",
                 )
+            _record_daily_pdf_download(context, int(tid))
 
         elif data == "orders_pdf:rejected":
             orders = await asyncio.to_thread(os.get_rejected_orders, user_id=uid, telegram_id=tid)
@@ -3965,6 +4033,7 @@ async def ref_orders_pdf_callback(update: Update, context: ContextTypes.DEFAULT_
                     filename=f"Rejected_Orders_{user.id}.pdf",
                     caption=f"❌ Rejected Orders ({len(orders)} total)",
                 )
+            _record_daily_pdf_download(context, int(tid))
     except Exception as exc:
         logger.exception("Failed to generate or deliver PDF report: %s", exc)
         try:
@@ -5018,6 +5087,13 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
         return
 
     if data == "pay_history:pdf":
+        if _is_daily_pdf_limit_reached(context, int(tid)):
+            await query.edit_message_text(
+                _daily_pdf_limit_message(lang),
+                reply_markup=back_button,
+                parse_mode="Markdown",
+            )
+            return
         payouts = await asyncio.to_thread(ps.list_user_payouts, uid, limit=100)
         if not payouts:
             await query.edit_message_text(get_message("ref_payment_history_empty", lang), reply_markup=back_button)
@@ -5031,6 +5107,7 @@ async def ref_payment_history_callback(update: Update, context: ContextTypes.DEF
                 filename=f"Payment_History_{user.id}.pdf",
                 caption=f"💸 Payment History Report ({len(payouts)} payments)",
             )
+            _record_daily_pdf_download(context, int(tid))
         return
 
     if data == "pay_history:last5":
