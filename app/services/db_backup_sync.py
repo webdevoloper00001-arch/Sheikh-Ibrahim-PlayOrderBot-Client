@@ -33,7 +33,7 @@ logger = logging.getLogger("PlayOrderBot.Services.DbBackupSync")
 
 DEFAULT_BACKUP_FILENAME = "playorderbot_backup.sqlite.gz"
 LEGACY_BACKUP_FILENAME = "playorderbot_backup.sqlite"
-DEFAULT_DEBOUNCE_SECONDS = 45.0
+DEFAULT_DEBOUNCE_SECONDS = 120.0
 DEFAULT_PERIODIC_SECONDS = 21600.0
 
 _state_lock = threading.Lock()
@@ -291,6 +291,15 @@ def create_online_sqlite_backup(src_db_path: Path, dest_backup_path: Path) -> bo
     try:
         src_conn.backup(dst_conn)
         dst_conn.commit()
+        try:
+            cur = dst_conn.execute(
+                "DELETE FROM kv_store WHERE collection='webhook_updates' AND updated_at < datetime('now', '-7 days')"
+            )
+            if cur.rowcount and cur.rowcount > 0:
+                dst_conn.commit()
+                dst_conn.execute("VACUUM")
+        except Exception:
+            pass
     finally:
         dst_conn.close()
         src_conn.close()
