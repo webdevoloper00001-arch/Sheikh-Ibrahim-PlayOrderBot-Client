@@ -111,11 +111,13 @@ class TestWithdrawalMarkPaidScreenshot(unittest.TestCase):
             review_note="Paid via bKash Merchant App",
         )
 
-        # Repository updated with screenshot proof
+        # Repository updated with metadata only (base64 proof image is NOT persisted in DB)
         self.mock_repo.update_payout.assert_called_once()
         update_kwargs = self.mock_repo.update_payout.call_args[1]
-        self.assertEqual(update_kwargs["proof_screenshot_base64"], self.sample_data_url)
-        self.assertEqual(update_kwargs["has_proof_screenshot"], True)
+        self.assertNotIn("proof_screenshot_base64", update_kwargs)
+        self.assertNotIn("screenshot_base64", update_kwargs)
+        self.assertNotIn("payment_proof_base64", update_kwargs)
+        self.assertEqual(update_kwargs["has_proof_screenshot"], False)
         self.assertEqual(update_kwargs["proof_filename"], "bKash_receipt.png")
 
         # Caches invalidated

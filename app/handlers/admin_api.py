@@ -8212,29 +8212,30 @@ def _handle_admin_api_request_inner(
             recipient_chat_id = _resolve_payout_recipient_chat_id(payout, repo=repo)
 
             if screenshot_b64:
-                # Format both data_url and raw clean base64 (preserving URL/file_id when not base64)
-                if screenshot_b64.startswith(("data:", "http://", "https://")) or re.match(r"^[A-Za-z0-9_-]{20,120}$", screenshot_b64):
-                    data_url = screenshot_b64
-                else:
-                    data_url = f"data:image/jpeg;base64,{screenshot_b64}"
-
+                # Do NOT persist large base64 proof images in DB (saves ~97% DB & backup bandwidth).
+                # Only store lightweight URL/file_id references if non-base64; always send photo directly to user.
+                is_light_ref = screenshot_b64.startswith(("http://", "https://")) or bool(re.match(r"^[A-Za-z0-9_-]{20,120}$", screenshot_b64))
                 try:
                     if hasattr(repo, "update_payout"):
-                        repo.update_payout(
-                            payout_code,
-                            proof_screenshot_base64=data_url,
-                            screenshot_base64=data_url,
-                            payment_proof_base64=data_url,
-                            proof_screenshot_url=data_url,
-                            proof_filename=screenshot_fname,
-                            has_proof_screenshot=True,
-                        )
+                        if is_light_ref:
+                            repo.update_payout(
+                                payout_code,
+                                proof_screenshot_url=screenshot_b64,
+                                proof_filename=screenshot_fname,
+                                has_proof_screenshot=True,
+                            )
+                        else:
+                            repo.update_payout(
+                                payout_code,
+                                proof_filename=screenshot_fname,
+                                has_proof_screenshot=False,
+                            )
                     if hasattr(repo, "invalidate_withdrawals_cache"):
                         repo.invalidate_withdrawals_cache()
                     if recipient_chat_id and hasattr(repo, "invalidate_users_cache"):
                         repo.invalidate_users_cache(recipient_chat_id)
                 except Exception as up_exc:
-                    logger.warning("Failed storing proof screenshot on payout %s: %s", payout_code, up_exc)
+                    logger.warning("Failed updating proof metadata on payout %s: %s", payout_code, up_exc)
             else:
                 try:
                     if hasattr(repo, "invalidate_withdrawals_cache"):
