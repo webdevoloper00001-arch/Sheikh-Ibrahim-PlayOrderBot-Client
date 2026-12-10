@@ -887,9 +887,19 @@ class SQLiteRepository(BaseRepository):
                 from app.services.backup_service import BackupService, CRITICAL_BACKUP_COLLECTIONS
                 if collection in CRITICAL_BACKUP_COLLECTIONS:
                     BackupService.schedule_debounced_auto_backup(self, db=getattr(self, "db", None), delay_seconds=10.0)
-                _ephemeral_cols = {"webhook_leases", "nonces", "admin_sessions", "rate_limits", "locks"}
-                _ephemeral_setting_ids = {"last_refund_scan_at", "last_refund_reconcile_at"}
-                if collection not in _ephemeral_cols and not (collection == "settings" and str(doc_id) in _ephemeral_setting_ids):
+                _backup_cols = set(CRITICAL_BACKUP_COLLECTIONS) | {
+                    "payment_methods",
+                    "broadcast_campaigns",
+                    "disputes",
+                    "refund_notifications",
+                    "ledger_balances",
+                }
+                _doc_str = str(doc_id)
+                _is_noisy_setting = collection == "settings" and (
+                    _doc_str in {"last_refund_scan_at", "last_refund_reconcile_at"}
+                    or _doc_str.startswith("user_pdf_last_date:")
+                )
+                if collection in _backup_cols and not _is_noisy_setting:
                     try:
                         from app.services.db_backup_sync import mark_db_dirty
                         mark_db_dirty(db_path=getattr(self, "db_path", None), reason=f"write:{collection}")
@@ -908,10 +918,19 @@ class SQLiteRepository(BaseRepository):
                     "DELETE FROM kv_store WHERE collection = ? AND doc_id = ?",
                     (collection, str(doc_id)),
                 )
-            if not getattr(self, "_suppress_auto_backup", False) and collection not in {"webhook_leases", "nonces", "admin_sessions", "rate_limits", "locks"}:
+            if not getattr(self, "_suppress_auto_backup", False):
                 try:
-                    from app.services.db_backup_sync import mark_db_dirty
-                    mark_db_dirty(db_path=getattr(self, "db_path", None), reason=f"delete:{collection}")
+                    from app.services.backup_service import CRITICAL_BACKUP_COLLECTIONS
+                    _backup_cols = set(CRITICAL_BACKUP_COLLECTIONS) | {
+                        "payment_methods",
+                        "broadcast_campaigns",
+                        "disputes",
+                        "refund_notifications",
+                        "ledger_balances",
+                    }
+                    if collection in _backup_cols:
+                        from app.services.db_backup_sync import mark_db_dirty
+                        mark_db_dirty(db_path=getattr(self, "db_path", None), reason=f"delete:{collection}")
                 except Exception:
                     pass
         except Exception as exc:
